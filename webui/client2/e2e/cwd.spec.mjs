@@ -13,9 +13,12 @@
 
 import { awaitConnected, expect, openDash, sel, test } from "./fixture.mjs";
 
-/** Opens the modal from the dash, the way a user does. */
+/** Opens the modal from the dash, the way a user does. The dash's directory
+ *  row is filled by the statistics frame, which lands after the dash opens:
+ *  a click before it does would seed the modal with nothing. */
 async function openCwd(page) {
   await openDash(page);
+  await expect(page.locator(sel.DASH_CWD)).not.toHaveText("");
   await page.locator(sel.DASH_CWD).click();
   await expect(page.locator(sel.CWD_MODAL)).toBeVisible();
 }
