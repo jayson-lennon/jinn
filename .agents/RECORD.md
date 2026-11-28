@@ -963,3 +963,4 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The page waits 45 seconds for an unanswered hello before reconnecting. BECAUSE: a large reply on a slow link can take longer than the old 10 seconds.
 - (webui2) A request unanswered for 2 seconds shows a slow-link banner under the status bar, which clears when the answer lands. BECAUSE: a skeleton that looks broken gives the user no way to tell a slow link from a dead one.
 - (webui2) A modal whose rows are pending shows a loading state instead of opening empty. BECAUSE: an empty modal reads as broken rather than as waiting.
+- (skills) The jinn-usage skill lists the web UI's hamburger menu by what it holds, with no item's position or grouping. BECAUSE: the menu's layout had been reordered twice in a week and each reorder made a position-specific description wrong.
