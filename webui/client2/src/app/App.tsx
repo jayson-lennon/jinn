@@ -199,19 +199,19 @@ export function App(): JSX.Element {
     setMarketOpen(true);
   };
 
-  // The items are in panel order: New session first, then Archive session
-  // and the pickers (only while a session is active), then Applets, then
-  // Sessions; the color-mode group comes after every item, last. Applets
-  // sits outside the session gate because the saved-app catalog is
-  // instance-wide: it has nothing to do with the session, so it is listed
-  // on every page.
+  // The panel has two bands. The first holds what edits the active session
+  // — the archive and the pickers — and is listed only while a session is
+  // active, with nothing to pick for otherwise; a rule closes it. The
+  // second holds what depends on no session: New session, the saved-app
+  // catalog (instance-wide), and the session list. Then the color-mode
+  // group, and Notifications last — the space under the theme group is
+  // where the app's configuration lives.
   const archiveSession = (): void => {
     const id = store.state.sessionId;
     if (id !== null) send({ type: 'archive_session', session_id: id });
   };
-  const menuItems = (): MenuItem[] => [
-    { id: 'new-session', label: 'New session', run: openNewSession },
-    ...(store.state.sessionId === null
+  const menuSessionItems = (): MenuItem[] =>
+    store.state.sessionId === null
       ? []
       : [
           { id: 'archive', label: 'Archive session', run: archiveSession },
@@ -219,12 +219,17 @@ export function App(): JSX.Element {
           { id: 'persona', label: 'Persona', run: openPersona },
           { id: 'tools', label: 'Tools', run: openTools },
           { id: 'mcp', label: 'MCP servers', run: openMcp },
-        ]),
+        ];
+  const menuItems = (): MenuItem[] => [
+    { id: 'new-session', label: 'New session', run: openNewSession },
     { id: 'applets', label: 'Applets', run: openApplets },
-    // Listed always, so the state is visible even when nothing can be done.
-    // `run` reaches the permission request as its first statement: the
-    // click is what makes the prompt allowed. It sits above Sessions, which
-    // stays the row just above the color-mode group.
+    { id: 'sessions', label: 'Sessions', run: openDrawer },
+  ];
+  // Listed always, so the state is visible even when nothing can be done.
+  // `run` reaches the permission request as its first statement: the
+  // click is what makes the prompt allowed. It is the panel's last row,
+  // under the color-mode group.
+  const menuTrailing = (): MenuItem[] => [
     {
       id: 'notifications',
       label: permissionLabel({
@@ -236,7 +241,6 @@ export function App(): JSX.Element {
       }),
       run: () => void enableFromMenu(store.state.pushPublicKey, send),
     },
-    { id: 'sessions', label: 'Sessions', run: openDrawer },
   ];
   const menuGroups = (): MenuGroup[] => [
     {
@@ -375,8 +379,10 @@ export function App(): JSX.Element {
         <TitleBar
           store={store}
           send={send}
+          menuSessionItems={menuSessionItems()}
           menuItems={menuItems()}
           menuGroups={menuGroups()}
+          menuTrailing={menuTrailing()}
           onOpenMarket={openMarket}
           openDrawer={openDrawer}
           drawerOpen={drawerOpen}

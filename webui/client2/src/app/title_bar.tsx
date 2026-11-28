@@ -22,8 +22,13 @@ import { unreadCount } from '../rail/unread';
 export function TitleBar(props: {
   store: ClientStore;
   send: Send;
+  /** The menu's items above the rule: those that need an active session. */
+  menuSessionItems: readonly MenuItem[];
+  /** The menu's items after the rule: those listed at every time. */
   menuItems: readonly MenuItem[];
   menuGroups: readonly MenuGroup[];
+  /** The menu's items after every group: Notifications, last. */
+  menuTrailing: readonly MenuItem[];
   /** Opens the OpenRouter model market. */
   onOpenMarket: () => void;
   /** Slides in the phone's session drawer. */
@@ -75,7 +80,12 @@ export function TitleBar(props: {
             <span class="sessions-button-count" data-testid="sessions-button-count">{unread()}</span>
           </Show>
         </button>
-        <Menu items={props.menuItems} groups={props.menuGroups} />
+        <Menu
+          sessionItems={props.menuSessionItems}
+          items={props.menuItems}
+          groups={props.menuGroups}
+          trailing={props.menuTrailing}
+        />
       </div>
       <Switch>
         <Match when={editing()}>
