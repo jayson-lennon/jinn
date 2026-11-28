@@ -199,6 +199,29 @@ pub enum ClientMsg {
         /// The session to tear down and archive.
         session_id: SessionId,
     },
+    /// Archive a session and every one of its descendants, the terminal's
+    /// `A`: none of their teardown lifecycles run.
+    ///
+    /// Nothing is pre-checked here. The store actor derives the subtree
+    /// from the store, refuses the whole tree when any member is busy, and
+    /// archives every member all-or-nothing — its own refusal reaches the
+    /// page as a toast.
+    ArchiveSessionTree {
+        /// The root of the subtree to archive.
+        root: SessionId,
+    },
+    /// Tear down a session, then archive it and every one of its
+    /// descendants, the terminal's `X`.
+    ///
+    /// Only the root's own teardown runs; descendants are archived as-is.
+    /// Nothing is pre-checked here: the lifecycle actor derives the
+    /// subtree, refuses the whole tree when any member is busy, and falls
+    /// back to a plain archive of the tree when nothing is due — its own
+    /// refusal reaches the page as a toast.
+    TeardownSessionTree {
+        /// The root of the subtree to tear down and archive.
+        root: SessionId,
+    },
     /// Ask for the new-session form's choices.
     NewSessionOptions,
     /// Open the OpenRouter model market and answer its rows for `view`.
@@ -313,6 +336,8 @@ pub const fn tag_of(msg: &ClientMsg) -> &'static str {
         ClientMsg::SetLibrary { .. } => "set_library",
         ClientMsg::ArchiveSession { .. } => "archive_session",
         ClientMsg::TeardownSession { .. } => "teardown_session",
+        ClientMsg::ArchiveSessionTree { .. } => "archive_session_tree",
+        ClientMsg::TeardownSessionTree { .. } => "teardown_session_tree",
         ClientMsg::NewSessionOptions => "new_session_options",
         ClientMsg::CreateSession { .. } => "create_session",
         ClientMsg::MarketOpen { .. } => "market_open",

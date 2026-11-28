@@ -451,6 +451,8 @@ export type ClientMsg =
   | { type: 'set_library'; session_id: string; in_library: boolean }
   | { type: 'archive_session'; session_id: string }
   | { type: 'teardown_session'; session_id: string }
+  | { type: 'archive_session_tree'; root: string }
+  | { type: 'teardown_session_tree'; root: string }
   | { type: 'new_session_options' }
   | {
       type: 'create_session';

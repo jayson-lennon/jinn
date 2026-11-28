@@ -108,10 +108,24 @@
   white-space: nowrap;
 }
 .row-menu-item:hover { background: var(--bg-hover); }
-/* The rail's last row: open upward, or the popup is clipped by the rail's
-   own scroll edge. `last-of-type` reaches the final <li> of the list. */
-.sessions > li:last-of-type .row-menu-popup,
-.sessions > li:nth-last-of-type(2) .row-menu-popup {
+/* An armed tree item — the first tap's confirm line — takes the filled
+   button's pairing, accent under the on-fill ink, so the row reads as a
+   different control waiting for a second tap rather than the same item
+   under the cursor. Its hover keeps the fill and only lightens it, as the
+   composer's filled buttons do. */
+.row-menu-item[data-armed="true"] {
+  background: var(--accent);
+  color: var(--on-fill);
+  font-weight: 600;
+}
+.row-menu-item[data-armed="true"]:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+/* A row's popup opens down, or up when the room below the row is short —
+   the page decides at open from the row's own position, so the answer
+   follows the window rather than the row's place in the list. */
+.row-menu-popup[data-open="up"] {
   top: auto;
   bottom: 100%;
 }

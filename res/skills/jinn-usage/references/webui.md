@@ -80,6 +80,12 @@ mode. An installed app picks up a jinn update by reloading itself — see
   - **teardown + archive** runs that session's teardown lifecycle, then
     archives it — the terminal's `x`. A session with nothing to tear down
     is archived at once.
+  - **teardown + archive tree** and **archive tree** act on the session's
+    whole subtree — the terminal's `X` and `A`. Each asks first: a tap
+    turns the item into a confirm line naming how many sessions it will
+    take, and a second tap on the same item runs it. A tap anywhere else
+    drops the confirm. **teardown + archive tree** runs only the root
+    session's teardown; its descendants are archived as they are.
   - **archive** archives the session and skips the teardown lifecycle.
   - A row whose session is running a turn, or whose teardown is running,
     shows a busy mark: an accent dot with a halo that expands out of it
@@ -346,8 +352,8 @@ moves when its own session is archived. The page switches to another
 session, and when the archived one was the last, jinn creates a fresh
 session and the page lands on it. It applies to **Archive session** here
 and to **archive** in a row's `⋮` alike; archiving some other session
-with a row's `⋮` leaves the page where it is. **teardown + archive**
-does the same once its teardown has run.
+with a row's `⋮` leaves the page where it is. **teardown + archive** and
+the two tree items do the same once their teardown has run.
 
 ## Notifications
 
@@ -565,10 +571,6 @@ does not survive it. An ordinary reconnect (same jinn) keeps the draft.
 Each feature below lives on the TUI. When a user asks for one on the web
 UI, say it is TUI-only and name the surface that has it.
 
-- **Archiving a whole subtree.** The TUI's archive-tree gesture does it.
-  On the web, the row `⋮` menu archives one session at a time: *create*,
-  *open*, *fork*, *teardown + archive*, and *archive* each act on a
-  single session.
 - **Renaming, deleting, or opening an applet in kiosk mode.** The TUI's
   applet picker has them: `<c-r>`, `<c-d>`, `<c-enter>`. The web's
   applets picker opens each one in a new tab.

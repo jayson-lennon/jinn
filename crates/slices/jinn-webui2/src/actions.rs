@@ -24,8 +24,8 @@ use jinn_session_history_msg::{PinChatEntry, SetEntryContextOverride, UnpinChatE
 use jinn_session_lifecycle_msg::{SetSessionCwd, command_template::CommandTemplate};
 use jinn_session_msg::MarkSessionInteracted;
 use jinn_session_store_msg::{
-    ArchiveSession, LoadSessionPickerEntries, PersistSession, SessionForkRequested,
-    SessionLoadRequested, SessionTreeEntry, SetSessionLibrary,
+    ArchiveSession, ArchiveSessionTree, LoadSessionPickerEntries, PersistSession,
+    SessionForkRequested, SessionLoadRequested, SessionTreeEntry, SetSessionLibrary,
 };
 use jinn_webui2_msg::{
     AppletRowBody, AppletRowsBody, CwdCheckBody, CwdVerdict, EntriesPageBody, EntryUpsertBody,
@@ -1791,6 +1791,55 @@ pub async fn teardown_session(out: &OutboundHandle, session_id: SessionId) -> Re
         return refused(&Refusal::ArchiveSessionBusy);
     }
     out.publish(jinn_session_lifecycle_msg::CloseSession { session_id })
+        .await;
+    Reply::none()
+}
+
+/// Archives a session and every one of its descendants, the way the
+/// terminal's `A` does — with none of their teardown lifecycles run.
+///
+/// Parity: the sidebar's `A`
+/// (`jinn_sidebar`'s `handle_session_tree_action_confirm`), message for
+/// message. Publishes the existing `ArchiveSessionTree` command and nothing
+/// else: the store actor derives the subtree from the store, refuses the
+/// whole tree before any side effect when a member is busy, and archives
+/// every member all-or-nothing — announcing `SessionRemoved`,
+/// `SessionArchived`, and, when this was the session the user was reading,
+/// the successor's `ActiveSessionChanged`. The outbound actor turns those
+/// into the sessions frame and the snapshot that move every page, and the
+/// store's own `SessionArchiveFailed` into the toast that says why a tree
+/// stayed. The reply carries no frame: a TUI-initiated archive reaches the
+/// page the same way.
+///
+/// Nothing is pre-checked here — not the root's phase, not its members'.
+/// The store actor is the one authority on what the subtree holds and
+/// whether it is idle, and it sees members the page cannot: a descendant
+/// that is not loaded. One tree-wide rule, held in one place.
+pub async fn archive_session_tree(out: &OutboundHandle, root: SessionId) -> Reply {
+    out.publish(ArchiveSessionTree { root }).await;
+    Reply::none()
+}
+
+/// Tears down a session's own teardown lifecycle, then archives it and
+/// every one of its descendants — the terminal's `X`.
+///
+/// Parity: the sidebar's `X`
+/// (`jinn_sidebar`'s `handle_session_tree_action_confirm`), message for
+/// message. Publishes the existing `TeardownSessionTree` command and
+/// nothing else: the lifecycle actor derives the subtree, refuses the whole
+/// tree before any side effect when a member is busy, runs only the
+/// **root's** teardown (descendants are archived as-is, their own teardown
+/// commands skipped), and archives the tree once it succeeds — or at once,
+/// when nothing is due. A failed or refused teardown publishes a failed
+/// `SessionTeardownFinished` per member, which the outbound actor turns
+/// into the toast that says why; the session then stays open. This slice
+/// adds no disposal logic of its own, so the two surfaces cannot drift.
+///
+/// Nothing is pre-checked here, exactly as `archive_session_tree` checks
+/// nothing: the lifecycle actor is the one authority on the subtree's
+/// phase, tree-wide.
+pub async fn teardown_session_tree(out: &OutboundHandle, root: SessionId) -> Reply {
+    out.publish(jinn_session_lifecycle_msg::TeardownSessionTree { root })
         .await;
     Reply::none()
 }
