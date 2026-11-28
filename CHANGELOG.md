@@ -1,6 +1,8 @@
-**(Note to agents: CHANGELOG.md is human-authored only. Agents do not make edits)**
+**(Note to agents: CHANGELOG.md requires human authorization to edit)**
 
 ## (development)
+
+## 2026-11-28 v1.31.0
 
 - (webui) Change session rail busy indicator from a pulsating circle to a ring spinner.
 - (webui) Use consistent height for buttons in session rail.
@@ -9,6 +11,9 @@
 - (webui) Session title is now truncated in session view (same as the session rail).
 - (webui) Websocket frame pusher is now split into two queues, prioritizing smaller frames.
   - This should improve webui responsiveness on slow connections.
+- `canvas` skill updated with styles matching webui.
+- `canvas` skill now ships a builtin three-way theme toggle.
+- (webui) Archive + Teardown tree functionality added to session rail kebab menu.
 
 ## 2026-11-28 v1.30.1
 
