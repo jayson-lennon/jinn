@@ -88,8 +88,7 @@ mode. An installed app picks up a jinn update by reloading itself — see
     session's teardown; its descendants are archived as they are.
   - **archive** archives the session and skips the teardown lifecycle.
   - A row whose session is running a turn, or whose teardown is running,
-    shows a busy mark: an accent dot with a halo that expands out of it
-    and fades.
+    shows a busy mark.
   - While the page waits for its first list, and again while the server
     loads its saved sessions at startup, whichever list is showing ends
     with a muted **loading sessions…** row: three breathing dots, below
@@ -333,18 +332,15 @@ The `⋮` on a **session row** in the sidebar is a different menu: see
 ## Menu
 
 The `☰` at the title bar's left opens a full-height panel over a dimmed
-page. **New session** is its first item and the **Light | Dark | System**
-color mode group its last, at every time. Just above the group, at every
-time, is **Sessions**, which opens the session list — on a phone the
-drawer; at wider widths the sidebar is already in place. Between them,
-while a session is active, it lists **Archive session**, **Skills**,
-**Persona**, **Tools**, and **MCP servers**, in that order. **Archive
+page. It holds **New session**, **Applets**, **Sessions**, the **Light |
+Dark | System** color mode group, and **Notifications** at every time,
+and **Archive session**, **Skills**, **Persona**, **Tools**, and **MCP
+servers** while a session is active. **Sessions** opens the session list
+— on a phone the drawer; at wider widths the sidebar is already in
+place. **Applets** lists the instance's saved-app catalog. **Archive
 session** archives the session in view; a session running a turn is
-refused with a toast. Each of the four pickers opens its picker. Those
-five need an active session. **Applets** sits between them and
-**Notifications**, at every time; the saved-app catalog is the
-instance's. **Notifications** sits just above **Sessions**, at every
-time; what it does is under **Notifications** below. A scrim click,
+refused with a toast. Each of the four pickers opens its picker. What
+**Notifications** does is under **Notifications** below. A scrim click,
 `Esc`, or picking an item closes it.
 
 **Archiving the session in view moves every page**, the way the TUI
@@ -370,7 +366,7 @@ Its label names the state:
 - **Notifications: on** — granted, and this browser is subscribed.
 - **Notifications: blocked by the browser** — refused; the browser's own
   site settings are the only way back.
-- **Notifications — unavailable on http** — the page was opened over
+- **Notifications: unavailable on http** — the page was opened over
   plain `http://` on an address other than `127.0.0.1` or `localhost`.
   Browsers allow notifications only on a secure page. The rest of the
   page is unaffected and the gold unread row still marks a finished
@@ -379,9 +375,9 @@ Its label names the state:
   interface the port answers on; it does not make the page secure. A
   self-signed certificate counts once the device has been made to trust
   it.
-- **Notifications — unavailable on this server** — jinn could not write
+- **Notifications: unavailable on this server** — jinn could not write
   to its data directory, so the page sends no notifications.
-- **Notifications — install the app to enable** — iOS, in a Safari tab:
+- **Notifications: install the app to enable** — iOS, in a Safari tab:
   only a Home Screen web app can receive a push there (iOS 16.4+).
 
 Notifications go to the address you opened jinn at, on each device.
@@ -421,7 +417,9 @@ card: a filter input on top, a scrollable list below. `Esc` or a
 backdrop click closes it. The filter is the terminal's own, run on the
 server. Its whitespace-separated terms are each matched, so `gpt 4`
 finds `gpt-4`. The closest match ranks first, and the matched runs are
-highlighted as you type (debounced).
+highlighted as you type (debounced). A modal whose rows are still on
+their way shows a loading state instead of opening empty, so it never
+says **No projects are configured** while the answer is still coming.
 
 - **Applets** — the menu's **Applets** item (at every time) opens the
   saved applets, newest first, each a new-tab link to
@@ -565,6 +563,13 @@ a tab left in the background across a restart, or an installed app
 resumed after one — it reloads itself once to pick up the new bundle.
 That reload lands on the hashed address of the new bundle, and the draft
 does not survive it. An ordinary reconnect (same jinn) keeps the draft.
+
+**On a slow link** the page still works. A request unanswered for two
+seconds shows a **Loading. Slow link** banner under the status bar; it
+clears when the answer lands. The sidebar and the model label fill in
+while the transcript is still on its way, and a session switch clears
+the transcript and shows **Loading transcript…** until the new session's
+arrives, never the previous session's words.
 
 ## TUI-only features
 
