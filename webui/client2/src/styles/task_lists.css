@@ -6,3 +6,11 @@
 .task-list-item { display: flex; align-items: baseline; gap: 8px; }
 .task-list-item-checkbox { margin: 0; accent-color: var(--accent); }
 
+/* ---- ordered lists ---- */
+/* Each item's number is written into the item as text by the markdown
+   renderer, so the browser's own counter — which renumbers a list that
+   skips or goes backwards — must stay hidden. The span is ordinary inline
+   text, never user-select: none, so a copied line carries its number. */
+.entry-prose ol { list-style: none; padding-left: 0; }
+.entry-prose .ol-number { color: var(--fg-dim); margin-right: 0.25em; }
+

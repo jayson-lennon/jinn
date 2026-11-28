@@ -145,7 +145,9 @@ mode. An installed app picks up a jinn update by reloading itself — see
   ones land above it. Markdown covers footnotes, task lists, and tables.
   A bare `http(s)` address or an email in the prose becomes a link that
   opens in a new tab; `www.`, `ftp:`, and protocol-relative addresses stay
-  text. Your own messages render as markdown too. A web-search reply's
+  text. Your own messages render as markdown too. An ordered list shows each
+  item's number as it was written, so a list that skips or runs out of order
+  reads exactly as its author wrote it. A web-search reply's
   sources are a collapsed `Sources (N)` line; open it for each source's
   linked title and address. Guidance the harness injects mid-turn — a
   rule interrupt, such as a watchdog stopping a repeated tool call — is
