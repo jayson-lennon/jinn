@@ -2,6 +2,10 @@
 
 ## (development)
 
+## 2026-11-28 v1.31.1
+
+- `jinn-usage` skill updated with latest webui changes.
+
 ## 2026-11-28 v1.31.0
 
 - (webui) Change session rail busy indicator from a pulsating circle to a ring spinner.
