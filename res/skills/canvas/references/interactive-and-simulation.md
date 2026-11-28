@@ -42,13 +42,19 @@ relationships, animation for temporal ones — pick per content.
 <script src="/vendor/p5/p5.min.js"></script>
 <div id="sketch"></div>
 <script>
+  // p5 paints with colour strings, so it cannot take a CSS var() directly:
+  // read the resolved token once per draw. Re-read inside draw() so the
+  // sketch follows a theme change (see the wiring section below).
+  function token(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
   function setup() {
     createCanvas(640, 360).parent('sketch');
     noLoop();                    // static by default; loop() to animate
   }
   function draw() {
-    background('var(--bg)');     // canvas.css custom props work via getComputedStyle if needed
-    stroke('white');
+    background(token('--jinn-bg'));
+    stroke(token('--jinn-fg'));
     for (let i = 0; i < 100; i++) {
       point(random(width), random(height));
     }
@@ -140,18 +146,31 @@ code you're teaching — not hand-faked frames.
 
 ## Wiring live re-render to canvas.css
 
-Read the theme's custom properties once per render so charts follow
-light/dark:
+Read the theme's custom properties once per render so charts follow the
+theme. `getComputedStyle` returns the *resolved* colour for the current
+theme (an `rgb()` string), so a token read once and cached goes stale on
+the next switch:
 
 ```js
 const css = getComputedStyle(document.documentElement);
-const fg = css.getPropertyValue('--fg').trim();
-const accent = css.getPropertyValue('--accent').trim();
+const fg = css.getPropertyValue('--jinn-fg').trim();
+const accent = css.getPropertyValue('--jinn-accent').trim();
 ```
 
 Pass into Chart.js colors, Plot's `color`/`stroke` options, SVG fills.
-Re-read on `matchMedia('(prefers-color-scheme: dark)').addEventListener`
-if you want live theme switches.
+CSS repaints itself when the theme changes, but a chart that painted into
+a bitmap does not — re-render on both of these, since the theme can change
+either way:
+
+```js
+// The user picked a theme with the toggle (references/theme-toggle.md).
+new MutationObserver(render).observe(document.documentElement,
+  { attributes: true, attributeFilter: ['data-jinn-theme'] });
+// In system mode the OS setting itself changed.
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (document.documentElement.getAttribute('data-jinn-theme') === 'system') render();
+});
+```
 
 ## Dashboard composition
 

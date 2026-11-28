@@ -165,7 +165,8 @@ flows, `TD` for decision trees.
 ### Annotated code / explain this snippet
 
 ```html
-<link rel="stylesheet" href="/vendor/highlightjs/github.min.css">
+<link rel="stylesheet" href="/vendor/highlightjs/github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="/vendor/highlightjs/github-dark.min.css" media="(prefers-color-scheme: dark)">
 <script src="/vendor/highlightjs/highlight.min.js"></script>
 <div class="annotated">
   <pre><code class="language-rust">fn quicksort(v: &mut [i32]) {

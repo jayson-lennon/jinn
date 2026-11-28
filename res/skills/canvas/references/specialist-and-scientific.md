@@ -73,9 +73,14 @@ style/dashed form when needed).
 <script src="/vendor/p5/p5.min.js"></script>
 <div id="fbd"></div>
 <script>
+  // p5 paints with colour strings, so it cannot take a CSS var() directly.
+  function token(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
   function setup() { createCanvas(400, 300).parent('fbd'); noLoop(); }
   function draw() {
-    background('white');
+    background(token('--jinn-bg'));
+    stroke(token('--jinn-fg'));
     translate(200, 150);
     // box (the body)
     rect(-30, -25, 60, 50);
@@ -95,7 +100,7 @@ style/dashed form when needed).
       line(f.dx, f.dy, f.dx - 8 * Math.cos(ang + 0.4), f.dy - 8 * Math.sin(ang + 0.4));
       noStroke();
       text(f.name, f.dx * 1.15 - 5, f.dy * 1.15 + 5);
-      strokeWeight(3); stroke('black');
+      strokeWeight(3); stroke(token('--jinn-fg'));
     }
   }
 </script>

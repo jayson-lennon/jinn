@@ -35,7 +35,11 @@ give feedback once it's on screen.
    session's project directory so it sits beside the code it describes).
    Start from the skeleton in `references/artifact-template.md` — copy it
    into the file with the ordinary file tools. The skeleton is a ready
-   HTML page with every library available as a commented script tag.
+   HTML page with every library available as a commented script tag. The
+   page follows the user's OS light/dark setting on its own; to let the
+   user override it, uncomment the skeleton's theme-toggle blocks (four
+   of them — `references/theme-toggle.md` explains each) and move the
+   markup wherever the page needs it.
 2. **Uncomment the script tag(s)** for the library the visualization needs
    (mapping tables below). Write the visualization code in a `<script>`
    block at the end of `<body>`.
@@ -58,6 +62,13 @@ give feedback once it's on screen.
 - **One artifact = one self-contained HTML file.** Styles and data may be
   sibling files in the same directory (a sibling change also triggers
   reload); never reference anything under a path the server does not serve.
+- **Every painted colour is a `--jinn-` token.** Use `--jinn-bg`,
+  `--jinn-fg`, `--jinn-accent`, and the rest for page and chart colours, and
+  `--jinn-chart-1` … `--jinn-chart-6` for a categorical series. Never write a
+  hex literal, a named colour, or `rgb()` for something the user sees: a
+  hard-coded colour follows neither theme. Two exceptions, and only two: a
+  brand colour the user asked for, and a translucent drop shadow (which must
+  be black in both themes, so no token can express it).
 - **All library paths are `/vendor/...`** — see the template's commented
   tags for the exact paths. They work offline; never write a remote
   resource URL (an `http` or `https` address in a `src`/`href`/`fetch`
@@ -259,10 +270,10 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/p5/p5.min.js`                                    | p5.js                  | Creative coding: setup/draw loop, canvas drawing, generative art.                                                                                         | Runs an animation loop — stop it (`noLoop()`) for static images.                                                                                                                                 |
 | `/vendor/vue/vue.global.prod.js`                          | Vue 3                  | Reactive state for widget-y dashboards without a build step.                                                                                              | Global build: use `Vue.createApp`, templates in-string.                                                                                                                                          |
 | `/vendor/preact/standalone.umd.js`                        | Preact + htm           | Same idea as Vue with a JSX-less `html\`\`` tagged templates.                                                                                             | One global: `htmPreact` (contains `html`, `render`, hooks). Smaller ecosystem than Vue.                                                                                                          |
-| `/vendor/highlightjs/highlight.min.js` + `github.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact.                                                                                                       | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`.                                                                               |
+| `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the theme toggle's override.                                    |
 | `/vendor/matter/matter.min.js`                            | matter.js              | 2D rigid-body physics: gravity, collisions, constraints.                                                                                                  | Ties to your own canvas/render loop; it simulates, you draw.                                                                                                                                     |
 | `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `references/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
-| `/vendor/canvas.css`                                      | jinn canvas stylesheet | Light/dark via `prefers-color-scheme`, spacing, system fonts. Always safe to link.                                                                        | Pure CSS custom properties; does not style charts.                                                                                                                                               |
+| `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link.         | Pure CSS custom properties; does not style charts.                                                                                                                                               |
 
 ## The mapping: what to build for the request
 
@@ -396,5 +407,9 @@ origin, and a sibling change triggers reload like an artifact change does.
 ### Styling
 
 Link `/vendor/canvas.css` (the template does). Use its custom properties
-(`--bg`, `--fg`, `--accent`, `--space-*`, font stack) so artifacts match
-the user's light/dark preference without a theme system.
+(`--jinn-bg`, `--jinn-fg`, `--jinn-accent`, `--jinn-space`, font stack) so
+artifacts match the web UI's palette. The page follows the user's OS
+light/dark setting on its own; to let the user override it, add the theme
+toggle from `references/theme-toggle.md` — a four-part snippet the agent
+pastes in and places wherever the page needs it. The choice is remembered
+by the browser and applies to every canvas page and applet.

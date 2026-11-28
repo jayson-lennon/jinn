@@ -33,6 +33,12 @@ What you get:
   server: same URL, your tab follows to the new page. Artifacts live in
   your project directory as plain HTML files; edit them by hand if you
   like.
+- **Light/dark.** A canvas page follows your OS light/dark setting and
+  uses the web UI's colours in both themes. A page that carries the theme
+  toggle has a button showing the current mode; it opens **Light**,
+  **Dark**, and **System**. The choice is remembered by your browser and
+  applies to every canvas page and applet on that host, so you set it
+  once.
 
 ## Applets: saved pages
 
@@ -60,6 +66,9 @@ build an applet from scratch. Either way:
   came from stay on the canvas; the applet keeps the copy it was made
   from. Ask the agent to re-promote (a fresh copy) when you want the
   improvements.
+- An applet reports no clicks. The applets server sends the page exactly
+  as saved and has no route to receive a click report, so the
+  `<canvas-metrics>` list only ever comes from a live canvas page.
 - Hand edits work too: each applet is a plain directory with
   `index.html` plus any data files, cataloged in `applets.json` beside
   them. The picker rescans when opened, so external changes show up; an
