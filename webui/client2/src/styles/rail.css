@@ -117,7 +117,10 @@
 }
 /* The two controls under the tabs share one row: Archive takes the rest of
    the width and keeps its label centred in it; `+` is a square beside it.
-   `margin-bottom` lives on the row, so the gap to the list below is one. */
+   `margin-bottom` lives on the row, so the gap to the list below is one.
+   The row takes the tab row's height — the tabs' own 13px text, 6px
+   padding and 1px border — so the tabs and the controls under them measure
+   the same. */
 .rail-actions {
   display: flex;
   align-items: stretch;
@@ -127,23 +130,29 @@
 .rail-action {
   flex: 1 1 0;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 6px 10px;
   background: transparent;
   color: var(--fg-dim);
   border: 1px dashed var(--border);
   border-radius: var(--radius);
   cursor: pointer;
   text-align: center;
+  font: inherit;
+  font-size: 13px;
 }
 .rail-action:hover { color: var(--fg); border-color: var(--fg-faint); }
 /* The square. A stretched flex item takes the row's height but still sizes
    its width to its content, so `aspect-ratio` alone has no free axis to act
    on: the box came out wider than tall by the padding's difference. The
-   height is pinned instead, derived only from what `.rail-action` already
-   declares — one normal line box, the 8px padding top and bottom, the 1px
-   border on each side — never from a number of its own, so the two controls
-   cannot drift apart. The ratio makes the width follow; `flex: none` keeps
-   the box from stretching across the row. */
+   height is pinned instead, and every term of it is the tab row's own: a
+   tab's 6px padding top and bottom (12px), the toggle's 1px border on each
+   side (2px), and the 1px the selected tab's accent underline adds — its
+   block is 3px under a net -2px margin. The underline is always showing,
+   since one of the two tabs is always selected, so the tab row is always
+   this tall. Nothing here is a number of its own, so the two rows cannot
+   drift apart; the row stretches Archive to the same height, and the ratio
+   makes the square's width follow. `flex: none` keeps the box from
+   stretching across the row. */
 /* The square, filled in the accent as the primary action it is: a new
    session is the one thing this rail makes, where its neighbour only
    toggles a view. The dashed ghost outline it had read as a disabled
@@ -151,9 +160,9 @@
 .rail-new {
   flex: none;
   aspect-ratio: 1;
-  height: calc(1lh + 18px);
+  height: calc(1lh + 15px);
   padding: 0;
-  line-height: normal;
+  line-height: inherit;
   background: var(--accent);
   color: var(--on-fill);
   border: 1px solid var(--accent);
@@ -226,34 +235,32 @@
 .session-kind { font-size: 11px; line-height: 1.3; }
 .session-kind[data-kind='subagent'] { color: var(--subagent); }
 .session-kind[data-kind='bot'] { color: var(--bot); }
-/* The session row's busy mark: a dot with a halo that expands out of it and
-   fades. A still dot read as decoration; the halo is what says a turn is
-   running — on every open page, and for a teardown too. The dot takes the
-   accent, and the mark keeps its fixed box so a row's height never changes
-   between idle and busy. */
+/* The session row's busy mark: a ring with one bright quarter, turning at a
+   constant speed. The shape is always drawn, which is what makes it read as
+   moving at this size — a dot whose halo faded out looked like a still
+   circle. It marks a running turn on every open page, and a running
+   teardown too, and keeps its fixed box so a row's height never changes
+   between idle and busy.
+   The three dim sides of the ring are a transparent accent rather than a
+   solid grey: the mark sits on several row fills — plain, hover, the
+   unread gold, the active fill — and a grey tuned for one reads wrong on
+   the rest. This is the page's first use of `color-mix`. */
 .session-busy {
   position: relative;
   flex: none;
   width: 12px;
   height: 12px;
 }
-.session-busy::before {
-  content: "";
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  background: var(--accent);
-}
 .session-busy::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2px solid var(--accent);
-  animation: busy-halo 1.8s ease-out infinite;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: busy-spin 1.4s linear infinite;
 }
-@keyframes busy-halo {
-  0% { transform: scale(.4); opacity: .9; }
-  70%, 100% { transform: scale(1.25); opacity: 0; }
+@keyframes busy-spin {
+  to { transform: rotate(360deg); }
 }
 
