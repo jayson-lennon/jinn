@@ -212,8 +212,10 @@ mode. An installed app picks up a jinn update by reloading itself — see
   model** is disabled. The sort, direction and mix are remembered across
   opens in the browser; the filter is cleared on every open. `Esc` steps
   back from the detail page, then closes the market.
-- **Title** — click the title to rename the session in place; `Enter`
-  commits and `Esc` cancels.
+- **Title** — the session's title, cut with an ellipsis when it is longer
+  than the bar has room for. Click the title to rename the session in
+  place; the editor opens on the full title, `Enter` commits and `Esc`
+  cancels.
 
 ## Status bar
 
