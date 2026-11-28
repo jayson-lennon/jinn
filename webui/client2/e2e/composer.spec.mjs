@@ -89,7 +89,7 @@ test("the placeholder names how many messages are already queued", async ({ page
   // Then the draft's placeholder says so.
   await expect(page.locator(sel.DRAFT)).toHaveAttribute(
     "placeholder",
-    "Queue a message — 1 already queued",
+    "Queue a message, 1 already queued",
   );
 });
 
