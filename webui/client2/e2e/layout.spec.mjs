@@ -8,10 +8,31 @@
 import { createSession, expect, sel, sendAndWaitForEcho, test, openProviderPicker } from "./fixture.mjs";
 
 const DESKTOP = { width: 1280, height: 800 };
+const PHONE = { width: 390, height: 800 };
 
-/** A title far longer than the rail's 260px column. */
+/** A title far longer than the rail's 260px column — and than the title
+ * bar at any viewport, so every surface that shows it has to cut it. */
 const LONG_TITLE =
   "a session title so long that it could never fit inside the rail's column without being cut off somewhere";
+/** A title past what even a wide title bar can hold on one line. */
+const BAR_LONG_TITLE = `${LONG_TITLE} ${LONG_TITLE} ${LONG_TITLE}`;
+
+/** Renames the session the page is viewing to `title`, from the title bar. */
+async function renameFromTitleBar(page, title) {
+  await page.locator(sel.TITLE).click();
+  await page.locator('[data-testid="title-edit"]').fill(title);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(sel.TITLE)).toHaveText(title);
+}
+
+/** The size of the bar a locator's element sits in: its client and scroll
+ * widths, so a sideways overflow shows as scroll past client. */
+function barWidths(locator) {
+  return locator.evaluate((node) => {
+    const bar = node.parentElement;
+    return { client: bar.clientWidth, scroll: bar.scrollWidth };
+  });
+}
 
 test("the composer stays in the viewport below a long transcript", async ({ page }) => {
   // Given a transcript long enough to scroll many times over.
@@ -62,6 +83,71 @@ test("a long session title is cut with an ellipsis inside the rail", async ({
     scroll: node.scrollWidth,
   }));
   expect(rail.scroll).toBeLessThanOrEqual(rail.client);
+});
+
+/* ---- the title bar ----
+ * The bar's title is cut to one line with an ellipsis and never widens the
+ * bar. The text is untouched — the clamp is the stylesheet's alone. */
+
+test("a long session title is cut with an ellipsis inside the title bar", async ({
+  page,
+}) => {
+  // Given the desktop viewport.
+  await page.setViewportSize(DESKTOP);
+
+  // When renaming the session the page is viewing to a long title.
+  await renameFromTitleBar(page, BAR_LONG_TITLE);
+
+  // Then the bar does not scroll sideways, and the title button is clipped:
+  // its text is wider than the box the bar gives it.
+  const bar = await barWidths(page.locator(sel.TITLE));
+  expect(bar.scroll).toBeLessThanOrEqual(bar.client);
+  const title = await page.locator(sel.TITLE).evaluate((node) => ({
+    client: node.clientWidth,
+    scroll: node.scrollWidth,
+  }));
+  expect(title.scroll).toBeGreaterThan(title.client);
+});
+
+test("the model chip stays inside the viewport under a long title", async ({
+  page,
+}) => {
+  // Given a session the page is viewing, renamed to a long title.
+  await page.setViewportSize(DESKTOP);
+  await renameFromTitleBar(page, BAR_LONG_TITLE);
+
+  // Then the chip's box lies entirely inside the viewport.
+  const chip = await page.locator(sel.MODEL_CHIP).boundingBox();
+  const viewport = page.viewportSize();
+  expect(chip.x).toBeGreaterThanOrEqual(0);
+  expect(chip.x + chip.width).toBeLessThanOrEqual(viewport.width);
+});
+
+test("the model chip stays inside the viewport under a long title on a phone", async ({
+  page,
+}) => {
+  // Given a phone-width page, renamed to a long title.
+  await page.setViewportSize(PHONE);
+  await renameFromTitleBar(page, BAR_LONG_TITLE);
+
+  // Then the chip's box lies entirely inside the viewport, and the bar does
+  // not scroll sideways.
+  const chip = await page.locator(sel.MODEL_CHIP).boundingBox();
+  const viewport = page.viewportSize();
+  expect(chip.x + chip.width).toBeLessThanOrEqual(viewport.width);
+  const bar = await barWidths(page.locator(sel.MODEL_CHIP));
+  expect(bar.scroll).toBeLessThanOrEqual(bar.client);
+});
+
+test("a short title keeps its own width in the title bar", async ({ page }) => {
+  // Given the desktop viewport and the session's short title.
+  await page.setViewportSize(DESKTOP);
+
+  // Then the title button is no wider than its own text: a wide gap remains
+  // between it and the chip, so the button is not stretched across the bar.
+  const title = await page.locator(sel.TITLE).boundingBox();
+  const chip = await page.locator(sel.MODEL_CHIP).boundingBox();
+  expect(chip.x - (title.x + title.width)).toBeGreaterThan(100);
 });
 
 test("the row's kebab sits entirely inside the rail", async ({ page }) => {

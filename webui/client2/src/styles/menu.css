@@ -78,10 +78,35 @@
   font: inherit;
 }
 /* The title sits between 34px controls, so it takes their height and the
-   bar's controls line up on one line. */
-.title { cursor: text; height: 34px; }
+   bar's controls line up on one line. It is cut to one line with an
+   ellipsis and never widens the bar: a button's automatic minimum is its
+   own content, so `min-width: 0` is what lets it shrink to the room the
+   model chip leaves. The `max-width` cap keeps a short title at its own
+   size — hover fill included — instead of stretching across the spare
+   width. The text itself is untouched: the editor opens on the full title
+   the store holds. */
+.title {
+  cursor: text;
+  height: 34px;
+  min-width: 0;
+  max-width: fit-content;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .title:hover { background: var(--bg-hover); }
-.title-edit { background: var(--bg-raised); border: 1px solid var(--accent); height: 34px; }
+/* The editor sits in the title's slot, so it carries the same clamp: the
+   bar keeps its width while a long title is being edited. No ellipsis —
+   an input ignores it and scrolls its own text. */
+.title-edit {
+  background: var(--bg-raised);
+  border: 1px solid var(--accent);
+  height: 34px;
+  min-width: 0;
+  max-width: fit-content;
+  white-space: nowrap;
+  overflow: hidden;
+}
 .model-chip {
   margin-left: auto;
   display: inline-flex;
