@@ -5,6 +5,7 @@
 @import './rail.css';
 @import './main.css';
 @import './statusbar.css';
+@import './slow_link.css';
 @import './menu.css';
 @import './transcript.css';
 @import './rule_interrupt.css';

@@ -890,22 +890,22 @@ impl MsgHandler<jinn_kernel::protocol::system::ActiveSessionChanged> for Outboun
     }
 }
 
-/// Turns one `ActiveSessionChanged` into the frame every page needs to
-/// follow the instance's active session: a whole snapshot of that session.
+/// Turns one `ActiveSessionChanged` into the frames every page needs to
+/// follow the switch: the session lists, the header, the transcript tail.
 ///
-/// The snapshot replaces a page's view wholesale — which session it views,
-/// its title, model, phase, and transcript from the start — in the one arm
-/// that already applies one. It is recorded as delivered exactly as the
-/// dispatch's snapshot reply is, so the streaming flush does not re-send
-/// what it carried. A page holding an unsent draft declines the frame on
+/// The three replace a page's view wholesale — which session it views, its
+/// title, model, phase, and the transcript from the start — each in the arm
+/// that already applies it. The tail is recorded as delivered exactly as
+/// the dispatch's snapshot reply is, so the streaming flush does not re-send
+/// what it carried. A page holding an unsent draft declines the frames on
 /// its side; the server does not know which pages those are and sends to
 /// all.
 ///
 /// The store actor publishes this strictly after it has moved the pointer
 /// — on both its branches, the in-memory one and the disk-load one — so the
 /// snapshot is read at once: there is nothing to wait for. A page that asked
-/// for the switch is answered by this frame and by nothing else; the handler
-/// that published the request replies with no frame.
+/// for the switch is answered by these frames and by nothing else; the
+/// handler that published the request replies with no frame.
 ///
 /// A free function over the handle so a test drives the real push, with
 /// nothing spawned.
@@ -913,17 +913,19 @@ pub(crate) fn follow_active_session(
     handle: &super::OutboundHandle,
     msg: &jinn_kernel::protocol::system::ActiveSessionChanged,
 ) {
-    let crate::snapshot::SnapshotFrame { mut body, window } = crate::frames::snapshot(
+    let mut frame = crate::frames::snapshot(
         &handle.deps.state,
         &handle.deps.revisions,
         handle.settles(),
         &handle.tearing_down(),
     );
-    handle.mark_delivered(&msg.session_id, &window);
-    // The page resets its status bar with this frame; the figure rides on it
+    handle.mark_delivered(&msg.session_id, &frame.window);
+    // The page resets its status bar with the header; the figure rides on it
     // so the bar is whole on arrival rather than waiting on a change.
-    with_status_figure(handle, &mut body);
-    handle.broadcast(&ServerMsg::Snapshot(Box::new(body)));
+    with_status_figure(handle, &mut frame.meta);
+    for server_msg in crate::frames::snapshot_frames(&frame) {
+        handle.broadcast(&server_msg);
+    }
     tracing::info!(
         session_id = %msg.session_id,
         "webui: session snapshot pushed to every page"
@@ -1115,19 +1117,19 @@ pub(crate) fn status_facts(handle: &super::OutboundHandle) -> Option<(SessionId,
     ))
 }
 
-/// Fills the context figure into a snapshot the page is about to receive,
-/// and records that figure as what the page was told.
+/// Fills the context figure into a session header the page is about to
+/// receive, and records that figure as what the page was told.
 ///
-/// A snapshot replaces the page's view wholesale, and the page resets the
-/// status bar's figure with it. Left to the tick alone, the figure would
+/// The header replaces the page's view of the session, and the page resets
+/// the status bar's figure with it. Left to the tick alone, the figure would
 /// depend on a change that an idle session never has: the tick records a
 /// baseline on its first read and pushes nothing, so a fresh page — or one
 /// that just switched sessions — would show an empty figure for good. The
-/// snapshot carries the figure, and seeding the told-baseline here keeps
-/// the next tick from pushing the same one again.
+/// header carries the figure, and seeding the told-baseline here keeps the
+/// next tick from pushing the same one again.
 pub(crate) fn with_status_figure(
     handle: &super::OutboundHandle,
-    body: &mut jinn_webui2_msg::SnapshotBody,
+    body: &mut jinn_webui2_msg::SessionMetaBody,
 ) {
     let Some((session_id, _persona, label)) = status_facts(handle) else {
         return;

@@ -1,19 +1,23 @@
-// The snapshot: the one frame that touches every topic.
+// The snapshot: the two frames that replace the page's view of a session.
 //
-// A snapshot is always applied. It replaces which session the page views
-// and that session's transcript; the draft and pending images are not the
-// transcript's and are left as they are, so following a switch made
-// elsewhere never discards what the user is typing.
+// A page's new view arrives as three frames, in order: the session lists
+// (`sessions`), the viewed session's header (`session_meta`), and its
+// transcript (`transcript_tail`). The lists have their own arm; this module
+// applies the other two.
 //
-// The whole frame lands in ONE setter. Solid batches writes, and a snapshot
-// split across per-topic setters would let an effect observe a half-applied
-// one — the new session's title over the old session's transcript. The
-// pieces that need another topic's module state (the unread mark's
-// persistence, the fork wait's source) are called from inside the setter.
+// The two are split so that the small header lands on a slow link while the
+// large transcript is still in flight. What that costs is a moment where the
+// page holds a new header and no transcript, and the page shows that moment
+// honestly: the header clears the transcript and marks it loading, and the
+// transcript area reads "Loading transcript…" until the tail lands. It never
+// shows the previous session's entries under the new session's title.
+//
+// The draft and pending images are not the transcript's and are left as they
+// are, so following a switch made elsewhere never discards what the user is
+// typing.
 
 import type { ClientStore } from './store';
 import { indexSnapshot } from '../transcript/transcript_entries';
-import { markSeenOnSnapshot, saveLastSeen } from '../rail/last_seen';
 import { resolveLoadingAfterSnapshot } from '../overlays/session_load';
 import { resetSessionPickerRows } from '../pickers/picker_rows';
 import { resetMarketDetail } from '../pickers/market_rows';
@@ -21,17 +25,46 @@ import { resetDash } from '../dash/dash';
 import { resetCwd } from '../cwd/cwd_state';
 import type { ServerMsg } from '../protocol/protocol';
 import { reloadIfStale } from '../protocol/protocol_version';
+import { markSeenOnSnapshot, saveLastSeen } from '../rail/last_seen';
 
-/** `snapshot`: the page's whole state for one session, from one frame. */
-export function applySnapshot(store: ClientStore, msg: Extract<ServerMsg, { type: 'snapshot' }>): void {
-  // First, and before any write: a snapshot from a server speaking another
+/** The session the most recent `session_meta` named, as that frame saw it.
+ *
+ *  The transcript tail checks its session against this rather than against
+ *  the store: Solid commits a store write on a microtask, so a tail that
+ *  arrives before that commit would read the store's *previous* session and
+ *  be dropped as stale — an empty transcript, and a loading state that never
+ *  ends. This is written synchronously with the header, so it is right from
+ *  the moment the header applies. It is the page's current session for the
+ *  tail's purposes only; the store remains what components read. */
+let viewedSession: string | null = null;
+
+/** `session_meta`: the viewed session's header, from one frame.
+ *
+ * It always applies. It replaces which session the page views and every
+ * fact about it but its transcript, and it clears the transcript it was
+ * showing — that transcript belongs to the session just left. The tail
+ * that follows fills it in.
+ *
+ * The whole header lands in ONE setter. Solid batches writes, and a header
+ * split across per-topic setters would let an effect observe a half-applied
+ * one — the new session's phase over the old session's title. */
+export function applySessionMeta(
+  store: ClientStore,
+  msg: Extract<ServerMsg, { type: 'session_meta' }>,
+): void {
+  // First, and before any write: a header from a server speaking another
   // protocol version belongs to a bundle this page is not. The page reloads
-  // and this frame is not applied — a half-rendered snapshot is worse than
-  // a reload, and the reload lands on the hashed URL of the new bundle.
+  // and this frame is not applied — a half-rendered page is worse than a
+  // reload, and the reload lands on the hashed URL of the new bundle. The
+  // tail that follows is dropped on its own: it names a session the page
+  // never switched to.
   if (reloadIfStale(msg.protocol)) return;
-  // Read before the setter: whether this snapshot is the one the page
-  // is waiting on, and so must end the loading overlay.
+  // Read before the setter: whether this header is the one the page is
+  // waiting on, and so must end the loading overlay.
   const loadingId = store.state.loadingSessionId;
+  // Written before the setter: the tail that follows may arrive before this
+  // write commits, and must still find the session it belongs to.
+  viewedSession = msg.session_id;
   store.set((s) => {
     s.sessionId = msg.session_id;
     s.phase = msg.phase.phase;
@@ -39,21 +72,21 @@ export function applySnapshot(store: ClientStore, msg: Extract<ServerMsg, { type
     s.modelLabel = msg.model_label;
     s.title = msg.title;
     s.persona = msg.persona;
-    // The figure is the snapshot's own, so the bar is whole on arrival: the
+    // The figure is the header's own, so the bar is whole on arrival: the
     // tick pushes it only when it changes, and an idle session never does.
     s.contextLabel = msg.context_label;
     s.revision = msg.revision;
-    s.entries = msg.entries;
-    s.entriesBefore = msg.entries_before;
+    // The transcript belonged to the session just left. It goes now, and the
+    // area reads as loading until this session's tail lands.
+    s.entries = [];
+    s.entriesBefore = 0;
     s.loadingMore = false;
-    s.sessions = msg.sessions;
-    s.library = msg.library;
+    s.transcriptLoading = true;
     s.theme = msg.theme;
     s.synced = true;
-    s.hydrating = msg.hydrating;
-    // The viewed session's templates. The draft stays — it is the
-    // user's — but any open `#` completion closes: the list it was
-    // filtering belonged to the session the page just left.
+    // The viewed session's templates. The draft stays — it is the user's —
+    // but any open `#` completion closes: the list it was filtering belonged
+    // to the session the page just left.
     s.promptTemplates = msg.prompt_templates;
     s.promptCompletion = null;
     s.promptHighlight = null;
@@ -69,22 +102,46 @@ export function applySnapshot(store: ClientStore, msg: Extract<ServerMsg, { type
     // The change-directory modal's draft is a path for the session the page
     // just left, and its verdict was resolved against the old cwd.
     resetCwd(s);
-    // The page is now viewing this session: whatever settled before
-    // this moment is seen. One arm covers a click on the page and a
-    // switch made elsewhere that the page follows — both land here.
-    // The time recorded is the server's own settle time for the
-    // session, never the browser's clock: the two run on different
-    // machines and drift, and a browser that is behind would record
-    // a "seen" older than the settle and never clear the mark.
-    if (msg.session_id !== null) {
-      markSeenOnSnapshot(msg.session_id, msg.sessions, msg.library, s.lastSeen);
-    }
     resolveLoadingAfterSnapshot(loadingId, msg.session_id, s);
+    // The page is now viewing this session, so whatever already settled in
+    // it is seen — marked here, from the lists the store holds. The list
+    // frame lands *before* this one on a switch, while the page still views
+    // the session it left, so it cannot do this; and no further list frame
+    // comes until the list changes, so a mark left for it would never clear.
+    if (msg.session_id !== null) {
+      markSeenOnSnapshot(msg.session_id, s.sessions, s.library, s.lastSeen);
+    }
+  });
+  if (msg.session_id !== null) {
+    saveLastSeen(store.state.lastSeen, store.state.sessions, store.state.library);
+  }
+  // The transcript index follows the store: rebuilt empty, for the empty
+  // transcript the header installed.
+  indexSnapshot([]);
+}
+
+/** `transcript_tail`: the viewed session's transcript, newest part first.
+ *
+ * Dropped when it names a session the page has already left — a switch
+ * made while the tail was in flight, or a header this page refused for its
+ * protocol version (which never moved the viewed session). The page never
+ * shows one session's entries under another session's title. */
+export function applyTranscriptTail(
+  store: ClientStore,
+  msg: Extract<ServerMsg, { type: 'transcript_tail' }>,
+): void {
+  // `null` while no header has landed: there is no session to match, and
+  // the tail is not the page's.
+  if (viewedSession !== msg.session_id) return;
+  store.set((s) => {
+    s.entries = msg.entries;
+    s.entriesBefore = msg.entries_before;
+    s.loadingMore = false;
+    s.transcriptLoading = false;
   });
   // Indexed from the frame's own array, not the store's. Reading the
   // store's array here left the index naming the session just left,
   // so an upsert for the new session was appended instead of
-  // replacing its copy from the snapshot, and the entry showed twice.
+  // replacing its copy from the tail, and the entry showed twice.
   indexSnapshot(msg.entries);
-  if (msg.session_id !== null) saveLastSeen(store.state.lastSeen, msg.sessions, msg.library);
 }

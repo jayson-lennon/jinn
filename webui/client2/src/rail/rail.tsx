@@ -11,6 +11,8 @@
 // flag is simply inert there.
 
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { ModalLoading } from '../overlays/modal_loading';
+import { isPending } from '../store/pending';
 import type { JSX } from '@solidjs/web';
 import type { ClientStore } from '../store/store';
 import { isUnread, listHasUnread } from './unread';
@@ -403,30 +405,32 @@ function SessionPicker(props: { store: ClientStore; send: RailProps['send']; onC
           onInput={(e) => onFilter(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') props.onClose(); }}
         />
-        <ul class="modal-list">
-          <For each={props.store.state.pickerRows}>
-            {(row) => (
-              <li>
-                <button
-                  class="session-pick"
-                  data-testid="picker-row"
-                  data-depth={row.depth}
-                  data-state={row.state}
-                  style={{ 'padding-left': `${row.depth * PICKER_INDENT_PX}px` }}
-                  onClick={() => pick(row)}
-                >
-                  <span class="session-title">
-                    <Runs runs={row.title.length > 0 ? row.title_runs : [{ text: 'Untitled Session', matched: false }]} />
-                  </span>
-                  <span class="session-meta">
-                    {formatLocal(row.updated_at)}
-                    <Show when={row.project}> · {row.project}</Show>
-                  </span>
-                </button>
-              </li>
-            )}
-          </For>
-        </ul>
+        <Show when={!isPending(props.store.state.pending, 'rows:picker_rows')} fallback={<ModalLoading />}>
+          <ul class="modal-list">
+            <For each={props.store.state.pickerRows}>
+              {(row) => (
+                <li>
+                  <button
+                    class="session-pick"
+                    data-testid="picker-row"
+                    data-depth={row.depth}
+                    data-state={row.state}
+                    style={{ 'padding-left': `${row.depth * PICKER_INDENT_PX}px` }}
+                    onClick={() => pick(row)}
+                  >
+                    <span class="session-title">
+                      <Runs runs={row.title.length > 0 ? row.title_runs : [{ text: 'Untitled Session', matched: false }]} />
+                    </span>
+                    <span class="session-meta">
+                      {formatLocal(row.updated_at)}
+                      <Show when={row.project}> · {row.project}</Show>
+                    </span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
       </div>
     </div>
   );

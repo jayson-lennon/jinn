@@ -67,9 +67,9 @@ pub fn upsert_by_id(
     Some(upsert_at(session_id, index, entry))
 }
 
-/// The whole-state frame for a page that must switch sessions: the active
-/// session's bounded-tail snapshot, replacing its view wholesale — together
-/// with the window it carried, so the push is recorded as delivered.
+/// The three frames for a page that must switch sessions — the session
+/// lists, the header, the transcript tail — read in one instant, together
+/// with the window the tail carried, so the push is recorded as delivered.
 #[must_use]
 pub fn snapshot(
     state: &State,
@@ -78,6 +78,28 @@ pub fn snapshot(
     tearing_down: &std::collections::HashSet<SessionId>,
 ) -> crate::snapshot::SnapshotFrame {
     crate::snapshot::snapshot(state, revisions, settles, tearing_down)
+}
+
+/// A snapshot's parts as the frames a page receives, in the order it needs
+/// them: the lists, the header, the transcript tail when there is one.
+///
+/// The one place the three are turned into wire frames, so every producer
+/// — a `hello` answer and a pushed session switch alike — sends the same
+/// frames in the same order.
+#[must_use]
+pub fn snapshot_frames(frame: &crate::snapshot::SnapshotFrame) -> Vec<ServerMsg> {
+    let tail = frame
+        .tail
+        .as_ref()
+        .map(|tail| ServerMsg::TranscriptTail(Box::new(tail.clone())));
+    [
+        Some(ServerMsg::Sessions(frame.sessions.clone())),
+        Some(ServerMsg::SessionMeta(Box::new(frame.meta.clone()))),
+        tail,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// One session's whole history, as (index, entry) pairs.

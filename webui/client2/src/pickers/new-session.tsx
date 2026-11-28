@@ -8,6 +8,7 @@
 // modal should reopen blank.
 
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { ModalLoading } from '../overlays/modal_loading';
 import type { JSX } from '@solidjs/web';
 import type { ClientMsg, LifecycleOption } from '../protocol/protocol';
 import type { ClientStore } from '../store/store';
@@ -80,68 +81,74 @@ export function NewSessionModal(props: NewSessionModalProps): JSX.Element {
     >
       <div class="modal new-session-modal" role="dialog" aria-label="New session" data-testid="new-session-modal">
         <h2 class="new-session-title">New session</h2>
-        <Show
-          when={projects().length > 0}
-          fallback={
-            <p class="new-session-empty" data-testid="new-session-empty">
-              No projects are configured. Add a <code>[[project.entry]]</code> with a{' '}
-              <code>path</code> to your <code>jinn.toml</code>, then reload this page.
-            </p>
-          }
-        >
-          <div class="new-session-field">
-            <label for="new-session-project">Project</label>
-            <select
-              id="new-session-project"
-              data-testid="new-session-project"
-              autocomplete="off"
-              value={project()}
-              onChange={(e) => setProject(e.currentTarget.value)}
+        {/* Until the options land, the modal says it is waiting. Only then
+            is "no projects" a fact rather than a guess: on a slow link the
+            answer is still on its way, and an empty list is not a config
+            with nothing in it. */}
+        <Show when={options() !== null} fallback={<ModalLoading label="Loading projects…" />}>
+            <Show
+              when={projects().length > 0}
+              fallback={
+                <p class="new-session-empty" data-testid="new-session-empty">
+                  No projects are configured. Add a <code>[[project.entry]]</code> with a{' '}
+                  <code>path</code> to your <code>jinn.toml</code>, then reload this page.
+                </p>
+              }
             >
-              <For each={projects()}>{(path) => <option value={path}>{path}</option>}</For>
-            </select>
-          </div>
-          <div class="new-session-field">
-            <label for="new-session-lifecycle">Lifecycle</label>
-            <select
-              id="new-session-lifecycle"
-              data-testid="new-session-lifecycle"
-              autocomplete="off"
-              value={lifecycle()}
-              onChange={(e) => {
-                setLifecycle(e.currentTarget.value);
-                setArgs('');
-              }}
-            >
-              <option value="">blank, new empty session</option>
-              <For each={lifecycles()}>{(option) => <option value={option.name}>{option.name}</option>}</For>
-            </select>
-          </div>
-          <Show when={paramCount() > 0}>
             <div class="new-session-field">
-              <label for="new-session-args">Setup arguments</label>
-              <input
-                id="new-session-args"
-                data-testid="new-session-args"
-                type="text"
+              <label for="new-session-project">Project</label>
+              <select
+                id="new-session-project"
+                data-testid="new-session-project"
                 autocomplete="off"
-                placeholder={`Please enter: ${argTokens()}`}
-                value={args()}
-                onInput={(e) => setArgs(e.currentTarget.value)}
-              />
-              <p class="new-session-hint">fill {argTokens()}, space-separated, quoting spaces</p>
+                value={project()}
+                onChange={(e) => setProject(e.currentTarget.value)}
+              >
+                <For each={projects()}>{(path) => <option value={path}>{path}</option>}</For>
+              </select>
             </div>
-          </Show>
-          <div class="new-session-actions">
-            <button
-              type="button"
-              class="new-session-submit"
-              data-testid="create-session"
-              onClick={create}
-            >
-              Create session
-            </button>
-          </div>
+            <div class="new-session-field">
+              <label for="new-session-lifecycle">Lifecycle</label>
+              <select
+                id="new-session-lifecycle"
+                data-testid="new-session-lifecycle"
+                autocomplete="off"
+                value={lifecycle()}
+                onChange={(e) => {
+                  setLifecycle(e.currentTarget.value);
+                  setArgs('');
+                }}
+              >
+                <option value="">blank, new empty session</option>
+                <For each={lifecycles()}>{(option) => <option value={option.name}>{option.name}</option>}</For>
+              </select>
+            </div>
+            <Show when={paramCount() > 0}>
+              <div class="new-session-field">
+                <label for="new-session-args">Setup arguments</label>
+                <input
+                  id="new-session-args"
+                  data-testid="new-session-args"
+                  type="text"
+                  autocomplete="off"
+                  placeholder={`Please enter: ${argTokens()}`}
+                  value={args()}
+                  onInput={(e) => setArgs(e.currentTarget.value)}
+                />
+                <p class="new-session-hint">fill {argTokens()}, space-separated, quoting spaces</p>
+              </div>
+            </Show>
+            <div class="new-session-actions">
+              <button
+                type="button"
+                class="new-session-submit"
+                data-testid="create-session"
+                onClick={create}
+              >
+                Create session
+              </button>
+            </div>
+            </Show>
         </Show>
       </div>
     </div>

@@ -432,15 +432,25 @@ async fn ws_handler(
 /// connection never trips it and a dead one is noticed within two beats.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How long one frame may sit in a write before the connection is given
-/// up on.
+/// How long a write may go without the socket accepting a byte before the
+/// connection is given up on.
 ///
-/// A browser that stopped reading — a background tab, a stalled parse —
-/// keeps the socket open and the write pending. Fifteen seconds is well
-/// past any healthy write and under the page's own liveness timeout, so a
-/// stalled page is closed here, its `onclose` fires, and it reconnects
-/// from its cursor instead of waiting forever.
+/// The budget bounds **silence**, not a frame's total transfer. A browser
+/// that stopped reading — a background tab, a stalled parse — keeps the
+/// socket open and accepts nothing; it is closed here, its `onclose` fires,
+/// and it reconnects from its cursor instead of waiting forever. A slow
+/// link that is still accepting bytes is left alone, however long the frame
+/// takes: a cellular connection can take a minute to carry the first
+/// snapshot, and closing it at fifteen seconds only made it ask again.
+///
+/// Fifteen seconds of silence is under the page's own liveness timeout, so
+/// a dead page is noticed here first.
 const WRITE_STALL_BUDGET: Duration = Duration::from_secs(15);
+
+/// How many frames may wait on the writer per class before the reader
+/// waits too. Two classes, one bound each: an interactive frame never
+/// competes with a transcript for a slot.
+const FRAME_QUEUE_CAPACITY: usize = 64;
 
 /// One connection's life: a reader and a writer over the same socket, as
 /// two tasks.
@@ -449,10 +459,11 @@ const WRITE_STALL_BUDGET: Duration = Duration::from_secs(15);
 /// and in order, so a send-then-cancel can never race. It never writes:
 /// each reply is handed to the writer. The writer owns the socket's send
 /// half and writes whatever it is handed — a reply, a pushed frame, or a
-/// heartbeat — under a per-frame stall budget. A slow handler therefore
-/// delays only that page's own replies, never its heartbeat or its
-/// pushes, and a browser that stopped reading stalls one write and is
-/// closed, rather than blocking the dispatch that produced the frame.
+/// heartbeat — under a no-progress budget. Interactive frames go out ahead
+/// of a transcript in flight, so a slow handler delays only that page's own
+/// replies, never its heartbeat, its pushes, or a modal's rows; and a
+/// browser that stopped accepting bytes stalls one write and is closed,
+/// rather than blocking the dispatch that produced the frame.
 ///
 /// Either half ending ends the connection: the writer reports a stall or
 /// a socket error, and the reader, seeing that, drops the stream — which
@@ -461,20 +472,20 @@ async fn ws_loop(socket: WebSocket, shared: Arc<ServerShared>) {
     use futures::StreamExt;
 
     let (sink, stream) = socket.split();
-    // Replies and pushes wait on the writer here; the channel is the
-    // queue a stalled browser fills instead of the dispatch blocking.
-    let (frames_tx, frames_rx) = tokio::sync::mpsc::channel::<ServerMsg>(64);
+    // Replies and pushes wait on the writer here; the queues are what a
+    // stalled browser fills instead of the dispatch blocking.
+    let queues = FrameQueues::new();
     // The writer's word that it gave up on the connection — a stall or a
     // socket error. The reader ends the connection when it hears it.
     let (gave_up_tx, gave_up_rx) = tokio::sync::oneshot::channel::<()>();
     let writer = tokio::spawn(write_loop(
         sink,
-        frames_rx,
+        queues.receiver,
         gave_up_tx,
         shared.health.clone(),
     ));
 
-    read_loop(stream, shared, frames_tx, gave_up_rx).await;
+    read_loop(stream, shared, queues.sender, gave_up_rx).await;
     // The reader's return dropped the sender: the writer's channel is
     // closed and it exits on its own. A writer that gave up has already
     // returned. The abort only covers a writer still mid-write.
@@ -493,7 +504,7 @@ async fn ws_loop(socket: WebSocket, shared: Arc<ServerShared>) {
 async fn read_loop(
     mut stream: futures::stream::SplitStream<WebSocket>,
     shared: Arc<ServerShared>,
-    frames_tx: tokio::sync::mpsc::Sender<ServerMsg>,
+    queues: FrameSender,
     gave_up_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
     use futures::StreamExt;
@@ -525,7 +536,7 @@ async fn read_loop(
             // either way no more frames will go out, so end the connection.
             _ = &mut gave_up_rx => break,
             _ = heartbeat.tick() => {
-                if frames_tx.send(ServerMsg::Ping).await.is_err() {
+                if queues.enqueue(ServerMsg::Ping).await.is_err() {
                     break;
                 }
             }
@@ -535,7 +546,7 @@ async fn read_loop(
                 draining = false;
                 if let Some(msg) = held.take() {
                     let reply = interpret(msg, &shared, &jump_cancelled).await;
-                    if deliver(reply, &frames_tx, &mut drain, &mut draining).await.is_err() {
+                    if deliver(reply, &queues, &mut drain, &mut draining).await.is_err() {
                         break;
                     }
                 }
@@ -554,7 +565,7 @@ async fn read_loop(
                     // garbage mid-jump has its answer coming anyway.
                     if !draining {
                         let reply = crate::actions::malformed();
-                        if deliver(reply, &frames_tx, &mut drain, &mut draining)
+                        if deliver(reply, &queues, &mut drain, &mut draining)
                             .await
                             .is_err()
                         {
@@ -568,7 +579,7 @@ async fn read_loop(
                     continue;
                 }
                 let reply = interpret(msg, &shared, &jump_cancelled).await;
-                if deliver(reply, &frames_tx, &mut drain, &mut draining).await.is_err() {
+                if deliver(reply, &queues, &mut drain, &mut draining).await.is_err() {
                     break;
                 }
             }
@@ -576,7 +587,7 @@ async fn read_loop(
                 let Some(frame) = frame else {
                     break;
                 };
-                if frames_tx.send(frame).await.is_err() {
+                if queues.enqueue(frame).await.is_err() {
                     break;
                 }
             }
@@ -623,8 +634,8 @@ async fn interpret(
 #[error(debug)]
 struct Closed;
 
-impl From<tokio::sync::mpsc::error::SendError<ServerMsg>> for Closed {
-    fn from(_: tokio::sync::mpsc::error::SendError<ServerMsg>) -> Self {
+impl From<QueueClosed> for Closed {
+    fn from(_: QueueClosed) -> Self {
         Self
     }
 }
@@ -638,7 +649,7 @@ impl From<tokio::sync::mpsc::error::SendError<ServerMsg>> for Closed {
 /// closed while the reply was being written.
 async fn deliver(
     reply: protocol::Reply,
-    frames_tx: &tokio::sync::mpsc::Sender<ServerMsg>,
+    queues: &FrameSender,
     drain: &mut std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
     draining: &mut bool,
 ) -> Result<(), Closed> {
@@ -646,17 +657,19 @@ async fn deliver(
 
     let Some(cancel_flag) = reply.cancel_flag else {
         for frame in reply.frames {
-            frames_tx.send(frame).await.map_err(Closed::from)?;
+            queues.enqueue(frame).await?;
         }
         return Ok(());
     };
-    let frames_tx = frames_tx.clone();
+    // A jump is bulk by definition — its pages are transcript — so the
+    // drain reserves on the bulk queue directly.
+    let bulk = queues.bulk.clone();
     *drain = Box::pin(async move {
         for frame in reply.frames {
             if cancel_flag.load(Ordering::Acquire) {
                 break;
             }
-            let Ok(permit) = frames_tx.reserve().await else {
+            let Ok(permit) = bulk.reserve().await else {
                 return;
             };
             if cancel_flag.load(Ordering::Acquire) {
@@ -669,25 +682,185 @@ async fn deliver(
     Ok(())
 }
 
-/// The writer: every frame it is handed, each under the stall budget.
-/// Returns when the page's sender is dropped; on a stall or a socket
-/// error it tells the reader first, so the connection is closed rather
-/// than left half-open.
+/// Which of the writer's two queues a frame waits on.
+///
+/// Bulk is the transcript: large, and worth having but not worth making a
+/// user wait behind. Interactive is everything else — a reply to a tap, a
+/// modal's rows, a pushed fact, a heartbeat — and goes out first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameClass {
+    Interactive,
+    Bulk,
+}
+
+/// The one place a frame's class is decided. The two bulk kinds are the
+/// two that carry transcript history — the tail a page starts on and an
+/// older page it scrolls to; no producer tags its frames, so nothing can
+/// disagree with this.
+fn class_of(frame: &ServerMsg) -> FrameClass {
+    match frame {
+        ServerMsg::TranscriptTail(_) | ServerMsg::EntriesPage(_) => FrameClass::Bulk,
+        _ => FrameClass::Interactive,
+    }
+}
+
+/// The page's frame channel is gone: its socket closed while a reply was
+/// being written. Nothing reads the error beyond its presence.
+#[derive(Debug, wherror::Error)]
+#[error(debug)]
+struct QueueClosed;
+
+/// The writer's two queues, seen from the reader's side: one handle that
+/// puts each frame on the queue its class names.
+#[derive(Debug, Clone)]
+struct FrameSender {
+    interactive: tokio::sync::mpsc::Sender<ServerMsg>,
+    /// Held bare beside the struct's own enqueue, for the one caller that
+    /// must reserve before it has a frame to lose: a jump's drain.
+    bulk: tokio::sync::mpsc::Sender<ServerMsg>,
+}
+
+impl FrameSender {
+    /// Puts one frame on the queue its class names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueueClosed`] when that queue's receiver is gone.
+    async fn enqueue(&self, frame: ServerMsg) -> Result<(), QueueClosed> {
+        let tx = match class_of(&frame) {
+            FrameClass::Interactive => &self.interactive,
+            FrameClass::Bulk => &self.bulk,
+        };
+        // The frame comes back when the queue is gone. It is the frame that
+        // was not written, not a reason — `QueueClosed` is the whole error.
+        tx.send(frame).await.map_err(|_unwritten| QueueClosed)
+    }
+}
+
+/// The writer's two queues, seen from the writer's side.
+#[derive(Debug)]
+struct FrameReceiver {
+    interactive: tokio::sync::mpsc::Receiver<ServerMsg>,
+    bulk: tokio::sync::mpsc::Receiver<ServerMsg>,
+}
+
+impl FrameReceiver {
+    /// The next frame to write: an interactive one whenever one is
+    /// waiting, and only otherwise a bulk one. `None` once both queues are
+    /// closed and empty.
+    ///
+    /// The select is biased so "interactive first" holds when both are
+    /// ready; without it the two would be polled in random order and the
+    /// priority would be a coin toss.
+    async fn recv(&mut self) -> Option<ServerMsg> {
+        tokio::select! {
+            biased;
+            frame = self.interactive.recv() => match frame {
+                Some(frame) => Some(frame),
+                // Interactive is closed and drained. Bulk may still hold
+                // pages the page asked for.
+                None => self.bulk.recv().await,
+            },
+            frame = self.bulk.recv() => frame,
+        }
+    }
+
+    /// Takes the next frame if one is waiting, in [`Self::recv`]'s order,
+    /// without blocking. `Err` when neither queue holds one.
+    ///
+    /// Test-only: the writer awaits [`Self::recv`]; a test asserts on the
+    /// order without driving a socket.
+    #[cfg(test)]
+    fn try_recv(&mut self) -> Result<ServerMsg, tokio::sync::mpsc::error::TryRecvError> {
+        self.interactive
+            .try_recv()
+            .or_else(|_| self.bulk.try_recv())
+    }
+}
+
+/// Both halves of the writer's queues.
+#[derive(Debug)]
+struct FrameQueues {
+    sender: FrameSender,
+    receiver: FrameReceiver,
+}
+
+impl FrameQueues {
+    fn new() -> Self {
+        Self::with_capacity(FRAME_QUEUE_CAPACITY)
+    }
+
+    /// Both queues at one capacity each.
+    fn with_capacity(capacity: usize) -> Self {
+        let (interactive_tx, interactive_rx) = tokio::sync::mpsc::channel(capacity);
+        let (bulk_tx, bulk_rx) = tokio::sync::mpsc::channel(capacity);
+        Self {
+            sender: FrameSender {
+                interactive: interactive_tx,
+                bulk: bulk_tx,
+            },
+            receiver: FrameReceiver {
+                interactive: interactive_rx,
+                bulk: bulk_rx,
+            },
+        }
+    }
+}
+
+/// Writes one frame under the no-progress budget.
+///
+/// The deadline is moved to "now + budget" every time this future is
+/// polled. The WebSocket sink reports `Pending` only when the socket
+/// returned `WouldBlock`, and is polled again only once the socket has taken
+/// bytes, so each poll after a `Pending` is one round of progress: a frame
+/// that is moving never runs out of budget, however long it takes. A frame
+/// whose bytes have stopped is never polled again, the deadline stays where
+/// it was, and the budget runs out.
+///
+/// Returns the send's result, or `None` when the budget ran out.
+async fn send_with_progress<S>(sink: &mut S, text: String) -> Option<Result<(), S::Error>>
+where
+    S: futures::Sink<Message> + Unpin,
+{
+    use futures::SinkExt;
+    use std::future::Future;
+
+    let mut send = std::pin::pin!(sink.send(Message::Text(text.into())));
+    let sleep = tokio::time::sleep(WRITE_STALL_BUDGET);
+    tokio::pin!(sleep);
+
+    std::future::poll_fn(|cx| {
+        // The deadline first: on the wake that finds it expired, the write
+        // has made no progress for a whole budget and the connection is
+        // given up on, whatever the send would say.
+        if sleep.as_mut().poll(cx).is_ready() {
+            return std::task::Poll::Ready(None);
+        }
+        // Polled again, so the socket has taken bytes since the last poll:
+        // the budget starts over.
+        sleep
+            .as_mut()
+            .reset(tokio::time::Instant::now() + WRITE_STALL_BUDGET);
+        send.as_mut().poll(cx).map(Some)
+    })
+    .await
+}
+
+/// The writer: every frame it is handed, each under the no-progress
+/// budget. Returns when both the page's senders are dropped; on a stall or
+/// a socket error it tells the reader first, so the connection is closed
+/// rather than left half-open.
 async fn write_loop<S>(
     mut sink: S,
-    mut frames_rx: tokio::sync::mpsc::Receiver<ServerMsg>,
+    mut frames: FrameReceiver,
     gave_up: tokio::sync::oneshot::Sender<()>,
     health: crate::health::WebUi2Health,
 ) where
     S: futures::Sink<Message> + Unpin,
 {
-    use futures::SinkExt;
-
-    while let Some(frame) = frames_rx.recv().await {
+    while let Some(frame) = frames.recv().await {
         let text = serde_json::to_string(&frame).unwrap_or_default();
-        let written =
-            tokio::time::timeout(WRITE_STALL_BUDGET, sink.send(Message::Text(text.into()))).await;
-        if !matches!(written, Ok(Ok(()))) {
+        if !matches!(send_with_progress(&mut sink, text).await, Some(Ok(()))) {
             // Name the stall on the dashboard, tell the reader, and
             // return — dropping the sink, which with the stream gone
             // closes the socket.
@@ -873,13 +1046,14 @@ mod attachment_route_tests {
     #[tokio::test(start_paused = true)]
     async fn a_write_that_stalls_past_the_budget_gives_up_on_the_connection() {
         // Given a writer over a sink that never completes a send, with one frame queued.
-        let (frames_tx, frames_rx) = tokio::sync::mpsc::channel(4);
+        let queues = FrameQueues::with_capacity(4);
+        let FrameQueues { sender, receiver } = queues;
         let (gave_up_tx, gave_up_rx) = tokio::sync::oneshot::channel();
         let (bus, _audit) = jinn_slices::bus::BusService::new_recording();
         let health = crate::health::WebUi2Health::new(bus);
-        let writer = tokio::spawn(write_loop(StalledSink, frames_rx, gave_up_tx, health));
-        frames_tx.send(ServerMsg::Ping).await.expect("queue");
-        drop(frames_tx);
+        let writer = tokio::spawn(write_loop(StalledSink, receiver, gave_up_tx, health));
+        sender.enqueue(ServerMsg::Ping).await.expect("queue");
+        drop(sender);
 
         // When the write has been pending for the whole budget.
         tokio::time::sleep(WRITE_STALL_BUDGET + Duration::from_secs(1)).await;
@@ -890,23 +1064,117 @@ mod attachment_route_tests {
         writer.abort();
     }
 
+    /// How long [`SlowSink`] stays blocked between rounds of bytes — well
+    /// inside the stall budget, so each wake is a round of progress.
+    const SLOW_ROUND: Duration = Duration::from_secs(5);
+
+    /// A sink that takes bytes, stays blocked a few seconds, and wakes
+    /// itself to take more: a slow link that keeps moving.
+    ///
+    /// Each poll is one round of progress, and the sink schedules its own
+    /// next wake rather than waiting to be told. It completes once it has
+    /// been polled the given number of times.
+    struct SlowSink {
+        rounds_left: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl futures::Sink<Message> for SlowSink {
+        type Error = std::convert::Infallible;
+
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: std::pin::Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            use std::sync::atomic::Ordering;
+
+            let this = self.get_mut();
+            let took_a_round = this
+                .rounds_left
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+            if !took_a_round {
+                return std::task::Poll::Ready(Ok(()));
+            }
+            // Bytes taken this round; the next arrives on its own later.
+            let waker = cx.waker().clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(SLOW_ROUND).await;
+                waker.wake();
+            });
+            std::task::Poll::Pending
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test(start_paused = true)]
+    async fn a_write_that_keeps_moving_is_not_closed_however_long_it_takes() {
+        // Given a writer over a sink that takes four rounds of bytes, five
+        // seconds apart — twenty seconds in all, past the whole budget —
+        // with one frame queued.
+        let queues = FrameQueues::with_capacity(4);
+        let FrameQueues { sender, receiver } = queues;
+        let (gave_up_tx, gave_up_rx) = tokio::sync::oneshot::channel();
+        let (bus, _audit) = jinn_slices::bus::BusService::new_recording();
+        let health = crate::health::WebUi2Health::new(bus);
+        let writer = tokio::spawn(write_loop(
+            SlowSink {
+                rounds_left: Arc::new(std::sync::atomic::AtomicUsize::new(4)),
+            },
+            receiver,
+            gave_up_tx,
+            health.clone(),
+        ));
+        sender.enqueue(ServerMsg::Ping).await.expect("queue");
+        drop(sender);
+
+        // When the frame is carried to its last round and the writer runs
+        // out of frames and exits.
+        tokio::time::timeout(Duration::from_secs(60), writer)
+            .await
+            .expect("the writer finishes the slow frame")
+            .expect("the writer task joins");
+
+        // Then the write was never given up on, and the row names no stall.
+        assert!(gave_up_rx.await.is_err());
+        assert!(!health.note().contains("stalled"));
+    }
+
     #[rstest::rstest]
     #[tokio::test(start_paused = true)]
     async fn a_write_that_completes_keeps_the_connection() {
         // Given a writer over a sink that completes every send, with two frames queued.
-        let (frames_tx, frames_rx) = tokio::sync::mpsc::channel(4);
+        let queues = FrameQueues::with_capacity(4);
+        let FrameQueues { sender, receiver } = queues;
         let (gave_up_tx, gave_up_rx) = tokio::sync::oneshot::channel();
         let (bus, _audit) = jinn_slices::bus::BusService::new_recording();
         let health = crate::health::WebUi2Health::new(bus);
         let writer = tokio::spawn(write_loop(
             futures::sink::drain(),
-            frames_rx,
+            receiver,
             gave_up_tx,
             health,
         ));
-        frames_tx.send(ServerMsg::Ping).await.expect("queue");
-        frames_tx.send(ServerMsg::Ping).await.expect("queue");
-        drop(frames_tx);
+        sender.enqueue(ServerMsg::Ping).await.expect("queue");
+        sender.enqueue(ServerMsg::Ping).await.expect("queue");
+        drop(sender);
 
         // When the writer drains the queue and exits normally.
         tokio::time::timeout(Duration::from_secs(1), writer)
@@ -1643,29 +1911,146 @@ mod router_tests {
         }
     }
 
-    /// The entries that came through a channel, as their texts.
-    fn received(rx: &mut tokio::sync::mpsc::Receiver<ServerMsg>) -> Vec<String> {
-        let mut texts = Vec::new();
-        while let Ok(ServerMsg::EntriesPage(page)) = rx.try_recv() {
-            let Some(first) = page.entries.first() else {
-                continue;
-            };
-            texts.push(first.entry_text().to_owned());
+    /// The frames waiting on a receiver, taken without blocking.
+    fn drained(frames: &mut FrameReceiver) -> Vec<ServerMsg> {
+        let mut out = Vec::new();
+        while let Ok(frame) = frames.try_recv() {
+            out.push(frame);
         }
-        texts
+        out
+    }
+
+    /// A one-entry page carrying `text`, as the real pager builds it.
+    fn page_of(text: &str) -> ServerMsg {
+        let history = [ChatEntry::user(text.to_owned())];
+        let window = crate::page::tail(&history);
+        ServerMsg::EntriesPage(Box::new(jinn_webui2_msg::EntriesPageBody {
+            session_id: SessionId::new(),
+            entries: window.entries,
+            entries_before: window.entries_before,
+        }))
+    }
+
+    /// The texts of the one-entry pages among `frames`.
+    fn page_texts(frames: &[ServerMsg]) -> Vec<String> {
+        frames
+            .iter()
+            .filter_map(|frame| match frame {
+                ServerMsg::EntriesPage(page) => page.entries.first(),
+                _ => None,
+            })
+            .map(|entry| entry.entry_text().to_owned())
+            .collect()
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_interactive_frame_waiting_behind_a_bulk_frame_is_taken_first() {
+        // Given a bulk frame queued, then an interactive one, with nobody
+        // having read either.
+        let queues = FrameQueues::with_capacity(4);
+        let FrameQueues {
+            sender,
+            mut receiver,
+        } = queues;
+        sender.bulk.try_send(page_of("older")).expect("bulk slot");
+        sender.interactive.try_send(ServerMsg::Ping).expect("slot");
+
+        // When the writer asks for its next frame.
+        let first = receiver.try_recv();
+
+        // Then it gets the interactive one, ahead of the bulk frame that
+        // was queued first.
+        assert!(matches!(first, Ok(ServerMsg::Ping)));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn bulk_frames_keep_their_order() {
+        // Given two bulk frames queued in order.
+        let queues = FrameQueues::with_capacity(4);
+        let FrameQueues {
+            sender,
+            mut receiver,
+        } = queues;
+        sender.bulk.try_send(page_of("older")).expect("bulk slot");
+        sender
+            .bulk
+            .try_send(page_of("older still"))
+            .expect("bulk slot");
+
+        // When the writer takes both, with no interactive frame between.
+        let taken = drained(&mut receiver);
+
+        // Then they come in the order they were queued.
+        assert_eq!(page_texts(&taken), ["older", "older still"]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn bulk_frames_resume_in_order_after_an_interactive_frame() {
+        // Given two bulk frames queued, then an interactive one between
+        // the writer's takes.
+        let queues = FrameQueues::with_capacity(4);
+        let FrameQueues {
+            sender,
+            mut receiver,
+        } = queues;
+        sender.bulk.try_send(page_of("older")).expect("bulk slot");
+        sender
+            .bulk
+            .try_send(page_of("older still"))
+            .expect("bulk slot");
+        sender.interactive.try_send(ServerMsg::Ping).expect("slot");
+
+        // When the writer takes everything waiting.
+        let taken = drained(&mut receiver);
+
+        // Then the interactive frame leads, and the bulk frames follow each
+        // other in their order, whole.
+        assert!(matches!(taken.first(), Some(ServerMsg::Ping)));
+        assert_eq!(page_texts(&taken), ["older", "older still"]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_heartbeat_never_waits_behind_a_bulk_frame() {
+        // Given a bulk queue full to its capacity, with a heartbeat to send.
+        let queues = FrameQueues::with_capacity(1);
+        let FrameQueues {
+            sender,
+            mut receiver,
+        } = queues;
+        sender.bulk.try_send(page_of("older")).expect("bulk slot");
+
+        // When the heartbeat is enqueued and the writer takes a frame.
+        sender
+            .interactive
+            .try_send(ServerMsg::Ping)
+            .expect("an interactive frame has its own slot");
+        let first = receiver.try_recv();
+
+        // Then the heartbeat is the frame taken, though the bulk queue was
+        // full and is untouched.
+        assert!(matches!(first, Ok(ServerMsg::Ping)));
+        assert!(sender.bulk.capacity() == 0, "the bulk page is still queued");
     }
 
     #[rstest::rstest]
     #[tokio::test]
     async fn a_cancel_reaches_a_drain_parked_on_a_full_channel() {
-        // Given a jump of three pages draining into a channel that holds one,
-        // with nobody reading: the first page fills it and the drain parks.
+        // Given a jump of three pages draining into a bulk queue that holds
+        // one, with nobody reading: the first page fills it and the drain parks.
         let flag = Arc::new(AtomicBool::new(false));
-        let (frames_tx, mut frames_rx) = tokio::sync::mpsc::channel(1);
+        let queues = FrameQueues::with_capacity(1);
+        let FrameQueues {
+            sender,
+            receiver: mut frames,
+        } = queues;
         let mut drain: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
             Box::pin(std::future::pending());
         let mut draining = false;
-        deliver(jump_reply(3, &flag), &frames_tx, &mut drain, &mut draining)
+        deliver(jump_reply(3, &flag), &sender, &mut drain, &mut draining)
             .await
             .expect("the writer is alive");
         let parked = tokio::spawn(drain);
@@ -1675,7 +2060,7 @@ mod router_tests {
         // room by taking the first page — the sequence a slow link produces.
         flag.store(true, Ordering::Release);
         tokio::task::yield_now().await;
-        let first = frames_rx.recv().await;
+        let first = frames.recv().await;
         tokio::task::yield_now().await;
 
         // Then the drain ends, and the page it was parked on is not sent:
@@ -1685,19 +2070,23 @@ mod router_tests {
             .expect("the parked drain ends on a cancel")
             .expect("the drain task joins");
         assert!(matches!(first, Some(ServerMsg::EntriesPage(_))));
-        assert_eq!(received(&mut frames_rx), Vec::<String>::new());
+        assert_eq!(page_texts(&drained(&mut frames)), Vec::<String>::new());
     }
 
     #[rstest::rstest]
     #[tokio::test]
     async fn a_drain_without_a_cancel_sends_every_page() {
-        // Given a jump of three pages draining into a channel that holds one.
+        // Given a jump of three pages draining into a bulk queue that holds one.
         let flag = Arc::new(AtomicBool::new(false));
-        let (frames_tx, mut frames_rx) = tokio::sync::mpsc::channel(1);
+        let queues = FrameQueues::with_capacity(1);
+        let FrameQueues {
+            sender,
+            receiver: mut frames,
+        } = queues;
         let mut drain: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
             Box::pin(std::future::pending());
         let mut draining = false;
-        deliver(jump_reply(3, &flag), &frames_tx, &mut drain, &mut draining)
+        deliver(jump_reply(3, &flag), &sender, &mut drain, &mut draining)
             .await
             .expect("the writer is alive");
 
@@ -1705,7 +2094,7 @@ mod router_tests {
         let all = tokio::spawn(drain);
         let mut texts = Vec::new();
         for _ in 0..3 {
-            let Some(ServerMsg::EntriesPage(page)) = frames_rx.recv().await else {
+            let Some(ServerMsg::EntriesPage(page)) = frames.recv().await else {
                 break;
             };
             let Some(first) = page.entries.first() else {

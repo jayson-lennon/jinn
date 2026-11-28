@@ -25,9 +25,10 @@ use crate::payload::{
     MarketRowsBody, MarketSortBody, MarketStaleBody, MarketViewBody, McpBadgeBody, McpRowBody,
     McpRowsBody, ModelBody, ModelRowBody, ModelRowsBody, NewSessionOptionsBody, PersonaRowBody,
     PersonaRowsBody, PhaseBody, PickerRowBody, PickerRowsBody, PromptTemplateBody,
-    PromptTemplatesBody, PushInfoBody, PushKeysBody, PushSubscriptionBody, SessionRowBody,
-    SessionRowOrigin, SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody, SnapshotBody,
-    TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody, TreeStatsBody,
+    PromptTemplatesBody, PushInfoBody, PushKeysBody, PushSubscriptionBody, SessionMetaBody,
+    SessionRowBody, SessionRowOrigin, SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody,
+    TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody, TranscriptTailBody,
+    TreeStatsBody,
 };
 use crate::{ClientMsg, ServerMsg, WEBUI2_PROTOCOL_VERSION, wire_entry};
 use jinn_tools_msg::TaskStatus;
@@ -581,31 +582,23 @@ fn server_market_stale_round_trips() {
 
 #[rstest]
 #[test]
-fn server_snapshot_round_trips() {
-    // Given a snapshot with one session and two entries.
+fn server_session_meta_round_trips() {
+    // Given a session header with every field set.
     let session = SessionId::new();
-    let msg = ServerMsg::Snapshot(Box::new(SnapshotBody {
+    let msg = ServerMsg::SessionMeta(Box::new(SessionMetaBody {
         protocol: WEBUI2_PROTOCOL_VERSION,
         session_id: Some(session.clone()),
         phase: PhaseBody {
-            session_id: session.clone(),
+            session_id: session,
             phase: PhaseView::Streaming,
             queue_len: 0,
         },
         model_label: "ollama/llama3".to_owned(),
         title: "title".to_owned(),
         persona: "coding-assistant".to_owned(),
-        context_label: String::new(),
-        revision: 0,
-        entries_before: 0,
-        entries: [ChatEntry::user("hi"), ChatEntry::assistant("yo")]
-            .iter()
-            .map(EntryEnvelope::new)
-            .collect(),
-        sessions: vec![row("a"), row("b")],
-        library: Vec::new(),
-        hydrating: false,
-        theme: String::new(),
+        context_label: "12.0%/200k".to_owned(),
+        revision: 7,
+        theme: "dark".to_owned(),
         prompt_templates: Vec::new(),
     }));
 
@@ -618,10 +611,31 @@ fn server_snapshot_round_trips() {
 
 #[rstest]
 #[test]
-fn server_snapshot_without_active_session_round_trips() {
-    // Given a snapshot for an instance with no active session.
+fn server_transcript_tail_round_trips() {
+    // Given a transcript tail with two entries for one session.
     let session = SessionId::new();
-    let msg = ServerMsg::Snapshot(Box::new(SnapshotBody {
+    let msg = ServerMsg::TranscriptTail(Box::new(TranscriptTailBody {
+        session_id: session,
+        entries_before: 0,
+        entries: [ChatEntry::user("hi"), ChatEntry::assistant("yo")]
+            .iter()
+            .map(EntryEnvelope::new)
+            .collect(),
+    }));
+
+    // When it round-trips.
+    let back = roundtrip_server(&msg);
+
+    // Then it is unchanged.
+    assert_eq!(json_of(&back), json_of(&msg));
+}
+
+#[rstest]
+#[test]
+fn server_session_meta_without_active_session_round_trips() {
+    // Given a session header for an instance with no active session.
+    let session = SessionId::new();
+    let msg = ServerMsg::SessionMeta(Box::new(SessionMetaBody {
         protocol: WEBUI2_PROTOCOL_VERSION,
         session_id: None,
         phase: PhaseBody {
@@ -631,14 +645,9 @@ fn server_snapshot_without_active_session_round_trips() {
         },
         model_label: String::new(),
         title: String::new(),
-        persona: "coding-assistant".to_owned(),
+        persona: String::new(),
         context_label: String::new(),
         revision: 0,
-        entries_before: 0,
-        entries: Vec::new(),
-        sessions: Vec::new(),
-        library: Vec::new(),
-        hydrating: false,
         theme: String::new(),
         prompt_templates: Vec::new(),
     }));
@@ -1084,9 +1093,9 @@ fn prompt_templates_round_trips_with_its_session_and_templates() {
 
 #[rstest]
 #[test]
-fn snapshot_carries_prompt_templates() {
-    // Given a snapshot whose active session has one template.
-    let msg = ServerMsg::Snapshot(Box::new(SnapshotBody {
+fn session_meta_carries_prompt_templates() {
+    // Given a session header whose session has one template.
+    let msg = ServerMsg::SessionMeta(Box::new(SessionMetaBody {
         protocol: WEBUI2_PROTOCOL_VERSION,
         session_id: Some(SessionId::new()),
         phase: PhaseBody {
@@ -1097,11 +1106,6 @@ fn snapshot_carries_prompt_templates() {
         model_label: String::new(),
         title: String::new(),
         revision: 0,
-        entries_before: 0,
-        entries: Vec::new(),
-        sessions: Vec::new(),
-        library: Vec::new(),
-        hydrating: false,
         theme: String::new(),
         persona: String::new(),
         context_label: String::new(),
@@ -1114,11 +1118,10 @@ fn snapshot_carries_prompt_templates() {
     // When serialized to its wire form.
     let json = json_of(&msg);
 
-    // Then the template rides the snapshot with its name and description.
+    // Then the template rides the header with its name and description.
     let templates = json["prompt_templates"]
         .as_array()
-        .expect("prompt_templates is an array on the wire");
-    assert_eq!(templates.len(), 1);
+        .expect("templates are an array on the wire");
     assert_eq!(templates[0]["name"], "plan");
     assert_eq!(
         templates[0]["description"],
@@ -1390,7 +1393,7 @@ fn server_variant_carries_its_snake_case_tag() {
     };
     let messages = [
         (
-            ServerMsg::Snapshot(Box::new(SnapshotBody {
+            ServerMsg::SessionMeta(Box::new(SessionMetaBody {
                 protocol: WEBUI2_PROTOCOL_VERSION,
                 session_id: None,
                 phase: phase.clone(),
@@ -1399,15 +1402,18 @@ fn server_variant_carries_its_snake_case_tag() {
                 persona: String::new(),
                 context_label: String::new(),
                 revision: 0,
-                entries_before: 0,
-                entries: Vec::new(),
-                sessions: Vec::new(),
-                library: Vec::new(),
-                hydrating: false,
                 theme: String::new(),
                 prompt_templates: Vec::new(),
             })),
-            "snapshot",
+            "session_meta",
+        ),
+        (
+            ServerMsg::TranscriptTail(Box::new(TranscriptTailBody {
+                session_id: SessionId::new(),
+                entries_before: 0,
+                entries: Vec::new(),
+            })),
+            "transcript_tail",
         ),
         (
             ServerMsg::EntryUpsert(Box::new(EntryUpsertBody {
@@ -1816,36 +1822,20 @@ fn client_variant_carries_its_snake_case_tag() {
 
 #[rstest]
 #[test]
-fn every_entry_kind_round_trips_inside_a_snapshot() {
-    // Given a snapshot carrying all thirteen entry kinds.
+fn every_entry_kind_round_trips_inside_a_transcript_tail() {
+    // Given a transcript tail carrying all thirteen entry kinds.
     let session = SessionId::new();
     let sent = every_kind();
-    let msg = ServerMsg::Snapshot(Box::new(SnapshotBody {
-        protocol: WEBUI2_PROTOCOL_VERSION,
-        session_id: Some(session.clone()),
-        phase: PhaseBody {
-            session_id: session.clone(),
-            phase: PhaseView::Idle,
-            queue_len: 0,
-        },
-        model_label: String::new(),
-        title: String::new(),
-        persona: "coding-assistant".to_owned(),
-        context_label: String::new(),
-        revision: 0,
+    let msg = ServerMsg::TranscriptTail(Box::new(TranscriptTailBody {
+        session_id: session,
         entries_before: 0,
         entries: sent.clone(),
-        sessions: Vec::new(),
-        library: Vec::new(),
-        hydrating: false,
-        theme: String::new(),
-        prompt_templates: Vec::new(),
     }));
 
     // When it round-trips.
     let back = roundtrip_server(&msg);
-    let ServerMsg::Snapshot(snapshot) = &back else {
-        unreachable!("a round-tripped snapshot is a snapshot");
+    let ServerMsg::TranscriptTail(snapshot) = &back else {
+        unreachable!("a round-tripped tail is a tail");
     };
 
     // Then every entry keeps its kind name and its id.
@@ -2442,27 +2432,21 @@ fn server_theme_round_trips() {
 
 #[rstest]
 #[test]
-fn snapshot_carries_its_library_rows_and_theme() {
-    // Given a snapshot with one library row and the dark theme.
-    let session = SessionId::new();
-    let msg = ServerMsg::Snapshot(Box::new(SnapshotBody {
+fn session_meta_carries_the_theme() {
+    // Given a session header for an instance on the dark theme.
+    let msg = ServerMsg::SessionMeta(Box::new(SessionMetaBody {
         protocol: WEBUI2_PROTOCOL_VERSION,
-        session_id: Some(session.clone()),
+        session_id: Some(SessionId::new()),
         phase: PhaseBody {
-            session_id: session,
+            session_id: SessionId::new(),
             phase: PhaseView::Idle,
             queue_len: 0,
         },
         model_label: String::new(),
         title: String::new(),
-        persona: "coding-assistant".to_owned(),
+        persona: String::new(),
         context_label: String::new(),
         revision: 0,
-        entries_before: 0,
-        entries: Vec::new(),
-        sessions: Vec::new(),
-        library: vec![row("kept")],
-        hydrating: false,
         theme: "dark".to_owned(),
         prompt_templates: Vec::new(),
     }));
@@ -2470,8 +2454,8 @@ fn snapshot_carries_its_library_rows_and_theme() {
     // When it round-trips.
     let json = json_of(&roundtrip_server(&msg));
 
-    // Then the library row and the theme are on the wire.
-    assert_eq!(json["library"][0]["title"], "kept");
+    // Then the theme is on the wire, for the page to apply before its
+    // transcript's first paint.
     assert_eq!(json["theme"], "dark");
 }
 
@@ -2492,40 +2476,6 @@ fn sessions_frame_carries_its_library_rows() {
 
     // Then the member row carries its flag.
     assert_eq!(json["library"][0]["in_library"], true);
-}
-
-#[rstest]
-#[test]
-fn snapshot_carries_its_hydrating_flag() {
-    // Given a snapshot taken while startup hydration is still running.
-    let session = SessionId::new();
-    let msg = ServerMsg::Snapshot(Box::new(SnapshotBody {
-        protocol: WEBUI2_PROTOCOL_VERSION,
-        session_id: Some(session.clone()),
-        phase: PhaseBody {
-            session_id: session,
-            phase: PhaseView::Idle,
-            queue_len: 0,
-        },
-        model_label: String::new(),
-        title: String::new(),
-        persona: "coding-assistant".to_owned(),
-        context_label: String::new(),
-        revision: 0,
-        entries_before: 0,
-        entries: Vec::new(),
-        sessions: Vec::new(),
-        library: Vec::new(),
-        hydrating: true,
-        theme: String::new(),
-        prompt_templates: Vec::new(),
-    }));
-
-    // When it is serialized.
-    let json = json_of(&msg);
-
-    // Then the flag rides the wire as true.
-    assert_eq!(json["hydrating"], true);
 }
 
 #[rstest]
