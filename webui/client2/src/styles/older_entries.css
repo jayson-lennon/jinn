@@ -1,7 +1,9 @@
-/* ---- older entries ---- */
-/* Above the transcript's first row: a spinner while a page loads, or the
-   affordance that asks for one. Both sit inside the scroll container so
-   they scroll away with the history they describe. */
+/* ---- transcript loading, older entries ---- */
+/* Above the transcript's first row: a spinner while the transcript itself
+   is on its way, a spinner while a page loads, or the affordance that asks
+   for one. All sit inside the scroll container so they scroll away with
+   the history they describe. */
+.transcript-loading,
 .older-spinner,
 .older-more {
   display: block;

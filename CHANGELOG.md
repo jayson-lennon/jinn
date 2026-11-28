@@ -1,5 +1,15 @@
 **(Note to agents: CHANGELOG.md is human-authored only. Agents do not make edits)**
 
+## (development)
+
+- (webui) Change session rail busy indicator from a pulsating circle to a ring spinner.
+- (webui) Use consistent height for buttons in session rail.
+- (webui) Markdown lists now render using exact numbers instead of calculating.
+  - This means that a list containing items `1 3 5` will now render exactly as `1 3 5` instead of `1 2 3`.
+- (webui) Session title is now truncated in session view (same as the session rail).
+- (webui) Websocket frame pusher is now split into two queues, prioritizing smaller frames.
+  - This should improve webui responsiveness on slow connections.
+
 ## 2026-11-28 v1.30.1
 
 - `jinn-usage` skill updated with more reverse refs to the webui.

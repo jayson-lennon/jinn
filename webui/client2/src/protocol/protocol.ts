@@ -476,7 +476,7 @@ export type ClientMsg =
 /** Server -> browser. Exactly one fact per frame. */
 export type ServerMsg =
   | {
-      type: 'snapshot';
+      type: 'session_meta';
       protocol: number;
       session_id: string | null;
       phase: { session_id: string; phase: Phase; queue_len: number };
@@ -486,22 +486,21 @@ export type ServerMsg =
        *  session is active. */
       persona: string;
       /** The active session's context usage figure, the terminal's own
-       *  (empty when no session is active). The snapshot carries it so the
+       *  (empty when no session is active). The header carries it so the
        *  status bar is whole on arrival; the tick pushes it only on change. */
       context_label: string;
       revision: number;
+      theme: Theme;
+      /** The active session's prompt templates, in the store's own order:
+       *  what the composer's `#` popup filters as the user types. */
+      prompt_templates: PromptTemplate[];
+    }
+  | {
+      type: 'transcript_tail';
+      session_id: string;
       entries: EntryEnvelope[];
       /** How many entries of the session precede the oldest one carried. */
       entries_before: number;
-      sessions: SessionRow[];
-      library: SessionRow[];
-      /** True while the instance is still loading its saved sessions at
-       *  startup, so the rows above are a partial list. */
-      hydrating: boolean;
-      theme: Theme;
-      /** The active session's prompt templates, in the store's own order —
-       * what the composer's `#` popup filters as the user types. */
-      prompt_templates: PromptTemplate[];
     }
   | { type: 'entry_upsert'; session_id: string; index: number; entry: EntryEnvelope }
   | {

@@ -173,6 +173,16 @@ export function Transcript(props: { store: ClientStore; send: (msg: ClientMsg) =
   return (
     <div class="transcript-wrap">
       <section class="transcript" data-testid="transcript" ref={node} onScroll={onTranscriptScroll}>
+        {/* Between a session's header landing and its transcript tail
+            arriving, the list is empty by design — never the session just
+            left. This says so, in the same idiom as the older-entries
+            spinner, so an empty box never reads as a session with nothing
+            in it. */}
+        <Show when={props.store.state.transcriptLoading}>
+          <div class="transcript-loading" data-testid="transcript-loading" role="status">
+            <span class="spinner spinner-small" aria-hidden="true"><i /></span> Loading transcript…
+          </div>
+        </Show>
         <Show when={props.store.state.loadingMore}>
           <div class="older-spinner" data-testid="older-spinner">
             <span class="spinner spinner-small" aria-hidden="true"><i /></span> loading older entries…

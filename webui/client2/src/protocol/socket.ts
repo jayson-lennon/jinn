@@ -39,6 +39,9 @@ export interface SocketHandlers {
   readonly onState: (state: ConnectionState) => void;
   /** The cursor to resume from, read fresh on every connect. */
   readonly cursor: () => { last_entry_id: string | null; revision: number | null };
+  /** Told when `hello` goes out, so the page can wait on its answer. The
+   *  hello never passes through the page's `send`, so this is its only hook. */
+  readonly onHello?: () => void;
 }
 
 /** Reconnect delays, tried in order; the last one repeats. */
@@ -46,19 +49,34 @@ const BACKOFF_MS = [250, 500, 1000, 2000, 4000, 8000];
 
 /** How long to wait for `hello` to be answered before assuming a dead socket.
  *
- * The answer is the first frame the server sends for it — a snapshot, an
- * upsert, or the `current` frame when the page missed nothing. A heartbeat
- * is not an answer: a server that pings but never answers must still be
- * given up on, so the wait is not ended by one. */
-const HANDSHAKE_TIMEOUT_MS = 10_000;
+ * The answer is the first frame the server sends for it — the session
+ * header, the transcript tail, an upsert, or the `current` frame when the
+ * page missed nothing. A heartbeat is not an answer: a server that pings but
+ * never answers must still be given up on, so the wait is not ended by one.
+ *
+ * The wait is long because the first answer is the one frame set that is
+ * genuinely large: a page that cannot resume is answered with up to a page
+ * of transcript, and on a slow link that takes tens of seconds to arrive.
+ * A shorter wait here would close a socket that was delivering, and the
+ * retry would ask for the same bytes again — the page would never fill in.
+ * The server, not this timer, is what bounds a truly stuck write. */
+const HANDSHAKE_TIMEOUT_MS = 45_000;
 
-/** Whether a frame is an answer to `hello`: the first frame the server
- * sends for it, which only a hello answer or a session-follow snapshot
- * produces. The `current` frame counts, so a page that missed nothing is
- * answered rather than left to time out on an empty reply. */
+/** Whether a frame is an answer to `hello`: a frame only a hello answer or
+ * a session-follow produces. The `current` frame counts, so a page that
+ * missed nothing is answered rather than left to time out on an empty
+ * reply.
+ *
+ * The session header and the transcript tail both count: a hello that
+ * cannot resume answers with the lists, the header, then the tail, and
+ * either of the last two proves the server answered. The `sessions` frame
+ * deliberately does not: the list is pushed on every list change, so a
+ * list frame mid-handshake would end the wait before the header landed and
+ * reset the backoff on a connection that had answered nothing. */
 function answersHello(msg: ServerMsg): boolean {
   return (
-    msg.type === 'snapshot' ||
+    msg.type === 'session_meta' ||
+    msg.type === 'transcript_tail' ||
     msg.type === 'entry_upsert' ||
     msg.type === 'entries_page' ||
     msg.type === 'current'
@@ -122,6 +140,7 @@ export function openSocket(handlers: SocketHandlers): Socket {
       // The first frame on every connection, before anything else.
       const cursor = handlers.cursor();
       ws.send(JSON.stringify({ type: 'hello', ...cursor } satisfies ClientMsg));
+      handlers.onHello?.();
       handshakeTimer = window.setTimeout(() => {
         // No answer to `hello`: treat the socket as dead and try again.
         if (ws.readyState === WebSocket.OPEN) ws.close();

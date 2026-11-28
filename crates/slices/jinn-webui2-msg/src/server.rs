@@ -8,9 +8,9 @@ use crate::payload::{
     AppletRowsBody, ContextUsageBody, CwdBody, CwdCheckBody, DashMcpRowsBody, DashPinRowsBody,
     DashTasksBody, EntriesPageBody, EntryDeltaBody, EntryUpsertBody, ErrorBody, MarketDetailBody,
     MarketRowsBody, MarketStaleBody, McpRowsBody, ModelBody, ModelRowsBody, NewSessionOptionsBody,
-    PersonaRowsBody, PhaseBody, PickerRowsBody, PromptTemplatesBody, PushInfoBody,
-    SessionStatsBody, SessionsBody, SkillRowsBody, SnapshotBody, ThemeBody, TitleBody,
-    ToolRowsBody,
+    PersonaRowsBody, PhaseBody, PickerRowsBody, PromptTemplatesBody, PushInfoBody, SessionMetaBody,
+    SessionStatsBody, SessionsBody, SkillRowsBody, ThemeBody, TitleBody, ToolRowsBody,
+    TranscriptTailBody,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,24 +18,32 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
-    /// The whole state, on a fresh connect or whenever the server cannot
-    /// determine what to send incrementally.
+    /// The viewed session's header, on a fresh connect, a reconnect that
+    /// cannot resume, or a change of active session.
     ///
-    /// Boxed, like `EntryUpsert`: this is one of the two heaviest frames,
-    /// and every broadcast clones the enum at the size of its largest
-    /// variant. Boxing keeps a one-entry delta as cheap to send as it
-    /// looks. Serde is transparent over the `Box`, so the wire is
-    /// unchanged.
-    Snapshot(Box<SnapshotBody>),
+    /// The first of two frames that together replace a page's view. Small
+    /// by design: the header holds everything about the session but its
+    /// transcript, so it lands on a slow link while the transcript behind
+    /// it is still in flight. Boxed because the enum is cloned on every
+    /// broadcast and the box keeps a one-field delta as cheap as it looks;
+    /// serde is transparent over the `Box`.
+    SessionMeta(Box<SessionMetaBody>),
+    /// The viewed session's transcript, newest part first. Sent right after
+    /// [`Self::SessionMeta`], and the one large frame a fresh page needs.
+    ///
+    /// Boxed, like `EntryUpsert`: one of the two heaviest frames, and
+    /// every broadcast clones the enum at the size of its largest variant.
+    TranscriptTail(Box<TranscriptTailBody>),
     /// A whole entry, added or rewritten.
     ///
     /// Boxed: a `ChatEntry` is large on its own, and this is the heaviest
-    /// frame on the wire (see `Snapshot` for why that matters).
+    /// frame on the wire (see `TranscriptTail` for why that matters).
     EntryUpsert(Box<EntryUpsertBody>),
     /// One page of older entries, answering a `MoreEntries` request.
     ///
-    /// Boxed, like `Snapshot`: a page is one of the heaviest frames, and
-    /// every broadcast clones the enum at the size of its largest variant.
+    /// Boxed, like `TranscriptTail`: a page is one of the heaviest frames,
+    /// and every broadcast clones the enum at the size of its largest
+    /// variant.
     EntriesPage(Box<EntriesPageBody>),
     /// A text chunk extending one streamed field.
     EntryDelta(EntryDeltaBody),
@@ -121,7 +129,8 @@ pub enum ServerMsg {
 /// The variant's wire tag, for tests and logging.
 pub const fn tag_of(msg: &ServerMsg) -> &'static str {
     match msg {
-        ServerMsg::Snapshot(_) => "snapshot",
+        ServerMsg::SessionMeta(_) => "session_meta",
+        ServerMsg::TranscriptTail(_) => "transcript_tail",
         ServerMsg::EntryUpsert(_) => "entry_upsert",
         ServerMsg::EntriesPage(_) => "entries_page",
         ServerMsg::EntryDelta(_) => "entry_delta",

@@ -17,7 +17,8 @@ import type { Store, StoreSetter } from 'solid-js';
 import type { Toast } from '../overlays/toast_state';
 import { loadLastSeen } from '../rail/last_seen';
 import type { PromptCompletion } from '../composer/prompts';
-import { applySnapshot } from './snapshot';
+import { clearPending } from './pending';
+import { applySessionMeta, applyTranscriptTail } from './snapshot';
 import { applyEntriesPage, applyEntryDelta, applyEntryUpsert } from '../transcript/transcript_entries';
 import { applySessions, applyTitle } from '../rail/session_rows';
 import { applyDashMcpRows, applyDashPinRows, applyDashTasks, applySessionStats, clearJumpTarget } from '../dash/dash';
@@ -116,6 +117,15 @@ export interface ViewState {
   /** Whether a page of older entries is in flight, so the top of the
    *  transcript shows a spinner and a second request cannot fire. */
   loadingMore: boolean;
+  /** True while the page holds a session's header but not yet its
+   *  transcript: from a `session_meta` frame until its `transcript_tail`
+   *  lands. The transcript area reads as loading rather than empty, and
+   *  never shows the session just left. */
+  transcriptLoading: boolean;
+  /** The answer-bearing requests the page is waiting on, each keyed by what
+   *  it waits for and stamped with when it was asked. The slow-link banner
+   *  and the modals' loading states read this. See `store/pending.ts`. */
+  pending: Record<string, number>;
   sessions: SessionRow[];
   /** The library members the sidebar's Library view lists. */
   library: SessionRow[];
@@ -245,6 +255,8 @@ const INITIAL_STATE: ViewState = {
   entries: [],
   entriesBefore: 0,
   loadingMore: false,
+  transcriptLoading: true,
+  pending: {},
   sessions: [],
   library: [],
   railView: 'sessions',
@@ -303,9 +315,15 @@ export interface ClientStore {
 }
 
 export function createStore(initial: ViewState = INITIAL_STATE): ClientStore {
-  // A fresh object, never the shared default: the loaded map belongs to
-  // this store alone.
-  const [state, set] = createStoreValue({ ...initial, lastSeen: loadLastSeen() });
+  // Fresh objects for every mutable collection, never the shared defaults:
+  // the spread above is shallow, so a `pending` or `lastSeen` left as the
+  // initial object would be one map shared by every store — a wait marked
+  // in one would be outstanding in all of them.
+  const [state, set] = createStoreValue({
+    ...initial,
+    pending: {},
+    lastSeen: loadLastSeen(),
+  });
   return { state, set };
 }
 
@@ -324,9 +342,21 @@ export function isBusy(phase: Phase): boolean {
  * and have no state of their own to carry.
  */
 export function apply(store: ClientStore, msg: ServerMsg): void {
+  applyFrame(store, msg);
+  // After the frame's own arm: a component reading a cleared wait finds the
+  // rows the frame carried already in the store, not the empty list the
+  // modal was showing while it waited.
+  clearPending(store, msg);
+}
+
+function applyFrame(store: ClientStore, msg: ServerMsg): void {
   switch (msg.type) {
-    case 'snapshot': {
-      applySnapshot(store, msg);
+    case 'session_meta': {
+      applySessionMeta(store, msg);
+      return;
+    }
+    case 'transcript_tail': {
+      applyTranscriptTail(store, msg);
       return;
     }
     case 'theme': {

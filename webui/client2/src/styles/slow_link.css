@@ -1,0 +1,35 @@
+/* ---- the slow-link banner ---- */
+/* A bar in the main column's flow, directly under the status bar: the page
+   is waiting, not broken. It uses the theme's warning pair — the muted
+   yellow text over its own translucent tint — so it reads as informational
+   in both themes, and as a strip distinct from the transcript behind it.
+   In flow, never overlaid: it pushes the transcript down and covers
+   nothing. */
+.slow-link-banner {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.75rem;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-border);
+  font-size: 0.85em;
+}
+/* A faint band drifting across, so the bar reads as alive while it waits.
+   Sits above the text's layer but lets pointer events through. */
+.slow-link-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  transform: translateX(-100%);
+  animation: slow-link-shimmer 1.6s linear infinite;
+  pointer-events: none;
+}
+@keyframes slow-link-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}

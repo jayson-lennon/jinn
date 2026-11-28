@@ -10,6 +10,9 @@
 // page has, and every filterable modal in `app/App.tsx` reaches for it.
 
 import { createEffect, For, Show } from 'solid-js';
+import { ModalLoading } from '../overlays/modal_loading';
+import { isPending } from '../store/pending';
+
 import type { JSX } from '@solidjs/web';
 import type { ClientMsg, ModelRow } from '../protocol/protocol';
 import type { ClientStore } from '../store/store';
@@ -87,22 +90,24 @@ export function ModelPicker(props: { store: ClientStore; send: Send; onClose: ()
             Refresh models
           </button>
         </div>
-        <ul class="modal-list">
-          <For each={props.store.state.modelRows}>
-            {(row) => (
-              <li>
-                <button data-testid="model-row" disabled={!row.is_available} onClick={() => pick(row)}>
-                  <span class="session-title"><Runs runs={row.model_runs} /></span>
-                  <span class="session-meta">
-                    <Runs runs={row.provider_runs} />
-                    <Show when={row.is_active}> · current</Show>
-                    <Show when={!row.is_available}> · unavailable</Show>
-                  </span>
-                </button>
-              </li>
-            )}
-          </For>
-        </ul>
+        <Show when={!isPending(props.store.state.pending, 'rows:model_rows')} fallback={<ModalLoading />}>
+          <ul class="modal-list">
+            <For each={props.store.state.modelRows}>
+              {(row) => (
+                <li>
+                  <button data-testid="model-row" disabled={!row.is_available} onClick={() => pick(row)}>
+                    <span class="session-title"><Runs runs={row.model_runs} /></span>
+                    <span class="session-meta">
+                      <Runs runs={row.provider_runs} />
+                      <Show when={row.is_active}> · current</Show>
+                      <Show when={!row.is_available}> · unavailable</Show>
+                    </span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
       </div>
     </div>
   );

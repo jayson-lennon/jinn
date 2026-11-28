@@ -1,10 +1,16 @@
-//! The snapshot: everything a freshly-connected page needs.
+//! The snapshot: everything a freshly-connected page needs, as three frames.
 //!
-//! Built on demand from `State` — the active session, its phase, model
-//! label, title, and the newest part of its transcript, plus the
-//! loaded-session rows the sidebar shows and the library members its
-//! Library view shows. Nothing is cached; a snapshot is always a read of
-//! the current state, so a reconnect can never resume onto stale data.
+//! Built on demand from `State` — the session lists the sidebar shows and
+//! the library members its Library view shows, the active session's header
+//! (its phase, model label, title and persona), and the newest part of its
+//! transcript. Nothing is cached; a snapshot is always a read of the
+//! current state, so a reconnect can never resume onto stale data.
+//!
+//! The three parts leave as three frames, in this order: the lists, the
+//! header, the transcript tail. The first two are small and land on a slow
+//! link at once, so the sidebar and model label are usable while the tail
+//! is still in flight; the tail is the one large frame, and goes out as
+//! bulk behind any reply the user is waiting on.
 //!
 //! The transcript is a bounded tail, not the whole history: the newest
 //! entries within the window rule in [`crate::page`], with a count of how
@@ -16,20 +22,31 @@ use jinn_core_types::SessionId;
 use jinn_kernel::{State, StateReadGuard};
 use jinn_session_msg::SessionOrigin;
 use jinn_webui2_msg::{
-    PhaseBody, SessionRowBody, SessionRowOrigin, SnapshotBody, WEBUI2_PROTOCOL_VERSION,
+    PhaseBody, SessionMetaBody, SessionRowBody, SessionRowOrigin, SessionsBody, TranscriptTailBody,
+    WEBUI2_PROTOCOL_VERSION,
 };
 use std::collections::HashSet;
 
 /// The title a session row shows when the session has none.
 const UNTITLED: &str = "Untitled Session";
 
-/// A snapshot together with the window of entries it carried, so the
-/// caller records as delivered exactly what the frame holds.
+/// A page's new view, in the three frames that carry it, together with the
+/// window of entries the tail held, so the caller records as delivered
+/// exactly what was sent.
+///
+/// The three parts are read from state in one instant, so they can never
+/// describe two different moments; they leave as three frames, in the
+/// order a page needs them: the lists, the header, the transcript.
 #[derive(Debug, Clone)]
 pub struct SnapshotFrame {
-    /// The body, as the frame carries it.
-    pub body: SnapshotBody,
-    /// The transcript window the body's `entries` came from.
+    /// The sidebar's two lists and the hydration flag.
+    pub sessions: SessionsBody,
+    /// The viewed session's header.
+    pub meta: SessionMetaBody,
+    /// The transcript tail. `None` when no session is active — there is no
+    /// transcript to send and no session to name.
+    pub tail: Option<TranscriptTailBody>,
+    /// The transcript window `tail`'s entries came from.
     pub window: crate::page::EntryWindow,
 }
 
@@ -54,9 +71,15 @@ pub fn snapshot(
     let theme = persisted_theme(&guard);
 
     let Some(active) = guard.session.get(&active_id) else {
+        // No session behind the active id: an idle header names it and
+        // nothing else, and there is no transcript to send.
         return SnapshotFrame {
-            window: crate::page::EntryWindow::empty(),
-            body: SnapshotBody {
+            sessions: SessionsBody {
+                rows: sessions,
+                library,
+                hydrating,
+            },
+            meta: SessionMetaBody {
                 protocol: WEBUI2_PROTOCOL_VERSION,
                 session_id: Some(active_id.clone()),
                 phase: PhaseBody {
@@ -69,22 +92,23 @@ pub fn snapshot(
                 persona: String::new(),
                 context_label: String::new(),
                 revision,
-                entries: Vec::new(),
-                entries_before: 0,
-                sessions,
-                library,
-                hydrating,
                 theme,
                 prompt_templates: Vec::new(),
             },
+            tail: None,
+            window: crate::page::EntryWindow::empty(),
         };
     };
 
     let window = page::tail(active.history());
-    let entries_before = window.entries_before;
-    // The body is built first: the window's entries are cloned into it
+    // The tail is built first: the window's entries are cloned into it
     // before the window itself moves into the frame.
-    let body = SnapshotBody {
+    let tail = TranscriptTailBody {
+        session_id: active_id.clone(),
+        entries: window.entries.clone(),
+        entries_before: window.entries_before,
+    };
+    let meta = SessionMetaBody {
         protocol: WEBUI2_PROTOCOL_VERSION,
         session_id: Some(active_id.clone()),
         phase: PhaseBody {
@@ -99,15 +123,19 @@ pub fn snapshot(
         // model cache, which this read of the state does not hold.
         context_label: String::new(),
         revision,
-        entries: window.entries.clone(),
-        entries_before,
-        sessions,
-        library,
-        hydrating,
         theme,
         prompt_templates: crate::actions::prompt_template_bodies(active),
     };
-    SnapshotFrame { body, window }
+    SnapshotFrame {
+        sessions: SessionsBody {
+            rows: sessions,
+            library,
+            hydrating,
+        },
+        meta,
+        tail: Some(tail),
+        window,
+    }
 }
 
 /// Builds both sidebar lists from live state: the loaded sessions that are

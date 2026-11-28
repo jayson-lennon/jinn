@@ -9,6 +9,7 @@ import { For, Show, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { SkillRow } from '../protocol/protocol';
 import { Runs } from './runs';
+import { ModalLoading } from '../overlays/modal_loading';
 
 export interface SkillsModalProps {
   /** The rows, as the store holds them. */
@@ -23,6 +24,8 @@ export interface SkillsModalProps {
   readonly onLoad: (skill: string) => void;
   /** Closes the modal. */
   readonly onClose: () => void;
+  /** True while the rows are still on their way. */
+  readonly loading?: boolean;
 }
 
 export function SkillsModal(props: SkillsModalProps): JSX.Element {
@@ -56,13 +59,15 @@ export function SkillsModal(props: SkillsModalProps): JSX.Element {
           value={props.filter}
           onInput={(e) => props.onFilter(e.currentTarget.value)}
         />
-        <ul class="modal-list skills-rows" data-testid="skills-rows">
-          <For each={props.rows}>
-            {(row) => (
-              <SkillRowView row={row} onToggle={props.onToggle} onLoad={props.onLoad} />
-            )}
-          </For>
-        </ul>
+        <Show when={!props.loading} fallback={<ModalLoading />}>
+          <ul class="modal-list skills-rows" data-testid="skills-rows">
+            <For each={props.rows}>
+              {(row) => (
+                <SkillRowView row={row} onToggle={props.onToggle} onLoad={props.onLoad} />
+              )}
+            </For>
+          </ul>
+        </Show>
       </div>
     </div>
   );
