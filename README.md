@@ -1,10 +1,11 @@
 # jinn
 
-A TUI agent harness with multi-session support and Vim-style keybinds.
+A TUI+web agent harness with multi-session support and Vim-style keybinds.
 
 [CHANGELOG](./CHANGELOG.md)
 
 ![Screenshot](doc/screenshots/full.png)
+![Screenshot-webui](doc/screenshots/webui.png)
 
 ## Major Features
 
