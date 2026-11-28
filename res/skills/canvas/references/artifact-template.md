@@ -13,8 +13,44 @@ the canvas server itself, so the artifact works offline.
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>canvas</title>
 
-  <!-- jinn canvas stylesheet: light/dark aware, no dependencies. -->
+  <!-- Theme toggle, part A of four (references/theme-toggle.md). Applies a
+       saved light/dark/system choice BEFORE first paint, so it must stay
+       above the canvas.css link. The page follows the OS setting on its own;
+       uncomment all four parts to let the user override it. -->
+  <!-- <script>
+  (function () {
+    var m = /(?:^|;\s*)jinn-theme=(light|dark|system)\b/.exec(document.cookie);
+    document.documentElement.setAttribute("data-jinn-theme", m ? m[1] : "system");
+  })();
+  </script> -->
+
+  <!-- jinn canvas stylesheet: follows the OS light/dark setting, and the
+       root element's data-jinn-theme attribute when one is set. No
+       dependencies. -->
   <link rel="stylesheet" href="/vendor/canvas.css">
+
+  <!-- Theme toggle, part B of four: its styles (references/theme-toggle.md). -->
+  <!-- <style>
+  .jinn-theme-toggle { position: relative; display: inline-block; }
+  .jinn-theme-toggle-button {
+    font: inherit; font-size: 13px; color: var(--jinn-fg);
+    background: var(--jinn-bg-raised); border: 1px solid var(--jinn-border);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer;
+  }
+  .jinn-theme-toggle-menu {
+    position: absolute; left: 0; top: 100%; z-index: 10; margin: 4px 0 0; padding: 4px;
+    list-style: none; min-width: 8em;
+    background: var(--jinn-bg-raised); border: 1px solid var(--jinn-border);
+    border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25);
+  }
+  .jinn-theme-toggle-menu button {
+    font: inherit; font-size: 13px; color: var(--jinn-fg);
+    background: none; border: 0; border-radius: 4px; padding: 4px 8px; width: 100%;
+    text-align: left; cursor: pointer;
+  }
+  .jinn-theme-toggle-menu button:hover { background: var(--jinn-border); }
+  .jinn-theme-toggle-menu button[aria-checked="true"] { font-weight: 600; color: var(--jinn-accent); }
+  </style> -->
 
   <!-- The hot-reload script and the interaction tracker are injected by
        the canvas server into the served response — never add either by
@@ -58,9 +94,12 @@ the canvas server itself, so the artifact works offline.
   <!-- <script src="/vendor/vue/vue.global.prod.js"></script> -->
   <!-- <script src="/vendor/preact/standalone.umd.js"></script> -->
 
-  <!-- Code snippet highlighting: -->
-  <!-- <link rel="stylesheet" href="/vendor/highlightjs/github.min.css"> -->
+  <!-- Code snippet highlighting. Two themes, each under its own OS query, so
+       a code block follows the light/dark setting (it does not follow the
+       theme toggle's override — see theme-toggle.md). -->
   <!-- <script src="/vendor/highlightjs/highlight.min.js"></script> -->
+  <!-- <link rel="stylesheet" href="/vendor/highlightjs/github.min.css" media="(prefers-color-scheme: light)"> -->
+  <!-- <link rel="stylesheet" href="/vendor/highlightjs/github-dark.min.css" media="(prefers-color-scheme: dark)"> -->
 
   <!-- 2D rigid-body physics: -->
   <!-- <script src="/vendor/matter/matter.min.js"></script> -->
@@ -86,8 +125,78 @@ the canvas server itself, so the artifact works offline.
 <body>
   <main>
     <h1>canvas</h1>
+    <!-- Theme toggle, part C of four: the markup (references/theme-toggle.md).
+         Move it wherever the page needs it and restyle it freely. -->
+    <!-- <div class="jinn-theme-toggle">
+      <button type="button" class="jinn-theme-toggle-button"
+              aria-haspopup="menu" aria-expanded="false">System</button>
+      <ul class="jinn-theme-toggle-menu" role="menu" hidden>
+        <li><button type="button" role="menuitemradio" data-jinn-theme-choice="light"
+                    aria-checked="false">Light</button></li>
+        <li><button type="button" role="menuitemradio" data-jinn-theme-choice="dark"
+                    aria-checked="false">Dark</button></li>
+        <li><button type="button" role="menuitemradio" data-jinn-theme-choice="system"
+                    aria-checked="false">System</button></li>
+      </ul>
+    </div> -->
     <div id="canvas-root"><!-- your visualization mounts here --></div>
   </main>
+
+  <!-- Theme toggle, part D of four: the behaviour (references/theme-toggle.md). -->
+  <!-- <script>
+  (function () {
+    var root = document.documentElement;
+    var LABELS = { light: "Light", dark: "Dark", system: "System" };
+
+    function current() {
+      var v = root.getAttribute("data-jinn-theme");
+      return LABELS[v] ? v : "system";
+    }
+    function btn() { return root.querySelector(".jinn-theme-toggle-button"); }
+    function menu() { return root.querySelector(".jinn-theme-toggle-menu"); }
+
+    // Sync the items' check marks and the button's label to the attribute.
+    function reflect() {
+      var mode = current();
+      root.querySelectorAll("[data-jinn-theme-choice]").forEach(function (b) {
+        b.setAttribute("aria-checked", String(b.getAttribute("data-jinn-theme-choice") === mode));
+      });
+      if (btn()) { btn().textContent = LABELS[mode]; }
+    }
+    function open() {
+      if (!menu()) { return; }
+      menu().hidden = false; if (btn()) { btn().setAttribute("aria-expanded", "true"); }
+    }
+    function close() {
+      if (!menu()) { return; }
+      menu().hidden = true; if (btn()) { btn().setAttribute("aria-expanded", "false"); }
+    }
+    // Set the theme, remember it for every page on this host, and close.
+    function choose(mode) {
+      if (!LABELS[mode]) { return; }
+      root.setAttribute("data-jinn-theme", mode);
+      document.cookie = "jinn-theme=" + mode + ";path=/;max-age=31536000;SameSite=Lax";
+      reflect();
+      close();
+    }
+
+    reflect();
+
+    if (btn()) {
+      btn().addEventListener("click", function () { menu() && menu().hidden ? open() : close(); });
+    }
+    root.querySelectorAll("[data-jinn-theme-choice]").forEach(function (b) {
+      b.addEventListener("click", function () { choose(b.getAttribute("data-jinn-theme-choice")); });
+    });
+    document.addEventListener("click", function (ev) {
+      var t = root.querySelector(".jinn-theme-toggle");
+      if (t && !t.contains(ev.target)) { close(); }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { close(); }
+    });
+  })();
+  </script> -->
 </body>
 </html>
 ```

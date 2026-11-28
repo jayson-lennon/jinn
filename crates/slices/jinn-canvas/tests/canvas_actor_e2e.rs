@@ -387,6 +387,31 @@ async fn vendor_route_serves_the_gzip_marked_stylesheet() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn vendor_route_serves_the_dark_highlight_stylesheet() {
+    // Given a serving actor.
+    let fixture = spawn_actor().await;
+    let artifact = fixture.seed("code.html", "<html><head></head></html>");
+    let outcome = fixture
+        .handle
+        .serve(artifact.to_string_lossy().into_owned())
+        .await
+        .expect("serve succeeds");
+    let bind = bind_of_url(&outcome.url);
+
+    // When fetching the dark highlight.js theme through the vendor route.
+    let raw = http_get(bind, "/vendor/highlightjs/github-dark.min.css").await;
+    let head = String::from_utf8_lossy(&raw).into_owned();
+
+    // Then the response carries the stylesheet's pinned type.
+    assert!(
+        head.contains("text/css"),
+        "{}",
+        head.lines().next().unwrap_or("")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn vendor_route_serves_three_core_with_gzip_marking() {
     // Given a serving actor.
     let fixture = spawn_actor().await;

@@ -45,6 +45,14 @@ bytes = 1514
 encoding = "identity"
 
 [[assets]]
+served = "highlightjs/github-dark.min.css"
+package = "@highlightjs/cdn-assets"
+version = "11.12.0"
+sha256 = "7557a274c1bd19bca9c14514e4b7dcf6604e05c5dd4a81b65fabf8458d18d1f9"
+bytes = 618
+encoding = "gzip"
+
+[[assets]]
 served = "highlightjs/github.min.css"
 package = "@highlightjs/cdn-assets"
 version = "11.12.0"
