@@ -123,7 +123,7 @@ const rows = [
   { area: 'auth',   delta: 220 },
   { area: 'search', delta: -80 },
 ];
-const colors = rows.map(r => (r.delta >= 0 ? 'var(--accent)' : 'crimson'));
+const colors = rows.map(r => (r.delta >= 0 ? 'var(--jinn-ok)' : 'var(--jinn-danger)'));
 // Chart.js bar with backgroundColor: colors; add a flat dataset of zeros
 // rendered as a line for the baseline.
 ```

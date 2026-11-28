@@ -91,9 +91,9 @@ const sim = d3.forceSimulation(nodes)
   .force('charge', d3.forceManyBody().strength(-300))
   .force('center', d3.forceCenter(width / 2, height / 2));
 svg.selectAll('line').data(links).join('line')
-  .attr('stroke', 'var(--fg)').attr('stroke-opacity', 0.4);
+  .attr('stroke', 'var(--jinn-fg)').attr('stroke-opacity', 0.4);
 svg.selectAll('circle').data(nodes).join('circle')
-  .attr('r', 8).attr('fill', 'var(--accent)')
+  .attr('r', 8).attr('fill', 'var(--jinn-accent)')
   .call(d3.drag()
     .on('start', (e, d) => sim.alphaTarget(0.3).restart() && (d.fx = d.x, d.fy = d.y))
     .on('drag', (e, d) => (d.fx = e.x, d.fy = e.y))

@@ -5,21 +5,200 @@
  * resets beyond the box model — only the design tokens an artifact needs to
  * look native in light and dark terminals. Everything here is overridable
  * by artifact-local CSS.
+ *
+ * The two palettes are the web UI's own: sonokai for dark, one-light for
+ * light. Every colour token is a registered property holding one
+ * light-dark() pair, so the page's theme is decided by one attribute on the
+ * root element and nothing else:
+ *
+ *   data-jinn-theme="dark"   color-scheme: dark
+ *   data-jinn-theme="light"  color-scheme: light
+ *   absent or "system"       color-scheme: light dark — follows the OS
+ *
+ * Changing the attribute re-evaluates every colour in the page with no
+ * script, because light-dark() resolves against the inherited color-scheme.
+ * A script or SVG reading a token through getComputedStyle receives the
+ * resolved colour (an rgb() string), not the pair.
+ *
+ * Browsers without light-dark() support (older than Chromium 120, Firefox
+ * 120, Safari 17.5) fall back to each token's registered initial value, the
+ * light palette, on every theme. The page does not break; it stays light.
  */
 
-:root {
-  /* Light theme tokens; dark overrides below via prefers-color-scheme. */
-  --jinn-bg: #ffffff;
-  --jinn-bg-raised: #f6f6f4;
-  --jinn-fg: #1a1a1a;
-  --jinn-fg-muted: #6b6b6b;
-  --jinn-accent: #4f6bed;
-  --jinn-border: #d9d9d4;
-  --jinn-danger: #c2413b;
-  --jinn-ok: #2e7d4f;
+/* Registered colour tokens. Each one holds a single light-dark() pair; the
+ * registered syntax is what makes the browser resolve it to a real colour
+ * (an unregistered custom property would hand back the literal function text).
+ * The initial value is the light half, so a browser without light-dark() lands
+ * on the light palette rather than on nothing.
+ *
+ * Core tokens: the web UI's two palettes, one-light for light and sonokai for
+ * dark. */
+@property --jinn-bg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #fafafa;
+}
 
-  /* Semantic aliases artifacts should prefer over raw tokens. */
-  --jinn-chart-grid: #e4e4df;
+@property --jinn-bg-raised {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0f0f0;
+}
+
+@property --jinn-bg-code {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0f0f0;
+}
+
+@property --jinn-fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #494b53;
+}
+
+@property --jinn-fg-muted {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #696c77;
+}
+
+@property --jinn-fg-faint {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a0a1a7;
+}
+
+@property --jinn-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d3d3d3;
+}
+
+@property --jinn-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #4361ee;
+}
+
+@property --jinn-on-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffffff;
+}
+
+@property --jinn-danger {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ca1243;
+}
+
+@property --jinn-ok {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3d7a3c;
+}
+
+@property --jinn-warn {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #986801;
+}
+
+@property --jinn-chart-grid {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d3d3d3;
+}
+
+/* Categorical chart palette — one colour per series, in order. Each clears the
+ * 4.5:1 text floor on its own theme's page and sits a distinct hue from its
+ * neighbours, so six series stay tellable apart in light and in dark. */
+@property --jinn-chart-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #4361ee;
+}
+
+@property --jinn-chart-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ca1243;
+}
+
+@property --jinn-chart-3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3d7a3c;
+}
+
+@property --jinn-chart-4 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #986801;
+}
+
+@property --jinn-chart-5 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f766e;
+}
+
+@property --jinn-chart-6 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0369a1;
+}
+
+:root {
+  /* the page: one-light syntax_bg / sonokai's lifted slate */
+  --jinn-bg: light-dark(#fafafa, #2c2e34);
+
+  /* a card or panel surface, one step off the page */
+  --jinn-bg-raised: light-dark(#f0f0f0, #313339);
+
+  /* the surface under code and preformatted text */
+  --jinn-bg-code: light-dark(#f0f0f0, #24262c);
+
+  /* body text */
+  --jinn-fg: light-dark(#494b53, #d3d3d9);
+
+  /* secondary text */
+  --jinn-fg-muted: light-dark(#696c77, #9d9da5);
+
+  /* the least important text */
+  --jinn-fg-faint: light-dark(#a0a1a7, #7f7f89);
+
+  /* a rule or a control's edge */
+  --jinn-border: light-dark(#d3d3d3, #3e4149);
+
+  /* the one accent */
+  --jinn-accent: light-dark(#4361ee, #c9acec);
+
+  /* ink on an accent fill: white in light (the accent is deep), the page's ink in dark */
+  --jinn-on-accent: light-dark(#ffffff, #24262c);
+
+  /* an error or a negative value */
+  --jinn-danger: light-dark(#ca1243, #f28c9b);
+
+  /* a success or a positive value */
+  --jinn-ok: light-dark(#3d7a3c, #aedda2);
+
+  /* a warning */
+  --jinn-warn: light-dark(#986801, #f0d090);
+
+  /* a chart's faint rule; the border value in each theme */
+  --jinn-chart-grid: light-dark(#d3d3d3, #3e4149);
+
+  /* Categorical series, in order: one colour per series. */
+  --jinn-chart-1: light-dark(#4361ee, #c9acec);
+  --jinn-chart-2: light-dark(#ca1243, #f28c9b);
+  --jinn-chart-3: light-dark(#3d7a3c, #aedda2);
+  --jinn-chart-4: light-dark(#986801, #f0d090);
+  --jinn-chart-5: light-dark(#0f766e, #56d4bd);
+  --jinn-chart-6: light-dark(#0369a1, #79c0ff);
+
+  /* Chart text: an alias, not a registered property — it follows --jinn-fg-muted. */
   --jinn-chart-text: var(--jinn-fg-muted);
 
   /* Spacing scale — use multiples of --jinn-space rather than ad-hoc px. */
@@ -30,19 +209,21 @@
   --jinn-font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --jinn-bg: #141414;
-    --jinn-bg-raised: #1e1e1e;
-    --jinn-fg: #e8e8e8;
-    --jinn-fg-muted: #9a9a9a;
-    --jinn-accent: #7d90f5;
-    --jinn-border: #3a3a3a;
-    --jinn-danger: #e0625c;
-    --jinn-ok: #58b98a;
+/* Which half of every light-dark() pair resolves. With no attribute, or with
+ * "system", the browser follows the OS setting; "light" and "dark" force one.
+ * color-scheme is inherited, so one declaration here themes the whole page and
+ * its native scrollbars, form controls, and date pickers with it. */
+:root,
+:root[data-jinn-theme="system"] {
+  color-scheme: light dark;
+}
 
-    --jinn-chart-grid: #2e2e2e;
-  }
+:root[data-jinn-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-jinn-theme="dark"] {
+  color-scheme: dark;
 }
 
 *,

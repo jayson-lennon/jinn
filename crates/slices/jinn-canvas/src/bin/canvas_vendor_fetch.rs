@@ -62,6 +62,11 @@ const LIBRARIES: &[(&str, &str, &str)] = &[
         "11.12.0",
         "styles/github.min.css",
     ),
+    (
+        "@highlightjs/cdn-assets",
+        "11.12.0",
+        "styles/github-dark.min.css",
+    ),
     ("matter-js", "0.20.0", "build/matter.min.js"),
     // three.js core: the last line to ship a minified ES-module build
     // (r186 dropped the min dists), pinned to stay on it. Both halves of
