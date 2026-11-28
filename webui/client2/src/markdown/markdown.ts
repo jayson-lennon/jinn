@@ -165,6 +165,38 @@ markdown.renderer.rules.image = (tokens, idx) => {
   return markdown.renderer.renderToken(tokens, idx, markdown.options);
 };
 
+/** Whether the list item at `idx` sits inside an ordered list, by keeping a
+ *  stack of open lists from the stream's start. A backward walk to the
+ *  "nearest list open" is wrong: after an inner ordered list closes, a
+ *  following bullet item in the outer `<ul>` would inherit it. */
+function enclosingListIsOrdered(tokens: Token[], idx: number): boolean {
+  const stack: boolean[] = []; // true = ol, false = ul
+  for (let i = 0; i < idx; i += 1) {
+    const type = tokens[i]?.type;
+    if (type === 'ordered_list_open') stack.push(true);
+    else if (type === 'bullet_list_open') stack.push(false);
+    else if (type === 'ordered_list_close' || type === 'bullet_list_close') stack.pop();
+  }
+  return stack.at(-1) === true;
+}
+
+// Each ordered-list item carries its own written number on its token, and the
+// browser's list counter would discard every number after the first — a list
+// written 1, 3, 7 shows as 1, 2, 3. The number is written into the item as
+// text instead, so the reader sees exactly what was written, and a model's
+// out-of-order numbered questions stay visible to whoever must answer them.
+// The stylesheet hides the native marker. A number that is not a plain integer
+// falls through to the default item, which is never worse than before.
+const PLAIN_NUMBER = /^\d+$/;
+
+markdown.renderer.rules.list_item_open = (tokens, idx, options, _env, self) => {
+  const item = self.renderToken(tokens, idx, options);
+  if (!enclosingListIsOrdered(tokens, idx)) return item;
+  const number = tokens[idx]?.info ?? '';
+  if (!PLAIN_NUMBER.test(number)) return item;
+  return `${item}<span class="ol-number">${number}.</span> `;
+};
+
 /**
  * The sanitizer's rules, passed on every call rather than set globally:
  * a global config would silently change every other sanitize in the page.
