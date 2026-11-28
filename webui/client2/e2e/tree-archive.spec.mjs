@@ -80,6 +80,24 @@ test("a first tap on archive tree arms a confirm line naming the count, and noth
   await expect(item).toHaveText("archive 2 sessions?");
   await expect(page.locator(sel.ROW_WRAP(parentId))).toBeVisible();
   await expect(page.locator(sel.ROW_WRAP(childId))).toBeVisible();
+
+  // And the armed item is painted as a filled button — the accent under
+  // the on-fill ink — so it reads as a different control awaiting the
+  // second tap. Checked against the page's own tokens so the assertion
+  // holds in both themes.
+  const painted = await item.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const probe = document.createElement("span");
+    probe.style.background = "var(--accent)";
+    probe.style.color = "var(--on-fill)";
+    document.body.appendChild(probe);
+    const p = getComputedStyle(probe);
+    const out = { bg: s.backgroundColor, ink: s.color, accentBg: p.backgroundColor, onFillInk: p.color };
+    probe.remove();
+    return out;
+  });
+  expect(painted.bg).toBe(painted.accentBg);
+  expect(painted.ink).toBe(painted.onFillInk);
 });
 
 test("a second tap on archive tree removes the parent and its child", async ({
