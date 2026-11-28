@@ -192,6 +192,107 @@ describe('model-written markup', () => {
   });
 });
 
+describe('ordered lists', () => {
+  /** The text of every written number a document carries, in document order. */
+  function numbers(doc: Document): string[] {
+    return Array.from(doc.querySelectorAll('.ol-number')).map((n) => n.textContent);
+  }
+
+  it('a skipping list keeps each written number', () => {
+    // Given a list whose numbers skip.
+    // When rendering.
+    const doc = render('1. Foo\n3. Bar\n7. Baz\n');
+
+    // Then each item shows the number it was written with.
+    expect(numbers(doc)).toEqual(['1.', '3.', '7.']);
+  });
+
+  it('a backwards list keeps its written order', () => {
+    // Given a list whose numbers go backwards.
+    // When rendering.
+    const doc = render('1. Foo\n3. Bar\n2. Baz\n');
+
+    // Then each item shows its written number, in the written order.
+    expect(numbers(doc)).toEqual(['1.', '3.', '2.']);
+  });
+
+  it('a well-formed list shows its written numbers', () => {
+    // Given a list that counts one, two, three.
+    // When rendering.
+    const doc = render('1. a\n2. b\n3. c\n');
+
+    // Then it shows the same numbers it always did.
+    expect(numbers(doc)).toEqual(['1.', '2.', '3.']);
+  });
+
+  it('a nested ordered list numbers its own items', () => {
+    // Given an ordered item holding a nested ordered list of its own.
+    // When rendering.
+    const doc = render('1. Foo\n\n   2. inner\n   5. inner2\n\n3. Bar\n');
+
+    // Then the outer items and the inner items each show their own numbers.
+    // The inner `ol` is a child of the outer `li`, so `ol > li` alone would
+    // match its items too: an outer number is one whose nearest `ol` is the
+    // outermost list.
+    const outer = doc.querySelector('ol');
+    const own = (scope: Element): string[] =>
+      Array.from(scope.querySelectorAll('.ol-number'))
+        .filter((n) => n.closest('ol') === scope)
+        .map((n) => n.textContent);
+    const inner = outer?.querySelector('ol');
+    expect(own(outer!)).toEqual(['1.', '3.']);
+    expect(own(inner!)).toEqual(['2.', '5.']);
+  });
+
+  it('a list starting past one shows its written start', () => {
+    // Given a single-item list that starts at three.
+    // When rendering.
+    const doc = render('3. Bar\n');
+
+    // Then the item shows its written start, on the list's own start.
+    expect(numbers(doc)).toEqual(['3.']);
+    expect(doc.querySelector('ol')?.getAttribute('start')).toBe('3');
+  });
+
+  it('a bullet list shows no numbers', () => {
+    // Given a bullet list.
+    // When rendering.
+    const doc = render('- a\n- b\n');
+
+    // Then no item carries a written number.
+    expect(numbers(doc)).toEqual([]);
+  });
+
+  it('a task list shows no numbers', () => {
+    // Given a task list.
+    // When rendering.
+    const doc = render('- [ ] a\n- [x] b\n');
+
+    // Then its checkboxes are intact and no item carries a written number.
+    expect(doc.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+    expect(numbers(doc)).toEqual([]);
+  });
+
+  it('a bullet item after a nested ordered list shows no number', () => {
+    // Given a bullet list whose first item holds a nested ordered list.
+    // When rendering.
+    const doc = render('- a\n  1. x\n  4. y\n- b\n');
+
+    // Then only the nested items are numbered; the following bullet is not.
+    expect(numbers(doc)).toEqual(['1.', '4.']);
+    expect(doc.querySelectorAll('ul > li')[1]?.querySelector('.ol-number')).toBeNull();
+  });
+
+  it('a loose ordered list keeps each written number', () => {
+    // Given a list with a blank line between its items.
+    // When rendering.
+    const doc = render('1. Foo\n\n3. Bar\n');
+
+    // Then each item shows its written number, ahead of its paragraph.
+    expect(numbers(doc)).toEqual(['1.', '3.']);
+  });
+});
+
 describe('safeHref', () => {
   it.each([
     ['javascript:', 'javascript:alert(1)'],
