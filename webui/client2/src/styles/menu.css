@@ -69,6 +69,14 @@
 }
 .menu-item:hover { background: var(--bg-hover); }
 .menu-item:focus-visible { outline: 1px solid var(--accent); }
+/* The rule between the menu's two bands: what needs a session above it,
+   what is listed at every time below. */
+.menu-separator {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 4px 0;
+  width: 100%;
+}
 .title, .title-edit, .model-chip {
   background: transparent;
   color: var(--fg);

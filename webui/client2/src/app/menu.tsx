@@ -15,7 +15,7 @@
 // it cannot be clicked to close — and it does not need to be: the scrim,
 // Escape, and picking an item each close the menu.
 
-import { For, createSignal, onCleanup } from 'solid-js';
+import { For, Match, Switch, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 /** One menu item: what it says, and what it does when picked. */
@@ -53,10 +53,38 @@ export interface MenuGroup {
 }
 
 export interface MenuProps {
-  /** The items the panel lists, in order. An empty list renders no item. */
+  /** The items above the rule: those that need an active session. */
+  readonly sessionItems?: readonly MenuItem[];
+  /** The items after the rule: those listed at every time. */
   readonly items: readonly MenuItem[];
   /** The groups after the items, in order. */
   readonly groups?: readonly MenuGroup[];
+  /** The items after every group, in order. */
+  readonly trailing?: readonly MenuItem[];
+}
+
+/** One row of the menu panel, in render order. */
+export type MenuSlot =
+  | { readonly kind: 'item'; readonly item: MenuItem }
+  | { readonly kind: 'separator' }
+  | { readonly kind: 'group'; readonly group: MenuGroup };
+
+/**
+ * The panel's rows, in order: what needs a session, a rule, what is listed
+ * at every time, the groups, then the trailing items. The rule is drawn only
+ * while the first band holds an item, so a page with no session shows one
+ * unbroken list.
+ */
+export function menuLayout(props: MenuProps): readonly MenuSlot[] {
+  const session = props.sessionItems ?? [];
+  const separator: readonly MenuSlot[] = session.length > 0 ? [{ kind: 'separator' }] : [];
+  return [
+    ...session.map((item): MenuSlot => ({ kind: 'item', item })),
+    ...separator,
+    ...props.items.map((item): MenuSlot => ({ kind: 'item', item })),
+    ...(props.groups ?? []).map((group): MenuSlot => ({ kind: 'group', group })),
+    ...(props.trailing ?? []).map((item): MenuSlot => ({ kind: 'item', item })),
+  ];
 }
 
 export function Menu(props: MenuProps): JSX.Element {
@@ -111,45 +139,54 @@ export function Menu(props: MenuProps): JSX.Element {
         aria-label="Menu"
         data-testid="menu-panel"
       >
-        <For each={props.items}>
-          {(item) => (
-            <button
-              type="button"
-              class="menu-item"
-              role="menuitem"
-              data-testid={`menu-item-${item.id}`}
-              onClick={() => pick(item)}
-            >
-              {item.label}
-            </button>
-          )}
-        </For>
-        <For each={props.groups}>
-          {(group) => (
-            <div
-              class="menu-group"
-              role="group"
-              aria-label={group.label}
-              data-testid={group.testId}
-            >
-              {/* The pill that holds the options: it owns the border and
-                  radius, the segments inside stay square. */}
-              <div class="menu-group-options">
-                <For each={group.options}>
-                  {(option) => (
-                    <button
-                      type="button"
-                      class={`menu-group-option${option.active ? ' active' : ''}`}
-                      data-testid={`${group.testId}-${option.id}`}
-                      aria-pressed={option.active ? 'true' : 'false'}
-                      onClick={() => group.pick(option.id)}
-                    >
-                      {option.label}
-                    </button>
-                  )}
-                </For>
-              </div>
-            </div>
+        <For each={menuLayout(props)}>
+          {(slot) => (
+            <Switch>
+              <Match when={slot.kind === 'item' && slot}>
+                {(s) => (
+                  <button
+                    type="button"
+                    class="menu-item"
+                    role="menuitem"
+                    data-testid={`menu-item-${s().item.id}`}
+                    onClick={() => pick(s().item)}
+                  >
+                    {s().item.label}
+                  </button>
+                )}
+              </Match>
+              <Match when={slot.kind === 'separator'}>
+                <hr class="menu-separator" role="separator" data-testid="menu-separator" />
+              </Match>
+              <Match when={slot.kind === 'group' && slot}>
+                {(g) => (
+                  <div
+                    class="menu-group"
+                    role="group"
+                    aria-label={g().group.label}
+                    data-testid={g().group.testId}
+                  >
+                    {/* The pill that holds the options: it owns the border and
+                        radius, the segments inside stay square. */}
+                    <div class="menu-group-options">
+                      <For each={g().group.options}>
+                        {(option) => (
+                          <button
+                            type="button"
+                            class={`menu-group-option${option.active ? ' active' : ''}`}
+                            data-testid={`${g().group.testId}-${option.id}`}
+                            aria-pressed={option.active ? 'true' : 'false'}
+                            onClick={() => g().group.pick(option.id)}
+                          >
+                            {option.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                )}
+              </Match>
+            </Switch>
           )}
         </For>
       </div>

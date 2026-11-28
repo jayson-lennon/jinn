@@ -147,24 +147,32 @@ test("the sessions button reports whether the drawer is open", async ({
   await expect(button).toHaveAttribute('aria-expanded', 'true');
 });
 
-test("the menu's Sessions item sits just above the color-mode group", async ({
+test("the menu renders its rule between the session items and New session", async ({
   page,
 }) => {
-  // Given the menu, open, at desktop width.
+  // Given the menu, open, at desktop width, with a session active.
   await page.setViewportSize(DESKTOP);
   await page.locator(sel.MENU_BUTTON).click();
 
-  // Then the group is the panel's last row, and Sessions is the row
-  // directly above it — nothing between them.
-  const children = page.locator(sel.MENU_PANEL).locator(':scope > *');
-  await expect(children.last()).toHaveAttribute('data-testid', 'theme-group');
-  await expect(children.nth(-2)).toHaveAttribute(
-    'data-testid',
-    'menu-item-sessions',
-  );
-  const sessions = await children.nth(-2).boundingBox();
-  const group = await children.last().boundingBox();
-  expect(group.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
+  // Then the panel's rows, top to bottom, are the session band, the rule,
+  // the every-time band, the color-mode group, and Notifications last.
+  const ids = page
+    .locator(sel.MENU_PANEL)
+    .locator(":scope > *")
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-testid")));
+  expect(await ids).toEqual([
+    "menu-item-archive",
+    "menu-item-skills",
+    "menu-item-persona",
+    "menu-item-tools",
+    "menu-item-mcp",
+    "menu-separator",
+    "menu-item-new-session",
+    "menu-item-applets",
+    "menu-item-sessions",
+    "theme-group",
+    "menu-item-notifications",
+  ]);
 });
 
 test("the menu's Sessions item opens the drawer at phone width", async ({

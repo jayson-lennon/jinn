@@ -202,6 +202,36 @@ test("the sidebar's + button is as tall as Archive at phone width", async ({
   expect(Math.abs(plus.height - archive.height)).toBeLessThan(1);
 });
 
+test("the rail's Archive button is as tall as the Sessions | Library row at desktop width", async ({
+  page,
+}) => {
+  // Given the rail in place.
+  await page.setViewportSize(DESKTOP);
+
+  // Then the controls under the tabs share the tab row's height.
+  const [archive, tabs] = [
+    await controlBox(page, sel.OPEN_PICKER),
+    await controlBox(page, ".rail-toggle"),
+  ];
+  expect(Math.abs(archive.height - tabs.height)).toBeLessThan(1);
+});
+
+test("the rail's Archive button is as tall as the Sessions | Library row at phone width", async ({
+  page,
+}) => {
+  // Given the phone's drawer, slid in.
+  await page.setViewportSize(PHONE);
+  await page.locator(sel.SESSIONS_BUTTON).click();
+  await expect(page.locator(sel.RAIL)).toBeVisible();
+
+  // Then the controls under the tabs share the tab row's height.
+  const [archive, tabs] = [
+    await controlBox(page, sel.OPEN_PICKER),
+    await controlBox(page, ".rail-toggle"),
+  ];
+  expect(Math.abs(archive.height - tabs.height)).toBeLessThan(1);
+});
+
 test("the sidebar's + button sits to the right of Archive on one row", async ({
   page,
 }) => {

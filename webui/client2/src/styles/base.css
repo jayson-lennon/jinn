@@ -13,12 +13,15 @@ body { background: var(--bg); color: var(--fg); }
 .app { display: grid; grid-template-columns: 260px minmax(0, 1fr); overflow: hidden; }
 
 /* A reader who asked the system for less motion gets it: the spinner's dots
-   and the busy mark's halo stop moving and simply sit. The busy dot itself
-   stays drawn, so a running session is still marked — only the motion goes. */
+   and the busy mark's arc stop moving and simply sit. The busy ring itself
+   stays drawn — a partial ring at rest — so a running session is still
+   marked; only the motion goes. The busy rule names the row too, because
+   rail.css is imported after this file and its rule would otherwise win on
+   order alone. */
 @media (prefers-reduced-motion: reduce) {
   .spinner::before,
   .spinner::after,
   .spinner > i { animation: none; opacity: .6; transform: none; }
-  .session-busy::after { animation: none; transform: none; opacity: 0; }
+  .session .session-busy::after { animation: none; }
 }
 

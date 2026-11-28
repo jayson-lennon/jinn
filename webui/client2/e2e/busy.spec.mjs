@@ -40,3 +40,30 @@ test("a settled turn leaves the composer idle", async ({ page }) => {
   // Then Send is back.
   await expect(page.locator(sel.SEND)).toBeVisible();
 });
+
+test("a busy session row shows the busy mark", async ({ page }) => {
+  // Given a session running a turn.
+  await startBusyTurn(page);
+
+  // Then its row in the rail carries the busy mark.
+  await expect(page.locator(sel.ROW_BUSY)).toBeVisible();
+});
+
+test("the busy mark still shows with reduced motion on", async ({ page }) => {
+  // Given a reader who asked the system for less motion.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+
+  // When a session runs a turn.
+  await startBusyTurn(page);
+
+  // Then the row's busy mark is on screen, and its ring is drawn — the
+  // animation is off and the mark is not hidden to get there.
+  const mark = page.locator(sel.ROW_BUSY);
+  await expect(mark).toBeVisible();
+  const ring = await mark.evaluate((node) => {
+    const style = getComputedStyle(node, "::after");
+    return { animation: style.animationName, opacity: style.opacity };
+  });
+  expect(ring.animation).toBe("none");
+  expect(ring.opacity).not.toBe("0");
+});

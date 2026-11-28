@@ -162,6 +162,9 @@ export const sel = {
   REFRESH_MODELS: '[data-testid="refresh-models"]',
   MENU_ITEM_NEW_SESSION: '[data-testid="menu-item-new-session"]',
   MENU_ITEM_SESSIONS: '[data-testid="menu-item-sessions"]',
+  MENU_ITEM_NOTIFICATIONS: '[data-testid="menu-item-notifications"]',
+  /** The rule between the menu's session band and its every-time band. */
+  MENU_SEPARATOR: '[data-testid="menu-separator"]',
   NEW_SESSION_MODAL: '[data-testid="new-session-modal"]',
   NEW_SESSION_PROJECT: '[data-testid="new-session-project"]',
   NEW_SESSION_LIFECYCLE: '[data-testid="new-session-lifecycle"]',
