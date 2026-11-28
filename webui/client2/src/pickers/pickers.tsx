@@ -19,6 +19,8 @@ export interface ToolsModalProps {
   /** Withholds or re-permits one tool, by name. The write lands at once. */
   readonly onToggle: (tool: string) => void;
   readonly onClose: () => void;
+  /** True while the rows are still on their way. */
+  readonly loading?: boolean;
 }
 
 /** The tools modal: one row per tool the session's registry offers. */
@@ -31,6 +33,7 @@ export function ToolsModal(props: ToolsModalProps): JSX.Element {
       filter={props.filter}
       onFilter={props.onFilter}
       onClose={props.onClose}
+      loading={props.loading}
     >
       <ul class="modal-list picker-rows tools-rows" data-testid="tools-rows">
         <For each={props.rows}>
@@ -74,6 +77,8 @@ export interface McpModalProps {
   /** Enables or disables one server for the session, by name. */
   readonly onToggle: (server: string) => void;
   readonly onClose: () => void;
+  /** True while the rows are still on their way. */
+  readonly loading?: boolean;
 }
 
 /** The MCP servers modal: one row per `[mcp.<name>]` entry in `jinn.toml`. */
@@ -86,6 +91,7 @@ export function McpModal(props: McpModalProps): JSX.Element {
       filter={props.filter}
       onFilter={props.onFilter}
       onClose={props.onClose}
+      loading={props.loading}
     >
       <ul class="modal-list picker-rows mcp-rows" data-testid="mcp-rows">
         <For each={props.rows}>
@@ -136,6 +142,8 @@ export interface PersonaModalProps {
   /** Switches the session's persona, by name. */
   readonly onSwitch: (persona: string) => void;
   readonly onClose: () => void;
+  /** True while the rows are still on their way. */
+  readonly loading?: boolean;
 }
 
 /** The persona modal: the catalog's personas, the session's own marked. */
@@ -148,6 +156,7 @@ export function PersonaModal(props: PersonaModalProps): JSX.Element {
       filter={props.filter}
       onFilter={props.onFilter}
       onClose={props.onClose}
+      loading={props.loading}
     >
       <ul class="modal-list picker-rows persona-rows" data-testid="persona-rows">
         <For each={props.rows}>

@@ -17,13 +17,13 @@ async function settled(): Promise<void> {
   await Promise.resolve();
 }
 
-type Snapshot = Extract<ServerMsg, { type: 'snapshot' }>;
+type SessionMeta = Extract<ServerMsg, { type: 'session_meta' }>;
 
-/** A `snapshot` frame for `s1` with every field defaulted, overridable by
- *  name. */
-function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+/** A `session_meta` frame for `s1` with every field defaulted, overridable
+ *  by name. */
+function sessionMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
   return {
-    type: 'snapshot',
+    type: 'session_meta',
     protocol: BUNDLE_PROTOCOL_VERSION,
     session_id: 's1',
     phase: { session_id: 's1', phase: 'Idle', queue_len: 0 },
@@ -32,22 +32,34 @@ function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     persona: 'persona',
     context_label: '',
     revision: 1,
-    entries: [],
-    entries_before: 0,
-    sessions: [],
-    library: [],
-    hydrating: false,
     theme: 'dark',
     prompt_templates: [],
     ...overrides,
   };
 }
 
+/** The three frames a page's new view arrives as, for `s1`, in the order
+ *  the server sends them: the session lists, the header, the transcript
+ *  tail (empty). */
+function snapshotFrames(overrides: Partial<SessionMeta> = {}): ServerMsg[] {
+  const meta = sessionMeta(overrides);
+  return [
+    { type: 'sessions', rows: [], library: [], hydrating: false },
+    meta,
+    { type: 'transcript_tail', session_id: meta.session_id ?? 's1', entries: [], entries_before: 0 },
+  ];
+}
+
+/** Applies each frame in order, as the socket would deliver them. */
+function applyAll(store: ClientStore, frames: ServerMsg[]): void {
+  for (const frame of frames) apply(store, frame);
+}
+
 /** The page's starting point for a modal test: committed to `s1`, with the
  *  dash's directory row landed and the modal opened over it on the seed. */
 async function openedOn(seed = '~/code'): Promise<ClientStore> {
   const store = createStore();
-  apply(store, snapshot());
+  applyAll(store, snapshotFrames());
   await settled();
   apply(store, {
     type: 'session_stats',
@@ -68,7 +80,7 @@ describe('openCwdModal', () => {
   it('seeds the draft and asks for the first check at once', async () => {
     // Given a page viewing s1.
     const store = createStore();
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // When the modal is opened on the dash's directory row.
@@ -85,7 +97,7 @@ describe('openCwdModal', () => {
   it('closes the dash it was opened from', async () => {
     // Given a page with its dash open.
     const store = createStore();
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
     openDash(store, () => {});
 
@@ -252,7 +264,7 @@ describe('resetCwd', () => {
     await settled();
 
     // When a snapshot lands: the page switched sessions.
-    apply(store, snapshot({ session_id: 's2' }));
+    applyAll(store, snapshotFrames({ session_id: 's2' }));
     await settled();
 
     // Then the modal is closed and holds nothing.

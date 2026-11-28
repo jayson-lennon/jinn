@@ -104,10 +104,15 @@ pub struct SessionRowBody {
     pub depth: u32,
 }
 
-/// The whole state a page needs on a fresh connect: the active session,
-/// its phase, model and title, its transcript, and the session list.
+/// The viewed session's header: which session the page is now looking at,
+/// and everything about it that is not its transcript.
+///
+/// Sent on a fresh connect, on a reconnect that cannot resume, and whenever
+/// the active session changes — always between a [`SessionsBody`] and a
+/// [`TranscriptTailBody`]. It is small, so it lands on a slow link long
+/// before the transcript behind it does.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SnapshotBody {
+pub struct SessionMetaBody {
     /// The protocol version the server speaks.
     pub protocol: u16,
     /// The instance's active session, or `None` when none is active.
@@ -122,7 +127,7 @@ pub struct SnapshotBody {
     pub persona: String,
     /// The active session's context usage figure, as the terminal's own
     /// function formats it (empty when no session is active). The status bar
-    /// shows it beside the persona. The snapshot carries it so the bar is
+    /// shows it beside the persona. The header carries it so the bar is
     /// whole the moment a page lands or switches: the tick that pushes the
     /// figure only speaks when it changes, and an idle session never does.
     pub context_label: String,
@@ -130,25 +135,6 @@ pub struct SnapshotBody {
     /// in `Hello` so the server can tell a safe incremental resume from
     /// one that needs the whole transcript again.
     pub revision: u64,
-    /// The newest part of the active session's transcript, in order: at
-    /// most [`TAIL_MAX_ENTRIES`] entries or [`TAIL_MAX_BYTES`] of wire
-    /// bytes, whichever comes first. Older entries load a page at a time
-    /// through `MoreEntries`.
-    pub entries: Vec<EntryEnvelope>,
-    /// How many entries precede the oldest one carried — how much older
-    /// history a scroll to the top can still load.
-    pub entries_before: usize,
-    /// The loaded sessions the sidebar shows.
-    pub sessions: Vec<SessionRowBody>,
-    /// The library members the sidebar's Library view shows.
-    pub library: Vec<SessionRowBody>,
-    /// Whether the instance is still loading its saved sessions at startup.
-    ///
-    /// True while startup hydration is running, so the rows above are a
-    /// partial list and more will arrive; false once every saved session
-    /// has landed, none were saved, or the read failed. The page keeps its
-    /// loading indicator up until a frame carries `false`.
-    pub hydrating: bool,
     /// The persisted color mode — `light`, `dark`, or `system` — applied
     /// before the transcript's first paint.
     pub theme: String,
@@ -156,6 +142,27 @@ pub struct SnapshotBody {
     /// what the composer's `#` popup filters as the user types. Empty when
     /// no session is active or none has been discovered.
     pub prompt_templates: Vec<PromptTemplateBody>,
+}
+
+/// The viewed session's transcript, newest part first: the frame a page's
+/// `SessionMeta` header leaves it waiting for.
+///
+/// It is sent after the header, as its own frame, because it is the one
+/// large frame a fresh page needs — at most [`TAIL_MAX_ENTRIES`] entries or
+/// [`TAIL_MAX_BYTES`] of wire bytes, whichever comes first. Split from the
+/// header, the sidebar and model label are usable before it lands; kept
+/// whole, it is the slow link's whole problem. Older entries load a page
+/// at a time through `MoreEntries`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptTailBody {
+    /// The session the entries belong to: a page that has already switched
+    /// away drops the frame rather than show them under another header.
+    pub session_id: SessionId,
+    /// The newest part of the transcript, in order.
+    pub entries: Vec<EntryEnvelope>,
+    /// How many entries precede the oldest one carried — how much older
+    /// history a scroll to the top can still load.
+    pub entries_before: usize,
 }
 
 /// One transcript entry on the wire.
