@@ -30,6 +30,16 @@ test("a user message renders its markdown and links its addresses", async ({ pag
   await expect(link).toHaveAttribute("target", "_blank");
 });
 
+test("a user message keeps the list numbers it was written with", async ({ page }) => {
+  // Given a user message holding a list whose numbers skip.
+  await sendAndWaitForEcho(page, "1. Foo\n3. Bar");
+
+  // Then the user entry shows each item's written number, not a renumbered
+  // count.
+  const userEntry = page.locator(`${sel.TRANSCRIPT} ${sel.ENTRY("user")}`).last();
+  await expect(userEntry.locator(".ol-number")).toHaveText(["1.", "3."]);
+});
+
 test("the Sources block collapses to its count and opens to linked titles", async ({
   page,
   jinn,
