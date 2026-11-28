@@ -10,10 +10,11 @@
 // stylesheet pins the rail in place and hides the scrim, so the open
 // flag is simply inert there.
 
-import { For, Show, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { ClientStore } from '../store/store';
 import { isUnread, listHasUnread } from './unread';
+import { subtreeCount } from './tree_count';
 import { Runs } from '../pickers/runs';
 import { beginSessionLoad } from '../overlays/session_load';
 
@@ -21,6 +22,30 @@ import { beginSessionLoad } from '../overlays/session_load';
  *  step, a child in the rail's Sessions list, so the two trees on the page
  *  read as one design. */
 const PICKER_INDENT_PX = 14;
+
+/** Which of the row menu's two tree items is armed for a confirm. */
+type TreeAction = 'archive' | 'teardown';
+
+/** The row menu's popup, measured: about 170px for its five items. */
+const POPUP_HEIGHT_PX = 170;
+
+/**
+ * Which way a row's popup should open so it stays on the page: down when
+ * the room below the row covers the popup, and up otherwise. Measured from
+ * the row's own bottom edge against the viewport, so the answer follows
+ * the window rather than the row's position in the list.
+ */
+export function popupOpensUp(rowBottom: number, viewportHeight: number): boolean {
+  return viewportHeight - rowBottom < POPUP_HEIGHT_PX;
+}
+
+/** The item's label at rest, and its confirm line once armed. */
+function treeItemLabel(action: TreeAction, count: number | null): string {
+  if (action === 'archive') {
+    return count === null ? 'archive tree' : `archive ${count} sessions?`;
+  }
+  return count === null ? 'teardown + archive tree' : `teardown + archive ${count} sessions?`;
+}
 
 /**
  * A timestamp as the picker's row shows it: `YYYY-MM-DD HH:MM`, in the
@@ -49,6 +74,14 @@ export function SessionRail(props: RailProps): JSX.Element {
   const setOpen = props.setOpen;
   const [picker, setPicker] = createSignal(false);
   const [menuFor, setMenuFor] = createSignal<string | null>(null);
+  // A tree item, armed. The first tap on **teardown + archive tree** or
+  // **archive tree** arms it into a confirm line naming the subtree's
+  // size; the second tap on the same item runs it. One armed item at a
+  // time, named by its row and which of the two tree actions it is.
+  const [armed, setArmed] = createSignal<{ id: string; action: TreeAction } | null>(null);
+  // Which way the open popup faces, decided once at open from the row's
+  // own position — see `popupOpensUp`.
+  const [opensUp, setOpensUp] = createSignal(false);
 
   const activate = (id: string): void => {
     // The overlay goes up before the request leaves, so it is raised in the
@@ -80,6 +113,39 @@ export function SessionRail(props: RailProps): JSX.Element {
     props.send({ type: 'teardown_session', session_id: id });
     setMenuFor(null);
   };
+  // The terminal's `A` and `X`, behind the terminal's own confirmation: a
+  // first tap arms the item into a confirm line, a second tap on the same
+  // item publishes the tree command and closes the menu. Nothing is
+  // pre-checked — the store and lifecycle actors own the tree-wide busy
+  // refusal, and it reaches the page as a toast.
+  const treeItem = (id: string, action: TreeAction): void => {
+    if (isArmed(id, action)) {
+      if (action === 'archive') {
+        props.send({ type: 'archive_session_tree', root: id });
+      } else {
+        props.send({ type: 'teardown_session_tree', root: id });
+      }
+      setArmed(null);
+      setMenuFor(null);
+      return;
+    }
+    setArmed({ id, action });
+  };
+  const isArmed = (id: string, action: TreeAction): boolean =>
+    armed()?.id === id && armed()?.action === action;
+  // The armed confirm line drops whenever the menu closes — an outside
+  // click, Escape, another row's kebab, a sent command — and on every
+  // `sessions` frame: the tree can change under an armed confirm (a fork
+  // lands, a child settles) and a held count would go stale. Both ride
+  // one effect over the two facts, so no close path can forget the arm.
+  createEffect(
+    // Compute (tracked): the open menu's row, and the list itself.
+    () => [menuFor(), props.store.state.sessions] as const,
+    // Effect (untracked): any change to either drops the arm.
+    () => {
+      setArmed(null);
+    },
+  );
 
   // Escape closes the top overlay: the kebab popup, then the drawer. The
   // menu and every modal register their own listener and stop the event
@@ -110,6 +176,13 @@ export function SessionRail(props: RailProps): JSX.Element {
 
   const rows = (): import('../protocol/protocol').SessionRow[] =>
     props.store.state.railView === 'library' ? props.store.state.library : props.store.state.sessions;
+
+  // One tree item's text: its label at rest, or — once armed — the confirm
+  // line naming how many loaded sessions the subtree holds. The count is
+  // read from the list the rail is showing, at render, so it follows the
+  // store rather than a value captured when the item was armed.
+  const treeLabel = (id: string, action: TreeAction): string =>
+    treeItemLabel(action, isArmed(id, action) ? subtreeCount(rows(), id) : null);
 
   // A tab is marked when its own list holds an unread row, so the mark
   // always points at a row the user can find by selecting the tab.
@@ -215,7 +288,14 @@ export function SessionRail(props: RailProps): JSX.Element {
                         aria-expanded={menuFor() === row.session_id ? 'true' : 'false'}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setMenuFor(menuFor() === row.session_id ? null : row.session_id);
+                          const opening = menuFor() !== row.session_id;
+                          if (opening) {
+                            const rect = e.currentTarget.closest('.session-row')?.getBoundingClientRect();
+                            setOpensUp(
+                              popupOpensUp(rect?.bottom ?? 0, window.innerHeight),
+                            );
+                          }
+                          setMenuFor(opening ? row.session_id : null);
                         }}
                       >
                         ⋮
@@ -224,6 +304,7 @@ export function SessionRail(props: RailProps): JSX.Element {
                         <div
                           class="row-menu-popup"
                           data-testid="row-menu-popup"
+                          data-open={opensUp() ? 'up' : 'down'}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
@@ -242,6 +323,19 @@ export function SessionRail(props: RailProps): JSX.Element {
                           >
                             teardown + archive
                           </button>
+                          {/* The tree items arm on the first tap — the
+                              label becomes a confirm line naming the
+                              loaded subtree's size — and run on the
+                              second. */}
+                          <button
+                            type="button"
+                            class="row-menu-item"
+                            data-testid="row-menu-teardown-tree"
+                            data-armed={isArmed(row.session_id, 'teardown') ? 'true' : 'false'}
+                            onClick={() => treeItem(row.session_id, 'teardown')}
+                          >
+                            {treeLabel(row.session_id, 'teardown')}
+                          </button>
                           <button
                             type="button"
                             class="row-menu-item"
@@ -249,6 +343,15 @@ export function SessionRail(props: RailProps): JSX.Element {
                             onClick={() => archive(row.session_id)}
                           >
                             archive
+                          </button>
+                          <button
+                            type="button"
+                            class="row-menu-item"
+                            data-testid="row-menu-archive-tree"
+                            data-armed={isArmed(row.session_id, 'archive') ? 'true' : 'false'}
+                            onClick={() => treeItem(row.session_id, 'archive')}
+                          >
+                            {treeLabel(row.session_id, 'archive')}
                           </button>
                         </div>
                       </Show>

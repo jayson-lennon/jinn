@@ -148,7 +148,9 @@ export const sel = {
   ROW_MENU: '[data-testid="row-menu"]',
   ROW_MENU_LIBRARY: '[data-testid="row-menu-library"]',
   ROW_MENU_TEARDOWN: '[data-testid="row-menu-teardown"]',
+  ROW_MENU_TEARDOWN_TREE: '[data-testid="row-menu-teardown-tree"]',
   ROW_MENU_ARCHIVE: '[data-testid="row-menu-archive"]',
+  ROW_MENU_ARCHIVE_TREE: '[data-testid="row-menu-archive-tree"]',
   /** The row's busy dot, present while a turn runs or a teardown is in flight. */
   ROW_BUSY: '[data-testid="session-row"] [data-testid="session-busy"]',
   /** The toast region's rows: every refusal and failure the page reports. */
@@ -420,6 +422,35 @@ export async function archiveThroughRowMenu(page, sessionId) {
 export async function teardownThroughRowMenu(page, sessionId) {
   await page.locator(`${sel.ROW_WRAP(sessionId)} ${sel.ROW_MENU}`).click();
   await page.locator(sel.ROW_MENU_TEARDOWN).click();
+}
+
+/**
+ * Arms a row's tree item: opens the `⋮` and taps the item once, so it
+ * turns into its confirm line. Nothing is sent yet. The caller asserts on
+ * the armed item and then confirms, or lets the menu close to disarm.
+ *
+ * @param {import('@playwright/test').Page} page the test's own page.
+ * @param {string} sessionId the session whose row holds the `⋮`.
+ * @param {"archive" | "teardown"} action which tree item to arm.
+ * @returns {Promise<import('@playwright/test').Locator>} the armed item.
+ */
+export async function armTreeItem(page, sessionId, action) {
+  await page.locator(`${sel.ROW_WRAP(sessionId)} ${sel.ROW_MENU}`).click();
+  const item = page.locator(
+    `${sel.ROW_WRAP(sessionId)} ${action === "archive" ? sel.ROW_MENU_ARCHIVE_TREE : sel.ROW_MENU_TEARDOWN_TREE}`,
+  );
+  await item.click();
+  return item;
+}
+
+/** Archives the whole subtree of the session whose row holds the `⋮`. */
+export async function archiveTreeThroughRowMenu(page, sessionId) {
+  await (await armTreeItem(page, sessionId, "archive")).click();
+}
+
+/** Tears down the root, then archives its whole subtree, through the row's `⋮`. */
+export async function teardownTreeThroughRowMenu(page, sessionId) {
+  await (await armTreeItem(page, sessionId, "teardown")).click();
 }
 
 /** The id of the session the page is viewing, or null when none is. */

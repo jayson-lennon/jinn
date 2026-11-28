@@ -1744,6 +1744,18 @@ fn client_variant_carries_its_snake_case_tag() {
             },
             "teardown_session",
         ),
+        (
+            ClientMsg::ArchiveSessionTree {
+                root: SessionId::new(),
+            },
+            "archive_session_tree",
+        ),
+        (
+            ClientMsg::TeardownSessionTree {
+                root: SessionId::new(),
+            },
+            "teardown_session_tree",
+        ),
         (ClientMsg::NewSessionOptions, "new_session_options"),
         (
             ClientMsg::CreateSession {
@@ -2188,6 +2200,36 @@ fn client_teardown_session_round_trips() {
     // Given a request to tear down and archive a session.
     let msg = ClientMsg::TeardownSession {
         session_id: SessionId::new(),
+    };
+
+    // When it round-trips.
+    let back = roundtrip(&msg);
+
+    // Then it is unchanged.
+    assert_eq!(back, msg);
+}
+
+#[rstest]
+#[test]
+fn client_archive_session_tree_round_trips() {
+    // Given a request to archive a session's whole subtree.
+    let msg = ClientMsg::ArchiveSessionTree {
+        root: SessionId::new(),
+    };
+
+    // When it round-trips.
+    let back = roundtrip(&msg);
+
+    // Then it is unchanged.
+    assert_eq!(back, msg);
+}
+
+#[rstest]
+#[test]
+fn client_teardown_session_tree_round_trips() {
+    // Given a request to tear down a subtree's root, then archive the subtree.
+    let msg = ClientMsg::TeardownSessionTree {
+        root: SessionId::new(),
     };
 
     // When it round-trips.

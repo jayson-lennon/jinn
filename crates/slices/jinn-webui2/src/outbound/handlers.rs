@@ -821,20 +821,35 @@ impl MsgHandler<jinn_session_lifecycle_msg::SessionTeardownFinished> for Outboun
     }
 }
 
-/// Turns one `SessionTeardownFinished` into the frame the rail needs: the
-/// busy dot drops.
+/// Turns one `SessionTeardownFinished` into the frames the rail needs: the
+/// busy dot drops, and a failed teardown tells every page why.
 ///
 /// The lifecycle actor publishes this on every outcome — success, failure,
 /// a refusal before anything spawned, a cancel — so the id is removed
 /// whether or not it was ever marked. A successful teardown-and-archive
 /// clears the dot here a moment before the archive removes the row; that
 /// is the actor's own publish order.
+///
+/// An `error` is the one fact that says the session is still open and
+/// will not be archived — a failing script, a tree refused because a
+/// member was busy — so it is broadcast as the page's one refusal surface,
+/// the toast. A busy subtree publishes one failed finish per member, so a
+/// page sees one toast per member; nothing here collapses them, exactly
+/// as the terminal raises one hint per member.
 pub(crate) fn teardown_finished(
     handle: &super::OutboundHandle,
     msg: &jinn_session_lifecycle_msg::SessionTeardownFinished,
 ) {
     handle.clear_tearing_down(&msg.session_id);
     sessions_changed(handle);
+    let Some(error) = &msg.error else {
+        return;
+    };
+    handle.broadcast(&jinn_webui2_msg::ServerMsg::Error(
+        jinn_webui2_msg::ErrorBody {
+            message: format!("could not tear down session {}: {error}", msg.session_id),
+        },
+    ));
 }
 
 impl MsgHandler<jinn_session_lifecycle_msg::SessionCwdChanged> for OutboundActor {

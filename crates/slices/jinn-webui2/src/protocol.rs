@@ -111,6 +111,8 @@ pub async fn dispatch(
         ClientMsg::TeardownSession { session_id } => {
             actions::teardown_session(out, session_id).await
         }
+        ClientMsg::ArchiveSessionTree { root } => actions::archive_session_tree(out, root).await,
+        ClientMsg::TeardownSessionTree { root } => actions::teardown_session_tree(out, root).await,
         ClientMsg::PushSubscribe(subscription) => {
             actions::push_subscribe(out, subscription.endpoint, subscription.keys)
         }

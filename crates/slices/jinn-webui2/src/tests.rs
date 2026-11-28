@@ -28,11 +28,13 @@ use jinn_session_history_msg::{
     ChatEntryPinChanged, PinChatEntry, SetEntryContextOverride, UnpinChatEntry,
 };
 use jinn_session_lifecycle_msg::{
-    CloseSession, SessionCwdChanged, SessionTeardownFinished, SessionTeardownStarted, SetSessionCwd,
+    CloseSession, SessionCwdChanged, SessionTeardownFinished, SessionTeardownStarted,
+    SetSessionCwd, TeardownSessionTree,
 };
 use jinn_session_msg::MarkSessionInteracted;
 use jinn_session_store_msg::{
-    ArchiveSession, PersistSession, SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
+    ArchiveSession, ArchiveSessionTree, PersistSession, SessionForkRequested, SessionLoadRequested,
+    SetSessionLibrary,
 };
 use jinn_slices::bus::BusService;
 use jinn_webui2_msg::{ClientMsg, CwdVerdict, EntryEnvelope, ServerMsg};
@@ -5843,6 +5845,94 @@ async fn teardown_of_a_busy_session_names_the_busy_reason() {
 }
 
 // ---------------------------------------------------------------------------
+// Archive tree / teardown tree (the terminal's `A` and `X`)
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn archive_tree_publishes_the_store_command() {
+    // Given a page with one live, idle session.
+    let h = harness();
+    let id = active_id(&h.state);
+
+    // When the page archives its tree.
+    let reply = dispatch(
+        ClientMsg::ArchiveSessionTree { root: id.clone() },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the store actor's tree command is published, naming the root,
+    // and nothing is replied.
+    let commands = h.audit.of_type::<ArchiveSessionTree>();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].root, id);
+    assert!(reply.frames.is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn teardown_tree_publishes_the_lifecycle_command() {
+    // Given a page with one live, idle session.
+    let h = harness();
+    let id = active_id(&h.state);
+
+    // When the page tears down its tree.
+    let reply = dispatch(
+        ClientMsg::TeardownSessionTree { root: id.clone() },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the lifecycle actor's tree command is published, naming the
+    // root, and nothing is replied.
+    let commands = h.audit.of_type::<TeardownSessionTree>();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].root, id);
+    assert!(reply.frames.is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn teardown_tree_with_a_busy_child_publishes_anyway() {
+    // Given a parent whose one child is running a turn.
+    let h = harness();
+    let parent = active_id(&h.state);
+    let child = link_session(
+        &h,
+        &parent,
+        "child",
+        jinn_session_msg::SessionOrigin::Fork,
+        1,
+    );
+    h.state
+        .write()
+        .session
+        .get_mut(&child)
+        .expect("the child was just inserted")
+        .begin_streaming();
+
+    // When the page tears down the parent's tree.
+    let reply = dispatch(
+        ClientMsg::TeardownSessionTree {
+            root: parent.clone(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the command is published regardless — the lifecycle actor owns
+    // the tree-wide busy check — and nothing is replied.
+    let commands = h.audit.of_type::<TeardownSessionTree>();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].root, parent);
+    assert!(reply.frames.is_empty());
+}
+
+// ---------------------------------------------------------------------------
 // Model refresh
 // ---------------------------------------------------------------------------
 
@@ -6625,13 +6715,75 @@ fn a_finished_teardown_clears_a_flag_that_was_never_set() {
         },
     );
 
-    // Then the page still receives one sessions frame, with the flag clear.
+    // Then the page receives the sessions frame, with the flag clear.
     let frames = drain(&mut inbox);
-    let [frame] = frames.as_slice() else {
-        panic!("expected one frame, got {frames:?}");
+    let sessions = frames
+        .iter()
+        .find_map(|frame| match frame {
+            ServerMsg::Sessions(body) => Some(body),
+            _ => None,
+        })
+        .expect("a sessions frame among the pushed frames");
+    let [row] = sessions.rows.as_slice() else {
+        panic!("one row expected, got {:?}", sessions.rows);
     };
-    let row = only_row(frame);
+    assert_eq!(row.session_id, id);
     assert!(!row.is_tearing_down);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_failed_teardown_pushes_an_error_frame_after_the_sessions_frame() {
+    // Given a page.
+    let h = harness();
+    let id = active_id(&h.state);
+    let (_id, mut inbox, _connection) = h.handle.register();
+
+    // When the lifecycle actor announces a failed teardown.
+    crate::outbound::teardown_finished(
+        &h.handle,
+        &SessionTeardownFinished {
+            session_id: id.clone(),
+            error: Some("a member session is busy".to_owned()),
+        },
+    );
+
+    // Then the sessions frame lands first and one error frame names the
+    // session and the reason after it.
+    let frames = drain(&mut inbox);
+    let [ServerMsg::Sessions(sessions), ServerMsg::Error(error)] = frames.as_slice() else {
+        panic!("expected a sessions frame then an error, got {frames:?}");
+    };
+    assert_eq!(sessions.rows.len(), 1);
+    assert_eq!(
+        error.message,
+        format!("could not tear down session {id}: a member session is busy")
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_successful_teardown_pushes_no_error_frame() {
+    // Given a page whose session is marked as tearing down.
+    let h = harness();
+    let id = active_id(&h.state);
+    h.handle.mark_tearing_down(&id);
+    let (_id, mut inbox, _connection) = h.handle.register();
+
+    // When the lifecycle actor announces the teardown finished cleanly.
+    crate::outbound::teardown_finished(
+        &h.handle,
+        &SessionTeardownFinished {
+            session_id: id,
+            error: None,
+        },
+    );
+
+    // Then the page receives one sessions frame and no error.
+    let frames = drain(&mut inbox);
+    let [ServerMsg::Sessions(_sessions)] = frames.as_slice() else {
+        panic!("expected one sessions frame, got {frames:?}");
+    };
 }
 
 #[rstest::rstest]

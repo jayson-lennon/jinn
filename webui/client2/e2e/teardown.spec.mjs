@@ -45,12 +45,18 @@ test("the row menu lists teardown + archive between the library toggle and archi
   await page.locator(`${sel.ROW_WRAP(id)} ${sel.ROW_MENU}`).click();
 
   // When the popup is open.
-  // Then its three items are, in order: the library toggle, teardown +
-  // archive, archive.
+  // Then its five items are, in order: the library toggle, teardown +
+  // archive, teardown + archive tree, archive, archive tree.
   const labels = await page
     .locator(`${sel.ROW_WRAP(id)} [data-testid="row-menu-popup"] .row-menu-item`)
     .allTextContents();
-  expect(labels).toEqual(["add to library", "teardown + archive", "archive"]);
+  expect(labels).toEqual([
+    "add to library",
+    "teardown + archive",
+    "teardown + archive tree",
+    "archive",
+    "archive tree",
+  ]);
 });
 
 test("teardown + archive on a session with a due teardown runs it, then the row leaves the rail", async ({
@@ -153,6 +159,19 @@ test("a failed teardown leaves the session open and drops the busy dot", async (
   await expect(page.locator(`${sel.ROW_WRAP(id)} ${sel.ROW_BUSY}`)).toHaveCount(0, {
     timeout: 5_000,
   });
+});
+
+test("a failed teardown raises a toast", async ({ page }) => {
+  // Given a session created with the failing lifecycle — its teardown
+  // exits non-zero.
+  const id = await createSessionWithLifecycle(page, FAILING_LIFECYCLE);
+
+  // When the page tears it down and archives it.
+  await teardownThroughRowMenu(page, id);
+
+  // Then the page says so: a toast is up, naming the session.
+  await expect(page.locator(sel.TOAST)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(sel.TOAST)).toContainText(`could not tear down session ${id}`);
 });
 
 /** Resolves once `relative` exists under `root`; never throws. */

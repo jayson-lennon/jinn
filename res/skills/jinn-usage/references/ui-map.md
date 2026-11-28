@@ -191,7 +191,7 @@ fixed column drawn here, and the `#` button goes away.
 | Element | What it is | See |
 | --- | --- | --- |
 | `Sessions` / `Library` | The sidebar's two-segment control. Chooses which list it shows: the loaded sessions outside the library, or the library members. Exactly one shows at a time. | `webui.md` |
-| `⋮` on a session row | The row's menu. **add to library** / **remove from library** moves the session to the other list; **teardown + archive** runs the session's teardown lifecycle and then archives it (the terminal's `x`); **archive** archives that session and skips the teardown. | `webui.md` |
+| `⋮` on a session row | The row's menu. **add to library** / **remove from library** moves the session to the other list; **teardown + archive** runs the session's teardown lifecycle and then archives it (the terminal's `x`); **teardown + archive tree** and **archive tree** act on the whole subtree — the terminal's `X` and `A` — behind a first tap that turns the item into a confirm line naming how many sessions it will take; **archive** archives that session and skips the teardown. | `webui.md` |
 | `Archive` | Opens a picker over every stored session, loaded or archived, with a title filter. | `webui.md` |
 | `+` (beside `Archive`) | A square button filled in the accent colour that opens the New session modal — the same one the menu's **New session** item opens. Shown at every time, with or without an active session; on a phone, tapping it closes the drawer. | `webui.md` |
 | A highlighted session row | The active session — the same one the TUI shows. | `webui.md` |
@@ -267,7 +267,7 @@ fixed column drawn here, and the `#` button goes away.
 | The web UI page's `☰` button and its menu | Web UI title bar and menu |
 | The web UI page's **Archive** button and the session picker it opens | Web UI sidebar |
 | A blue or gold session row, a `●` running row | Web UI sidebar |
-| A session row's `⋮` — add to library / teardown + archive / archive | Web UI sidebar, at the row's right edge |
+| A session row's `⋮` — add to library / teardown + archive / teardown + archive tree / archive / archive tree | Web UI sidebar, at the row's right edge |
 | An entry's `⋮` — Pin / Unpin, Exclude from context, Fork | Web UI transcript, at each entry's bottom-right |
 | 📌 at an entry's left edge | Web UI transcript — a pinned entry |
 | A web-search reply's sources (`Sources (N)`) | Web UI transcript, the collapsed line under the reply |
