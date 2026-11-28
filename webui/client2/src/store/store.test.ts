@@ -552,6 +552,29 @@ describe('sessions', () => {
     // Then no session is marked seen: the page is not yet viewing s1.
     expect(store.state.lastSeen.s1).toBeUndefined();
   });
+
+  it("marks the switched-to session seen when its header lands", async () => {
+    // Given a page viewing s1, while s2 has settled at noon — the list
+    // frame carrying that settle arrives before the switch, as it does on a
+    // real switch, and marks nothing because s2 is not yet viewed.
+    const store = await viewingS1();
+    apply(store, {
+      type: 'sessions',
+      rows: [sessionRow({ session_id: 's2', last_settled_at: '2026-01-01T12:00:00Z' })],
+      library: [],
+      hydrating: false,
+    });
+    await settled();
+    expect(store.state.lastSeen.s2).toBeUndefined();
+
+    // When s2's header lands — the page switches to s2.
+    apply(store, sessionMeta({ session_id: 's2', phase: { session_id: 's2', phase: 'Idle', queue_len: 0 } }));
+    await settled();
+
+    // Then s2 is marked seen at that settle, from the list the store already
+    // holds: the mark clears on the switch, with no later list frame needed.
+    expect(store.state.lastSeen.s2).toBe('2026-01-01T12:00:00Z');
+  });
 });
 
 describe('theme', () => {

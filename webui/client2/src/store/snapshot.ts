@@ -25,6 +25,7 @@ import { resetDash } from '../dash/dash';
 import { resetCwd } from '../cwd/cwd_state';
 import type { ServerMsg } from '../protocol/protocol';
 import { reloadIfStale } from '../protocol/protocol_version';
+import { markSeenOnSnapshot, saveLastSeen } from '../rail/last_seen';
 
 /** The session the most recent `session_meta` named, as that frame saw it.
  *
@@ -101,10 +102,19 @@ export function applySessionMeta(
     // The change-directory modal's draft is a path for the session the page
     // just left, and its verdict was resolved against the old cwd.
     resetCwd(s);
-    // The page is now viewing this session: whatever settled before this
-    // moment is seen when the next list frame arrives.
     resolveLoadingAfterSnapshot(loadingId, msg.session_id, s);
+    // The page is now viewing this session, so whatever already settled in
+    // it is seen — marked here, from the lists the store holds. The list
+    // frame lands *before* this one on a switch, while the page still views
+    // the session it left, so it cannot do this; and no further list frame
+    // comes until the list changes, so a mark left for it would never clear.
+    if (msg.session_id !== null) {
+      markSeenOnSnapshot(msg.session_id, s.sessions, s.library, s.lastSeen);
+    }
   });
+  if (msg.session_id !== null) {
+    saveLastSeen(store.state.lastSeen, store.state.sessions, store.state.library);
+  }
   // The transcript index follows the store: rebuilt empty, for the empty
   // transcript the header installed.
   indexSnapshot([]);
