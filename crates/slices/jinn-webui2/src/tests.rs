@@ -35,7 +35,10 @@ use jinn_session_store_msg::{
     ArchiveSession, PersistSession, SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
 };
 use jinn_slices::bus::BusService;
-use jinn_webui2_msg::{ClientMsg, CwdVerdict, EntryEnvelope, ServerMsg};
+use jinn_webui2_msg::{
+    ClientMsg, CwdVerdict, EntryEnvelope, ServerMsg, SessionMetaBody, SessionsBody,
+    TranscriptTailBody,
+};
 
 use crate::{
     actions,
@@ -854,11 +857,10 @@ async fn hello_on_a_fresh_page_answers_a_snapshot() {
     )
     .await;
 
-    // Then it receives the whole state in one frame.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert_eq!(snapshot.entries.len(), 1);
+    // Then the snapshot's tail carries the transcript.
+    let (_, _, tail) = snapshot_parts(&reply.frames);
+    let tail = tail.expect("a session is active, so the snapshot carries a tail");
+    assert_eq!(tail.entries.len(), 1);
 }
 
 #[rstest::rstest]
@@ -879,12 +881,10 @@ async fn hello_on_a_fresh_page_carries_the_context_figure() {
     )
     .await;
 
-    // Then the snapshot carries the figure, so the bar is whole on arrival
+    // Then the header carries the figure, so the bar is whole on arrival
     // with no tick to wait for — the bug left an idle session's bar empty.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert_ne!(snapshot.context_label, "");
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_ne!(meta.context_label, "");
 }
 
 #[rstest::rstest]
@@ -904,10 +904,8 @@ async fn a_snapshot_seeds_the_tick_so_an_idle_tick_is_silent_until_the_figure_ch
         &page.jump_cancelled,
     )
     .await;
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert_eq!(snapshot.context_label, "0.0%/200k");
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.context_label, "0.0%/200k");
 
     // When a tick runs with nothing changed, and then the figure changes and
     // another tick runs.
@@ -1031,10 +1029,8 @@ async fn hello_with_a_stale_revision_answers_a_snapshot() {
     .await;
 
     // Then it receives the whole transcript rather than a guess.
-    assert!(matches!(
-        reply.frames.as_slice(),
-        [ServerMsg::Snapshot(_), ..]
-    ));
+    let (_, _, tail) = snapshot_parts(&reply.frames);
+    assert!(tail.is_some());
 }
 
 #[rstest::rstest]
@@ -1056,10 +1052,8 @@ async fn hello_with_an_unknown_cursor_answers_a_snapshot() {
     .await;
 
     // Then it receives the whole transcript.
-    assert!(matches!(
-        reply.frames.as_slice(),
-        [ServerMsg::Snapshot(_), ..]
-    ));
+    let (_, _, tail) = snapshot_parts(&reply.frames);
+    assert!(tail.is_some());
 }
 
 #[rstest::rstest]
@@ -1080,11 +1074,9 @@ async fn hello_snapshot_reports_hydration_while_startup_loads_are_outstanding() 
     )
     .await;
 
-    // Then the snapshot says the saved sessions are still loading.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert!(snapshot.hydrating);
+    // Then the session lists say the saved sessions are still loading.
+    let (sessions, _, _) = snapshot_parts(&reply.frames);
+    assert!(sessions.hydrating);
 }
 
 #[rstest::rstest]
@@ -1104,11 +1096,9 @@ async fn hello_snapshot_reports_hydration_finished_once_it_is() {
     )
     .await;
 
-    // Then the snapshot says nothing is loading.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert!(!snapshot.hydrating);
+    // Then the session lists say nothing is loading.
+    let (sessions, _, _) = snapshot_parts(&reply.frames);
+    assert!(!sessions.hydrating);
 }
 
 /// Pushes `count` user entries onto the active session, so its history
@@ -1137,12 +1127,11 @@ async fn hello_on_a_fresh_page_carries_the_newest_entries_up_to_one_page() {
     )
     .await;
 
-    // Then the snapshot carries one page of the newest entries.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert_eq!(snapshot.entries.len(), jinn_webui2_msg::TAIL_MAX_ENTRIES);
-    assert_eq!(snapshot.entries_before, 50);
+    // Then the tail carries one page of the newest entries.
+    let (_, _, tail) = snapshot_parts(&reply.frames);
+    let tail = tail.expect("a session is active, so the snapshot carries a tail");
+    assert_eq!(tail.entries.len(), jinn_webui2_msg::TAIL_MAX_ENTRIES);
+    assert_eq!(tail.entries_before, 50);
 }
 
 #[rstest::rstest]
@@ -1163,11 +1152,10 @@ async fn hello_on_a_fresh_page_carries_the_oldest_entry_of_the_tail_at_index_zer
     )
     .await;
 
-    // Then the frame's first entry is history entry 50, and its last is the newest.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    let texts = snapshot
+    // Then the tail's first entry is history entry 50, and its last is the newest.
+    let (_, _, tail) = snapshot_parts(&reply.frames);
+    let tail = tail.expect("a session is active, so the snapshot carries a tail");
+    let texts = tail
         .entries
         .iter()
         .map(EntryEnvelope::entry_text)
@@ -1198,10 +1186,8 @@ async fn hello_with_a_cursor_more_than_one_page_behind_answers_a_snapshot() {
     .await;
 
     // Then it receives the bounded tail, never a replay of the gap.
-    assert!(matches!(
-        reply.frames.as_slice(),
-        [ServerMsg::Snapshot(_), ..]
-    ));
+    let (_, _, tail) = snapshot_parts(&reply.frames);
+    assert!(tail.is_some());
 }
 
 // ---------------------------------------------------------------------------
@@ -2118,6 +2104,31 @@ struct Page {
     /// dropped guard unregisters at once, and the flush skips a page
     /// nobody is connected to.
     _connection: crate::connections::ConnectionGuard,
+}
+
+/// A `hello` reply's snapshot frames, bound by kind: the session lists,
+/// the header, and the transcript tail when the reply carries one.
+///
+/// The reply is `[sessions, meta, tail?, …]` — the tail is absent when no
+/// session is active — so the binder takes the first three frames and
+/// checks nothing about what follows (`push_info`, among others).
+fn snapshot_parts(
+    frames: &[ServerMsg],
+) -> (SessionsBody, SessionMetaBody, Option<TranscriptTailBody>) {
+    let [sessions, meta, rest @ ..] = frames else {
+        panic!("a snapshot reply carries its three frames, got {frames:?}");
+    };
+    let ServerMsg::Sessions(sessions) = sessions else {
+        panic!("the first snapshot frame is the session lists, got {sessions:?}");
+    };
+    let ServerMsg::SessionMeta(meta) = meta else {
+        panic!("the second snapshot frame is the header, got {meta:?}");
+    };
+    let tail = match rest.first() {
+        Some(ServerMsg::TranscriptTail(tail)) => Some((**tail).clone()),
+        _ => None,
+    };
+    (sessions.clone(), (*meta.clone()), tail)
 }
 
 fn connected_page() -> Page {
@@ -6652,8 +6663,8 @@ fn a_snapshot_built_mid_teardown_carries_the_flag() {
 
     // Then the row the snapshot carries has the flag set — a page that
     // connects mid-teardown sees the dot from its first frame.
-    let [row] = frame.body.sessions.as_slice() else {
-        panic!("one session row expected, got {:?}", frame.body.sessions);
+    let [row] = frame.sessions.rows.as_slice() else {
+        panic!("one session row expected, got {:?}", frame.sessions.rows);
     };
     assert_eq!(row.session_id, id);
     assert!(row.is_tearing_down);
@@ -6661,7 +6672,7 @@ fn a_snapshot_built_mid_teardown_carries_the_flag() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn active_session_changed_pushes_one_snapshot() {
+async fn active_session_changed_pushes_the_snapshot_frames() {
     // Given a page.
     let h = harness();
     let (_id, mut inbox, _connection) = h.handle.register();
@@ -6674,12 +6685,17 @@ async fn active_session_changed_pushes_one_snapshot() {
         },
     );
 
-    // Then the page receives exactly one snapshot, of that session.
+    // Then the page receives the three snapshot frames, of that session.
     let frames = drain(&mut inbox);
-    let [ServerMsg::Snapshot(body)] = frames.as_slice() else {
-        panic!("one snapshot expected, got {frames:?}");
-    };
-    assert_eq!(body.session_id, Some(active_id(&h.state)));
+    let (sessions, meta, tail) = snapshot_parts(&frames);
+    assert_eq!(meta.session_id, Some(active_id(&h.state)));
+    let tail = tail.expect("a session is active, so the snapshot carries a tail");
+    assert_eq!(tail.session_id, active_id(&h.state));
+    assert!(
+        !sessions.rows.is_empty(),
+        "a seeded session appears in the list frame: {:?}",
+        sessions.rows
+    );
 }
 
 #[rstest::rstest]
@@ -7281,11 +7297,9 @@ async fn snapshot_carries_the_active_sessions_prompt_templates() {
     )
     .await;
 
-    // Then the snapshot carries the template with its name and description.
-    let [ServerMsg::Snapshot(body), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    let [template] = body.prompt_templates.as_slice() else {
+    // Then the header carries the template with its name and description.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    let [template] = meta.prompt_templates.as_slice() else {
         unreachable!("one template expected");
     };
     assert_eq!(template.name, "plan");
@@ -7316,11 +7330,12 @@ async fn hello_snapshot_of_no_active_session_carries_no_prompt_templates() {
     )
     .await;
 
-    // Then the snapshot carries an empty template list.
-    let [ServerMsg::Snapshot(body), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert_eq!(body.prompt_templates, Vec::new());
+    // Then the header carries an empty template list, and no session means
+    // no tail follows it.
+    let (sessions, meta, tail) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.prompt_templates, Vec::new());
+    assert!(tail.is_none());
+    drop(sessions);
 }
 
 #[rstest::rstest]
@@ -7454,11 +7469,9 @@ async fn hello_answers_a_snapshot_naming_the_sessions_persona() {
     )
     .await;
 
-    // Then the snapshot names it.
-    let [ServerMsg::Snapshot(snapshot), ..] = reply.frames.as_slice() else {
-        unreachable!("a fresh hello answers a snapshot");
-    };
-    assert_eq!(snapshot.persona, "reviewer");
+    // Then the header names it.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.persona, "reviewer");
 }
 
 #[rstest::rstest]
@@ -7478,8 +7491,10 @@ fn a_snapshot_of_no_session_carries_no_persona() {
         &h.handle.tearing_down(),
     );
 
-    // Then the body carries no persona — there is no session to name.
-    assert_eq!(frame.body.persona, "");
+    // Then the header carries no persona — there is no session to name — and
+    // there is no tail to send.
+    assert_eq!(frame.meta.persona, "");
+    assert!(frame.tail.is_none());
 }
 
 #[rstest::rstest]

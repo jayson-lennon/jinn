@@ -24,18 +24,18 @@ pub use payload::{
     MarketRowBody, MarketRowsBody, MarketSortBody, MarketStaleBody, MarketViewBody, McpBadgeBody,
     McpRowBody, McpRowsBody, ModelBody, ModelRowBody, ModelRowsBody, NewSessionOptionsBody,
     PersonaRowBody, PersonaRowsBody, PhaseBody, PickerRowBody, PickerRowsBody, PromptTemplateBody,
-    PromptTemplatesBody, PushInfoBody, PushKeysBody, PushSubscriptionBody, SessionRowBody,
-    SessionRowOrigin, SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody, SnapshotBody,
+    PromptTemplatesBody, PushInfoBody, PushKeysBody, PushSubscriptionBody, SessionMetaBody,
+    SessionRowBody, SessionRowOrigin, SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody,
     TAIL_MAX_BYTES, TAIL_MAX_ENTRIES, TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody,
-    TreeStatsBody, WireEntry, wire_entry,
+    TranscriptTailBody, TreeStatsBody, WireEntry, wire_entry,
 };
 pub use server::ServerMsg;
 
 #[cfg(test)]
 mod wire_tests;
 
-/// The protocol version the server stamps into every [`SnapshotBody`].
+/// The protocol version the server stamps into every [`SessionMetaBody`].
 ///
 /// A page built against a different major version refuses to apply a
 /// snapshot rather than half-render it; the browser checks it on connect.
-pub const WEBUI2_PROTOCOL_VERSION: u16 = 5;
+pub const WEBUI2_PROTOCOL_VERSION: u16 = 6;

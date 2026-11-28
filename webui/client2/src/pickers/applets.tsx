@@ -21,6 +21,8 @@ export interface AppletsModalProps {
   readonly bind: string;
   readonly onFilter: (value: string) => void;
   readonly onClose: () => void;
+  /** True while the rows are still on their way. */
+  readonly loading?: boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export function AppletsModal(props: AppletsModalProps): JSX.Element {
       filter={props.filter}
       onFilter={props.onFilter}
       onClose={props.onClose}
+      loading={props.loading}
     >
       <p
         class="applet-status"

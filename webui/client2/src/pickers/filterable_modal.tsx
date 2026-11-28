@@ -4,8 +4,9 @@
 // and Escape closes. The rows a modal lists are its own; this file holds only
 // what every one of them draws around the list.
 
-import { onCleanup } from 'solid-js';
+import { Show, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
+import { ModalLoading } from '../overlays/modal_loading';
 
 export interface FilterableModalProps {
   /** The modal's accessible name. */
@@ -20,6 +21,10 @@ export interface FilterableModalProps {
   readonly onFilter: (value: string) => void;
   /** Closes the modal. */
   readonly onClose: () => void;
+  /** True while the rows this modal asked for are still on their way. The
+   *  list gives way to a loading state, so an empty list never reads as
+   *  "nothing found" before the answer has arrived. Off by default. */
+  readonly loading?: boolean;
   readonly children: JSX.Element;
 }
 
@@ -59,7 +64,11 @@ export function FilterableModal(props: FilterableModalProps): JSX.Element {
           value={props.filter}
           onInput={(e) => props.onFilter(e.currentTarget.value)}
         />
-        {props.children}
+        {/* The filter stays while loading, so a filter typed ahead is kept
+            for the rows when they land. */}
+        <Show when={!props.loading} fallback={<ModalLoading />}>
+          {props.children}
+        </Show>
       </div>
     </div>
   );

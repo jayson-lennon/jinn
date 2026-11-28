@@ -15,6 +15,7 @@ import { For, Show, Switch, Match, createEffect, createSignal, onCleanup } from 
 import type { JSX } from '@solidjs/web';
 import type { ClientMsg } from '../protocol/protocol';
 import { type ClientStore, apply, createStore } from '../store/store';
+import { isPending, markPending } from '../store/pending';
 import { pushToast } from '../overlays/toast_state';
 import { newestEntryId } from '../transcript/transcript_entries';
 import { beginFork, clearSessionLoad } from '../overlays/session_load';
@@ -35,6 +36,7 @@ import { isIos, isStandalone, permissionLabel, pushSupported } from '../notifica
 import { reset as resetSettles } from '../notifications/notify';
 import { SessionStatus } from './status';
 import { StatusBar } from './statusbar';
+import { SlowLinkBanner } from './slow_link_banner';
 import { Dash } from '../dash/session_dash';
 import { CwdModal } from '../cwd/cwd_modal';
 import { openCwdModal } from '../cwd/cwd_state';
@@ -71,8 +73,16 @@ export function App(): JSX.Element {
       last_entry_id: newestEntryId(store.state.entries),
       revision: store.state.synced ? store.state.revision : null,
     }),
+    onHello: () => markPending(store, { type: 'hello', last_entry_id: null, revision: null }),
   });
-  const send: Send = (msg) => socket.send(msg);
+  // Every answer-bearing request is marked here, the one place a command
+  // leaves the page, so the slow-link banner and the modals' loading states
+  // know what is outstanding. The socket's own `hello` is marked by
+  // `onHello` below, since it never passes through `send`.
+  const send: Send = (msg) => {
+    markPending(store, msg);
+    socket.send(msg);
+  };
 
   // The hamburger menu's items, in panel order. An item that has no
   // destination on this page is not listed, so the panel never offers a
@@ -382,6 +392,11 @@ export function App(): JSX.Element {
             onOpenDash={() => openDash(store, send)}
           />
         </Show>
+        {/* A sibling after the status bar's Show, not inside it: the first
+            load is the slow-link case, and then no session has landed yet
+            for the bar to describe. In the column's flow, so it pushes the
+            transcript down rather than covering it. */}
+        <SlowLinkBanner store={store} />
         <Transcript store={store} send={send} />
         <SessionStatus store={store} />
         <Composer store={store} send={send} />
@@ -395,6 +410,7 @@ export function App(): JSX.Element {
       <Show when={skillsOpen()}>
         <SkillsModal
           rows={store.state.skillRows}
+          loading={isPending(store.state.pending, 'rows:skill_rows')}
           filter={store.state.skillFilter}
           onFilter={onSkillFilter}
           onToggle={(skill) => {
@@ -411,6 +427,7 @@ export function App(): JSX.Element {
       <Show when={toolsOpen()}>
         <ToolsModal
           rows={store.state.toolRows}
+          loading={isPending(store.state.pending, 'rows:tool_rows')}
           filter={store.state.toolFilter}
           onFilter={onToolFilter}
           onToggle={(tool) => {
@@ -430,6 +447,7 @@ export function App(): JSX.Element {
       <Show when={mcpOpen()}>
         <McpModal
           rows={store.state.mcpRows}
+          loading={isPending(store.state.pending, 'rows:mcp_rows')}
           filter={store.state.mcpFilter}
           onFilter={onMcpFilter}
           onToggle={(server) => {
@@ -443,6 +461,7 @@ export function App(): JSX.Element {
       <Show when={personaOpen()}>
         <PersonaModal
           rows={store.state.personaRows}
+          loading={isPending(store.state.pending, 'rows:persona_rows')}
           filter={store.state.personaFilter}
           onFilter={onPersonaFilter}
           onSwitch={(persona) => {
@@ -459,6 +478,7 @@ export function App(): JSX.Element {
       <Show when={appletsOpen()}>
         <AppletsModal
           rows={store.state.appletRows}
+          loading={isPending(store.state.pending, 'rows:applet_rows')}
           filter={store.state.appletFilter}
           serving={store.state.appletServing.serving}
           bind={store.state.appletServing.bind}

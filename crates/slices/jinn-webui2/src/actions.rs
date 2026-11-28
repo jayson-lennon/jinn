@@ -271,9 +271,10 @@ pub fn malformed() -> Reply {
 /// [`ServerMsg::Current`], so the answer is never silence. Any other case
 /// — a fresh page, a cursor the session no longer holds, a revision from
 /// before a restart, or a gap larger than one window — answers with the
-/// bounded tail as a [`ServerMsg::Snapshot`]. The page's view is replaced
-/// wholesale there, so a wrong guess can never leave a gap, and a
-/// reconnect can never replay an unbounded stretch of history.
+/// bounded tail — as the three snapshot frames, the session lists, the
+/// header and the transcript tail. The page's view is replaced wholesale
+/// there, so a wrong guess can never leave a gap, and a reconnect can never
+/// replay an unbounded stretch of history.
 pub fn hello(
     out: &OutboundHandle,
     last_entry_id: Option<&ChatEntryId>,
@@ -400,20 +401,22 @@ pub fn more_entries(out: &OutboundHandle, before: &ChatEntryId) -> Reply {
     })))
 }
 
-/// The bounded-tail snapshot for the active session, recorded as delivered.
+/// The snapshot for the active session as a page's new view — the lists,
+/// the header, the transcript tail — recorded as delivered.
 fn snapshot_reply(out: &OutboundHandle) -> Reply {
-    let frame = snapshot::snapshot(
+    let mut frame = snapshot::snapshot(
         out.state(),
         out.revisions(),
         out.settles(),
         &out.tearing_down(),
     );
-    let session_id = frame.body.session_id.clone().unwrap_or_default();
+    let session_id = frame.meta.session_id.clone().unwrap_or_default();
     out.mark_delivered(&session_id, &frame.window);
-    let crate::snapshot::SnapshotFrame { body, .. } = frame;
-    let mut body = body;
-    crate::outbound::with_status_figure(out, &mut body);
-    Reply::one(ServerMsg::Snapshot(Box::new(body)))
+    crate::outbound::with_status_figure(out, &mut frame.meta);
+    Reply {
+        frames: crate::frames::snapshot_frames(&frame),
+        ..Reply::default()
+    }
 }
 
 // ---------------------------------------------------------------------------

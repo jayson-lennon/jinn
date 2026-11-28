@@ -33,12 +33,16 @@ function sessionRow(overrides: Partial<SessionRow> = {}): SessionRow {
   } as SessionRow;
 }
 
-/** A `snapshot` frame with every field defaulted, overridable by name. The
- *  protocol is the bundle's own, so a built snapshot is one the page applies
- *  rather than one it reloads on. */
-function snapshot(overrides: Partial<Extract<ServerMsg, { type: 'snapshot' }>> = {}): Extract<ServerMsg, { type: 'snapshot' }> {
+type SessionMeta = Extract<ServerMsg, { type: 'session_meta' }>;
+type TranscriptTail = Extract<ServerMsg, { type: 'transcript_tail' }>;
+type SessionsFrame = Extract<ServerMsg, { type: 'sessions' }>;
+
+/** A `session_meta` frame for `s1` with every field defaulted, overridable
+ *  by name. The protocol is the bundle's own, so a built header is one the
+ *  page applies rather than one it reloads on. */
+function sessionMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
   return {
-    type: 'snapshot',
+    type: 'session_meta',
     protocol: BUNDLE_PROTOCOL_VERSION,
     session_id: 's1',
     phase: { session_id: 's1', phase: 'Idle', queue_len: 0 },
@@ -47,15 +51,65 @@ function snapshot(overrides: Partial<Extract<ServerMsg, { type: 'snapshot' }>> =
     persona: 'persona',
     context_label: '',
     revision: 1,
-    entries: [],
-    entries_before: 0,
-    sessions: [],
-    library: [],
-    hydrating: false,
     theme: 'dark',
     prompt_templates: [],
     ...overrides,
   };
+}
+
+/** A `transcript_tail` frame for `sessionId`, empty by default. */
+function transcriptTail(sessionId: string, overrides: Partial<TranscriptTail> = {}): TranscriptTail {
+  return {
+    type: 'transcript_tail',
+    session_id: sessionId,
+    entries: [],
+    entries_before: 0,
+    ...overrides,
+  };
+}
+
+/** The three frames a page's new view arrives as, for `s1`, in the order
+ *  the server sends them: the session lists, the header, the transcript
+ *  tail. Every override is routed to the frame that carries it.
+ *
+ *  A `session_id: null` override is a header for no active session, which
+ *  the server follows with no tail; the third frame is then absent. */
+function snapshotFrames(overrides: {
+  session_id?: string | null;
+  protocol?: number;
+  phase?: SessionMeta['phase'];
+  model_label?: string;
+  title?: string;
+  persona?: string;
+  context_label?: string;
+  revision?: number;
+  theme?: SessionMeta['theme'];
+  prompt_templates?: SessionMeta['prompt_templates'];
+  entries?: EntryEnvelope[];
+  entries_before?: number;
+  sessions?: SessionRow[];
+  library?: SessionRow[];
+  hydrating?: boolean;
+} = {}): ServerMsg[] {
+  const {
+    entries = [],
+    entries_before = 0,
+    sessions = [],
+    library = [],
+    hydrating = false,
+    ...header
+  } = overrides;
+  const meta = sessionMeta(header);
+  return [
+    { type: 'sessions', rows: sessions, library, hydrating },
+    meta,
+    ...(meta.session_id === null ? [] : [transcriptTail(meta.session_id, { entries, entries_before })]),
+  ];
+}
+
+/** Applies each frame in order, as the socket would deliver them. */
+function applyAll(store: ClientStore, frames: ServerMsg[]): void {
+  for (const frame of frames) apply(store, frame);
 }
 
 /** An entry with an id, as the snapshot's transcript carries it. */
@@ -69,7 +123,7 @@ describe('snapshot', () => {
     const store = createStore();
 
     // When a snapshot lands with a non-default fact in every slot.
-    apply(store, snapshot({
+    applyAll(store, snapshotFrames({
       session_id: 's9',
       phase: { session_id: 's9', phase: 'Working', queue_len: 2 },
       model_label: 'sonnet',
@@ -104,13 +158,13 @@ describe('snapshot', () => {
     // Given a store already viewing one session, and a reload the test can
     // see in place of the real one — the node environment has no location.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
     const restoreReload = setReload(vi.fn());
 
     // When a snapshot for another session arrives from a server speaking a
     // protocol version this bundle is not.
-    apply(store, snapshot({ protocol: BUNDLE_PROTOCOL_VERSION + 1, session_id: 's2' }));
+    applyAll(store, snapshotFrames({ protocol: BUNDLE_PROTOCOL_VERSION + 1, session_id: 's2' }));
     await settled();
     setReload(restoreReload);
 
@@ -127,7 +181,7 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot lands.
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // Then the page is synced and no longer loading more.
@@ -145,7 +199,7 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot lands for another session.
-    apply(store, snapshot({ session_id: 's2' }));
+    applyAll(store, snapshotFrames({ session_id: 's2' }));
     await settled();
 
     // Then the draft and the image survive the switch.
@@ -162,7 +216,7 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot for an idle session lands, carrying its own figure.
-    apply(store, snapshot({ session_id: 's2', context_label: '0/200k' }));
+    applyAll(store, snapshotFrames({ session_id: 's2', context_label: '0/200k' }));
     await settled();
 
     // Then the bar shows the snapshot's figure at once, with no tick needed.
@@ -178,7 +232,7 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot for no active session lands.
-    apply(store, snapshot({ session_id: null, context_label: '' }));
+    applyAll(store, snapshotFrames({ session_id: null, context_label: '' }));
     await settled();
 
     // Then the bar is empty, so the old figure never lingers.
@@ -195,7 +249,7 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot lands.
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // Then the popup is closed and its highlight reset.
@@ -213,7 +267,7 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot lands.
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // Then they are cleared: they were not this session's.
@@ -230,7 +284,7 @@ describe('snapshot', () => {
     await settled();
 
     // When the snapshot for s1 lands.
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // Then the overlay is gone.
@@ -246,18 +300,97 @@ describe('snapshot', () => {
     await settled();
 
     // When a snapshot for s2 lands first — the old session's, late.
-    apply(store, snapshot({ session_id: 's2' }));
+    applyAll(store, snapshotFrames({ session_id: 's2' }));
     await settled();
 
     // Then the overlay stays until the real one lands.
     expect(store.state.loadingSessionId).toBe('s1');
+  });
+
+  it('marks the transcript loading when the header lands, before its tail', async () => {
+    // Given a page already holding session s1's transcript.
+    const store = await viewingS1();
+    store.set((s) => {
+      s.entries = [entry('old')];
+    });
+    await settled();
+
+    // When a header for s2 lands, with its tail still in flight.
+    apply(store, sessionMeta({ session_id: 's2', phase: { session_id: 's2', phase: 'Idle', queue_len: 0 } }));
+    await settled();
+
+    // Then the transcript is cleared and marked loading — s1's entries are
+    // never shown under s2's title.
+    expect(store.state.entries).toEqual([]);
+    expect(store.state.transcriptLoading).toBe(true);
+  });
+
+  it('fills the transcript and ends loading when the tail lands', async () => {
+    // Given a page holding s2's header, still waiting on its tail.
+    const store = await viewingS1();
+    apply(store, sessionMeta({ session_id: 's2', phase: { session_id: 's2', phase: 'Idle', queue_len: 0 } }));
+    await settled();
+
+    // When the tail for s2 lands.
+    apply(store, transcriptTail('s2', { entries: [entry('e1')], entries_before: 40 }));
+    await settled();
+
+    // Then the transcript is the tail's, and loading is over.
+    expect(store.state.entries.map((e) => e.entry.id)).toEqual(['e1']);
+    expect(store.state.entriesBefore).toBe(40);
+    expect(store.state.transcriptLoading).toBe(false);
+  });
+
+  it('drops a tail for a session the page has already left', async () => {
+    // Given a page holding s2's header, while a tail for s1 is still in flight.
+    const store = await viewingS1();
+    apply(store, sessionMeta({ session_id: 's2', phase: { session_id: 's2', phase: 'Idle', queue_len: 0 } }));
+    await settled();
+
+    // When the late tail for s1 lands.
+    apply(store, transcriptTail('s1', { entries: [entry('stale')] }));
+    await settled();
+
+    // Then nothing of it lands: s1's entries never show under s2's header,
+    // and the transcript stays in its loading state.
+    expect(store.state.entries).toEqual([]);
+    expect(store.state.transcriptLoading).toBe(true);
+  });
+
+  it('takes a tail that arrives before the header write has committed', async () => {
+    // Given a page whose header for s2 is applied with its tail in the same
+    // tick — before Solid has committed the header's write.
+    const store = createStore();
+    apply(store, sessionMeta({ session_id: 's2', phase: { session_id: 's2', phase: 'Idle', queue_len: 0 } }));
+
+    // When the tail lands at once, with no microtask in between.
+    apply(store, transcriptTail('s2', { entries: [entry('e1')] }));
+    await settled();
+
+    // Then it is taken: the tail finds the session its header named, not the
+    // store's still-uncommitted previous one.
+    expect(store.state.entries.map((e) => e.entry.id)).toEqual(['e1']);
+    expect(store.state.transcriptLoading).toBe(false);
+  });
+
+  it('drops a tail that arrives before any header', async () => {
+    // Given a page that has never received a header.
+    const store = createStore();
+
+    // When a tail lands on its own.
+    apply(store, transcriptTail('s1', { entries: [entry('orphan')] }));
+    await settled();
+
+    // Then it is dropped: there is no session it can belong to.
+    expect(store.state.entries).toEqual([]);
+    expect(store.state.transcriptLoading).toBe(true);
   });
 });
 
 /** A page already holding session s1, as a frame for s2 must find it. */
 async function viewingS1(): Promise<ClientStore> {
   const store = createStore();
-  apply(store, snapshot({ session_id: 's1' }));
+  applyAll(store, snapshotFrames({ session_id: 's1' }));
   await settled();
   return store;
 }
@@ -400,6 +533,24 @@ describe('sessions', () => {
 
     // Then the seen time is that settle, the server's own.
     expect(store.state.lastSeen.s1).toBe('2026-01-01T12:00:00Z');
+  });
+
+  it('does not mark a session seen before any header has landed', async () => {
+    // Given a page that has received no header — it is not viewing any session.
+    const store = createStore();
+
+    // When a sessions frame reports s1 settled at noon, the list frame of a
+    // first load arriving ahead of its header.
+    apply(store, {
+      type: 'sessions',
+      rows: [sessionRow({ session_id: 's1', last_settled_at: '2026-01-01T12:00:00Z' })],
+      library: [],
+      hydrating: false,
+    });
+    await settled();
+
+    // Then no session is marked seen: the page is not yet viewing s1.
+    expect(store.state.lastSeen.s1).toBeUndefined();
   });
 });
 
@@ -602,7 +753,7 @@ describe('the dash', () => {
   it('lands the session statistics in the dash', async () => {
     // Given a page viewing s1 with no statistics.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When the statistics arrive.
@@ -616,7 +767,7 @@ describe('the dash', () => {
   it('lands the pin rows in the dash', async () => {
     // Given a page viewing s1.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When the pin rows arrive.
@@ -630,7 +781,7 @@ describe('the dash', () => {
   it('lands the task list in the dash', async () => {
     // Given a page viewing s1.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When the task list arrives.
@@ -650,7 +801,7 @@ describe('the dash', () => {
   it('lands the enabled MCP rows in the dash', async () => {
     // Given a page viewing s1.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When the MCP rows arrive.
@@ -664,7 +815,7 @@ describe('the dash', () => {
   it('drops the statistics for a session the page has left', async () => {
     // Given a page viewing s1.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When s2's statistics arrive.
@@ -678,7 +829,7 @@ describe('the dash', () => {
   it('drops the pin rows for a session the page has left', async () => {
     // Given a page viewing s1.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When s2's pin rows arrive.
@@ -698,7 +849,7 @@ describe('the dash', () => {
     await settled();
 
     // When a snapshot lands.
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // Then the dash is closed.
@@ -714,7 +865,7 @@ describe('the dash', () => {
     await settled();
 
     // When a snapshot lands.
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // Then the dash holds none of it.
@@ -732,7 +883,7 @@ describe('the dash', () => {
     await settled();
 
     // When a snapshot lands.
-    apply(store, snapshot());
+    applyAll(store, snapshotFrames());
     await settled();
 
     // Then no jump is pending.
@@ -742,7 +893,7 @@ describe('the dash', () => {
   it('drops a pending jump when the server refuses it', async () => {
     // Given a transcript waiting on a jump to e7.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     store.set((s) => {
       s.jumpTarget = 'e7';
     });
@@ -759,7 +910,7 @@ describe('the dash', () => {
   it('raises navigating while a jump is under way', async () => {
     // Given a page viewing a session.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     await settled();
 
     // When a pin is tapped.
@@ -773,7 +924,7 @@ describe('the dash', () => {
   it('clears navigating when the jump lands', async () => {
     // Given a page waiting on a jump to e7.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     jumpToEntry(store, () => {}, 'e7');
     await settled();
 
@@ -788,7 +939,7 @@ describe('the dash', () => {
   it('clears navigating when the server refuses the jump', async () => {
     // Given a page waiting on a jump to e7.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     jumpToEntry(store, () => {}, 'e7');
     await settled();
 
@@ -803,12 +954,12 @@ describe('the dash', () => {
   it('clears navigating on a snapshot', async () => {
     // Given a page waiting on a jump to e7.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     jumpToEntry(store, () => {}, 'e7');
     await settled();
 
     // When a session switch lands a new snapshot.
-    apply(store, snapshot({ session_id: 's2' }));
+    applyAll(store, snapshotFrames({ session_id: 's2' }));
     await settled();
 
     // Then the page is no longer navigating.
@@ -818,7 +969,7 @@ describe('the dash', () => {
   it('a cancel clears the jump and closes the overlay', async () => {
     // Given a page waiting on a jump to e7.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     jumpToEntry(store, () => {}, 'e7');
     await settled();
 
@@ -834,7 +985,7 @@ describe('the dash', () => {
   it('a cancel tells the server to stop the jump', async () => {
     // Given a page waiting on a jump to e7, with a recording socket.
     const store = createStore();
-    apply(store, snapshot({ session_id: 's1' }));
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
     const sent: ClientMsg[] = [];
     const send = (msg: ClientMsg): void => {
       sent.push(msg);

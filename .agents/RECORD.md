@@ -951,3 +951,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The web UI server pushes a session cwd change to every page as its own frame, and the dash's Directory row follows it live, including a change made in the TUI. BECAUSE: the event that re-runs discovery is the one fact announcing the write, and nothing else short of a full snapshot carried it to a page.
 - (webui2) A session cwd change from elsewhere leaves an open change-directory modal's text alone. BECAUSE: the user's half-typed path is the user's, and an update it did not ask for would overwrite it.
 - (webui2) A web UI title bar's title is drawn to one line with a CSS ellipsis and the store keeps the full title, so the rename editor always opens on the full text and a cancelled edit never renames. BECAUSE: the user required truncation to be non-destructive, and a string cut in code would have put a literal ellipsis into the saved title.
+
+- (webui2) The web UI's socket closes a connection only when no bytes have moved for 15 seconds. BECAUSE: a slow link that is delivering must not be treated as a dead browser.
+- (webui2) A page's first reply arrives as three frames: the session lists, the session header, then the transcript tail. BECAUSE: the sidebar and model label are small and must not wait behind the transcript.
+- (webui2) Only the transcript tail and an older page of entries are bulk frames; every other frame is written ahead of them. BECAUSE: a modal's rows must answer promptly even while a transcript is in flight.
+- (webui2) The page waits 45 seconds for an unanswered hello before reconnecting. BECAUSE: a large reply on a slow link can take longer than the old 10 seconds.
+- (webui2) A request unanswered for 2 seconds shows a slow-link banner under the status bar, which clears when the answer lands. BECAUSE: a skeleton that looks broken gives the user no way to tell a slow link from a dead one.
+- (webui2) A modal whose rows are pending shows a loading state instead of opening empty. BECAUSE: an empty modal reads as broken rather than as waiting.
