@@ -17,7 +17,8 @@ use std::collections::HashMap;
 use jinn_core_types::{ChatEntry, ChatEntryId, ChatEntryKind, SessionId};
 use jinn_webui2_msg::{
     DashMcpRowBody, DashMcpRowsBody, DashPinRowBody, DashPinRowsBody, DashTaskPhaseBody,
-    DashTaskRowBody, DashTasksBody, DeltaField, ServerMsg, SessionStatsBody, TreeStatsBody,
+    DashTaskRowBody, DashTasksBody, DeltaField, ServerMsg, SessionStatsBody, TitleBody,
+    TreeStatsBody,
 };
 use trouper::actor::MsgHandler;
 use trouper::context::MsgCtx;
@@ -1142,7 +1143,11 @@ pub(crate) fn with_status_figure(
     handle
         .told_status
         .lock()
-        .insert(session_id, (body.persona.clone(), label.clone()));
+        .insert(session_id.clone(), (body.persona.clone(), label.clone()));
+    // The header carries the title too, so the page is told it here: seed
+    // the tick's baseline with it, and a title that changes between this
+    // snapshot and the first tick is pushed rather than swallowed.
+    handle.remember_told_title(&session_id, &body.title);
     body.context_label = label;
 }
 
@@ -1336,6 +1341,7 @@ pub(crate) fn flush(handle: &super::OutboundHandle) {
         return;
     }
     push_drifted_queue_depths(handle);
+    push_drifted_titles(handle);
     push_status(handle);
     push_dash(handle);
     push_dash_rows(handle);
@@ -1415,6 +1421,58 @@ fn push_drifted_queue_depths(handle: &super::OutboundHandle) {
         }
         told.insert(session_id.clone(), queue_len);
         handle.broadcast(&crate::frames::phase(&session_id, phase, queue_len));
+    }
+}
+
+/// Pushes a `Title` frame for every loaded session whose title differs from
+/// what pages were last told — a first-message mint, a rename from the
+/// terminal, or a rename on another page.
+///
+/// The title is written as a plain state change with no bus event behind it,
+/// so the tick's read of committed state is the one path that sees every
+/// writer; a snapshot's `Sessions` frame already carries the rail row, and
+/// this is what carries the title bar. The first tick for a session only
+/// records its baseline, the way the queue depth does: a page that connects
+/// late is sent its snapshot, whose header carries the title, and a title
+/// frame racing ahead of it would describe a session the page has not been
+/// shown yet. The snapshot and rename paths seed the baseline with what they
+/// delivered, so a change landing between them and the first tick is pushed
+/// rather than swallowed as the baseline.
+///
+/// An untitled session resolves to the same placeholder the snapshot and the
+/// rows use, so it compares equal and an idle connection never receives this
+/// frame.
+fn push_drifted_titles(handle: &super::OutboundHandle) {
+    let titles = {
+        let guard = handle.deps.state.read();
+        guard
+            .session
+            .iter()
+            .map(|(session_id, session)| {
+                (
+                    session_id.clone(),
+                    session
+                        .title()
+                        .unwrap_or(crate::snapshot::UNTITLED)
+                        .to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut told = handle.told_titles.lock();
+    for (session_id, title) in titles {
+        match told.get(&session_id) {
+            // Unchanged: the page already holds this title.
+            Some(known) if *known == title => continue,
+            // The first tick for a session only records its baseline.
+            None => {
+                told.insert(session_id, title);
+                continue;
+            }
+            Some(_) => {}
+        }
+        told.insert(session_id.clone(), title.clone());
+        handle.broadcast(&ServerMsg::Title(TitleBody { session_id, title }));
     }
 }
 

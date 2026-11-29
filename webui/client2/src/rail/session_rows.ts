@@ -2,16 +2,18 @@
 // the row share.
 //
 // Both lists are the server's own. A `sessions` frame replaces them whole
-// and carries the hydration flag; a `title` frame is answered synchronously
-// and no bus event carries it back, so one message updates the title in
-// both places it is displayed — the bar and the sidebar row — and they
-// cannot disagree.
+// and carries the hydration flag. A `title` frame arrives from the rename
+// reply and from the server's tick, which pushes any loaded session whose
+// title changed — a first-message mint, a rename in the terminal, a rename
+// on another page — and one frame updates every place the title is drawn:
+// the row, in whichever list it sits, always; the bar, which describes the
+// viewed session, only when the frame names it.
 
 import type { ClientStore } from '../store/store';
 import { belongsToViewedSession } from '../store/store';
 import { saveLastSeen, viewedRowSettledAt } from './last_seen';
 import { notifySettles, pageChannel } from '../notifications/notify';
-import type { ServerMsg } from '../protocol/protocol';
+import type { ServerMsg, SessionRow } from '../protocol/protocol';
 
 /** `sessions`: both lists, and the hydration flag every session-list frame sets. */
 export function applySessions(store: ClientStore, msg: Extract<ServerMsg, { type: 'sessions' }>): void {
@@ -43,15 +45,23 @@ export function applySessions(store: ClientStore, msg: Extract<ServerMsg, { type
   notifySettles([...msg.rows, ...msg.library], pageChannel);
 }
 
-/** `title`: the bar and the sidebar row, from one message. */
+/** `title`: the sidebar row, and the bar when the frame names the viewed
+ *  session — from one frame.
+ *
+ *  The row is updated in whichever list holds it, whatever session the frame
+ *  names: the server pushes a title for any loaded session, and a row that
+ *  ignored its own frame would disagree with the bar as soon as the page
+ *  switched to it. The bar describes the viewed session and is written only
+ *  for it, so the bar and the row of the viewed session cannot disagree. */
 export function applyTitle(store: ClientStore, msg: Extract<ServerMsg, { type: 'title' }>): void {
-  if (!belongsToViewedSession(store, msg.session_id)) return;
+  // Read before the setter: the guard is a fact about the page, not a
+  // write, and reading it first keeps the setter a pure update.
+  const viewed = belongsToViewedSession(store, msg.session_id);
   store.set((s) => {
-    s.title = msg.title;
-    // The sidebar row shows the same title; one message updates both
-    // places it is displayed, so they cannot disagree.
-    s.sessions = s.sessions.map((row) =>
-      row.session_id === msg.session_id ? { ...row, title: msg.title } : row,
-    );
+    if (viewed) s.title = msg.title;
+    const retitle = (row: SessionRow): SessionRow =>
+      row.session_id === msg.session_id ? { ...row, title: msg.title } : row;
+    s.sessions = s.sessions.map(retitle);
+    s.library = s.library.map(retitle);
   });
 }

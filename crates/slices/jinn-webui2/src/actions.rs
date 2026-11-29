@@ -563,7 +563,9 @@ pub async fn switch_model(out: &OutboundHandle, provider_id: String) -> Reply {
 ///
 /// Mirrors the terminal's rename confirm: a trimmed, non-empty title is
 /// written with `set_title`, `touch` and `mark_interacted`, then
-/// `PersistSession`.
+/// `PersistSession`. The reply carries the title back at once; the told
+/// baseline is seeded with it so the tick's own title push sees no change
+/// and sends no second frame.
 pub async fn rename(out: &OutboundHandle, title: String) -> Reply {
     let title = title.trim().to_owned();
     if title.is_empty() {
@@ -573,6 +575,7 @@ pub async fn rename(out: &OutboundHandle, title: String) -> Reply {
     let Some(session_id) = session_id else {
         return refused(&Refusal::NoActiveSession);
     };
+    out.remember_told_title(&session_id, &title);
     out.publish(PersistSession {
         session_id: session_id.clone(),
     })
