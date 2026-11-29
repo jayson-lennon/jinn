@@ -145,6 +145,9 @@ pub struct OutboundHandle {
     /// The persona and context figure each session's pages were last told,
     /// so the tick pushes a frame only when either has actually changed.
     told_status: Arc<Mutex<HashMap<SessionId, (String, String)>>>,
+    /// The title each session's pages were last told, so the tick pushes a
+    /// `Title` frame only when a loaded session's title has actually changed.
+    told_titles: Arc<Mutex<HashMap<SessionId, String>>>,
     /// How many pages have a dash open, across every connection. The tick
     /// pushes the dash's statistics only while this is above zero.
     dash_open: Arc<Mutex<usize>>,
@@ -347,6 +350,7 @@ impl OutboundHandle {
             picker_filter: Arc::new(Mutex::new(None)),
             told_queue_lens: Arc::new(Mutex::new(std::collections::HashMap::new())),
             told_status: Arc::new(Mutex::new(HashMap::new())),
+            told_titles: Arc::new(Mutex::new(HashMap::new())),
             dash_open: Arc::new(Mutex::new(0)),
             told_dash: Arc::new(Mutex::new(HashMap::new())),
             told_dash_rows: Arc::new(Mutex::new(HashMap::new())),
@@ -435,6 +439,14 @@ impl OutboundHandle {
     /// Records that a session's teardown command is no longer running.
     pub(crate) fn clear_tearing_down(&self, session_id: &SessionId) {
         self.tearing_down.lock().remove(session_id);
+    }
+
+    /// Records the title a frame just delivered for a session, so the tick's
+    /// next comparison against it is a change and not a first-sight baseline.
+    pub(crate) fn remember_told_title(&self, session_id: &SessionId, title: &str) {
+        self.told_titles
+            .lock()
+            .insert(session_id.clone(), title.to_owned());
     }
 
     /// The sessions whose teardown command is running, as a snapshot clone

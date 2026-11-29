@@ -2331,6 +2331,143 @@ fn a_tick_with_an_unchanged_queue_sends_no_phase_frame() {
     );
 }
 
+/// Sets the active session's title, the way a first-message mint does.
+fn set_active_title(page: &Page, title: &str) {
+    page.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_title(title.to_owned());
+}
+
+/// Every `Title` frame among `frames`.
+fn title_frames(frames: &[ServerMsg]) -> Vec<(&jinn_core_types::SessionId, &str)> {
+    frames
+        .iter()
+        .filter_map(|frame| match frame {
+            ServerMsg::Title(body) => Some((&body.session_id, body.title.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[rstest::rstest]
+#[test]
+fn a_changed_title_reaches_the_page_on_the_next_tick() {
+    // Given a connected page whose untitled active session the tick has
+    // already seen once.
+    let mut page = connected_page();
+    let id = active_id(&page.state);
+    let _ = flush_frames(&mut page);
+
+    // When the active session's title changes, as a first message mints it.
+    set_active_title(&page, "Minted from the first line");
+    let frames = flush_frames(&mut page);
+
+    // Then the page is told the new title.
+    assert_eq!(
+        title_frames(&frames),
+        vec![(&id, "Minted from the first line")],
+        "unexpected frames: {frames:?}"
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn an_unchanged_title_pushes_no_frame() {
+    // Given a connected page whose active session has a title, already
+    // seen by one tick.
+    let mut page = connected_page();
+    set_active_title(&page, "A settled title");
+    let _ = flush_frames(&mut page);
+
+    // When the tick runs again and the title is the same.
+    let frames = flush_frames(&mut page);
+
+    // Then no title frame repeats what the page already holds.
+    assert!(
+        title_frames(&frames).is_empty(),
+        "unexpected title frame in {frames:?}"
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_first_seen_session_records_its_title_without_a_frame() {
+    // Given a connected page whose active session has a title, never
+    // compared by a tick.
+    let mut page = connected_page();
+    set_active_title(&page, "Already titled");
+
+    // When the tick sees the session for the first time.
+    let frames = flush_frames(&mut page);
+
+    // Then it records the baseline and sends nothing — the page's snapshot
+    // header carries the title.
+    assert!(
+        title_frames(&frames).is_empty(),
+        "unexpected title frame in {frames:?}"
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_title_changed_after_a_snapshot_is_pushed() {
+    // Given a connected page whose snapshot header just delivered the
+    // untitled placeholder to it, through the real snapshot path.
+    let mut page = connected_page();
+    let id = active_id(&page.state);
+    {
+        let mut frame = crate::snapshot::snapshot(
+            &page.state,
+            page.handle.revisions(),
+            page.handle.settles(),
+            &page.handle.tearing_down(),
+        );
+        crate::outbound::with_status_figure(&page.handle, &mut frame.meta);
+    }
+
+    // When the session's title changes before the next tick.
+    set_active_title(&page, "Minted after the snapshot");
+    let frames = flush_frames(&mut page);
+
+    // Then the change is pushed rather than swallowed as a baseline.
+    assert_eq!(
+        title_frames(&frames),
+        vec![(&id, "Minted after the snapshot")],
+        "unexpected frames: {frames:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_rename_reply_is_not_repeated_by_the_tick() {
+    // Given a connected page that just renamed the active session, and was
+    // answered with the new title.
+    let mut page = connected_page();
+    let reply = dispatch(
+        ClientMsg::Rename {
+            title: "  Road trip ".to_owned(),
+        },
+        &page.handle,
+        &page.jump_cancelled,
+    )
+    .await;
+    assert!(
+        matches!(reply.frames.as_slice(), [ServerMsg::Title(_)]),
+        "the reply carries one title frame: {reply:?}"
+    );
+
+    // When the tick runs after the reply.
+    let frames = flush_frames(&mut page);
+
+    // Then it sends no second title frame for the rename the reply carried.
+    assert!(
+        title_frames(&frames).is_empty(),
+        "unexpected title frame in {frames:?}"
+    );
+}
+
 #[rstest::rstest]
 #[test]
 fn a_flush_with_no_new_text_sends_nothing() {
