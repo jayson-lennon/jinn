@@ -2,6 +2,7 @@
 
 ## (development)
 
+- (webui) Add full screen transcript mode
 - (webui) Session title now updated immediately on first message.
 - (webui) Hamburger menu now scrollable.
 - (webui) Add context reset option for all sessions.

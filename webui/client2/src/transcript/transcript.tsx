@@ -55,13 +55,17 @@ export interface EntryMenuProps {
  * any click outside one. The transcript owns them so the whole list shares
  * one open menu; the popup and its button stop their own clicks, so a
  * click that reaches the document is outside. Escape is stopped when it
- * closes a menu, so it does not also dismiss an overlay underneath.
+ * closes a menu, so it does not also dismiss a layer beneath it — and it
+ * stops *immediate* propagation, because the layers it must not reach
+ * (full-screen transcript mode) keep their own listener on this same
+ * document, and `stopPropagation` never stops another listener on the same
+ * target.
  */
 export function useEntryMenuDismiss(openFor: () => string | null, close: () => void): void {
   const onKeydown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || openFor() === null) return;
     close();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
   };
   document.addEventListener('keydown', onKeydown);
   const onClick = (): void => {

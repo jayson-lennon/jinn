@@ -14,6 +14,7 @@ import type { ClientMsg, EntryEnvelope } from '../protocol/protocol';
 import type { ClientStore } from '../store/store';
 import { beginFork } from '../overlays/session_load';
 import { clearJump } from '../dash/dash';
+import { closeFullscreen } from '../app/fullscreen';
 import { TranscriptEntry, useEntryMenuDismiss } from './transcript';
 import { NO_THINKING_OPEN, toggleThinking } from './thinking_state';
 
@@ -218,8 +219,10 @@ export function Transcript(props: { store: ClientStore; send: (msg: ClientMsg) =
       </section>
       {/* The two jump buttons float over the box's corners as its siblings,
           so they never scroll away with the entries. Each is shown only
-          while the view is off that end. */}
-      <Show when={offStart()}>
+          while the view is off that end — and never in full-screen, where
+          the exit button owns the top-right corner and the mode is the
+          transcript alone. */}
+      <Show when={offStart() && !props.store.state.fullscreen}>
         <button
           type="button"
           class="jump jump-start"
@@ -230,7 +233,7 @@ export function Transcript(props: { store: ClientStore; send: (msg: ClientMsg) =
           <ArrowToLineIcon direction="up" />
         </button>
       </Show>
-      <Show when={offEnd()}>
+      <Show when={offEnd() && !props.store.state.fullscreen}>
         <button
           type="button"
           class="jump jump-end"
@@ -241,7 +244,43 @@ export function Transcript(props: { store: ClientStore; send: (msg: ClientMsg) =
           <ArrowToLineIcon direction="down" />
         </button>
       </Show>
+      {/* Full-screen transcript mode's one control: the way out, over the
+          transcript's top-right corner in the jump buttons' own style. The
+          entry menus stay — they belong to the entries, not the chrome. */}
+      <Show when={props.store.state.fullscreen}>
+        <button
+          type="button"
+          class="jump jump-exit"
+          data-testid="fullscreen-exit"
+          aria-label="Exit full screen"
+          onClick={() => closeFullscreen(props.store)}
+        >
+          <CloseIcon />
+        </button>
+      </Show>
     </div>
+  );
+}
+
+/** An X — the way out of full-screen. Inline SVG, for the reason the jump
+ *  arrows are: the glyph is identical on every OS and takes its colour
+ *  from the button. */
+function CloseIcon(): JSX.Element {
+  return (
+    <svg
+      class="jump-icon"
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path d="M6 6l12 12" />
+      <path d="M18 6L6 18" />
+    </svg>
   );
 }
 

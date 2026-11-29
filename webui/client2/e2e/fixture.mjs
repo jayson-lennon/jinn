@@ -359,6 +359,15 @@ export async function openMenu(page) {
   await expect(page.locator(sel.MENU_PANEL)).toBeVisible();
 }
 
+/** Enters full-screen transcript mode the way a user does — the `☰` menu's
+ *  **Full screen transcript** item — and waits for the mode's one control,
+ *  the exit button, so a test starts from a page already in the mode. */
+export async function enterFullscreen(page) {
+  await openMenu(page);
+  await page.locator('[data-testid="menu-item-fullscreen"]').click();
+  await expect(page.locator('[data-testid="fullscreen-exit"]')).toBeVisible();
+}
+
 /** Opens the session dash by clicking the status bar's context figure, and
  *  waits for its card. The figures land on the tick after the open; a test
  *  that needs them waits on its own row. */
@@ -1045,6 +1054,24 @@ const onPhone =
   };
 
 test.onPhone = onPhone;
+
+/**
+ * Declares one test that runs on a phone turned to landscape: a
+ * touch-enabled page at a landscape-phone viewport. It is wider than the
+ * phone media query's cutoff, so the page lays out as it does on a desktop
+ * — the rail's column shows and the phone-only touch floors do not apply —
+ * which is exactly the case full-screen transcript mode exists for.
+ */
+const onLandscapePhone =
+  (stage = {}) =>
+  (title, fn) => {
+    test.describe("", () => {
+      test.use({ hasTouch: true, viewport: { width: 844, height: 390 }, stage });
+      test(title, fn);
+    });
+  };
+
+test.onLandscapePhone = onLandscapePhone;
 
 
 export { test, expect };
