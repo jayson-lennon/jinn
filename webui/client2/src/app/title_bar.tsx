@@ -2,10 +2,12 @@
 // the model chip, and — at phone widths only — the `#` that slides in the
 // session drawer.
 //
-// The title is written synchronously on the server and no bus event carries
-// it back, so the bar commits a rename by sending it and the sidebar row
-// follows from the one message. The chip opens a two-row chooser — the
-// OpenRouter model market, or the provider picker (`pickers/model_picker.tsx`).
+// The title arrives from the server as a `title` frame — the reply to the
+// bar's own rename, or the server's tick pushing a title that changed
+// elsewhere: a first message minting it, a rename in the terminal, a rename
+// on another page. Whichever lands first updates the bar and the sidebar
+// row together (`rail/session_rows.ts`). The chip opens a two-row chooser —
+// the OpenRouter model market, or the provider picker (`pickers/model_picker.tsx`).
 
 import { createSignal, Show, Switch, Match } from 'solid-js';
 import type { JSX } from '@solidjs/web';

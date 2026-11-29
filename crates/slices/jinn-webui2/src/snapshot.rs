@@ -27,8 +27,13 @@ use jinn_webui2_msg::{
 };
 use std::collections::HashSet;
 
-/// The title a session row shows when the session has none.
-const UNTITLED: &str = "Untitled Session";
+/// The title a session row or header shows when the session has none.
+///
+/// The one spelling every wire path resolves an untitled session to — the
+/// snapshot's header and rows, and the tick's title drift push, which must
+/// compare against the same string or an untitled session would push on
+/// every tick.
+pub(crate) const UNTITLED: &str = "Untitled Session";
 
 /// A page's new view, in the three frames that carry it, together with the
 /// window of entries the tail held, so the caller records as delivered

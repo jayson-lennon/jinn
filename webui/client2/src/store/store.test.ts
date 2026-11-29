@@ -440,11 +440,12 @@ describe('context_usage', () => {
 });
 
 describe('a frame for a session the page is not viewing', () => {
+  // `title` is not in this table: its frame updates the named session's row
+  // whatever the page views, and only the bar is guarded — see `describe('title')`.
   it.each([
     ['phase', { type: 'phase', session_id: 's2', phase: 'Streaming', queue_len: 9 } as ServerMsg],
     ['model', { type: 'model', session_id: 's2', label: 'other' } as ServerMsg],
     ['context_usage', { type: 'context_usage', session_id: 's2', persona: 'other', label: '9%' } as ServerMsg],
-    ['title', { type: 'title', session_id: 's2', title: 'Other' } as ServerMsg],
   ])('%s changes nothing', async (_label, frame) => {
     // Given a page holding s1, with a fact in the slot the frame would write.
     const store = await viewingS1();
@@ -495,6 +496,46 @@ describe('title', () => {
 
     // Then only s1's row changed.
     expect(store.state.sessions.map((r) => r.title)).toEqual(['Renamed', 'Two']);
+  });
+
+  it('updates the bar and a library row together for the viewed session', async () => {
+    // Given a page holding s1, with s1's row under Library rather than the tree.
+    const store = await viewingS1();
+    apply(store, {
+      type: 'sessions',
+      rows: [],
+      library: [sessionRow({ session_id: 's1', title: 'One', in_library: true })],
+      hydrating: false,
+    });
+    await settled();
+
+    // When a title frame renames s1.
+    apply(store, { type: 'title', session_id: 's1', title: 'Renamed' });
+    await settled();
+
+    // Then the bar and the library row both show the new title.
+    expect(store.state.title).toBe('Renamed');
+    expect(store.state.library.map((r) => r.title)).toEqual(['Renamed']);
+  });
+
+  it('updates the row and leaves the bar alone for a session the page is not viewing', async () => {
+    // Given a page viewing s1, with s2's row in the tree.
+    const store = await viewingS1();
+    apply(store, {
+      type: 'sessions',
+      rows: [sessionRow({ session_id: 's1', title: 'One' }), sessionRow({ session_id: 's2', title: 'Two' })],
+      library: [],
+      hydrating: false,
+    });
+    await settled();
+
+    // When a title frame renames s2.
+    apply(store, { type: 'title', session_id: 's2', title: 'Renamed elsewhere' });
+    await settled();
+
+    // Then s2's row carries the new title and the bar still names s1's.
+    expect(store.state.sessions.map((r) => r.title)).toEqual(['One', 'Renamed elsewhere']);
+    expect(store.state.title).toBe('Title');
   });
 });
 
