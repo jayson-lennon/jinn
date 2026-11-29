@@ -7,8 +7,7 @@ picker (`<leader>se`, or `c` in the sidebar's persona section). In the
 web UI, click the persona name in the status bar, or the `☰` menu's
 **Persona** item (`webui.md` → [Status
 bar](webui.md#status-bar), [Pickers](webui.md#pickers)). The file format
-and install path are in `extending-jinn.md`; `#generate-persona`
-builds a new one from a description.
+and install path are in `extending-jinn.md`.
 
 ## The builtin personas
 
@@ -102,6 +101,3 @@ into that session's chat history naming the persona and stating that the
 shipped default handoff prompt will be used instead. Everything still
 works; the entry exists so the gap is visible. The four shipped personas
 all carry blocks.
-
-`#generate-persona` follows these conventions; hand-edit its output the
-same way you would tune any prompt.

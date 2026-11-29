@@ -287,8 +287,7 @@ description = "Reviews before writing, challenges scope."
 ```
 
 Select with the persona picker (`<leader>se`, or `c` in the sidebar's
-persona section). There's a `#generate-persona` prompt for deriving one
-from a description. The builtin personas and writing guidance live in
+persona section). The builtin personas and writing guidance live in
 `personas.md`.
 
 ### Persona vs. prompt vs. skill

@@ -87,14 +87,6 @@ small tasks that take 1–2 prompts: it analyzes the task, designs a
 structured prompt, and outputs it, ending at the marker where your task
 description belongs.
 
-### `#generate-persona <description>`
-
-Writes a complete persona file from a description: "ruthless article
-editor", "pedantic code reviewer". The persona comes out in prose: the model
-copies a persona's formatting style in its responses. Save it to
-`~/.config/jinn/personas/`, then select it with the persona picker
-(`<leader>se`) or edit it with `c` from the sidebar's Persona section.
-
 ## The research prompts
 
 ### `#research <topic>`
