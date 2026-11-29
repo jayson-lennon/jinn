@@ -55,7 +55,7 @@ planning, or triaged. Then do the QA brief (step 5).
 1. **Triage** — read `steps/01-triage.md`. For each `triage` issue: one planner dispatch (it decides PLAN or DECOMPOSE — never split an issue yourself). PLAN → mark `open`. DECOMPOSE → transcribe the children, mark this issue `parent`, and route each child the same way. Update the task list.
 2. **Attach** — read `steps/02-dispatch.md`. For each execution-plan-ready, claimable issue: `load_bot` the implementor seed (never `spawn_subagent` — Appendix C) with `set_name` = `implementor-<issue-number>` (e.g. `implementor-002` — short, so the sidebar reads well), apply the lifecycle setup, send the implementor dispatch, mark `dispatched` with the session id as `assignee`. End your turn if nothing else is actionable — a turn that never ends is a turn whose reports never land.
 3. **Review** — a DONE report arrives as a queued message that starts your next turn. Read `steps/03-integrate.md`, dispatch the reviewer (Appendix D), end your turn. APPROVE → teardown. REJECT → findings back to the same implementor session; it fixes and re-reports.
-4. **Teardown** — APPROVE in hand: `run_lifecycle` teardown on the implementor's session (Appendix C). Success → issue `done`, session gone, work on your branch — then refresh your checkout: `fossil update` (the fossil merge landed in the repository file, not your tree; git's merge-back already updated your working tree). `TEARDOWN-CONFLICT` → merge-fix dispatch to the same implementor; on its report, teardown again. Other failure → correct the invocation, re-issue; never hand-work around it.
+4. **Teardown** — APPROVE in hand: `run_lifecycle` teardown on the implementor's session (Appendix C). Success → issue `done`, session gone, work on your branch — then refresh your checkout: `fossil update` (the fossil merge landed in the repository file, not your tree; git's merge-back already updated your working tree). `TEARDOWN-CONFLICT` (its stderr's next line, `NOTE TO AGENT: …`, names the recovery — pass it along) → merge-fix dispatch to the same implementor; on its report, teardown again. Other failure → correct the invocation, re-issue; never hand-work around it.
 5. **QA brief** — nothing claimable, nothing in flight: read `steps/04-qa.md`, write the brief, end your turn. The human's reply resumes the loop (defects → issues).
 
 **Ending the turn is the whole waiting mechanism.** A dispatch with
@@ -138,9 +138,11 @@ payload lists):
 
 Teardown: `run_lifecycle` teardown, session id only — recorded
 coordinates replay it. The script gates on conflicts BEFORE any
-irreversible step, so a `TEARDOWN-CONFLICT` exit changed nothing: send
-the conflicted files to the same implementor (preserve — it knows the
-code), it resolves/commits/reports, teardown again. Concurrent
+irreversible step, so a `TEARDOWN-CONFLICT` exit changed nothing: its
+stderr's next line is `NOTE TO AGENT: …` with the recovery for that
+checkout — forward it verbatim. Send the conflicted files to the same
+implementor (preserve — it knows the code), it resolves/commits/reports,
+teardown again. Concurrent
 implementors only when triage's file-territory fencing says disjoint;
 same-file issues serialize because parallel teardowns would fight.
 

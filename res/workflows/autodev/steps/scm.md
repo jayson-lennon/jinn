@@ -109,7 +109,7 @@ Conflict signals differ by SCM:
 - **fossil merge exits 0 on conflict** — the failure is in the output and the files, never the exit code: it prints `WARNING: N merge conflicts` and prefixes conflicted files with `MERGE` (which is why the fossil teardown greps for markers).
 - **git merge exits 1 on conflict** — the exit code itself stops the chain. It prints `CONFLICT` lines and leaves the index conflicted (`git diff --name-only --diff-filter=U` lists them).
 - For confirmation, grep **only the files the merge named**. A naive tree-wide `grep -rl '<<<<<<<' .` matches build artifacts (`target/`, minutes of scanning) and this repo's own documented marker text.
-- The lifecycle teardown script performs this check itself and exits `TEARDOWN-CONFLICT` before any irreversible step. When a manual merge (not teardown) hits a conflict: `fossil undo` restores the tree (git: `git merge --abort`). Never commit markers.
+- The lifecycle teardown script performs this check itself and exits `TEARDOWN-CONFLICT` before any irreversible step. The marker is two lines: `TEARDOWN-CONFLICT`, then `NOTE TO AGENT: …` with the exact recovery for that checkout — read the second line, it is written for you. When a manual merge (not teardown) hits a conflict: `fossil undo` restores the tree (git: `git merge --abort`). Never commit markers.
 
 ## Retiring a finished implementor's branch
 
