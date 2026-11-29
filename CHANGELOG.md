@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-11-28 v1.32.0
+
 - (webui) Add full screen transcript mode
 - (webui) Session title now updated immediately on first message.
 - (webui) Hamburger menu now scrollable.
