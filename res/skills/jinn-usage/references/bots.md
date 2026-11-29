@@ -214,6 +214,10 @@ a bot in the sidebar shows its historical reports. `G` re-runs the
 highlighted bot, cancelling its in-flight turn and the turns of its
 bot/subagent descendants. `R` resets its context in place: every
 non-pinned entry is force-excluded, and dispatch waits for the next run.
+`R` is a session key rather than a bot one — it resets any session the
+cursor is on — and on the web the same reset is **Reset context** in a
+row's `⋮` or the `☰` menu (`webui.md` → [Menu](webui.md#menu)). Creating,
+configuring, saving, and re-running a bot are TUI-only on the web.
 
 An `⇉` icon marks a bot with the `parent_completed` trigger: it
 activates automatically on assistant turn end. `⏸` marks prep mode; the

@@ -25,7 +25,7 @@ use jinn_kernel::State;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
 use jinn_provider_selection_msg::ProviderSwitch;
 use jinn_session_history_msg::{
-    ChatEntryPinChanged, PinChatEntry, SetEntryContextOverride, UnpinChatEntry,
+    ChatEntryPinChanged, PinChatEntry, ResetSessionContext, SetEntryContextOverride, UnpinChatEntry,
 };
 use jinn_session_lifecycle_msg::{
     CloseSession, SessionCwdChanged, SessionTeardownFinished, SessionTeardownStarted,
@@ -5747,6 +5747,140 @@ async fn archive_of_a_busy_session_names_the_busy_reason() {
     assert_eq!(error.message, "session is busy — cancel the turn first");
 }
 
+// ---------------------------------------------------------------------------
+// Reset context (the terminal's `R`)
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn reset_session_context_publishes_the_command() {
+    // Given an idle session.
+    let h = harness();
+    let id = active_id(&h.state);
+
+    // When the page resets its context.
+    say(
+        &h,
+        ClientMsg::ResetSessionContext {
+            session_id: id.clone(),
+        },
+    )
+    .await;
+
+    // Then exactly one command names that session.
+    let commands = h.audit.of_type::<ResetSessionContext>();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].session_id, id);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn reset_session_context_of_a_busy_session_is_refused_with_the_busy_sentence() {
+    // Given a session running a turn.
+    let h = harness();
+    let id = active_id(&h.state);
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .begin_streaming();
+
+    // When the page resets its context.
+    let reply = dispatch(
+        ClientMsg::ResetSessionContext {
+            session_id: id.clone(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the refusal tells the user to cancel the turn first.
+    let [ServerMsg::Error(error)] = reply.frames.as_slice() else {
+        panic!("the refusal is one error frame, got {:?}", reply.frames);
+    };
+    assert_eq!(error.message, "session is busy — cancel the turn first");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn reset_session_context_of_a_busy_session_publishes_nothing() {
+    // Given a session running a turn.
+    let h = harness();
+    let id = active_id(&h.state);
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .begin_streaming();
+
+    // When the page resets its context.
+    let _reply = dispatch(
+        ClientMsg::ResetSessionContext {
+            session_id: id.clone(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then no reset command is published.
+    assert_eq!(h.audit.of_type::<ResetSessionContext>().len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn reset_session_context_of_an_unknown_session_is_refused() {
+    // Given an id no live session carries.
+    let h = harness();
+    let unknown = jinn_core_types::SessionId::new();
+
+    // When the page resets that id.
+    let reply = dispatch(
+        ClientMsg::ResetSessionContext {
+            session_id: unknown.clone(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the refusal names it as unknown.
+    let [ServerMsg::Error(error)] = reply.frames.as_slice() else {
+        panic!("the refusal is one error frame, got {:?}", reply.frames);
+    };
+    assert_eq!(error.message, "unknown session");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn reset_session_context_of_a_loaded_inactive_session_publishes_without_activating() {
+    // Given a second, loaded session that is not the active one.
+    let h = harness();
+    let other = {
+        let mut guard = h.state.write();
+        let mut session = jinn_session_state::ChatSessionState::new();
+        session.set_title("inactive-reset-target".to_owned());
+        let other = session.session_id().clone();
+        guard.session.insert(session);
+        other
+    };
+
+    // When the page resets the second session by id.
+    say(
+        &h,
+        ClientMsg::ResetSessionContext {
+            session_id: other.clone(),
+        },
+    )
+    .await;
+
+    // Then the command names it, and no session is activated.
+    let commands = h.audit.of_type::<ResetSessionContext>();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].session_id, other);
+    assert!(!h.audit.contains_name("ActivateSession"));
+}
 // ---------------------------------------------------------------------------
 // Teardown + archive (the terminal's `x`)
 // ---------------------------------------------------------------------------

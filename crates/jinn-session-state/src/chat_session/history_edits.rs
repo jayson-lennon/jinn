@@ -212,6 +212,35 @@ impl ChatSessionState {
         (!changed.is_empty()).then(|| id.clone())
     }
 
+    /// Force-excludes every non-pinned entry in the history.
+    ///
+    /// This is what a context reset means: the model sees only the pins on
+    /// its next request. The human still sees the full transcript —
+    /// `ForcedExclude` hides an entry from context, not from the UI — and
+    /// any entry can be let back in one at a time.
+    ///
+    /// Pinned entries are skipped explicitly. The history editor's pin-wins
+    /// guard would refuse the write anyway; naming the skip here states the
+    /// intent instead of relying on a refusal to carry it.
+    ///
+    /// Returns the ids whose context actually changed; an entry already
+    /// excluded contributes nothing, so a second reset of the same session
+    /// returns an empty list.
+    #[must_use]
+    pub fn reset_context(&mut self) -> Vec<ChatEntryId> {
+        let ids: Vec<ChatEntryId> = self
+            .history()
+            .iter()
+            .filter(|entry| !entry.is_pinned())
+            .map(|entry| entry.id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| {
+                self.set_entry_context_override_by_id(&id, ContextOverride::ForcedExclude)
+            })
+            .collect()
+    }
+
     /// After a sweep changes an entry from excluded to in-context, propagate
     /// `shown_ignored_blocks` to any new sub-blocks created by the split.
     ///

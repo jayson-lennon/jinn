@@ -449,8 +449,8 @@ fn attach_session_bot_rows(routes: &KeyRoutes, sessions_scope: &jinn_slices::Sli
         sessions_scope.clone(),
         "R",
         "general",
-        "reset bot context",
-        sync(sessions::bot_actions::handle_reset_bot),
+        "reset context",
+        sync(sessions::bot_actions::handle_reset_context),
     ));
     routes.attach(row(
         "session-library-add",
@@ -603,8 +603,8 @@ fn attach_bots_rows(routes: &KeyRoutes, bot_scope: &jinn_slices::SliceScopeId) {
         bot_scope.clone(),
         "R",
         "general",
-        "reset bot context",
-        sync(sessions::bot_actions::handle_reset_bot),
+        "reset context",
+        sync(sessions::bot_actions::handle_reset_context),
     ));
     // Continue is the same handler the sessions section binds at the same
     // key, for the same reason `G`/`R` are: the sections differ only in
@@ -672,8 +672,8 @@ fn attach_library_rows(routes: &KeyRoutes) {
         jinn_sidebar_msg::SidebarSectionId::Library.scope_id(),
         "R",
         "general",
-        "reset bot context",
-        sync(sessions::bot_actions::handle_reset_bot),
+        "reset context",
+        sync(sessions::bot_actions::handle_reset_context),
     ));
     routes.attach(row(
         "library-bot-properties",

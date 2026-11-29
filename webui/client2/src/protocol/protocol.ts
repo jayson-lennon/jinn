@@ -450,6 +450,7 @@ export type ClientMsg =
   | { type: 'set_theme'; theme: Theme }
   | { type: 'set_library'; session_id: string; in_library: boolean }
   | { type: 'archive_session'; session_id: string }
+  | { type: 'reset_session_context'; session_id: string }
   | { type: 'teardown_session'; session_id: string }
   | { type: 'archive_session_tree'; root: string }
   | { type: 'teardown_session_tree'; root: string }

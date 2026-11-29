@@ -87,6 +87,10 @@ mode. An installed app picks up a jinn update by reloading itself — see
     drops the confirm. **teardown + archive tree** runs only the root
     session's teardown; its descendants are archived as they are.
   - **archive** archives the session and skips the teardown lifecycle.
+  - **Reset context** force-excludes every non-pinned entry of that
+    session, so the model sees only the pins on its next request — the
+    terminal's `R`. The transcript stays as it is and nothing is sent; a
+    session running a turn is refused with a toast.
   - **copy session id** puts that session's id on the clipboard — the
     terminal's `y`. A toast confirms the copy; it works over an http LAN
     address too, where the browser has no modern clipboard API.
@@ -337,14 +341,17 @@ The `⋮` on a **session row** in the sidebar is a different menu: see
 The `☰` at the title bar's left opens a full-height panel over a dimmed
 page. It holds **New session**, **Applets**, **Sessions**, the **Light |
 Dark | System** color mode group, and **Notifications** at every time,
-and **Archive session**, **Copy session id**, **Skills**, **Persona**,
-**Tools**, and **MCP servers** while a session is active. **Sessions**
-opens the session list — on a phone the drawer; at wider widths the
-sidebar is already in place. **Applets** lists the instance's saved-app
-catalog. **Archive session** archives the session in view; a session
-running a turn is refused with a toast. **Copy session id** puts the
-session in view's id on the clipboard — the terminal's `y` — and confirms
-it with a toast. Each of the four pickers opens its picker. What
+and **Archive session**, **Reset context**, **Copy session id**,
+**Skills**, **Persona**, **Tools**, and **MCP servers** while a session is
+active. **Sessions** opens the session list — on a phone the drawer; at
+wider widths the sidebar is already in place. **Applets** lists the
+instance's saved-app catalog. **Archive session** archives the session in
+view; a session running a turn is refused with a toast. **Reset context**
+force-excludes every non-pinned entry of the session in view — the
+terminal's `R` — and refuses a running turn the same way. **Copy session
+id** puts the session in view's id on the clipboard — the terminal's `y`
+— and confirms it with a toast. Each of the four pickers opens its
+picker. What
 **Notifications** does is under **Notifications** below. A scrim click,
 `Esc`, or picking an item closes it.
 
@@ -598,6 +605,10 @@ UI, say it is TUI-only and name the surface that has it.
 - **Model alloys and the reasoning-effort picker.** The TUI's model picker
   carries them. The web's model market pins an endpoint: **Use this model**
   pins the highlighted one, and the Default row clears the pin.
+- **Creating, configuring, saving, and re-running a bot.** The TUI's
+  `b`, `B`, `P`, the saved-bots picker, and `G` do them ([bots.md](bots.md)).
+  The web shows a bot's row and transcript and resets its context with
+  **Reset context** like any other session.
 
 ## How it works
 

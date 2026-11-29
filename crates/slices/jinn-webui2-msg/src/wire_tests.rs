@@ -1745,6 +1745,12 @@ fn client_variant_carries_its_snake_case_tag() {
             "archive_session",
         ),
         (
+            ClientMsg::ResetSessionContext {
+                session_id: SessionId::new(),
+            },
+            "reset_session_context",
+        ),
+        (
             ClientMsg::TeardownSession {
                 session_id: SessionId::new(),
             },
@@ -2174,6 +2180,21 @@ fn client_set_library_round_trips() {
 fn client_archive_session_round_trips() {
     // Given an archive request.
     let msg = ClientMsg::ArchiveSession {
+        session_id: SessionId::new(),
+    };
+
+    // When it round-trips.
+    let back = roundtrip(&msg);
+
+    // Then it is unchanged.
+    assert_eq!(back, msg);
+}
+
+#[rstest]
+#[test]
+fn client_reset_session_context_round_trips() {
+    // Given a request to reset a session's context.
+    let msg = ClientMsg::ResetSessionContext {
         session_id: SessionId::new(),
     };
 

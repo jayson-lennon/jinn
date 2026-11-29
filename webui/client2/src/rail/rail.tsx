@@ -29,8 +29,8 @@ const PICKER_INDENT_PX = 14;
 /** Which of the row menu's two tree items is armed for a confirm. */
 type TreeAction = 'archive' | 'teardown';
 
-/** The row menu's popup, measured: about 200px for its six items. */
-const POPUP_HEIGHT_PX = 200;
+/** The row menu's popup, measured: about 230px for its seven items. */
+const POPUP_HEIGHT_PX = 230;
 
 /**
  * Which way a row's popup should open so it stays on the page: down when
@@ -107,6 +107,14 @@ export function SessionRail(props: RailProps): JSX.Element {
   };
   const archive = (id: string): void => {
     props.send({ type: 'archive_session', session_id: id });
+    setMenuFor(null);
+  };
+  // The terminal's `R`: the session actor force-excludes every non-pinned
+  // entry and persists, and the page hears each change through the
+  // outbound actor's reconcile. A busy session's refusal arrives as a
+  // toast, since the page has no status line.
+  const resetContext = (id: string): void => {
+    props.send({ type: 'reset_session_context', session_id: id });
     setMenuFor(null);
   };
   // The terminal's `y`: the row's own id goes to the browser's clipboard and
@@ -363,6 +371,14 @@ export function SessionRail(props: RailProps): JSX.Element {
                             onClick={() => treeItem(row.session_id, 'archive')}
                           >
                             {treeLabel(row.session_id, 'archive')}
+                          </button>
+                          <button
+                            type="button"
+                            class="row-menu-item"
+                            data-testid="row-menu-reset"
+                            onClick={() => resetContext(row.session_id)}
+                          >
+                            Reset context
                           </button>
                           {/* Last, below the membership and disposal items:
                               a copy is neither, and must never sit where a

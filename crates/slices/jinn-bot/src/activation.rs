@@ -10,8 +10,8 @@
 use jinn_bot_msg::{
     NO_PARENT_SESSION_TEXT, NO_PRIOR_REPORT_TEXT, PARENT_ID_PLACEHOLDER, PRIOR_REPORT_PLACEHOLDER,
 };
+use jinn_core_types::ChatEntryId;
 use jinn_core_types::chat_entry::ChatEntry;
-use jinn_core_types::{ChatEntryId, ContextOverride};
 use jinn_session_state::ChatSessionState;
 
 /// Builds the seed text for a run, from the seed template and the prior report.
@@ -46,28 +46,16 @@ pub fn render_seed_text(
 
 /// Force-excludes every non-pinned entry in the session's history.
 ///
-/// This is what the `reset` behavior means: the model sees only the pins.
-/// The human still sees the full transcript; `ForcedExclude` hides an entry
-/// from context, not from the UI, and the user can un-hide any entry.
-///
-/// Pinned entries are skipped explicitly. The history editor's pin-wins
-/// guard would refuse the write anyway, but naming the skip here states the
-/// intent instead of relying on a refusal to carry it.
+/// The reset itself lives on the session
+/// ([`ChatSessionState::reset_context`]), so the session actor — which
+/// must not depend on this slice — resets through the same code a bot run
+/// does. This wrapper keeps the bot's three run preparations reading as
+/// one sequence; it adds nothing to the method.
 ///
 /// Returns the ids whose context actually changed.
 #[must_use]
 pub fn reset_context(session: &mut ChatSessionState) -> Vec<jinn_core_types::ChatEntryId> {
-    let ids: Vec<jinn_core_types::ChatEntryId> = session
-        .history()
-        .iter()
-        .filter(|entry| !entry.is_pinned())
-        .map(|entry| entry.id.clone())
-        .collect();
-    ids.into_iter()
-        .filter_map(|id| {
-            session.set_entry_context_override_by_id(&id, ContextOverride::ForcedExclude)
-        })
-        .collect()
+    session.reset_context()
 }
 
 /// Resets the session's context if it is in `Reset` mode, then builds the
