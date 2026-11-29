@@ -342,8 +342,8 @@ The `☰` at the title bar's left opens a full-height panel over a dimmed
 page. It holds **New session**, **Applets**, **Sessions**, the **Light |
 Dark | System** color mode group, and **Notifications** at every time,
 and **Archive session**, **Reset context**, **Copy session id**,
-**Skills**, **Persona**, **Tools**, and **MCP servers** while a session is
-active. **Sessions** opens the session list — on a phone the drawer; at
+**Skills**, **Persona**, **Tools**, **MCP servers**, and **Full screen
+transcript** while a session is active. **Sessions** opens the session list — on a phone the drawer; at
 wider widths the sidebar is already in place. **Applets** lists the
 instance's saved-app catalog. **Archive session** archives the session in
 view; a session running a turn is refused with a toast. **Reset context**
@@ -351,7 +351,15 @@ force-excludes every non-pinned entry of the session in view — the
 terminal's `R` — and refuses a running turn the same way. **Copy session
 id** puts the session in view's id on the clipboard — the terminal's `y`
 — and confirms it with a toast. Each of the four pickers opens its
-picker. What
+picker. **Full screen transcript** removes every other control — the
+sidebar, the title bar, the status bar, the composer, the jump buttons —
+so the transcript fills the screen; it is for reading a long reply on a
+phone turned to landscape. The only thing left on screen is a **✕** at
+the transcript's top-right corner, and tapping it or pressing `Esc`
+brings the rest back. A session switch from elsewhere — the TUI, a
+notification tap — stays in full screen and shows the new session; the
+mode is not remembered, so a reloaded page starts with every control in
+place. What
 **Notifications** does is under **Notifications** below. A scrim click,
 `Esc`, or picking an item closes it.
 
@@ -525,7 +533,7 @@ The web UI's keys and buttons are these:
 | `Tab` with the `#` prompt popup open | Inserts the highlighted template as a bare `#name`. |
 | `↑` / `↓` with the `#` prompt popup open | Moves the highlight; the best match starts highlighted, at the bottom. |
 | `Enter` in a picker's filter | Does nothing; a row is chosen by click. |
-| `Esc` | Closes the top overlay, one at a time: the `#` prompt popup, the title editor, an entry's `⋮` popup, a session row's `⋮` popup, the session dash, any picker modal (Skills, Persona, Tools, MCP servers, Applets, the model chooser, the model picker, the model market, the Archive picker), the New session modal, the Change directory modal, the `☰` menu, or the phone drawer. |
+| `Esc` | Closes the top overlay, one at a time: the `#` prompt popup, the title editor, an entry's `⋮` popup, a session row's `⋮` popup, the session dash, any picker modal (Skills, Persona, Tools, MCP servers, Applets, the model chooser, the model picker, the model market, the Archive picker), the New session modal, the Change directory modal, the `☰` menu, the phone drawer, or full-screen transcript mode — so with an entry's `⋮` popup open in full screen, the first `Esc` closes the popup and the second leaves full screen. |
 | `Esc` on the **Loading session…** overlay | Does nothing. That overlay ends only when the load ends. |
 | `Esc` on the **Navigating…** overlay | Does nothing. Its **Cancel** button is the one way out. |
 
