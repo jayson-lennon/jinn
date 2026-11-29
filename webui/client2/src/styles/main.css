@@ -42,3 +42,27 @@
 }
 .title-group > * + * { border-left: 1px solid var(--border); }
 
+
+/* ---- full-screen transcript ---- */
+/* The chrome leaves the layout and the transcript's row takes the whole
+   column: no stacking order, nothing painted beneath, and nothing left in
+   the tab order or the accessibility tree. The transcript itself never
+   moves — same node, same scroll, same open thinking entries — and its
+   resize observer re-measures once as the box grows. Overlays (modals,
+   loading, toasts, the reconnect notice) are not named here and still
+   stack above the transcript at the base layer.
+
+   The drawer scrim is named beside the rail because it is the rail's
+   sibling, not its child: hiding the rail alone would leave an open scrim
+   sitting over the transcript. Collapsing `.app` to one column is what
+   hides the rail's track at landscape-phone widths, which sit above the
+   phone media query's cutoff and would otherwise show the rail. */
+.app.fullscreen { grid-template-columns: minmax(0, 1fr); }
+.app.fullscreen .rail,
+.app.fullscreen .drawer-scrim,
+.app.fullscreen .title-bar,
+.app.fullscreen .status-bar,
+.app.fullscreen .slow-link-banner,
+.app.fullscreen .session-status,
+.app.fullscreen .composer { display: none; }
+.app.fullscreen .main { grid-template-rows: minmax(0, 1fr); }

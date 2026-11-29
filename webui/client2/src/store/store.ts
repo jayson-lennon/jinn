@@ -81,6 +81,11 @@ export interface ViewState {
   /** True while the dash is open. View state the page owns; the server is
    *  told so its tick knows whether to push the statistics. */
   dashOpen: boolean;
+  /** True while the transcript fills the viewport and every other control
+   *  is out of the layout. View state the page owns: the server is told
+   *  nothing, and no snapshot resets it, so the mode survives a session
+   *  switch and a reconnect. */
+  fullscreen: boolean;
   /** The dash's session statistics, as the last `session_stats` frame
    *  carried them; null until one arrives. */
   dashStats: SessionStats | null;
@@ -242,6 +247,7 @@ const INITIAL_STATE: ViewState = {
   persona: '',
   contextLabel: '',
   dashOpen: false,
+  fullscreen: false,
   dashStats: null,
   dashPins: [],
   dashTasks: null,

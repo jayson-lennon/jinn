@@ -2,6 +2,7 @@
 
 ## (development)
 
+- (webui) Add full screen transcript mode
 - (webui) Session title now updated immediately on first message.
 - (webui) Add context reset option for all sessions.
 - (webui) Add 'copy session id' to session list kebabs and hamburger menu
