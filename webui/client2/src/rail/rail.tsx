@@ -19,6 +19,7 @@ import { isUnread, listHasUnread } from './unread';
 import { subtreeCount } from './tree_count';
 import { Runs } from '../pickers/runs';
 import { beginSessionLoad } from '../overlays/session_load';
+import { yankSessionId } from '../app/yank';
 
 /** How far each tree level indents a stored-session row — and, at the same
  *  step, a child in the rail's Sessions list, so the two trees on the page
@@ -28,8 +29,8 @@ const PICKER_INDENT_PX = 14;
 /** Which of the row menu's two tree items is armed for a confirm. */
 type TreeAction = 'archive' | 'teardown';
 
-/** The row menu's popup, measured: about 170px for its five items. */
-const POPUP_HEIGHT_PX = 170;
+/** The row menu's popup, measured: about 200px for its six items. */
+const POPUP_HEIGHT_PX = 200;
 
 /**
  * Which way a row's popup should open so it stays on the page: down when
@@ -107,6 +108,14 @@ export function SessionRail(props: RailProps): JSX.Element {
   const archive = (id: string): void => {
     props.send({ type: 'archive_session', session_id: id });
     setMenuFor(null);
+  };
+  // The terminal's `y`: the row's own id goes to the browser's clipboard and
+  // the outcome lands as a toast. The id is already in the row, so nothing
+  // is sent — on either list, archived members included, since copying an
+  // id is not opening it.
+  const yank = (id: string): void => {
+    setMenuFor(null);
+    void yankSessionId(props.store, id);
   };
   // The terminal's `x`: the lifecycle actor runs the teardown and archives —
   // or archives at once when nothing is due. Nothing is confirmed here: the
@@ -354,6 +363,17 @@ export function SessionRail(props: RailProps): JSX.Element {
                             onClick={() => treeItem(row.session_id, 'archive')}
                           >
                             {treeLabel(row.session_id, 'archive')}
+                          </button>
+                          {/* Last, below the membership and disposal items:
+                              a copy is neither, and must never sit where a
+                              thumb expects "archive". */}
+                          <button
+                            type="button"
+                            class="row-menu-item"
+                            data-testid="row-menu-copy-id"
+                            onClick={() => yank(row.session_id)}
+                          >
+                            copy session id
                           </button>
                         </div>
                       </Show>

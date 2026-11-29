@@ -162,6 +162,7 @@ test("the menu renders its rule between the session items and New session", asyn
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-testid")));
   expect(await ids).toEqual([
     "menu-item-archive",
+    "menu-item-copy-session-id",
     "menu-item-skills",
     "menu-item-persona",
     "menu-item-tools",

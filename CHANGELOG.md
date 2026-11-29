@@ -2,6 +2,7 @@
 
 ## (development)
 
+- (webui) A session's id can be copied to the clipboard from the `☰` menu's **Copy session id** and from every session row's `⋮` (**copy session id**) — the terminal's `y`, on the Sessions and Library lists alike, confirmed by a toast and working over an http LAN address too.
 - Web UI status changes in README.
 - `README` and `jinn-usage` skill no longer reference the removed `#generate-persona` prompt.
 

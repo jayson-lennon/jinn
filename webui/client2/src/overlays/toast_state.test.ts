@@ -40,6 +40,30 @@ describe('pushToast', () => {
     // Then both show, in the order pushed.
     expect(store.state.toasts.map((t) => t.message)).toEqual(['first', 'second']);
   });
+
+  it('a notice with no kind given is an error', async () => {
+    // Given a page with no toasts.
+    const store = createStore();
+
+    // When pushing one without naming a kind.
+    pushToast(store, 'refused');
+    await settled();
+
+    // Then the notice is an error.
+    expect(store.state.toasts[0]?.kind).toBe('error');
+  });
+
+  it('a notice pushed as info is an info', async () => {
+    // Given a page with no toasts.
+    const store = createStore();
+
+    // When pushing one as an info.
+    pushToast(store, 'copied', 'info');
+    await settled();
+
+    // Then the notice is an info.
+    expect(store.state.toasts[0]?.kind).toBe('info');
+  });
 });
 
 describe('dismissToast', () => {

@@ -45,8 +45,8 @@ test("the row menu lists teardown + archive between the library toggle and archi
   await page.locator(`${sel.ROW_WRAP(id)} ${sel.ROW_MENU}`).click();
 
   // When the popup is open.
-  // Then its five items are, in order: the library toggle, teardown +
-  // archive, teardown + archive tree, archive, archive tree.
+  // Then its six items are, in order: the library toggle, teardown +
+  // archive, teardown + archive tree, archive, archive tree, and the copy.
   const labels = await page
     .locator(`${sel.ROW_WRAP(id)} [data-testid="row-menu-popup"] .row-menu-item`)
     .allTextContents();
@@ -56,6 +56,7 @@ test("the row menu lists teardown + archive between the library toggle and archi
     "teardown + archive tree",
     "archive",
     "archive tree",
+    "copy session id",
   ]);
 });
 
