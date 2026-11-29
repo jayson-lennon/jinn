@@ -2,6 +2,8 @@
 
 ## (development)
 
+- (webui) Add context reset option for all sessions.
+
 ## 2026-11-28 v1.31.1
 
 - `jinn-usage` skill updated with latest webui changes.
