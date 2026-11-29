@@ -3,7 +3,7 @@
 ## (development)
 
 - (webui) Add context reset option for all sessions.
-- (webui) A session's id can be copied to the clipboard from the `☰` menu's **Copy session id** and from every session row's `⋮` (**copy session id**) — the terminal's `y`, on the Sessions and Library lists alike, confirmed by a toast and working over an http LAN address too.
+- (webui) Add 'copy session id' to session list kebabs and hamburger menu
 - Builtin teardown scripts have more specific fix instructions.
 - Web UI status changes in README.
 - `README` and `jinn-usage` skill no longer reference the removed `#generate-persona` prompt.
