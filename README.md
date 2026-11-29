@@ -346,7 +346,7 @@ teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIR
 name = "fossil branch checkout"
 description = "Open a new checkout + branch"
 setup_command = "mkdir <branch> && cd <branch> && fossil open ../<repo>.fossil && fossil commit -m 'Open <branch>' --branch <branch> --allow-empty && echo ./<branch>"
-teardown_command = "fossil merge trunk --force && fossil addremove && fossil commit -m 'Bring in latest trunk' && fossil update trunk && fossil merge <branch> && fossil addremove && fossil commit -m 'Merge <branch>' && fossil branch close <branch> && cd .. && rm -rfv <branch>"
+teardown_command = "[ -z \"$(fossil changes)\" ] || { echo \"TEARDOWN-DIRTY: uncommitted changes; commit or clean first\" >&2; exit 1; } && fossil merge trunk --force && { [ -z \"$(grep -rl '^<<<<<<<' --exclude-dir=.fslckout . 2>/dev/null)\" ] || { echo \"TEARDOWN-CONFLICT\nNOTE TO AGENT: fossil merge left conflict markers; resolve them, fossil commit, then run teardown again\" >&2; exit 1; }; } && fossil addremove && fossil commit -m 'Bring in latest trunk' && fossil update trunk && fossil merge <branch> && fossil addremove && fossil commit -m 'Merge <branch>' && fossil branch close <branch> && cd .. && rm -rfv <branch>"
 ```
 
 ### System Prompt

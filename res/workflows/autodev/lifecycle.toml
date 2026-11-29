@@ -70,7 +70,7 @@ fossil branch new <branch> <parent> && fossil update <branch> && echo <dir>
 teardown_command = """
 fossil merge <parent> && \
 if [ -n "$(grep -rl '^<<<<<<<' --exclude-dir=target . 2>/dev/null)" ]; then \
-  echo "TEARDOWN-CONFLICT: merge markers present; resolve and re-run" >&2; exit 1; \
+  echo "TEARDOWN-CONFLICT\nNOTE TO AGENT: merge markers present in this checkout; resolve them, fossil commit, then re-run teardown" >&2; exit 1; \
 fi && \
 fossil addremove && fossil commit -m 'Bring in latest <parent>' ; \
 fossil update <parent> && fossil merge <branch> && \
@@ -94,7 +94,7 @@ description = "Worktree branched from the orchestrator's branch; teardown merges
 setup_command = "[ \"$(git -C <orchestrator_dir> branch --show-current)\" = \"<parent>\" ] || { echo \"SETUP-BAD-PARENT: <parent> is not the branch checked out at <orchestrator_dir>\" >&2; exit 1; } && git -C <orchestrator_dir> worktree add -b <branch> ../<branch> <parent> && echo \"<orchestrator_dir>/../<branch>\""
 teardown_command = """
 git add -A && git commit -q -m "auto-commit at teardown" ; \
-git merge --no-edit <parent> || { echo "TEARDOWN-CONFLICT: resolve in this checkout, commit, re-issue teardown" >&2; exit 1; } && \
+git merge --no-edit <parent> || { echo "TEARDOWN-CONFLICT\nNOTE TO AGENT: resolve the conflict in this checkout, commit the merge, then re-issue teardown" >&2; exit 1; } && \
 git -C <orchestrator_dir> merge --no-edit <branch> && \
 git -C <orchestrator_dir> worktree remove ../<branch> && \
 git -C <orchestrator_dir> branch -d <branch>
