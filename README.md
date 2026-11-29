@@ -299,10 +299,10 @@ jinn is configured via the files in the `~/.config/jinn` directory:
 
 You can use any number of `<foo>` tokens in the scripts and their values will be prompted for interactively on session creation, saved to the session, and then re-used during teardown.
 
-The [default config](./crates/jinn-preferences-config/src/default_jinn.toml) has both `git` and `fossil` preconfigured. You'll need to make sure your directory structure matches below, otherwise you'll need to write your own scripts.
+The [default config](./crates/jinn-preferences-config/src/default_jinn.toml) has `git` (two variants: a flat-history squash, and a merge commit) and `fossil` preconfigured. You'll need to make sure your directory structure matches below, otherwise you'll need to write your own scripts.
 
 ```toml
-# Git
+# Git worktrees
 #
 # Project directory should be a parent folder of the repo:
 #
@@ -311,7 +311,7 @@ The [default config](./crates/jinn-preferences-config/src/default_jinn.toml) has
 #       .git/
 #    worktrees_will_go_here_as_siblings/
 #       .git/
-#
+# 
 # Setup opens the worktree as a sibling of the repo. Teardown lands the
 # branch on `main` as a single commit (flat history), reusing the FIRST
 # commit on the branch as the landed commit's author — so a branch whose
@@ -321,12 +321,17 @@ The [default config](./crates/jinn-preferences-config/src/default_jinn.toml) has
 # Symlink-safe: paths are captured before any `cd`, so a repo reached
 # through a symlink still lands its worktree beside the repo (not in the
 # symlink target's parent).
-#
-[[session_lifecycle]]
-name = "git worktree"
-description = "Open a git worktree + branch (flat-history teardown: collapses the branch into one commit on main, preserving the first commit's Author; symlink-safe)"
+[[session_lifecycle.script]]
+name = "git worktree (rebase + squash)"
+description = "Open a git worktree + branch (teardown: squash branch to ONE commit, flat history)"
 setup_command = """[ -d "<repo>" ] || { echo "repo dir '<repo>' not found under the project dir" >&2; exit 1; } && git -C "<repo>" worktree add -q -b "<branch>" "$(pwd)/<branch>" && echo "$(pwd)/<branch>\""""
-teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIRTY: uncommitted changes; commit or clean first" >&2; exit 1; } && wt="$(pwd)" && main="$(cd .. && pwd)/<repo>" && git rebase main && [ -z "$(git diff --name-only --diff-filter=U)" ] || { echo "TEARDOWN-CONFLICT: rebase conflicts; resolve and re-run" >&2; exit 1; } && landed=$(git rev-list --reverse main..HEAD | head -1) && { [ -z "$landed" ] || { git reset --soft main && git commit -q -C "$landed"; }; } && git -C "$main" merge --ff-only -q <branch> && git worktree remove "$wt" && git -C "$main" branch -d <branch>"""
+teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIRTY: uncommitted changes; commit or clean first" >&2; exit 1; } && wt="$(pwd)" && main="$(cd .. && pwd)/<repo>" && git rebase main && [ -z "$(git diff --name-only --diff-filter=U)" ] || { echo "TEARDOWN-CONFLICT: resolve the conflicts, then run 'git rebase --continue'" >&2; exit 1; } && landed=$(git rev-list --reverse main..HEAD | head -1) && { [ -z "$landed" ] || { git reset --soft main && git commit -q -C "$landed"; }; } && git -C "$main" merge --ff-only -q <branch> && git worktree remove "$wt" && git -C "$main" branch -d <branch>"""
+
+[[session_lifecycle.script]]
+name = "git worktree (branch + merge commit)"
+description = "Open a git worktree + branch (teardown: merge into main; one merge commit per branch)"
+setup_command = """[ -d "<repo>" ] || { echo "repo dir '<repo>' not found under the project dir" >&2; exit 1; } && git -C "<repo>" worktree add -q -b "<branch>" "$(pwd)/<branch>" && echo "$(pwd)/<branch>\""""
+teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIRTY: uncommitted changes; commit or clean first" >&2; exit 1; } && wt="$(pwd)" && main="$(cd .. && pwd)/<repo>" && { git merge main --no-edit || { git merge --abort 2>/dev/null; echo "TEARDOWN-CONFLICT: run 'git merge main' and resolve conflicts" >&2; exit 1; }; } && git -C "$main" merge --no-ff --no-edit <branch> && git worktree remove "$wt" && git -C "$main" branch -d <branch>"""
 
 # Fossil
 #
@@ -336,8 +341,8 @@ teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIR
 #    repo.fossil
 #    checkouts_will_go_here_as_siblings/
 #       .fslckout
-#
-[[session_lifecycle]]
+# 
+[[session_lifecycle.script]]
 name = "fossil branch checkout"
 description = "Open a new checkout + branch"
 setup_command = "mkdir <branch> && cd <branch> && fossil open ../<repo>.fossil && fossil commit -m 'Open <branch>' --branch <branch> --allow-empty && echo ./<branch>"
