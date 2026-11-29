@@ -33,7 +33,7 @@ describe('popupOpensUp', () => {
   it('opens down at the exact boundary, where the room just covers it', () => {
     // Given a row ending exactly one popup's height from the bottom.
     const viewport = 450;
-    const rowBottom = viewport - 170;
+    const rowBottom = viewport - 230;
 
     // When asking which way the popup opens.
     const up = popupOpensUp(rowBottom, viewport);

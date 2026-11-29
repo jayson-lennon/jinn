@@ -26,6 +26,7 @@ import { TitleBar } from './title_bar';
 import { MarketModal } from '../pickers/market';
 import { openingView } from '../pickers/market_state';
 import { Menu, type MenuItem, type MenuGroup } from './menu';
+import { yankSessionId } from './yank';
 import { SkillsModal } from '../pickers/skills';
 import { AppletsModal } from '../pickers/applets';
 import { McpModal, PersonaModal, ToolsModal } from '../pickers/pickers';
@@ -200,12 +201,12 @@ export function App(): JSX.Element {
   };
 
   // The panel has two bands. The first holds what edits the active session
-  // — the archive, the context reset, and the pickers — and is listed only
-  // while a session is active, with nothing to pick for otherwise; a rule
-  // closes it. The second holds what depends on no session: New session,
-  // the saved-app catalog (instance-wide), and the session list. Then the
-  // color-mode group, and Notifications last — the space under the theme
-  // group is where the app's configuration lives.
+  // — the archive, the copy, the context reset, and the pickers — and is
+  // listed only while a session is active, with nothing to pick for
+  // otherwise; a rule closes it. The second holds what depends on no
+  // session: New session, the saved-app catalog (instance-wide), and the
+  // session list. Then the color-mode group, and Notifications last — the
+  // space under the theme group is where the app's configuration lives.
   const archiveSession = (): void => {
     const id = store.state.sessionId;
     if (id !== null) send({ type: 'archive_session', session_id: id });
@@ -220,6 +221,9 @@ export function App(): JSX.Element {
       : [
           { id: 'archive', label: 'Archive session', run: archiveSession },
           { id: 'reset-context', label: 'Reset context', run: resetContext },
+          // The terminal's `y`: the id is already on the page, so the copy
+          // is the browser's own and the server is asked nothing.
+          { id: 'copy-session-id', label: 'Copy session id', run: () => void yankSessionId(store, store.state.sessionId) },
           { id: 'skills', label: 'Skills', run: openSkills },
           { id: 'persona', label: 'Persona', run: openPersona },
           { id: 'tools', label: 'Tools', run: openTools },

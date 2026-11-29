@@ -62,9 +62,11 @@ test("a row's ⋮ carries Reset context on a plain session", async ({ page }) =>
     .locator(`${sel.ROW_WRAP(id)} ${sel.ROW_MENU}`)
     .click();
 
-  // Then the item is there, last in the list.
+  // Then the item is there, after the disposal items and before the copy.
+  // (The whole list's order is `teardown.spec.mjs`'s to pin.)
   const items = page.locator('[data-testid="row-menu-popup"] .row-menu-item');
-  await expect(items.last()).toHaveText("Reset context");
+  await expect(items.filter({ hasText: "Reset context" })).toHaveCount(1);
+  await expect(items.last()).not.toHaveText("Reset context");
 });
 
 test("a pinned entry stays in context through a row's Reset context", async ({

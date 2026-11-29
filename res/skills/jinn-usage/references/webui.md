@@ -91,6 +91,9 @@ mode. An installed app picks up a jinn update by reloading itself — see
     session, so the model sees only the pins on its next request — the
     terminal's `R`. The transcript stays as it is and nothing is sent; a
     session running a turn is refused with a toast.
+  - **copy session id** puts that session's id on the clipboard — the
+    terminal's `y`. A toast confirms the copy; it works over an http LAN
+    address too, where the browser has no modern clipboard API.
   - A row whose session is running a turn, or whose teardown is running,
     shows a busy mark.
   - While the page waits for its first list, and again while the server
@@ -338,15 +341,17 @@ The `⋮` on a **session row** in the sidebar is a different menu: see
 The `☰` at the title bar's left opens a full-height panel over a dimmed
 page. It holds **New session**, **Applets**, **Sessions**, the **Light |
 Dark | System** color mode group, and **Notifications** at every time,
-and **Archive session**, **Reset context**, **Skills**, **Persona**,
-**Tools**, and **MCP servers** while a session is active. **Sessions**
-opens the session list — on a phone the drawer; at wider widths the
-sidebar is already in place. **Applets** lists the instance's saved-app
-catalog. **Archive session** archives the session in view; a session
-running a turn is refused with a toast. **Reset context** force-excludes
-every non-pinned entry of the session in view — the terminal's `R` —
-and refuses a running turn the same way. Each of the four pickers opens
-its picker. What
+and **Archive session**, **Reset context**, **Copy session id**,
+**Skills**, **Persona**, **Tools**, and **MCP servers** while a session is
+active. **Sessions** opens the session list — on a phone the drawer; at
+wider widths the sidebar is already in place. **Applets** lists the
+instance's saved-app catalog. **Archive session** archives the session in
+view; a session running a turn is refused with a toast. **Reset context**
+force-excludes every non-pinned entry of the session in view — the
+terminal's `R` — and refuses a running turn the same way. **Copy session
+id** puts the session in view's id on the clipboard — the terminal's `y`
+— and confirms it with a toast. Each of the four pickers opens its
+picker. What
 **Notifications** does is under **Notifications** below. A scrim click,
 `Esc`, or picking an item closes it.
 

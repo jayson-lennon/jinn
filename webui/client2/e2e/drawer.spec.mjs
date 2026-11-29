@@ -163,6 +163,7 @@ test("the menu renders its rule between the session items and New session", asyn
   expect(await ids).toEqual([
     "menu-item-archive",
     "menu-item-reset-context",
+    "menu-item-copy-session-id",
     "menu-item-skills",
     "menu-item-persona",
     "menu-item-tools",

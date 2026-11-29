@@ -3,6 +3,7 @@
 ## (development)
 
 - (webui) Add context reset option for all sessions.
+- (webui) Add 'copy session id' to session list kebabs and hamburger menu
 - Builtin teardown scripts have more specific fix instructions.
 - Web UI status changes in README.
 - `README` and `jinn-usage` skill no longer reference the removed `#generate-persona` prompt.

@@ -94,6 +94,8 @@ export const sel = {
   MENU_ITEM_TOOLS: '[data-testid="menu-item-tools"]',
   MENU_ITEM_MCP: '[data-testid="menu-item-mcp"]',
   MENU_ITEM_RESET_CONTEXT: '[data-testid="menu-item-reset-context"]',
+  /** The hamburger's Copy session id: the terminal's `y`, on the active session. */
+  MENU_ITEM_COPY_ID: '[data-testid="menu-item-copy-session-id"]',
   SKILLS_MODAL: '[data-testid="skills-modal"]',
   SKILLS_FILTER: '[data-testid="skills-filter"]',
   SKILL_ROW: '[data-testid="skill-row"]',
@@ -153,6 +155,8 @@ export const sel = {
   ROW_MENU_ARCHIVE: '[data-testid="row-menu-archive"]',
   ROW_MENU_ARCHIVE_TREE: '[data-testid="row-menu-archive-tree"]',
   ROW_MENU_RESET: '[data-testid="row-menu-reset"]',
+  /** The row `⋮`'s copy session id: the terminal's `y`, on that row's session. */
+  ROW_MENU_COPY_ID: '[data-testid="row-menu-copy-id"]',
   /** The row's busy dot, present while a turn runs or a teardown is in flight. */
   ROW_BUSY: '[data-testid="session-row"] [data-testid="session-busy"]',
   /** The toast region's rows: every refusal and failure the page reports. */

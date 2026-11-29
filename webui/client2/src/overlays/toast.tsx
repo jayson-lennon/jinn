@@ -1,5 +1,7 @@
-// The toast region: every refusal and failure the server reports, stacked
-// bottom-right until it is dismissed.
+// The toast region: every refusal and failure the server reports, and every
+// confirmation the page raises itself, stacked bottom-right until it is
+// dismissed. The kind rides as a class, so the edge colour is the
+// stylesheet's decision and the row is otherwise one shape.
 //
 // A toast is not the session's. It is not cleared by a snapshot, because a
 // refusal raised by an action is a fact about what the user just asked for,
@@ -37,7 +39,7 @@ function ToastRow(props: { store: ClientStore; toast: Toast }): JSX.Element {
   return (
     <button
       type="button"
-      class="toast"
+      class={`toast toast-${props.toast.kind}`}
       role="status"
       data-testid="toast"
       onClick={() => dismissToast(props.store, props.toast.id)}

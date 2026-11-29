@@ -27,3 +27,9 @@
   cursor: pointer;
 }
 
+
+/* A confirmation — a copy that went through — keeps the row and swaps only
+   the edge: the accent, not the danger, since nothing went wrong. */
+.toast-info {
+  border-left-color: var(--accent);
+}
