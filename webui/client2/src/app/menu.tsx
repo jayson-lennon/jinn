@@ -14,6 +14,10 @@
 // The button only opens. While the menu is open the scrim covers it, so
 // it cannot be clicked to close — and it does not need to be: the scrim,
 // Escape, and picking an item each close the menu.
+//
+// The panel is a column of rows that scrolls (menu.css) when the viewport
+// is shorter than they are, so the last rows stay reachable on a short
+// or landscape-phone window; nothing here reads the scroll position.
 
 import { For, Match, Switch, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';

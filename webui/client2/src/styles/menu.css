@@ -28,7 +28,14 @@
 .menu-button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* Closed, the scrim and the panel are present but invisible and take no
    pointer events; open, the panel slides in on its transform. `hidden`
-   would not do — `display: none` removes the transition's from. */
+   would not do — `display: none` removes the transition's from.
+   The panel is a column of rows that scrolls when the viewport is
+   shorter than they are, so its last rows stay reachable on a short or
+   landscape-phone window. The rows are not squeezed to fit: a flex
+   child's automatic minimum is its own content height, so the column
+   overflows and gets a scrollbar. The scroll is contained — a drag
+   past the end must not become the browser's pull-to-refresh, the
+   same rule `html, body` carries. */
 .menu-scrim {
   position: fixed;
   inset: 0;
@@ -53,6 +60,8 @@
   z-index: 70;
   transform: translateX(-100%);
   visibility: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   transition: transform .25s ease, visibility .25s;
 }
 .menu-panel.open { transform: translateX(0); visibility: visible; }

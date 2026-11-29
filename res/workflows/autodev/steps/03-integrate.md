@@ -39,10 +39,15 @@ is closed.
 ### Teardown conflict — the implementor fixes it
 
 A teardown that exits with `TEARDOWN-CONFLICT` changed nothing
-irreversible: the implementor's session and checkout are exactly as
-they were. The fix loop:
+irreversible: the merge is left in progress in the implementor's
+checkout, with the conflicted files marked, and nothing has been merged
+back. The next line of its stderr is `NOTE TO AGENT: …` — the exact
+commands for that checkout (resolve, `fossil commit` / `git commit
+--no-edit`, *not* `git merge --abort`) and the instruction to report
+DONE. Relay it verbatim in the re-dispatch; do not re-derive it. The fix
+loop:
 
-1. Re-dispatch the SAME implementor: which files conflicted (from the script's output), that these are merge conflicts against your branch's current content, and the instruction to resolve, verify per the execution plan, commit, and report DONE.
+1. Re-dispatch the SAME implementor: which files conflicted (from the script's output), the `NOTE TO AGENT` line, that these are merge conflicts against your branch's current content, and the instruction to resolve, verify per the execution plan, commit, and report DONE.
 2. On its report, re-issue teardown. The re-run's merge is incremental — previously-merged content is a no-op, only the newly fixed files are at stake.
 
 Do not fix conflicts yourself, do not file them as tracker issues, and

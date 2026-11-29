@@ -343,7 +343,9 @@ page. It holds **New session**, **Applets**, **Sessions**, the **Light |
 Dark | System** color mode group, and **Notifications** at every time,
 and **Archive session**, **Reset context**, **Copy session id**,
 **Skills**, **Persona**, **Tools**, **MCP servers**, and **Full screen
-transcript** while a session is active. **Sessions** opens the session list — on a phone the drawer; at
+transcript** while a session is active. On a window shorter than its
+rows the panel scrolls to the rest.
+**Sessions** opens the session list — on a phone the drawer; at
 wider widths the sidebar is already in place. **Applets** lists the
 instance's saved-app catalog. **Archive session** archives the session in
 view; a session running a turn is refused with a toast. **Reset context**
