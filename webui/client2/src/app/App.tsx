@@ -26,6 +26,7 @@ import { TitleBar } from './title_bar';
 import { MarketModal } from '../pickers/market';
 import { openingView } from '../pickers/market_state';
 import { Menu, type MenuItem, type MenuGroup } from './menu';
+import { closeFullscreen, openFullscreen } from './fullscreen';
 import { yankSessionId } from './yank';
 import { SkillsModal } from '../pickers/skills';
 import { AppletsModal } from '../pickers/applets';
@@ -228,6 +229,9 @@ export function App(): JSX.Element {
           { id: 'persona', label: 'Persona', run: openPersona },
           { id: 'tools', label: 'Tools', run: openTools },
           { id: 'mcp', label: 'MCP servers', run: openMcp },
+          // A reading posture, not a session fact: the page owns the flag
+          // and the server is asked nothing.
+          { id: 'fullscreen', label: 'Full screen transcript', run: () => openFullscreen(store) },
         ];
   const menuItems = (): MenuItem[] => [
     { id: 'new-session', label: 'New session', run: openNewSession },
@@ -346,6 +350,34 @@ export function App(): JSX.Element {
     if (navigateTimer !== null) window.clearTimeout(navigateTimer);
   });
 
+  // Escape leaves full-screen transcript mode. The listener lives only
+  // while the mode is on, so it is registered before any overlay opened
+  // after the mode — an entry menu, a picker — and after every one that
+  // was already open. That order is what the layering rides: listeners on
+  // one target run in registration order, so an overlay opened over the
+  // mode hears the key first. It stops *immediate* propagation, not just
+  // propagation: every one of these listeners sits on the document, and
+  // `stopPropagation` never stops another listener on the same target —
+  // only `stopImmediatePropagation` does. So an overlay's listener claims
+  // the key with it, this one never runs, and a second Escape is what
+  // leaves the mode; and this one claims it in turn, so nothing registered
+  // after it closes the mode by accident.
+  createEffect(
+    // Compute (tracked): whether the mode is on.
+    () => store.state.fullscreen,
+    // Effect (untracked): register while on, remove when it goes off.
+    (on) => {
+      if (!on) return;
+      const onKeydown = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return;
+        closeFullscreen(store);
+        event.stopImmediatePropagation();
+      };
+      document.addEventListener('keydown', onKeydown);
+      onCleanup(() => document.removeEventListener('keydown', onKeydown));
+    },
+  );
+
   // The service worker, once the push key lands: registered and subscribed
   // when permission is already granted, and listening for a banner tap. A
   // page without the Push API registers nothing — the key is still shown
@@ -374,7 +406,7 @@ export function App(): JSX.Element {
   onCleanup(stopTaps);
 
   return (
-    <div class={`app${connection() === 'open' ? '' : ' disconnected'}`}>
+    <div class={`app${connection() === 'open' ? '' : ' disconnected'}${store.state.fullscreen ? ' fullscreen' : ''}`}>
       <SessionRail
         store={store}
         send={send}

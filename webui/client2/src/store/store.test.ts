@@ -8,6 +8,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { apply, belongsToViewedSession, createStore, isBusy, type ClientStore } from './store';
 import { cancelJump, clearJump, jumpToEntry } from '../dash/dash';
+import { openFullscreen } from '../app/fullscreen';
 import { BUNDLE_PROTOCOL_VERSION, setReload } from '../protocol/protocol_version';
 import type { ClientMsg, EntryEnvelope, Phase, PromptTemplate, ServerMsg, SessionRow } from '../protocol/protocol';
 
@@ -1022,5 +1023,34 @@ describe('the dash', () => {
 
     // Then the server is told to cancel.
     expect(sent[1]).toEqual({ type: 'cancel_jump' });
+  });
+});
+
+describe('fullscreen', () => {
+  it('a fresh store starts out of full-screen', () => {
+    // Given a fresh store.
+    const store = createStore();
+
+    // When reading the flag.
+    const fullscreen = store.state.fullscreen;
+
+    // Then the page starts with its chrome in place.
+    expect(fullscreen).toBe(false);
+  });
+
+  it('a snapshot for another session leaves the mode on', async () => {
+    // Given the mode on, viewing s1.
+    const store = createStore();
+    openFullscreen(store);
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
+    await settled();
+
+    // When the page follows the instance to s2.
+    applyAll(store, snapshotFrames({ session_id: 's2' }));
+    await settled();
+
+    // Then the new session is in view and the mode is still on.
+    expect(store.state.sessionId).toBe('s2');
+    expect(store.state.fullscreen).toBe(true);
   });
 });

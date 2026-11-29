@@ -30,6 +30,12 @@
 .jump:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .jump-start { top: 10px; }
 .jump-end { bottom: 10px; }
+/* Full-screen's way out, over the top-right corner the start jump holds
+   outside the mode. Its touch floor is its own rule and sits outside the
+   phone media query: a phone turned to landscape is wider than that
+   query's cutoff, and the mode is for exactly that phone. */
+.jump-exit { top: 10px; }
+.app.fullscreen .jump-exit { width: 40px; height: 40px; }
 .jump-icon { display: block; }
 .entry { margin-bottom: 12px; }
 .entry-role {
