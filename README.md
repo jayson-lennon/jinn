@@ -137,7 +137,7 @@ Run TUI apps in a separate task that an agent can interact with.
 
 `jinn` support many standard agent harness-y things, including:
 
-- Web interface (works, but not yet fully TUI parity)
+- Web interface
 - `AGENTS.md` and `~/.agents` skill discovery
 - Live configuration reload
 - Custom prompts inlined with `#prompt-name`
@@ -275,7 +275,6 @@ Use this when you want a `plan` -> `implement` -> `verify` workflow with control
 - `#metaprompt <repeatable 1-shot task>`: generate a new prompt which can be used to perform some task. This is meant for smaller tasks that can be completed in 1-2 prompts.
 - `#research <topic>`: search the web and produce a report after answering a few anchoring questions
 - `#lookup <request>`: get a comprehensive, cited answer to a question directly in chat
-- `#generate-persona <description>`: make a new `jinn` persona. Examples: `ruthless article editor`, `pedantic code reviewer`
 
 ### Code-specific
 
@@ -371,7 +370,7 @@ This will get you a system prompt with just the persona + date + current working
 
 The body of the active persona - the agent's identity and general behavioral guidance. Personas are markdown files with `+++` TOML frontmatter (holding `name` and `description` for the picker UI) followed by the prompt body. Sessions default to the `coding-assistant` persona and fall back to it if their persona is deleted.
 
-**Change it:** Create/modify files in `~/.config/jinn/personas/`, then select with the persona picker (`<leader>se` (space)se, or focus the persona section of the sidebar and hit `c`). You can also generate a new persona from a description with the `#generate-persona` prompt.
+**Change it:** Create/modify files in `~/.config/jinn/personas/`, then select with the persona picker (`<leader>se` (space)se, or focus the persona section of the sidebar and hit `c`).
 
 #### AGENTS.md
 

@@ -3,6 +3,8 @@
 ## (development)
 
 - (webui) Add context reset option for all sessions.
+- Web UI status changes in README.
+- `README` and `jinn-usage` skill no longer reference the removed `#generate-persona` prompt.
 
 ## 2026-11-28 v1.31.1
 
