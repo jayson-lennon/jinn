@@ -93,6 +93,7 @@ export const sel = {
   MENU_ITEM_PERSONA: '[data-testid="menu-item-persona"]',
   MENU_ITEM_TOOLS: '[data-testid="menu-item-tools"]',
   MENU_ITEM_MCP: '[data-testid="menu-item-mcp"]',
+  MENU_ITEM_RESET_CONTEXT: '[data-testid="menu-item-reset-context"]',
   SKILLS_MODAL: '[data-testid="skills-modal"]',
   SKILLS_FILTER: '[data-testid="skills-filter"]',
   SKILL_ROW: '[data-testid="skill-row"]',
@@ -151,6 +152,7 @@ export const sel = {
   ROW_MENU_TEARDOWN_TREE: '[data-testid="row-menu-teardown-tree"]',
   ROW_MENU_ARCHIVE: '[data-testid="row-menu-archive"]',
   ROW_MENU_ARCHIVE_TREE: '[data-testid="row-menu-archive-tree"]',
+  ROW_MENU_RESET: '[data-testid="row-menu-reset"]',
   /** The row's busy dot, present while a turn runs or a teardown is in flight. */
   ROW_BUSY: '[data-testid="session-row"] [data-testid="session-busy"]',
   /** The toast region's rows: every refusal and failure the page reports. */
@@ -410,6 +412,18 @@ export async function archiveThroughMenu(page) {
 export async function archiveThroughRowMenu(page, sessionId) {
   await page.locator(`${sel.ROW_WRAP(sessionId)} ${sel.ROW_MENU}`).click();
   await page.locator(sel.ROW_MENU_ARCHIVE).click();
+}
+
+/**
+ * Resets the context of the session whose row holds the `⋮`, through that
+ * row's menu — the terminal's `R`.
+ *
+ * @param {import('@playwright/test').Page} page the test's own page.
+ * @param {string} sessionId the session to reset.
+ */
+export async function resetContextThroughRowMenu(page, sessionId) {
+  await page.locator(`${sel.ROW_WRAP(sessionId)} ${sel.ROW_MENU}`).click();
+  await page.locator(sel.ROW_MENU_RESET).click();
 }
 
 /**

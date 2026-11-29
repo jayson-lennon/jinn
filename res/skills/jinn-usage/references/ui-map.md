@@ -191,7 +191,7 @@ fixed column drawn here, and the `#` button goes away.
 | Element | What it is | See |
 | --- | --- | --- |
 | `Sessions` / `Library` | The sidebar's two-segment control. Chooses which list it shows: the loaded sessions outside the library, or the library members. Exactly one shows at a time. | `webui.md` |
-| `⋮` on a session row | The row's menu. **add to library** / **remove from library** moves the session to the other list; **teardown + archive** runs the session's teardown lifecycle and then archives it (the terminal's `x`); **teardown + archive tree** and **archive tree** act on the whole subtree — the terminal's `X` and `A` — behind a first tap that turns the item into a confirm line naming how many sessions it will take; **archive** archives that session and skips the teardown. | `webui.md` |
+| `⋮` on a session row | The row's menu. **add to library** / **remove from library** moves the session to the other list; **teardown + archive** runs the session's teardown lifecycle and then archives it (the terminal's `x`); **teardown + archive tree** and **archive tree** act on the whole subtree — the terminal's `X` and `A` — behind a first tap that turns the item into a confirm line naming how many sessions it will take; **archive** archives that session and skips the teardown; **Reset context** force-excludes every non-pinned entry of that session (the terminal's `R`). | `webui.md` |
 | `Archive` | Opens a picker over every stored session, loaded or archived, with a title filter. | `webui.md` |
 | `+` (beside `Archive`) | A square button filled in the accent colour that opens the New session modal — the same one the menu's **New session** item opens. Shown at every time, with or without an active session; on a phone, tapping it closes the drawer. | `webui.md` |
 | A highlighted session row | The active session — the same one the TUI shows. | `webui.md` |
@@ -215,9 +215,10 @@ fixed column drawn here, and the `#` button goes away.
 | `[+]` | Attach an image. Opens the file picker. | `webui.md` |
 | `[Q]` / `[Cancel]` (while busy) | Queue the message until the turn settles / stop the turn. | `webui.md` |
 | `[Send]` (while idle) | Send the message. | `webui.md` |
-| `☰` | The menu button. Opens a full-height slide-in panel over a scrim. It holds **New session**, **Applets**, **Sessions**, the **Light | Dark | System** color mode group, and **Notifications**, and **Archive session**, **Skills**, **Persona**, **Tools**, and **MCP servers** while a session is active — **Archive session** archives the session in view, and each picker opens its modal. A scrim click, `Esc`, or picking an item closes it. | `webui.md` |
+| `☰` | The menu button. Opens a full-height slide-in panel over a scrim. It holds **New session**, **Applets**, **Sessions**, the **Light | Dark | System** color mode group, and **Notifications**, and **Archive session**, **Reset context**, **Skills**, **Persona**, **Tools**, and **MCP servers** while a session is active — **Archive session** archives the session in view, **Reset context** force-excludes every non-pinned entry of it, and each picker opens its modal. A scrim click, `Esc`, or picking an item closes it. | `webui.md` |
 | **Notifications** (menu) | Asks notification permission on click, and its label names the state: **Enable notifications**, **Notifications: on**, **blocked by the browser**, **unavailable on http** (a non-loopback `http://` page), **unavailable on this server**, or **install the app to enable** (iOS in a Safari tab). Once on, a turn that ends while no page is visible raises a banner naming the session; tapping it activates that session. | `webui.md` |
 | **Archive session** (menu) | Archives the session in view. Its row leaves the rail and the page moves to another session; a session running a turn is refused with a toast. | `webui.md` |
+| **Reset context** (menu, or a row's `⋮`) | Force-excludes every non-pinned entry of the session, so the next request sees the pins alone. Nothing is dispatched; a session running a turn is refused with a toast. | `webui.md` |
 | **Applets** (menu) | A modal over the saved applets, newest first, each a new-tab link while the applets server is serving and a disabled line while it is offline; a status line names the serving bind, and a filter narrows by title. | `webui.md` |
 | `serving http://<bind>` / `<server offline>` | The applets modal's status line: where the applets server is reachable, or that it is down (rows disabled). | `webui.md` |
 | **New session** (menu) | A modal with a Project select, a Lifecycle select, **Setup arguments** when the lifecycle declares any, and **Create session**. The new session becomes active and the page moves to it. | `webui.md` |
@@ -267,7 +268,7 @@ fixed column drawn here, and the `#` button goes away.
 | The web UI page's `☰` button and its menu | Web UI title bar and menu |
 | The web UI page's **Archive** button and the session picker it opens | Web UI sidebar |
 | A blue or gold session row, a `●` running row | Web UI sidebar |
-| A session row's `⋮` — add to library / teardown + archive / teardown + archive tree / archive / archive tree | Web UI sidebar, at the row's right edge |
+| A session row's `⋮` — add to library / teardown + archive / teardown + archive tree / archive / archive tree / Reset context | Web UI sidebar, at the row's right edge |
 | An entry's `⋮` — Pin / Unpin, Exclude from context, Fork | Web UI transcript, at each entry's bottom-right |
 | 📌 at an entry's left edge | Web UI transcript — a pinned entry |
 | A web-search reply's sources (`Sources (N)`) | Web UI transcript, the collapsed line under the reply |

@@ -20,7 +20,9 @@ use jinn_mcp_msg::McpRowBadge;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
 use jinn_preferences_config::schemas::mcp::McpServersConfig;
 use jinn_provider_selection_msg::{ProviderSwitch, RefreshModels};
-use jinn_session_history_msg::{PinChatEntry, SetEntryContextOverride, UnpinChatEntry};
+use jinn_session_history_msg::{
+    PinChatEntry, ResetSessionContext, SetEntryContextOverride, UnpinChatEntry,
+};
 use jinn_session_lifecycle_msg::{SetSessionCwd, command_template::CommandTemplate};
 use jinn_session_msg::MarkSessionInteracted;
 use jinn_session_store_msg::{
@@ -73,6 +75,10 @@ pub enum Refusal {
     UnknownTheme(String),
     /// The session to archive is running a turn.
     ArchiveSessionBusy,
+    /// The session to reset is running a turn.
+    ResetSessionBusy,
+    /// The request named a session id the live map does not hold.
+    UnknownSession,
     /// The request named no configured `[[project.entry]]`.
     UnknownProject(String),
     /// A configured project path is neither `~`-prefixed nor absolute.
@@ -115,7 +121,10 @@ impl Refusal {
             Self::UnknownTheme(theme) => {
                 format!("unknown theme `{theme}` (want light, dark, or system)")
             }
-            Self::ArchiveSessionBusy => "session is busy — cancel the turn first".to_owned(),
+            Self::ArchiveSessionBusy | Self::ResetSessionBusy => {
+                "session is busy — cancel the turn first".to_owned()
+            }
+            Self::UnknownSession => "unknown session".to_owned(),
             Self::UnknownProject(project) => {
                 format!("project {project:?} is not a configured [[project.entry]]")
             }
@@ -1765,6 +1774,33 @@ pub async fn archive_session(out: &OutboundHandle, session_id: SessionId) -> Rep
         return refused(&Refusal::ArchiveSessionBusy);
     }
     out.publish(ArchiveSession { session_id }).await;
+    Reply::none()
+}
+
+/// Resets a session's context the way the terminal's `R` does: every
+/// non-pinned entry is force-excluded and nothing is dispatched.
+///
+/// Parity: the sidebar's `R` (`jinn_sidebar`'s `handle_reset_context`),
+/// message for message. Publishes the existing `ResetSessionContext`
+/// command and nothing else: the session actor owns the guard, the
+/// exclusions, the persist, and the announcement of each changed entry, so
+/// this slice adds no history logic of its own and the two surfaces cannot
+/// drift. Nothing is replied — the reset reaches the page through the
+/// outbound actor's `ContextOverrideChanged` reconcile, exactly as a
+/// TUI-initiated reset would. Any session may be reset: this is a context
+/// action, not a bot one.
+///
+/// A busy session is refused here rather than left to the actor, so the
+/// page hears why: the actor has no reply channel, and a silently ignored
+/// reset would look like a broken button.
+pub async fn reset_session_context(out: &OutboundHandle, session_id: SessionId) -> Reply {
+    if !out.state().read().session.contains(&session_id) {
+        return refused(&Refusal::UnknownSession);
+    }
+    if session_is_working(out, &session_id) {
+        return refused(&Refusal::ResetSessionBusy);
+    }
+    out.publish(ResetSessionContext { session_id }).await;
     Reply::none()
 }
 

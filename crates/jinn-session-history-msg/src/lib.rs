@@ -141,6 +141,23 @@ pub struct SetEntryContextOverride {
 
 impl jinn_slices::BusMessage for SetEntryContextOverride {}
 
+/// Force-exclude every non-pinned entry of a session, so the model's next
+/// request sees the pins alone.
+///
+/// A general context action, not a bot one: any session can be reset. The
+/// session actor owns it — it refuses a session running a turn, writes the
+/// exclusions, persists the session, and announces each changed entry — so
+/// every surface that offers a reset publishes this one command and none
+/// mutates history itself.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Force-exclude every non-pinned entry of a session.")]
+pub struct ResetSessionContext {
+    /// The session to reset.
+    pub session_id: SessionId,
+}
+
+impl jinn_slices::BusMessage for ResetSessionContext {}
+
 /// A chat entry's pin state changed.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
 #[schema(description = "A chat entry's pin state changed.")]
