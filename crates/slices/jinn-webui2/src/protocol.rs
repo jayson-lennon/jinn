@@ -108,6 +108,9 @@ pub async fn dispatch(
             in_library,
         } => actions::set_library(out, session_id, in_library).await,
         ClientMsg::ArchiveSession { session_id } => actions::archive_session(out, session_id).await,
+        ClientMsg::ResetSessionContext { session_id } => {
+            actions::reset_session_context(out, session_id).await
+        }
         ClientMsg::TeardownSession { session_id } => {
             actions::teardown_session(out, session_id).await
         }

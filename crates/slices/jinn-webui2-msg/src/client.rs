@@ -192,6 +192,13 @@ pub enum ClientMsg {
         /// The session to archive.
         session_id: SessionId,
     },
+    /// Reset a session's context the way the terminal's `R` does: every
+    /// non-pinned entry is force-excluded and nothing is dispatched. Any
+    /// session may be reset — a context action, not a bot one.
+    ResetSessionContext {
+        /// The session to reset.
+        session_id: SessionId,
+    },
     /// Close a session the way the terminal's `x` does: run its teardown
     /// lifecycle, then archive it — or archive it at once when no teardown
     /// is due.
@@ -335,6 +342,7 @@ pub const fn tag_of(msg: &ClientMsg) -> &'static str {
         ClientMsg::SetTheme { .. } => "set_theme",
         ClientMsg::SetLibrary { .. } => "set_library",
         ClientMsg::ArchiveSession { .. } => "archive_session",
+        ClientMsg::ResetSessionContext { .. } => "reset_session_context",
         ClientMsg::TeardownSession { .. } => "teardown_session",
         ClientMsg::ArchiveSessionTree { .. } => "archive_session_tree",
         ClientMsg::TeardownSessionTree { .. } => "teardown_session_tree",

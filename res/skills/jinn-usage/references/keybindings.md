@@ -183,12 +183,12 @@ Sessions. Common to every section:
 | `b`       | Create a bot of the selected session (prep mode)                         |
 | `B`       | Create a standalone bot (roots its own tree) from the session's environment |
 | `G`       | Re-run the selected bot (cancels its in-flight turn)                     |
-| `R`       | Reset the selected bot's context in place                                |
+| `R`       | Reset the selected session's context in place (any session)              |
 | `L`       | Move the session into the **Library** sidebar section                    |
 | `P`       | Open the selected bot's properties popup                                 |
 | `T`       | Toggle the terminal overlay for the selected session                     |
 
-- **`b`, `B`, `G`, `R`, and `P` are bot keys**: they act when the selected session is a bot.
+- **`b`, `B`, `G`, and `P` are bot keys**: they act when the selected session is a bot.
 - **`L` moves every session into the Library, with one exception: a bot that has a parent.**
 
 The properties popup and the pickers have their own keys (see `bots.md`).
@@ -209,7 +209,7 @@ properties popup's and the pickers' own keys.
 | `i`       | Switch to it and enter input mode                   |
 | `y`       | Yank (copy) the bot's session ID to the clipboard   |
 | `G`       | Re-run the highlighted bot (cancels a busy turn)    |
-| `R`       | Reset the bot's context in place                    |
+| `R`       | Reset the bot's context in place (any session)      |
 | `c`       | Resume the bot: re-send its context to the provider |
 | `P`       | Open the bot's properties popup                     |
 | `s`       | Browse the highlighted bot's report history         |
@@ -230,7 +230,7 @@ in the main tree.
 | `i`       | Switch to the member and enter input mode           |
 | `y`       | Yank (copy) the member's session ID to the clipboard |
 | `G`       | Re-run the member bot (cancels a busy turn)         |
-| `R`       | Reset the member bot's context in place             |
+| `R`       | Reset the member's context in place (any session)   |
 | `c`       | Resume the member (loaded members only)             |
 | `L`       | Remove the member from the Library                  |
 | `a`       | Archive the member                                  |

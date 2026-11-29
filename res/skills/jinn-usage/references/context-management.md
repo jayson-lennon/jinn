@@ -31,6 +31,12 @@ toggle; relative position only, with top/bottom and the default-state
 reset left to the TUI's Pins sidebar (`webui.md` → [Entry
 menu](webui.md#entry-menu)).
 
+**Resetting a session's context** — the TUI's `R` — force-excludes every
+non-pinned entry at once, so the next request sees the pins alone; nothing
+is dispatched. It works on any session, not only a bot, and a session
+running a turn is refused. On the web UI it is **Reset context** in a
+session row's `⋮` or the `☰` menu (`webui.md` → [Menu](webui.md#menu)).
+
 ### Choose where the pin sits
 
 Position matters. Entries nearer the end of context carry more weight in the

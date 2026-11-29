@@ -8322,3 +8322,57 @@ fn an_intersession_turn_re_arms_the_fold_fire_line() {
     // Then the fold flag is cleared — the gate may fire again.
     assert!(!session.folded_since_last_user_turn());
 }
+
+#[rstest::rstest]
+#[test]
+fn reset_context_excludes_every_non_pinned_entry() {
+    // Given a session with one pinned and two unpinned entries.
+    let mut session = ChatSessionState::new();
+    let pinned = session.push_entry(ChatEntry::user("keep me"));
+    let pinned_id = session.history()[pinned].id.clone();
+    session.pin_entry(&pinned_id, PinPosition::Top);
+    let unpinned = [
+        session.push_entry(ChatEntry::assistant("one")),
+        session.push_entry(ChatEntry::user("two")),
+    ];
+    let unpinned_ids: Vec<ChatEntryId> = unpinned
+        .iter()
+        .map(|&i| session.history()[i].id.clone())
+        .collect();
+
+    // When the context is reset.
+    let changed = session.reset_context();
+
+    // Then exactly the two unpinned entries were excluded — the model will
+    // see only the pin.
+    assert_eq!(changed.len(), 2);
+    assert!(changed.contains(&unpinned_ids[0]));
+    assert!(changed.contains(&unpinned_ids[1]));
+    assert_ne!(
+        session.history()[0].context_override(),
+        ContextOverride::ForcedExclude
+    );
+    assert_eq!(
+        session.history()[1].context_override(),
+        ContextOverride::ForcedExclude
+    );
+    assert_eq!(
+        session.history()[2].context_override(),
+        ContextOverride::ForcedExclude
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn reset_context_is_idempotent() {
+    // Given a session whose context was already reset once.
+    let mut session = ChatSessionState::new();
+    session.push_entry(ChatEntry::user("one"));
+    let _ = session.reset_context();
+
+    // When the context is reset again.
+    let changed = session.reset_context();
+
+    // Then nothing changes — already-excluded entries are no-ops.
+    assert_eq!(changed, Vec::<ChatEntryId>::new());
+}

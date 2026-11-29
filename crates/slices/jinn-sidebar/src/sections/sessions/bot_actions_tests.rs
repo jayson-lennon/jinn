@@ -1,5 +1,5 @@
 //! Tests for the bot key actions — `b` (new bot), `B` (standalone bot),
-//! and `R` (re-run).
+//! `G` (re-run), and `R` (reset context).
 //!
 //! `handle_new_bot_of_session` is the only production caller of
 //! `ChatSessionState::new_bot`, so the creation path's persistability
@@ -22,7 +22,7 @@ use jinn_session_state::{SessionSnapshot, SessionStore, SessionStoreError};
 use jinn_slices::ConfigLayer;
 
 use super::bot_actions::{
-    handle_new_bot_of_session, handle_new_standalone_bot, handle_rerun_bot, handle_reset_bot,
+    handle_new_bot_of_session, handle_new_standalone_bot, handle_rerun_bot, handle_reset_context,
     handle_toggle_library, validate_library_add,
 };
 
@@ -702,72 +702,52 @@ fn move_to_library_publishes_the_membership_command() {
     );
 }
 
+/// An idle session with one pinned and two unpinned entries, selected in the
+/// Sessions section; returns its id. `bot` decides whether it is a bot of
+/// the first listed session or an ordinary session — `R` resets either.
+fn state_with_resettable_session(bot: bool) -> (AppState, jinn_core_types::SessionId) {
+    let mut state = state_with_selected_row(0);
+    let mut session = if bot {
+        let parent = jinn_session_state::ChatSessionState::new();
+        reset_bot(&parent)
+    } else {
+        jinn_session_state::ChatSessionState::new()
+    };
+    session.set_title("aaa-reset-target".to_owned());
+    let pinned = session.push_entry(ChatEntry::user("pinned instruction"));
+    let pinned_id = session.history()[pinned].id.clone();
+    session.pin_entry(&pinned_id, jinn_core_types::PinPosition::Top);
+    session.push_entry(ChatEntry::assistant("unpinned one"));
+    session.push_entry(ChatEntry::user("unpinned two"));
+    let id = session.session_id().clone();
+    state.session.insert(session);
+    state
+        .frontend
+        .update_sections(|s| s.sessions.selected_id = Some(id.clone()));
+    (state, id)
+}
+
 #[rstest::rstest]
 #[test]
-fn reset_key_force_excludes_non_pinned_context() {
-    // Given an idle bot with a pinned entry and two ordinary ones.
-    let mut state = state_with_selected_row(0);
-    let bot_id = {
-        let parent = jinn_session_state::ChatSessionState::new();
-        let mut bot = reset_bot(&parent);
-        bot.set_title("aaa-reset-bot".to_owned());
-        let pinned = bot.push_entry(ChatEntry::user("pinned instruction"));
-        bot.pin_entry(
-            &bot.history()[pinned].id.clone(),
-            jinn_core_types::PinPosition::Top,
-        );
-        bot.push_entry(ChatEntry::assistant("unpinned one"));
-        bot.push_entry(ChatEntry::user("unpinned two"));
-        let bot_id = bot.session_id().clone();
-        state.session.insert(bot);
-        state
-            .frontend
-            .update_sections(|s| s.sessions.selected_id = Some(bot_id.clone()));
-        bot_id
-    };
+fn reset_key_publishes_the_reset_command_for_the_selected_session() {
+    // Given an idle bot with a pinned entry and two ordinary ones, selected.
+    let (mut state, _bot_id) = state_with_resettable_session(true);
 
-    // When `R` resets the bot.
-    let _result = handle_reset_bot(&mut state);
+    // When `R` is pressed.
+    let result = handle_reset_context(&mut state);
 
-    // Then exactly the two non-pinned entries are force-excluded from
-    // context, the pin staying out of the exclusion set.
-    let session = state.session.get(&bot_id).expect("bot");
-    let excluded = session
-        .history()
-        .iter()
-        .filter(|e| e.context_override() == jinn_core_types::ContextOverride::ForcedExclude)
-        .count();
-    assert_eq!(
-        excluded, 2,
-        "exactly the two non-pinned entries must be force-excluded"
-    );
+    // Then exactly one `ResetSessionContext` names it, and nothing else.
+    assert_eq!(result.message_names, ["ResetSessionContext"]);
 }
 
 #[rstest::rstest]
 #[test]
 fn reset_key_dispatches_nothing() {
-    // Given an idle bot with a pinned entry and two ordinary ones.
-    let mut state = state_with_selected_row(0);
-    {
-        let parent = jinn_session_state::ChatSessionState::new();
-        let mut bot = reset_bot(&parent);
-        bot.set_title("aaa-reset-bot".to_owned());
-        let pinned = bot.push_entry(ChatEntry::user("pinned instruction"));
-        bot.pin_entry(
-            &bot.history()[pinned].id.clone(),
-            jinn_core_types::PinPosition::Top,
-        );
-        bot.push_entry(ChatEntry::assistant("unpinned one"));
-        bot.push_entry(ChatEntry::user("unpinned two"));
-        let bot_id = bot.session_id().clone();
-        state.session.insert(bot);
-        state
-            .frontend
-            .update_sections(|s| s.sessions.selected_id = Some(bot_id));
-    }
+    // Given an idle bot with a pinned entry and two ordinary ones, selected.
+    let (mut state, _bot_id) = state_with_resettable_session(true);
 
-    // When `R` resets the bot.
-    let result = handle_reset_bot(&mut state);
+    // When `R` is pressed.
+    let result = handle_reset_context(&mut state);
 
     // Then nothing is dispatched — no EnqueueUserMessage (the rerun path
     // would publish it for this same state), no CancelTurn.
@@ -784,96 +764,116 @@ fn reset_key_dispatches_nothing() {
 
 #[rstest::rstest]
 #[test]
-fn reset_key_persists_the_exclusions() {
-    // Given an idle bot with a pinned entry and two ordinary ones.
-    let mut state = state_with_selected_row(0);
-    {
-        let parent = jinn_session_state::ChatSessionState::new();
-        let mut bot = reset_bot(&parent);
-        bot.set_title("aaa-reset-bot".to_owned());
-        let pinned = bot.push_entry(ChatEntry::user("pinned instruction"));
-        bot.pin_entry(
-            &bot.history()[pinned].id.clone(),
-            jinn_core_types::PinPosition::Top,
-        );
-        bot.push_entry(ChatEntry::assistant("unpinned one"));
-        bot.push_entry(ChatEntry::user("unpinned two"));
-        let bot_id = bot.session_id().clone();
-        state.session.insert(bot);
-        state
-            .frontend
-            .update_sections(|s| s.sessions.selected_id = Some(bot_id));
-    }
+fn reset_key_mutates_nothing_itself() {
+    // Given an idle bot with a pinned entry and two ordinary ones, selected.
+    let (mut state, bot_id) = state_with_resettable_session(true);
 
-    // When `R` resets the bot.
-    let result = handle_reset_bot(&mut state);
+    // When `R` is pressed.
+    let _result = handle_reset_context(&mut state);
 
-    // Then the change is persisted.
+    // Then the history is untouched — the session actor does the reset,
+    // and the key publishes no persist of its own.
+    let session = state.session.get(&bot_id).expect("bot");
+    let excluded = session
+        .history()
+        .iter()
+        .filter(|e| e.context_override() == jinn_core_types::ContextOverride::ForcedExclude)
+        .count();
+    assert_eq!(excluded, 0, "the key must not exclude anything itself");
+}
+
+#[rstest::rstest]
+#[test]
+fn reset_key_publishes_no_persist() {
+    // Given an idle bot with a pinned entry and two ordinary ones, selected.
+    let (mut state, _bot_id) = state_with_resettable_session(true);
+
+    // When `R` is pressed.
+    let result = handle_reset_context(&mut state);
+
+    // Then the persist is the session actor's, not the key's.
     assert!(
-        result
+        !result
             .message_names
             .iter()
             .any(|name| name.ends_with("PersistSession")),
-        "the exclusions must be persisted, published: {:?}",
+        "the session actor persists, published: {:?}",
         result.message_names
     );
 }
 
 #[rstest::rstest]
 #[test]
-fn reset_key_blocked_while_bot_busy() {
-    // Given a bot that is mid-turn.
+fn reset_key_blocked_while_session_busy() {
+    // Given a bot that is mid-turn, selected.
     let mut state = state_with_selected_row(0);
     {
         let parent = jinn_session_state::ChatSessionState::new();
         let mut bot = reset_bot(&parent);
         bot.set_title("aaa-busy-bot".to_owned());
         bot.begin_streaming();
+        let bot_id = bot.session_id().clone();
         state.session.insert(bot);
+        state
+            .frontend
+            .update_sections(|s| s.sessions.selected_id = Some(bot_id.clone()));
     }
 
-    // When `R` resets it.
-    let result = handle_reset_bot(&mut state);
+    // When `R` is pressed.
+    let result = handle_reset_context(&mut state);
 
-    // Then the refusal is surfaced as a system line, nothing is excluded,
-    // and nothing is dispatched.
+    // Then no reset command is published, and the refusal is surfaced as a
+    // system line — the terminal has no toast, so the chat carries the
+    // sentence.
+    assert!(
+        !result
+            .message_names
+            .iter()
+            .any(|name| name.ends_with("ResetSessionContext")),
+        "a busy session must not be reset, published: {:?}",
+        result.message_names
+    );
+    assert_eq!(cancel_count(&result), 0);
     assert!(
         result
             .message_names
             .iter()
             .any(|name| name.ends_with("PushChatEntry")),
-        "a busy bot's reset must say why, published: {:?}",
+        "a busy session's reset must say why, published: {:?}",
         result.message_names
     );
-    assert_eq!(cancel_count(&result), 0);
 }
 
 #[rstest::rstest]
 #[test]
-fn reset_key_noop_on_non_bot() {
-    // Given the cursor on an ordinary session.
-    let mut state = state_with_selected_row(0);
-    {
-        let mut plain = jinn_session_state::ChatSessionState::new();
-        plain.set_title("aaa-plain".to_owned());
-        plain.push_entry(ChatEntry::user("hello"));
-        state.session.insert(plain);
-    }
+fn reset_key_works_on_an_ordinary_session() {
+    // Given an ordinary (non-bot) session with a pinned entry and two
+    // ordinary ones, selected.
+    let (mut state, _id) = state_with_resettable_session(false);
 
     // When `R` is pressed.
-    let result = handle_reset_bot(&mut state);
+    let result = handle_reset_context(&mut state);
 
-    // Then nothing is mutated or published beyond the reason line.
-    assert!(
-        !result
-            .message_names
-            .iter()
-            .any(|name| name.ends_with("PersistSession")),
-        "a non-bot must not be persisted, published: {:?}",
-        result.message_names
-    );
+    // Then the reset command is published — reset is not a bot action.
+    assert_eq!(result.message_names, ["ResetSessionContext"]);
 }
 
+#[rstest::rstest]
+#[test]
+fn reset_key_publishes_nothing_for_a_missing_session() {
+    // Given the cursor on an id no live session carries.
+    let mut state = state_with_selected_row(0);
+    let ghost = jinn_core_types::SessionId::new();
+    state
+        .frontend
+        .update_sections(|s| s.sessions.selected_id = Some(ghost));
+
+    // When `R` is pressed.
+    let result = handle_reset_context(&mut state);
+
+    // Then nothing is published.
+    assert_eq!(result.message_names, Vec::<&'static str>::new());
+}
 #[rstest::rstest]
 #[test]
 fn rerun_key_moves_from_r_to_g() {

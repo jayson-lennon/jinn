@@ -200,21 +200,26 @@ export function App(): JSX.Element {
   };
 
   // The panel has two bands. The first holds what edits the active session
-  // — the archive and the pickers — and is listed only while a session is
-  // active, with nothing to pick for otherwise; a rule closes it. The
-  // second holds what depends on no session: New session, the saved-app
-  // catalog (instance-wide), and the session list. Then the color-mode
-  // group, and Notifications last — the space under the theme group is
-  // where the app's configuration lives.
+  // — the archive, the context reset, and the pickers — and is listed only
+  // while a session is active, with nothing to pick for otherwise; a rule
+  // closes it. The second holds what depends on no session: New session,
+  // the saved-app catalog (instance-wide), and the session list. Then the
+  // color-mode group, and Notifications last — the space under the theme
+  // group is where the app's configuration lives.
   const archiveSession = (): void => {
     const id = store.state.sessionId;
     if (id !== null) send({ type: 'archive_session', session_id: id });
+  };
+  const resetContext = (): void => {
+    const id = store.state.sessionId;
+    if (id !== null) send({ type: 'reset_session_context', session_id: id });
   };
   const menuSessionItems = (): MenuItem[] =>
     store.state.sessionId === null
       ? []
       : [
           { id: 'archive', label: 'Archive session', run: archiveSession },
+          { id: 'reset-context', label: 'Reset context', run: resetContext },
           { id: 'skills', label: 'Skills', run: openSkills },
           { id: 'persona', label: 'Persona', run: openPersona },
           { id: 'tools', label: 'Tools', run: openTools },

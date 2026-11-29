@@ -1,18 +1,21 @@
 //! Bot key actions — `b` (new bot of a session), `B` (standalone bot),
-//! `G` (re-run), and `R` (reset) — and `L` (library membership).
+//! `G` (re-run), and `R` (reset context) — and `L` (library membership).
 //!
 //! `G` calls into the bot slice's rerun, which owns the shared
 //! fire sequence; the sidebar only resolves the highlighted session and
-//! publishes what the rerun produces. `R` resets a bot's context in place:
-//! every non-pinned entry is force-excluded and nothing is dispatched.
-//! `b` creates a bot of the highlighted session and makes it active, landing
-//! in seed mode so the user composes its instructions before anything can
-//! fire. `B` creates a standalone bot — no parent — from the highlighted
-//! session's environment, landing in the same seed mode. `L` moves the
-//! highlighted session into the library, refusing only a bot with a parent.
+//! publishes what the rerun produces. `R` publishes `ResetSessionContext`
+//! for the highlighted session — any session, not only a bot — and the
+//! session actor does the reset: every non-pinned entry is force-excluded
+//! and nothing is dispatched. `b` creates a bot of the highlighted session
+//! and makes it active, landing in seed mode so the user composes its
+//! instructions before anything can fire. `B` creates a standalone bot — no
+//! parent — from the highlighted session's environment, landing in the same
+//! seed mode. `L` moves the highlighted session into the library, refusing
+//! only a bot with a parent.
 
 use jinn_kernel::common::app_state::AppState;
 use jinn_kernel::protocol::{ChatEntry, IntentResult};
+use jinn_session_history_msg::ResetSessionContext;
 use jinn_session_lifecycle_msg::event::SessionCreated;
 use jinn_session_store_msg::PersistSession;
 use jinn_slices::ConfigLayer;
@@ -294,49 +297,35 @@ pub fn handle_rerun_bot(state: &mut AppState) -> IntentResult {
     result
 }
 
-/// `R` — resets the highlighted bot's context without dispatching.
+/// `R` — resets the highlighted session's context without dispatching.
 ///
-/// Force-excludes every non-pinned entry, so the model sees only the pins;
-/// the transcript itself is untouched, and nothing is sent anywhere. This is
-/// the reset half of the rerun sequence, run on its own: unlike the rerun it
-/// refuses a busy bot rather than superseding it — starting over behind a
-/// running turn would race the turn's own writes.
-pub fn handle_reset_bot(state: &mut AppState) -> IntentResult {
-    let Some(bot_id) = selected_section_session(state) else {
+/// Publishes `ResetSessionContext` and nothing else: the session actor
+/// force-excludes every non-pinned entry, so the model sees only the pins,
+/// then persists the session and announces each changed entry. The
+/// transcript itself is untouched, and nothing is sent anywhere. Any
+/// session may be reset — this is a context action, not a bot one. Unlike
+/// the rerun it refuses a busy session rather than superseding it —
+/// starting over behind a running turn would race the turn's own writes —
+/// and says so on the status line, since the terminal has no toast.
+pub fn handle_reset_context(state: &mut AppState) -> IntentResult {
+    let Some(session_id) = selected_section_session(state) else {
         return IntentResult::empty();
     };
-    // The end of the borrow: both guard reads need the session, and the reset
-    // needs it mutably, so the guards run first and hand back only the verdict.
-    let blocked_reason: Option<&'static str> = {
-        let Some(session) = state.session.get(&bot_id) else {
+    // The end of the borrow: the guard reads the session, and the refusal
+    // below reads the active id, so the guard hands back only the verdict.
+    let blocked = {
+        let Some(session) = state.session.get(&session_id) else {
             return IntentResult::empty();
         };
-        if !session.is_bot() {
-            Some("not a bot")
-        } else if !matches!(session.phase(), jinn_slices::PhaseView::Idle) {
-            Some("the bot is busy")
-        } else {
-            None
-        }
+        !matches!(session.phase(), jinn_slices::PhaseView::Idle)
     };
-    let Some(reason) = blocked_reason else {
-        // Re-borrow mutably now that the guard borrow has ended.
-        let Some(session) = state.session.get_mut(&bot_id) else {
-            return IntentResult::empty();
-        };
-        let changed = jinn_bot::activation::reset_context(session);
-        if changed.is_empty() {
-            return IntentResult::empty();
-        }
-        // The exclusions only survive a restart if they are written now — a
-        // bot reloaded from disk would otherwise come back with its full
-        // history.
-        return IntentResult::empty().with_message(PersistSession { session_id: bot_id });
-    };
-    let session_id = state.session.active_session_id().clone();
+    if !blocked {
+        return IntentResult::new_message(ResetSessionContext { session_id });
+    }
+    let active_id = state.session.active_session_id().clone();
     IntentResult::empty().with_message(jinn_session_history_msg::PushChatEntry {
-        session_id,
-        entry: ChatEntry::system(format!("⚠️ Cannot reset: {reason}")),
+        session_id: active_id,
+        entry: ChatEntry::system("⚠️ Cannot reset: session is busy"),
         pin: None,
     })
 }

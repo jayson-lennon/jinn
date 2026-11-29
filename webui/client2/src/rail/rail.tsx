@@ -108,6 +108,14 @@ export function SessionRail(props: RailProps): JSX.Element {
     props.send({ type: 'archive_session', session_id: id });
     setMenuFor(null);
   };
+  // The terminal's `R`: the session actor force-excludes every non-pinned
+  // entry and persists, and the page hears each change through the
+  // outbound actor's reconcile. A busy session's refusal arrives as a
+  // toast, since the page has no status line.
+  const resetContext = (id: string): void => {
+    props.send({ type: 'reset_session_context', session_id: id });
+    setMenuFor(null);
+  };
   // The terminal's `x`: the lifecycle actor runs the teardown and archives —
   // or archives at once when nothing is due. Nothing is confirmed here: the
   // item's label says exactly what it does.
@@ -354,6 +362,14 @@ export function SessionRail(props: RailProps): JSX.Element {
                             onClick={() => treeItem(row.session_id, 'archive')}
                           >
                             {treeLabel(row.session_id, 'archive')}
+                          </button>
+                          <button
+                            type="button"
+                            class="row-menu-item"
+                            data-testid="row-menu-reset"
+                            onClick={() => resetContext(row.session_id)}
+                          >
+                            Reset context
                           </button>
                         </div>
                       </Show>

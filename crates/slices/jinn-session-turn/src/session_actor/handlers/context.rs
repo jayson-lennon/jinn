@@ -2,7 +2,8 @@
 //! persona management.
 //!
 //! Handles entry pinning (PinChatEntry/UnpinChatEntry), a user's context
-//! override (SetEntryContextOverride), prompt template caching
+//! override (SetEntryContextOverride), a whole-session context reset
+//! (ResetSessionContext), prompt template caching
 //! (PromptTemplatesLoaded), persona selection (PersonasLoaded), and persona
 //! catalog refresh.
 
@@ -12,9 +13,10 @@ use jinn_kernel::PromptTemplatesLoaded;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_persona_msg::PersonasLoaded;
 use jinn_session_history_msg::{
-    ChatEntryPinChanged, PinChatEntry, SetEntryContextOverride, UnpinChatEntry,
+    ChatEntryPinChanged, PinChatEntry, ResetSessionContext, SetEntryContextOverride, UnpinChatEntry,
 };
 use jinn_session_store_msg::PersistSession;
+use jinn_slices::PhaseView;
 
 use super::super::SessionPersistenceActor;
 
@@ -128,6 +130,67 @@ impl SessionPersistenceActor {
             entry_id,
         })
         .await;
+    }
+
+    /// `ResetSessionContext`: force-exclude every non-pinned entry of the
+    /// named session, persist it, and announce each changed entry.
+    ///
+    /// One owner for the whole reset, whichever surface asked for it — the
+    /// terminal's `R` and the web UI's menu items both publish this command
+    /// and neither touches history itself. A session running a turn is
+    /// refused silently: resetting behind a live turn would race the turn's
+    /// own writes, and every caller refuses a busy session before publishing,
+    /// so this guard is the backstop rather than the user-facing refusal.
+    /// An unknown id publishes nothing and mints no session — a reset must
+    /// never be the thing that brings a session into existence. A reset that
+    /// changes nothing (the session was already reset) publishes nothing:
+    /// there is no write to persist and no entry for a page to re-draw.
+    pub(in crate::session_actor) async fn handle_reset_session_context(
+        &self,
+        payload: &ResetSessionContext,
+    ) {
+        let changed = self.state.with_session(|view| {
+            let Some(session) = view.session.map().get_mut(&payload.session_id) else {
+                return Vec::new();
+            };
+            if session.phase() != PhaseView::Idle {
+                tracing::debug!(
+                    session_id = %payload.session_id,
+                    "reset refused: session is busy"
+                );
+                return Vec::new();
+            }
+            let changed = session.reset_context();
+            if !changed.is_empty() {
+                session.mark_interacted();
+            }
+            changed
+        });
+        if changed.is_empty() {
+            return;
+        }
+        self.publish(PersistSession {
+            session_id: payload.session_id.clone(),
+        })
+        .await;
+        self.publish_override_changes(&payload.session_id, changed)
+            .await;
+    }
+
+    /// Broadcasts one [`ContextOverrideChanged`] per changed entry — the
+    /// announcement a push-only page reconciles its dimmed entries from.
+    async fn publish_override_changes(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        entry_ids: Vec<jinn_core_types::ChatEntryId>,
+    ) {
+        for entry_id in entry_ids {
+            self.publish(ContextOverrideChanged {
+                session_id: session_id.clone(),
+                entry_id,
+            })
+            .await;
+        }
     }
 
     /// No-op receiver for [`PromptTemplatesLoaded`].
@@ -879,5 +942,197 @@ mod tests {
                 .with_sections(|s| s.pins.selected_id().cloned(), || None),
             Some(selected)
         );
+    }
+
+    /// The active session with one pinned and two unpinned entries.
+    type PinnedSetup = (
+        super::super::super::SessionPersistenceActor,
+        State,
+        BusAudit,
+        SessionId,
+        ChatEntryId,
+    );
+
+    async fn actor_with_pin_and_two_entries() -> PinnedSetup {
+        let (actor, state, audit) = create_actor().await;
+        let (session_id, pinned_id) = {
+            let mut guard = state.write();
+            let session = guard.active_session_mut();
+            let pinned = session.push_entry(jinn_core_types::ChatEntry::user("keep me"));
+            let pinned_id = session.history()[pinned].id.clone();
+            session.pin_entry(&pinned_id, PinPosition::Top);
+            session.push_entry(jinn_core_types::ChatEntry::assistant("one"));
+            session.push_entry(jinn_core_types::ChatEntry::user("two"));
+            (session.session_id().clone(), pinned_id)
+        };
+        (actor, state, audit, session_id, pinned_id)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reset_session_context_publishes_one_event_per_changed_entry() {
+        // Given an idle session with one pinned and two unpinned entries.
+        let (actor, _state, audit, session_id, _pinned) = actor_with_pin_and_two_entries().await;
+
+        // When the session's context is reset.
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: session_id.clone(),
+            })
+            .await;
+
+        // Then exactly the two unpinned entries are announced, each once,
+        // and the session is persisted.
+        let events = audit.of_type::<ContextOverrideChanged>();
+        assert_eq!(events.len(), 2, "one event per changed entry");
+        assert!(
+            audit.contains_name("PersistSession"),
+            "the reset must persist"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reset_session_context_leaves_pinned_entries_in_context() {
+        // Given an idle session with one pinned and two unpinned entries.
+        let (actor, state, _audit, session_id, pinned_id) = actor_with_pin_and_two_entries().await;
+
+        // When the session's context is reset.
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: session_id.clone(),
+            })
+            .await;
+
+        // Then the pin is untouched and the two others are excluded.
+        let guard = state.read();
+        let session = guard.session.get(&session_id).expect("session");
+        let pinned = session
+            .history()
+            .iter()
+            .find(|e| e.id == pinned_id)
+            .expect("pinned");
+        assert_ne!(
+            pinned.context_override(),
+            jinn_core_types::ContextOverride::ForcedExclude
+        );
+        let excluded = session
+            .history()
+            .iter()
+            .filter(|e| e.context_override() == jinn_core_types::ContextOverride::ForcedExclude)
+            .count();
+        assert_eq!(excluded, 2);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reset_session_context_marks_the_session_interacted() {
+        // Given an idle session that was never interacted with, holding one entry.
+        let (actor, state, _audit) = create_actor().await;
+        let session_id = state.read().session.active_session_id().clone();
+        state
+            .write()
+            .active_session_mut()
+            .push_entry(jinn_core_types::ChatEntry::user("hello"));
+        assert!(
+            !state
+                .read()
+                .session
+                .get(&session_id)
+                .expect("session")
+                .has_interacted()
+        );
+
+        // When the session's context is reset.
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: session_id.clone(),
+            })
+            .await;
+
+        // Then the session is marked interacted.
+        let interacted = state
+            .read()
+            .session
+            .get(&session_id)
+            .expect("session")
+            .has_interacted();
+        assert!(interacted);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reset_session_context_on_a_busy_session_publishes_nothing() {
+        // Given a session mid-turn with one entry.
+        let (actor, state, audit) = create_actor().await;
+        let session_id = state.read().session.active_session_id().clone();
+        state
+            .write()
+            .active_session_mut()
+            .push_entry(jinn_core_types::ChatEntry::user("hello"));
+        state.write().active_session_mut().begin_streaming();
+
+        // When the session's context is reset.
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: session_id.clone(),
+            })
+            .await;
+
+        // Then nothing was published and the entry is untouched.
+        assert!(!audit.contains_name("PersistSession"));
+        assert!(!audit.contains_name("ContextOverrideChanged"));
+        assert_eq!(
+            overrides(&state, &session_id),
+            [jinn_core_types::ContextOverride::Default]
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reset_session_context_twice_publishes_nothing_the_second_time() {
+        // Given a session whose context was already reset once.
+        let (actor, _state, audit) = create_actor().await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+        actor
+            .state
+            .write()
+            .active_session_mut()
+            .push_entry(jinn_core_types::ChatEntry::user("hello"));
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: session_id.clone(),
+            })
+            .await;
+        let published_after_first = audit.names().len();
+
+        // When the session's context is reset again.
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: session_id.clone(),
+            })
+            .await;
+
+        // Then the second reset publishes nothing.
+        assert_eq!(audit.names().len(), published_after_first);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn reset_session_context_for_an_unknown_session_publishes_nothing() {
+        // Given a session actor with no session under the named id.
+        let (actor, state, audit) = create_actor().await;
+        let unknown = SessionId::new();
+
+        // When a reset names that id.
+        actor
+            .handle_reset_session_context(&ResetSessionContext {
+                session_id: unknown.clone(),
+            })
+            .await;
+
+        // Then nothing was published and no session was minted.
+        assert_eq!(audit.names(), Vec::<String>::new());
+        assert!(state.read().session.get(&unknown).is_none());
     }
 }
