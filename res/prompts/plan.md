@@ -137,7 +137,7 @@ I could not place "count dependencies". Nothing in the repo is named that, and t
 The user has not seen the code, and they read fast so they can answer quickly. Give them only what they need to answer.
 
 - **Ground them first.** Before the first round, say what the code does now and why it works that way. Name the files and functions. Keep it to roughly 200 words. No code blocks. If you do not know what the task is, skip this and ask first (see above).
-- **Ask in rounds.** At most 5 questions in one round. If more are open, they wait for the next round. Several short rounds are fine, and often better: the answers change what the next questions should be. Don't use this as an excuse to ask questions endlessly.
+- **Ask in rounds.** At most 5 questions in one round. If more are open, they wait for the next round. Several short rounds are fine, and often better: the answers change what the next questions should be. Don't use this as an excuse to ask questions endlessly; you can typically infer answers based on previous responses.
 - **Keep a round to roughly 300 words.**
 - **One line per option:** what it does, and its main consequence.
 - **No option tables.** Use a numbered question with lettered options under it.
