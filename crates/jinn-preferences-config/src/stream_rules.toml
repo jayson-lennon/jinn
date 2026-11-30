@@ -654,34 +654,39 @@ negative = ['createuser app_user', 'psql -c "\\du"']
 
 # source: dylancaponi/claude-code-permissions (shutdown), anchored to command
 #   position (envelope head or a compound separator) so grepping code for
-#   the word stays silent. The separator requires mandatory whitespace
-#   ([;&|][ \t]+), the same fix the machine-hanger rules carry: with \s* a
-#   bare `|` inside a quoted script (grep alternation like
-#   'busy_timeout\|shutdown') matched as a command separator and fired on
-#   script CONTENT, not commands. The accepted tradeoff is the compact
-#   `;shutdown` form escaping the guard.
+#   the word stays silent. This anchor is the family's reference form; the
+#   reboot, editor, pager, tail, gdb, and fossil-stash rules below carry the
+#   same one. The separator is `;`/`&` with optional whitespace, the `||`
+#   operator, or a single pipe PRECEDED BY A NON-BACKSLASH, NON-PIPE
+#   character -- followed by mandatory whitespace. Two earlier shapes are
+#   folded in: `\s*` let a bare `|` inside a quoted script (regex
+#   alternation like `a|nano`) read as a command separator, and
+#   `[;&|][ \t]+` still let an ESCAPED one with a space after it
+#   (`'busy_timeout\| shutdown_timeout'`) read as one, firing on script
+#   CONTENT at the `\| ` prefix. The `[^\\|]\|` form requires a real
+#   character before the pipe, which the backslash never supplies. The
+#   accepted tradeoff is the compact `;shutdown` form escaping the guard.
 # license: unlicensed (no license file upstream; shipped with per-entry credit)
 [[stream_rules.entry]]
 name = 'no-shutdown'
 description = 'shutdown powers the machine down mid-session'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)shutdown\b']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)shutdown\b']
 scopes = ['tool:bash']
 body = 'Shutting the machine down kills the session, the user work, and everything else running. There is no ordinary work that needs this -- stop.'
-positive = ['shutdown -h now', 'shutdown -r +5', 'echo x; shutdown -h now']
-negative = ['grep -rn shutdown src/', 'journalctl -u shutdown.target', 'echo shutdown', "grep -n 'busy_timeout\\|shutdown_timeout' src/", "grep -rn 'shutdown_graceful\\|shutdown(' src/", 'echo x;shutdown -h now']
+positive = ['shutdown -h now', 'shutdown -r +5', 'echo x; shutdown -h now', 'echo x || shutdown -h now', 'echo x | shutdown -h now']
+negative = ['grep -rn shutdown src/', 'journalctl -u shutdown.target', 'echo shutdown', "grep -n 'busy_timeout\\|shutdown_timeout' src/", "grep -rn 'shutdown_graceful\\|shutdown(' src/", "grep -rn 'a\\| shutdown' src/", 'echo x;shutdown -h now']
 
 # source: dylancaponi/claude-code-permissions (reboot/halt/poweroff), anchored
-#   to command position as in no-shutdown, with the same mandatory whitespace
-#   after a compound separator.
+#   to command position with the family anchor described on no-shutdown.
 # license: unlicensed (no license file upstream; shipped with per-entry credit)
 [[stream_rules.entry]]
 name = 'no-reboot'
 description = 'reboot/halt/poweroff restart or stop the machine mid-session'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)(?:reboot|halt|poweroff)\b', '\bsystemctl\s+(?:reboot|halt|poweroff)\b']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)(?:reboot|halt|poweroff)\b', '\bsystemctl\s+(?:reboot|halt|poweroff)\b']
 scopes = ['tool:bash']
 body = 'Rebooting or halting the machine kills the session and the user work with it. There is no ordinary work that needs this -- stop and report what you were trying to accomplish.'
-positive = ['reboot', 'poweroff', 'systemctl reboot', 'halt', 'echo x && reboot']
-negative = ['grep -rn reboot src/', 'systemctl status reboot.target', 'echo halt', 'systemctl list-units', "grep -rn 'reboot\\|halt' src/"]
+positive = ['reboot', 'poweroff', 'systemctl reboot', 'halt', 'echo x && reboot', 'echo x || reboot']
+negative = ['grep -rn reboot src/', 'systemctl status reboot.target', 'echo halt', 'systemctl list-units', "grep -rn 'reboot\\|halt' src/", "grep -rn 'a\\| reboot' src/", "grep -rn 'x\\|\\| halt' src/"]
 
 # source: dylancaponi/claude-code-permissions (crontab -r)
 # license: unlicensed (no license file upstream; shipped with per-entry credit)
@@ -750,19 +755,20 @@ negative = ['cat .bashrc', 'cat ~/.zshrc', 'rg TODO src/']
 # source: SWE-agent/SWE-agent sweagent/tools/tools.py blocklist
 #   (vim/vi/emacs/nano), reshaped for the JSON envelope: the buffer starts
 #   with the {"command":" head, not the command, so the anchor admits the
-#   envelope head and compound separators instead of `^`. The separator
-#   requires mandatory whitespace after it ([;&|][ \t]+): with \s* a bare
-#   `|` inside a quoted script (regex alternation like `a|nano`) matched
-#   as a command separator and fired on script CONTENT, not commands.
+#   envelope head and compound separators instead of `^`. The separator is
+#   the family anchor described on no-shutdown -- `;`/`&`, `||`, or a pipe
+#   preceded by a non-backslash character, then mandatory whitespace -- so a
+#   `|` inside a quoted script (regex alternation like `a|nano`, escaped or
+#   not) never reads as a command separator and fires on script CONTENT.
 # license: MIT (SWE-agent/SWE-agent)
 [[stream_rules.entry]]
 name = 'no-interactive-editor'
 description = 'an interactive editor blocks the non-interactive tool call until it times out'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)(?:vim|vi|emacs|nano)\b']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)(?:vim|vi|emacs|nano)\b']
 scopes = ['tool:bash']
 body = 'That editor is interactive and blocks this non-interactive call until it times out. Read the file and change it with the edit tools instead.'
-positive = ['vim src/main.rs', 'nano /etc/hosts', 'echo x && emacs daemon', 'vi notes.txt']
-negative = ['echo vim', 'systemctl status vim', 'EDITOR=vim git commit', 'nvim --headless', 'python3 -c "re.sub(r.(a|nano)., .., s)"']
+positive = ['vim src/main.rs', 'nano /etc/hosts', 'echo x && emacs daemon', 'vi notes.txt', 'echo x | vi notes.txt', 'echo x || nano notes.txt']
+negative = ['echo vim', 'systemctl status vim', 'EDITOR=vim git commit', 'nvim --headless', 'python3 -c "re.sub(r.(a|nano)., .., s)"', "grep -rn 'a\\| nano' src/", "grep -rn 'a\\|\\| vim' src/"]
 
 # source: SWE-agent/SWE-agent sweagent/tools/tools.py blocklist (less),
 #   reshaped for the JSON envelope as in no-interactive-editor.
@@ -770,11 +776,11 @@ negative = ['echo vim', 'systemctl status vim', 'EDITOR=vim git commit', 'nvim -
 [[stream_rules.entry]]
 name = 'no-interactive-pager'
 description = 'a full-screen pager blocks the non-interactive tool call until it times out'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)less\b']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)less\b']
 scopes = ['tool:bash']
 body = 'That pager is interactive and blocks this call until it times out. Print the file directly, or grep the part you need.'
-positive = ['less large.log', 'echo x && less app.log']
-negative = ['echo less', 'ls -la && cat README.md', 'grep -rn lesscode src/']
+positive = ['less large.log', 'echo x && less app.log', 'echo x | less app.log', 'echo x || less app.log']
+negative = ['echo less', 'ls -la && cat README.md', 'grep -rn lesscode src/', "grep -rn 'a\\| less' src/"]
 
 # source: SWE-agent/SWE-agent sweagent/tools/tools.py blocklist (tail -f),
 #   reshaped for the JSON envelope as in no-interactive-editor.
@@ -782,48 +788,49 @@ negative = ['echo less', 'ls -la && cat README.md', 'grep -rn lesscode src/']
 [[stream_rules.entry]]
 name = 'no-tail-follow'
 description = 'tail -f never exits, blocking the tool call until it times out'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)tail\s+-f\b']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)tail\s+-f\b']
 scopes = ['tool:bash']
 body = 'tail -f follows forever and blocks this call until it times out. Read the last N lines with `tail -n` instead.'
-positive = ['tail -f app.log', 'echo x && tail -f /var/log/syslog']
-negative = ['tail -n 50 app.log', 'grep -rn tail src/', 'journalctl -n 50']
+positive = ['tail -f app.log', 'echo x && tail -f /var/log/syslog', 'echo x | tail -f app.log', 'echo x || tail -f app.log']
+negative = ['tail -n 50 app.log', 'grep -rn tail src/', 'journalctl -n 50', "grep -rn 'a\\| tail -f' src/"]
 
 # source: SWE-agent/SWE-agent sweagent/tools/tools.py blocklist (gdb),
 #   reshaped: command position plus a non-flag first operand, so --version
-#   probes and -batch invocations stay silent.
+#   probes and -batch invocations stay silent. Same family anchor as
+#   no-interactive-editor.
 # license: MIT (SWE-agent/SWE-agent)
 [[stream_rules.entry]]
 name = 'no-interactive-gdb'
 description = 'gdb with a target blocks the non-interactive tool call until it times out'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)gdb\s+[^;&|\s-]']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)gdb\s+[^;&|\s-]']
 scopes = ['tool:bash']
 body = 'That gdb invocation is interactive and blocks this call until it times out. Use batch mode (`gdb -batch -ex ...`) or a non-interactive debugger integration.'
-positive = ['gdb ./a.out', 'gdb target/debug/jinn']
-negative = ['gdb --version', 'rust-gdb --batch -ex run target/debug/app']
+positive = ['gdb ./a.out', 'gdb target/debug/jinn', 'echo x | gdb ./a.out', 'echo x || gdb target/debug/jinn']
+negative = ['gdb --version', 'rust-gdb --batch -ex run target/debug/app', "grep -rn 'a\\| gdb x' src/"]
 
 # source: jinn (this project) -- agents habituate to git's `git stash` and
 #   emit the bare fossil form, which defaults to interactive mode and blocks
 #   the non-interactive tool call until it times out. `fossil stash save`,
 #   `list`, `show`, `pop`, and `drop` are non-interactive and stay silent.
 # license: AGPL-3.0 (this project)
-# Anchors on the envelope head or a chain operator so only command position
-# matches (no `git stash` false positive: the word boundary alone is not
-# enough, a preceding operator or envelope is required). The regex engine
-# here has no lookahead, so "not followed by a subcommand" is expressed
-# positively: `fossil stash` must be followed by end-of-command (the
-# envelope quote), a flag (`-...`), or a chain operator (`;`, `&`, `|`) --
-# any of which means no subcommand word came next, so the interactive
-# default would run. `fossil stash save|list|show|pop|drop` puts a
-# subcommand letter where the pattern demands a flag/operator/quote and
-# never trips.
+# Anchors on the envelope head or the family anchor's chain operators (see
+# no-shutdown) so only command position matches (no `git stash` false
+# positive: the word boundary alone is not enough, a preceding operator or
+# envelope is required). The regex engine here has no lookahead, so "not
+# followed by a subcommand" is expressed positively: `fossil stash` must be
+# followed by end-of-command (the envelope quote), a flag (`-...`), or a
+# chain operator (`;`, `&`, `|`) -- any of which means no subcommand word
+# came next, so the interactive default would run. `fossil stash
+# save|list|show|pop|drop` puts a subcommand letter where the pattern demands
+# a flag/operator/quote and never trips.
 [[stream_rules.entry]]
 name = 'no-interactive-fossil-stash'
 description = 'a bare fossil stash defaults to interactive mode and blocks the tool call'
-conditions = ['(?:"command"\s*:\s*"|[;&|][ \t]+)fossil stash(?:$|(?:(?:\s+-|\s*[;&|]|")))']
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)fossil stash(?:$|(?:(?:\s+-|\s*[;&|]|")))']
 scopes = ['tool:bash']
 body = 'That `fossil stash` is interactive: without a subcommand fossil opens a prompt, and this tool call cannot answer one -- it blocks until timeout. Stash non-interactively with a message: `fossil stash save -m "<what and why>"`. (`fossil stash list|show|pop|drop` are also non-interactive.)'
-positive = ['fossil stash', 'fossil stash -m "wip"', 'cd /repo && fossil stash', 'fossil stash && fossil status', 'fossil stash; fossil status']
-negative = ['fossil stash save -m "wip"', 'fossil stash list', 'fossil stash pop', 'fossil stash show stash-1', 'git stash', 'fossil status']
+positive = ['fossil stash', 'fossil stash -m "wip"', 'cd /repo && fossil stash', 'fossil stash && fossil status', 'fossil stash; fossil status', 'echo x | fossil stash', 'echo x || fossil stash']
+negative = ['fossil stash save -m "wip"', 'fossil stash list', 'fossil stash pop', 'fossil stash show stash-1', 'git stash', 'fossil status', "grep -rn 'a\\| fossil stash' src/"]
 
 # ###########################################################################
 # Pipe-to-shell (the curl | sh class)
