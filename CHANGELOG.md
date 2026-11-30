@@ -2,6 +2,8 @@
 
 ## (development)
 
+- (webui) Display images in tool results
+
 ## 2026-11-28 v1.32.0
 
 - (webui) Add full screen transcript mode
