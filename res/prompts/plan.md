@@ -130,14 +130,14 @@ I could not place "count dependencies". Nothing in the repo is named that, and t
    - **B:** a test that fails when a dependency count changes. It guards the number instead of reporting it.
    - **C:** a one-time answer in chat. No code.
    - **D:** none of these. I will explain.
-</example>
+     </example>
 
 ## Keep it short
 
 The user has not seen the code, and they read fast so they can answer quickly. Give them only what they need to answer.
 
 - **Ground them first.** Before the first round, say what the code does now and why it works that way. Name the files and functions. Keep it to roughly 200 words. No code blocks. If you do not know what the task is, skip this and ask first (see above).
-- **Ask in rounds.** At most 5 questions in one round. If more are open, they wait for the next round. Several short rounds are fine, and often better: the answers change what the next questions should be.
+- **Ask in rounds.** At most 5 questions in one round. If more are open, they wait for the next round. Several short rounds are fine, and often better: the answers change what the next questions should be. Don't use this as an excuse to ask questions endlessly.
 - **Keep a round to roughly 300 words.**
 - **One line per option:** what it does, and its main consequence.
 - **No option tables.** Use a numbered question with lettered options under it.
@@ -235,9 +235,10 @@ The plan must be _brief_ and readable. The goal is to confirm _direction_, not i
 | Decision                                           | Chosen                                                                      | Rejected alternatives                   | Chose |
 | -------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------- | ----- |
 | Trip action when the accumulator reaches threshold | cascade cancel, so a "canceled" entry appears as if the user pressed escape | silent abort with no log entry          | user  |
-| What decrements the accumulator                   | a response that completes with no interrupt                                 | also crediting a successful tool result | user  |
+| What decrements the accumulator                    | a response that completes with no interrupt                                 | also crediting a successful tool result | user  |
 
 The **Chosen** cell carries the user's own words where the question was closed that way, not your paraphrase. The **Rejected alternatives** cell is not padding. It tells a later reader that the choice was weighed and not overlooked. The **Chose** column is `user` or `agent`. An `agent` row is a decision you own, and you must justify it in the plan text beside it. Every question you asked and the user answered appears here. A question asked and silently dropped does not.
+
 - **CRITICAL: WAIT FOR USER APPROVAL.**
 
 Do **not** include deep code snippets, dependency lists, or detailed algorithms in the plan.

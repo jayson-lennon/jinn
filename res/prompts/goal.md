@@ -296,14 +296,14 @@ I could not place "count dependencies". Nothing in the repo is named that, and t
    - **B:** a test that fails when a dependency count changes. It guards the number instead of reporting it.
    - **C:** a one-time answer in chat. No code.
    - **D:** none of these. I will explain.
-</example>
+     </example>
 
 ## Keep it short
 
 The user has not seen the code, and they read fast so they can answer quickly. Give them only what they need to answer.
 
 - **Ground them first.** Before the first round, say what the code does now and why it works that way. Name the files and functions. Keep it to roughly 200 words. No code blocks. If you do not know what the task is, skip this and ask first (see above).
-- **Ask in rounds.** At most 5 questions in one round. If more are open, they wait for the next round. Several short rounds are fine, and often better: the answers change what the next questions should be.
+- **Ask in rounds.** At most 5 questions in one round. If more are open, they wait for the next round. Several short rounds are fine, and often better: the answers change what the next questions should be. Don't use this as an excuse to ask questions endlessly.
 - **Keep a round to roughly 300 words.**
 - **One line per option:** what it does, and its main consequence.
 - **No option tables.** Use a numbered question with lettered options under it.
@@ -450,11 +450,11 @@ So the contract must stand alone. An implementer should be able to read it and k
 | Element    | Default                                                                                                                    |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Tracking   | A task list, one phase per coherent chunk of the end state. Updated at the moment a decision is made, never batched.       |
-| Checking   | Verified at each waypoint the Verification section names. Not necessarily every unit of work.                             |
-| Committing | One commit per phase or coherent unit. Never commit broken or unverified work.                                            |
+| Checking   | Verified at each waypoint the Verification section names. Not necessarily every unit of work.                              |
+| Committing | One commit per phase or coherent unit. Never commit broken or unverified work.                                             |
 | Replanning | Change approach when the route is blocked or the contract turns out to be wrong. Log it.                                   |
 | Logging    | Divergences logged as they happen, in the format the contract's own section defines. If it defines no format, keep no log. |
-| Autonomy   | Full: resolve from the Constraints section's resolution order, and do not stop to ask.                                    |
+| Autonomy   | Full: resolve from the Constraints section's resolution order, and do not stop to ask.                                     |
 
 Two rules make the handoff safe:
 
