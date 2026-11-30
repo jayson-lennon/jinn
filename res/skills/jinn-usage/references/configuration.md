@@ -207,7 +207,9 @@ set:
   history files.
 - **Machine-hangers**: interactive editors, pagers, `tail -f`, `gdb`;
   anything that would block the tool call until timeout.
-- **Pipe-to-shell.**
+- **Pipe-to-shell**: a script fetched by `curl`, `wget`, `fetch`, `aria2c`, or
+  httpie piped straight into `sh`/`bash`/`zsh`. A local file piped to a shell
+  is not caught.
 
 **The shipped guards catch accidents.** They aim at commands an agent
 emits by accident during ordinary work, where one run destroys data,
