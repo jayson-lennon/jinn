@@ -274,7 +274,8 @@ Use this when you want a `plan` -> `implement` -> `verify` workflow with control
 - `#falsify <a thing>`: find the ways something goes wrong
 - `#metaprompt <repeatable 1-shot task>`: generate a new prompt which can be used to perform some task. This is meant for smaller tasks that can be completed in 1-2 prompts.
 - `#research <topic>`: search the web and produce a report after answering a few anchoring questions
-- `#lookup <request>`: get a comprehensive, cited answer to a question directly in chat
+- `#lookup <request>`: search the web and get a comprehensive, cited answer to a question directly in chat
+- `#answer <request>`: search the web and get a brief answer to a question
 
 ### Code-specific
 

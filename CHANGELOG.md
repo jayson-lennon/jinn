@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Add `#answer` prompt for short answers backed by a web search.
+
 ## 2026-11-28 v1.33.0
 
 - (webui) Display images in tool results.
