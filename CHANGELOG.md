@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-11-30 v1.34.0
+
 - Add `#answer` prompt for short answers backed by a web search.
 - Minor instruction change in `#plan` and `#goal` to try and stop agent from asking too many questions.
 
