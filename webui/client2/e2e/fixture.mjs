@@ -167,6 +167,9 @@ export const sel = {
   CHIP: '[data-testid="chip"]',
   CHIP_REMOVE: '[data-testid="chip-remove"]',
   ATTACHMENT: '[data-testid="attachment"]',
+  /** The lightbox: a tool result's picture at full size, over the page. */
+  LIGHTBOX: '[data-testid="lightbox"]',
+  LIGHTBOX_CLOSE: '[data-testid="lightbox-close"]',
   REFRESH_MODELS: '[data-testid="refresh-models"]',
   MENU_ITEM_NEW_SESSION: '[data-testid="menu-item-new-session"]',
   MENU_ITEM_SESSIONS: '[data-testid="menu-item-sessions"]',
@@ -819,6 +822,52 @@ export function seedTruncatedToolResult(jinn, id) {
   run(
     `INSERT INTO session_history (session_id, entry_id, ordinal) VALUES ('${id}', '${entryId}', ${next});`,
   );
+}
+
+/** The text the seeded `read_image` result carries, the way the tool writes
+ * it: the file name, its media type, and its size. */
+export const SEEDED_TOOL_IMAGE_TEXT = "dot.png (image/png, 67.0 B)";
+
+/**
+ * Appends one `read_image` tool result carrying an image to `sessionId`
+ * directly in the scratch store, the way the tool leaves one: a persisted
+ * `ToolResult` map whose `attachments` is EMPTY, plus the picture's row in
+ * `entry_blobs`. The sample provider runs no tool, so a spec that exercises
+ * a result's picture arranges the store the way the tool does.
+ *
+ * The kind's list is empty on purpose. The store writes every entry's
+ * attachments lean — the list in the kind is `[]` and the bytes live in
+ * `entry_blobs` — and rehydrates the list from the blobs on load. A seed
+ * that also listed the picture in the kind would load with it twice.
+ *
+ * A test that needs the entry on the page follows this with `restartJinn`.
+ *
+ * @param {{ root: string }} jinn the test's own instance.
+ * @param {string} sessionId the session to append to.
+ * @returns {string} the entry's id.
+ */
+export function seedToolResultImage(jinn, sessionId) {
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId)) {
+    throw new Error(`seedToolResultImage: not a session id: ${sessionId}`);
+  }
+  const db = path.join(jinn.root, "db", "state.db");
+  const sql = (q) =>
+    execFileSync("sqlite3", [db, q], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const id = seedEntry(jinn, sessionId, JSON.stringify({
+    ToolResult: {
+      id: "seeded-read",
+      name: "read_image",
+      content: SEEDED_TOOL_IMAGE_TEXT,
+      status: "Success",
+      attachments: [],
+    },
+  }));
+  // The picture's bytes, as the store writes them: one blob row per
+  // attachment, keyed by its ordinal within the entry.
+  sql(
+    `INSERT INTO entry_blobs (entry_id, ordinal, media_type, data) VALUES ('${id}', 0, 'image/png', X'${TINY_PNG.bytes.toString("hex")}');`,
+  );
+  return id;
 }
 
 /**

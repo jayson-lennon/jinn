@@ -40,6 +40,7 @@ import { SessionStatus } from './status';
 import { StatusBar } from './statusbar';
 import { SlowLinkBanner } from './slow_link_banner';
 import { Dash } from '../dash/session_dash';
+import { Lightbox } from '../transcript/lightbox';
 import { CwdModal } from '../cwd/cwd_modal';
 import { openCwdModal } from '../cwd/cwd_state';
 import { cancelJump, openDash } from '../dash/dash';
@@ -535,6 +536,10 @@ export function App(): JSX.Element {
           }}
         />
       </Show>
+      {/* A tool result's picture at full size, over everything a tap could
+          have come from. It names no session — only an address whose bytes
+          are immutable — so a session switch leaves it as it is. */}
+      <Lightbox />
       {/* Raised while a pin's jump is under way, after a beat. It covers the
           page and swallows the pointer like the session-load overlay, with
           one way out: Cancel closes it and stops the server's stream. No

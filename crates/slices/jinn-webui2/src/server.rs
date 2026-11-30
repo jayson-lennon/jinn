@@ -387,7 +387,12 @@ fn full_output_at(entry: &ChatEntry, entry_id: &ChatEntryId) -> Option<String> {
     full_content.clone()
 }
 
-/// The `ordinal`-th attachment of a user entry, when the entry is one.
+/// The `ordinal`-th attachment of a user entry or a tool result, when the
+/// entry carries one.
+///
+/// Both kinds hold their attachments in the same field and the same store
+/// table, and the tool's name is never consulted: a picture rides whichever
+/// result carries it, the way a user's paste rides its message.
 fn attachment_at(
     entry: &ChatEntry,
     entry_id: &ChatEntryId,
@@ -396,7 +401,9 @@ fn attachment_at(
     if entry.id != *entry_id {
         return None;
     }
-    let ChatEntryKind::User { attachments, .. } = &entry.kind else {
+    let (ChatEntryKind::User { attachments, .. } | ChatEntryKind::ToolResult { attachments, .. }) =
+        &entry.kind
+    else {
         return None;
     };
     attachments.get(ordinal).cloned()
@@ -1010,6 +1017,41 @@ mod attachment_route_tests {
         );
     }
 
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn attachment_route_serves_a_tool_results_bytes_with_its_media_type() {
+        // Given an active session whose tool result carries one PNG, the way
+        // `read_image` leaves one.
+        let shared = shared();
+        let entry = jinn_core_types::ChatEntry::tool_result_with_attachments(
+            "c1",
+            "read_image",
+            "a picture",
+            jinn_core_types::ToolResultStatus::Success,
+            vec![jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                vec![0x89, 0x50, 0x4e, 0x47],
+            )],
+        );
+        let entry_id = entry.id.clone();
+        let state = shared.outbound.state();
+        let session_id = state.read().session.active_session_id().clone();
+        state.write().session.active_session_mut().push_entry(entry);
+
+        // When the browser asks for it.
+        let response = get(&shared, &session_id.to_string(), &entry_id.to_string(), "0").await;
+
+        // Then the bytes come back as the attachment's own media type.
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png")
+        );
+    }
+
     /// A sink whose sends never complete: a browser that stopped reading.
     struct StalledSink;
 
@@ -1426,7 +1468,29 @@ mod attachment_route_tests {
 
     #[rstest::rstest]
     #[test]
-    fn attachment_at_returns_none_for_a_non_user_entry() {
+    fn attachment_at_returns_none_for_a_tool_results_ordinal_past_the_end() {
+        // Given a tool result carrying one image, the way `read_image` leaves one.
+        let entry = jinn_core_types::ChatEntry::tool_result_with_attachments(
+            "c1",
+            "read_image",
+            "a picture",
+            jinn_core_types::ToolResultStatus::Success,
+            vec![jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                vec![0x89],
+            )],
+        );
+
+        // When asked for the second one.
+        let found = attachment_at(&entry, &entry.id.clone(), 1);
+
+        // Then there is none.
+        assert!(found.is_none());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn attachment_at_returns_none_for_an_entry_without_attachments() {
         // Given an assistant entry, which carries no attachments.
         let entry = jinn_core_types::ChatEntry::assistant("hello");
 

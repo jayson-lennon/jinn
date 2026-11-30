@@ -183,6 +183,10 @@ mode. An installed app picks up a jinn update by reloading itself — see
     under its text. Its full text is fetched from the server when the
     disclosure is opened — three breathing dots while it loads — and kept
     for the next open. The connect path carries the truncated text alone.
+  - A tool result that carries a picture — a `read_image` result — shows it
+    under its text once the result is opened; a closed result fetches
+    nothing. Tap the picture to open it at full size in a lightbox over the
+    page. `Esc`, a tap outside the picture, or its `✕` closes the lightbox.
 - **Composer** — one row: the draft, a `+` to attach an image, and the
   buttons, all on the same line. Sends a message, queues one while a turn
   is running, or cancels the running turn. An image can arrive three

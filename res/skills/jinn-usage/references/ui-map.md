@@ -205,6 +205,8 @@ fixed column drawn here, and the `#` button goes away.
 | The card under `12.3k/???` | The **session dash**: the session's statistics (model, context, tokens, cost, turns, working time, cache, directory), its enabled MCP servers, its task list, and its pinned entries — every figure the TUI's own. Click the MCP section to open the picker; click a pin to jump the transcript to it. `Esc` or a click outside closes it. | `webui.md` |
 | `[chip: … ✕]` | A pending image, one per chip, above the composer. Arrives from a paste, the `+`, or an `https://` image URL already sent. `✕` removes it. | `webui.md` |
 | `[img]` on a user message | An image the message carried. | `webui.md` |
+| `[img]` on an opened tool result | A picture the result carried — a `read_image` result. Shown only while the result is opened. Click it to open the lightbox. | `webui.md` |
+| A full-screen dark overlay with one picture and a `✕` at the top right | The **lightbox**: a tool result's picture at full size. `Esc`, a click outside the picture, or the `✕` closes it. | `webui.md` |
 | `[⇱]` top-right of the transcript | **Jump to start** — an up arrow against a bar above it. Shown only while scrolled away from the top; click to land on the first entry. | `webui.md` |
 | `[⇲]` bottom-right of the transcript | **Jump to end** — a down arrow against a bar below it. Shown only while scrolled away from the end; click to land on the newest entry and follow the stream again. | `webui.md` |
 | `[✕]` top-right of the transcript | The way out of **full screen transcript mode** — the only control on screen in the mode, in the jump buttons' own style. Click it or press `Esc` to bring the rest of the page back. | `webui.md` |
