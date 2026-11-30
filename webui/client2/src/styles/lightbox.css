@@ -1,0 +1,39 @@
+/* ---- the lightbox: one picture at full size, over the page ---- */
+/* The scrim darkens the page and closes the lightbox on tap. It sits above
+   the modals (80) and the dash (79), and under the navigating and
+   session-load overlays (90) and toasts (91): those announce a state the
+   reader must see, and a toast may arrive while a picture is open. The scrim
+   is dark in both themes, so the ink painted straight on it is the light
+   one. */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+/* Natural size, bounded by the viewport so nothing is cut off. A picture
+   larger than the viewport is scaled down to fit rather than scrolled: every
+   image a result carries is under the 5 MB cap and fits on one screen once
+   scaled, and a scrollable picture would make a drag read as a scroll
+   instead of a tap on the scrim. */
+.lightbox-image {
+  max-width: 100vw;
+  max-height: 100vh;
+  object-fit: contain;
+  display: block;
+}
+.lightbox-close {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  color: var(--on-scrim);
+  background: transparent;
+  border: 0;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
