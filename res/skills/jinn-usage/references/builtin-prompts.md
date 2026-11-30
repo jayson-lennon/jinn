@@ -138,8 +138,23 @@ a report. Before sending, it checks its own draft: answer up front, every
 part of the topic covered, every claim cited to something it actually read,
 disagreements shown as disagreements, gaps stated as findings.
 
+### `#answer <question>`
+
+`#lookup` with the output cut down to size. The search is the same one —
+orient, chase the primary source, footnote citations — but the answer is one
+or two paragraphs in chat, and the first sentence is the answer. A question
+with several parts gets one or two sentences per part inside those
+paragraphs, so a big question is answered by choosing what matters rather
+than by covering everything.
+
+A disagreement between sources or a gap in the evidence is one sentence
+inside the paragraph, and the answer still lands; it never refuses and never
+hands you a longer report. No headings, no assumptions block, no source
+kinds at the citations.
+
 Use `#research` when the topic is big or the angle matters and you want to
-steer before work starts; use `#lookup` when you just want the information.
+steer before work starts; use `#lookup` when you just want the information;
+use `#answer` when you want the information in a paragraph.
 
 ## The code workflow prompts
 
