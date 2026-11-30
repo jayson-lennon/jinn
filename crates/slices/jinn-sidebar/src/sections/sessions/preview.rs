@@ -879,4 +879,109 @@ mod worker_tests {
             lines.len()
         );
     }
+
+    /// The row the real sidebar column paints the selected session's band on,
+    /// in a `height`-row column with every section registered.
+    fn painted_session_row(state: &AppState, height: u16) -> Option<u16> {
+        let mut sidebar = crate::sections::sidebar::Sidebar::new();
+        crate::sections::register_sections(&mut sidebar);
+        let terminal = jinn_kernel::common::render_test::render_draw(
+            state,
+            60,
+            height,
+            |frame, _area, frame_ctx| {
+                sidebar.render(frame, Rect::new(0, 0, 60, height), frame_ctx);
+            },
+        );
+        let buffer = terminal.backend().buffer();
+        let theme = jinn_theme::default_theme();
+        (0..height).find(|&y| {
+            (0..60).any(|x| {
+                buffer
+                    .cell((x, y))
+                    .is_some_and(|cell| cell.bg == theme.selection_fg)
+            })
+        })
+    }
+
+    /// A state with 40 sessions, the Sessions section focused, and the cursor
+    /// on the session drawn at visible row `row`.
+    ///
+    /// The sessions builder keeps the default session active: the real column
+    /// renders every section, and several of them read the active session.
+    fn state_focused_on_session_row(row: usize) -> AppState {
+        let state = crate::sections::testing::state_with_plain_message_sessions(40);
+        state
+            .frontend
+            .scope_push(jinn_sidebar_msg::SidebarSectionId::Sessions.focus_scope());
+        let id = crate::sections::sessions::state::sorted_open_sessions(&state)
+            .get(row)
+            .expect("the row under test exists in the list it indexes")
+            .id
+            .clone();
+        state
+            .frontend
+            .update_sections(|s| s.sessions.selected_id = Some(id));
+        state
+    }
+
+    #[rstest::rstest]
+    fn session_preview_anchor_follows_the_painted_row_when_the_section_scrolled() {
+        // Given 40 sessions in a 20-row column with the cursor on row 30 —
+        // deep enough that the Sessions section's own top has scrolled off.
+        let state = state_focused_on_session_row(30);
+        let sidebar = Rect::new(60, 0, 60, 20);
+        let painted = painted_session_row(&state, 20).expect("the selected session is painted");
+
+        // When resolving the anchor row against the same 20-row column.
+        let idx = crate::sections::layout::cursor_row_in_section(
+            &state,
+            jinn_sidebar_msg::SidebarSectionId::Sessions,
+        )
+        .expect("the sessions cursor names a row");
+        let anchor = crate::sections::layout::frame_row_of(
+            sidebar,
+            &state,
+            jinn_kernel::common::render_ctx::empty_config_layer(),
+            jinn_sidebar_msg::SidebarSectionId::Sessions,
+            idx,
+        );
+
+        // Then it is the row the column painted the selected session on.
+        assert_eq!(
+            anchor, painted,
+            "anchor must follow the painted session row once the section has scrolled"
+        );
+    }
+
+    #[rstest::rstest]
+    fn session_preview_hangs_above_the_painted_row_when_the_section_scrolled() {
+        // Given the same scrolled Sessions section and its resolved anchor.
+        let state = state_focused_on_session_row(30);
+        let frame = Rect::new(0, 0, 120, 20);
+        let sidebar = Rect::new(60, 0, 60, 20);
+        let idx = crate::sections::layout::cursor_row_in_section(
+            &state,
+            jinn_sidebar_msg::SidebarSectionId::Sessions,
+        )
+        .expect("the sessions cursor names a row");
+        let cursor_y = crate::sections::layout::frame_row_of(
+            sidebar,
+            &state,
+            jinn_kernel::common::render_ctx::empty_config_layer(),
+            jinn_sidebar_msg::SidebarSectionId::Sessions,
+            idx,
+        );
+
+        // When sizing the preview box for that anchor.
+        let rect = session_preview_popup_rect(frame, cursor_y)
+            .expect("a centred cursor leaves room above for the preview");
+
+        // Then the box hangs above the anchor by exactly the gap.
+        assert_eq!(
+            rect.y + rect.height + POPUP_GAP,
+            cursor_y,
+            "preview must end POPUP_GAP rows above the painted session row"
+        );
+    }
 }
