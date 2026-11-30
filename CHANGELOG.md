@@ -4,6 +4,8 @@
 
 - (webui) Display images in tool results.
 - `providers.toml` will no longer fail to parse when extra model definitions are provided.
+- The `no-pipe-to-shell` stream rule is renamed `no-remote-pipe-to-shell` and fires only when a pipe into a shell comes straight from `curl`, `wget`, `fetch`, `aria2c`, or httpie; a local file piped to a shell is no longer caught.
+- Command-word stream rules (`no-shutdown`, `no-reboot`, the interactive editor/pager/tail/gdb/fossil-stash rules) no longer fire on an escaped `\|` inside a quoted grep or regex alternation, and now catch the `||` chain form.
 
 ## 2026-11-28 v1.32.0
 
