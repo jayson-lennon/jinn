@@ -123,7 +123,8 @@ pub struct ProviderEntry {
 /// cache data, then models.dev reference data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInfoEntry {
-    /// Model id — must match an entry in the same provider's `models` list.
+    /// Model id this entry describes under the same provider. An id that is not
+    /// in the provider's `models` list is kept but has no effect.
     pub id: String,
     /// Manual override for the maximum context length in tokens.
     #[serde(default)]

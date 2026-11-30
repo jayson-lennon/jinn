@@ -50,7 +50,8 @@ impl ProviderRegistry {
     /// - No empty models lists.
     /// - No duplicate expanded IDs (`{name}/{model}`).
     /// - All backend strings parse via `Backend::from_str` (or are `"sample"`).
-    /// - All `model_info` ids exist in their provider's `models` list, without duplicates.
+    /// - `model_info` ids are unique within their provider. An id that is not in the
+    ///   provider's `models` list is allowed and has no effect.
     /// - All alias targets refer to existing expanded IDs.
     ///
     /// Provider-name duplicates are structurally impossible: providers are a
@@ -68,7 +69,7 @@ impl ProviderRegistry {
             }
         }
 
-        // Check model_info ids reference configured models and are unique per provider.
+        // Check model_info ids are unique per provider.
         validate_model_info(&config)?;
 
         // Check backend strings parse.
@@ -427,18 +428,15 @@ fn resolved_is_available(resolved: &ResolvedProvider, api_keys: &ApiKeys) -> boo
     api_keys.is_set(env_var)
 }
 
-/// Validates that every `model_info` id references a model in its provider's
-/// `models` list and is unique within the provider.
+/// Validates that `model_info` ids are unique within their provider.
+///
+/// An entry whose id is not in the provider's `models` list is allowed: it is
+/// kept in the config and simply has no effect, because the registry only ever
+/// looks a `model_info` entry up by a model id that `models` lists.
 fn validate_model_info(config: &ProvidersConfig) -> Result<(), Report<ConfigError>> {
     for (name, entry) in &config.providers {
         let mut seen_info_ids = HashSet::new();
         for info in &entry.model_info {
-            if !entry.models.contains(&info.id) {
-                return Err(Report::new(ConfigError::Validation)).attach(format!(
-                    "model_info id '{}' is not in provider '{}' models list",
-                    info.id, name
-                ));
-            }
             if !seen_info_ids.insert(&info.id) {
                 return Err(Report::new(ConfigError::Validation)).attach(format!(
                     "duplicate model_info id '{}' in provider '{}'",

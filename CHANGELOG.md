@@ -2,15 +2,16 @@
 
 ## (development)
 
-- (webui) Display images in tool results
+- (webui) Display images in tool results.
+- `providers.toml` will no longer fail to parse when extra model definitions are provided.
 
 ## 2026-11-28 v1.32.0
 
-- (webui) Add full screen transcript mode
+- (webui) Add full screen transcript mode.
 - (webui) Session title now updated immediately on first message.
 - (webui) Hamburger menu now scrollable.
 - (webui) Add context reset option for all sessions.
-- (webui) Add 'copy session id' to session list kebabs and hamburger menu
+- (webui) Add 'copy session id' to session list kebabs and hamburger menu.
 - Builtin teardown scripts have more specific fix instructions.
 - Web UI status changes in README.
 - `README` and `jinn-usage` skill no longer reference the removed `#generate-persona` prompt.

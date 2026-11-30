@@ -799,7 +799,7 @@ fn accepts_model_info_matching_configured_models() {
 }
 
 #[rstest::rstest]
-fn rejects_model_info_id_not_in_models_list() {
+fn accepts_model_info_id_not_in_models_list() {
     // Given a provider whose model_info references an unconfigured model.
     let entry = ProviderEntry {
         model_info: vec![model_info("llama4", None, None)],
@@ -810,8 +810,42 @@ fn rejects_model_info_id_not_in_models_list() {
     // When building the registry.
     let result = ProviderRegistry::from_config(config);
 
-    // Then validation fails.
-    assert!(result.is_err());
+    // Then validation passes.
+    assert!(result.is_ok());
+}
+
+#[rstest::rstest]
+fn model_info_id_not_in_models_list_creates_no_registry_entry() {
+    // Given a registry built with a model_info entry for an unconfigured model.
+    let entry = ProviderEntry {
+        model_info: vec![model_info("llama4", None, None)],
+        ..ollama_entry()
+    };
+    let config = make_config(one("ollama", entry), vec![], None);
+    let registry = ProviderRegistry::from_config(config).expect("registry builds");
+
+    // When looking up the unconfigured model's expanded id.
+    let orphan = registry.get(&ProviderId::new("ollama/llama4".to_owned()));
+
+    // Then it resolves to nothing, because only `models` lists a model.
+    assert!(orphan.is_none());
+}
+
+#[rstest::rstest]
+fn listed_model_resolves_alongside_an_unconfigured_model_info_entry() {
+    // Given a registry built with a model_info entry for an unconfigured model.
+    let entry = ProviderEntry {
+        model_info: vec![model_info("llama4", None, None)],
+        ..ollama_entry()
+    };
+    let config = make_config(one("ollama", entry), vec![], None);
+    let registry = ProviderRegistry::from_config(config).expect("registry builds");
+
+    // When looking up a model that is in the models list.
+    let listed = registry.get(&ProviderId::new("ollama/llama3".to_owned()));
+
+    // Then it resolves.
+    assert!(listed.is_some());
 }
 
 #[rstest::rstest]

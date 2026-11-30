@@ -94,7 +94,7 @@ description = "Worktree branched from the orchestrator's branch; teardown merges
 setup_command = "[ \"$(git -C <orchestrator_dir> branch --show-current)\" = \"<parent>\" ] || { echo \"SETUP-BAD-PARENT: <parent> is not the branch checked out at <orchestrator_dir>\" >&2; exit 1; } && git -C <orchestrator_dir> worktree add -b <branch> ../<branch> <parent> && echo \"<orchestrator_dir>/../<branch>\""
 teardown_command = """
 git add -A && git commit -q -m "auto-commit at teardown" ; \
-git merge --no-edit <parent> || { echo "TEARDOWN-CONFLICT\nNOTE TO AGENT: this checkout has a merge in progress with conflicts from merging <parent>. Fix each file, then: git add <files> && git commit --no-edit. Do not git merge --abort. Then report DONE; the orchestrator re-issues run_lifecycle teardown on this session (session id only) and the rest of the teardown runs." >&2; exit 1; } && \
+git merge --no-edit <parent> || { echo "TEARDOWN-CONFLICT\nNOTE TO AGENT: this checkout has a merge in progress with conflicts from merging <parent>. Fix each file, then: git add <each conflicted file> && git commit --no-edit. Do not git merge --abort. Then report DONE; the orchestrator re-issues run_lifecycle teardown on this session (session id only) and the rest of the teardown runs." >&2; exit 1; } && \
 git -C <orchestrator_dir> merge --no-edit <branch> && \
 git -C <orchestrator_dir> worktree remove ../<branch> && \
 git -C <orchestrator_dir> branch -d <branch>
