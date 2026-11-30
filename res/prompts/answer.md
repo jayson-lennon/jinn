@@ -65,42 +65,43 @@ Reread the composed answer against this list. Fix what fails, then send.
 Each example is a request and the shape of the answer. The answer text is illustrative; the shape is the rule.
 
 <example>
-request: what port does postgres listen on by default, and can I change it?
+request: how long do octopuses live, and why is it so short?
 
-PostgreSQL listens on port 5432 by default[^1], and yes, you can change it — set `port` in `postgresql.conf`, or pass `-p` to `postgres` or `pg_ctl` at startup[^2]. The setting is per-cluster, not per-server, so two clusters on one host each need their own port; the client side follows `PGPORT` or the `port` field in the connection string[^2].
+Most octopus species live only one to two years, and even the giant Pacific octopus, the longest-lived, reaches only four to five[^1][^2]. The short life is a reproductive strategy rather than a limitation: octopuses are semelparous, meaning they breed once and then die — the male within months of mating, the female after guarding her eggs without eating until they hatch, her body breaking down through cellular suicide as the brood develops[^1][^2][^3]. It is a deliberate trade rather than a defect: the species puts everything into one large reproductive event and diverts resources away from maintaining the body afterward, which is why an octopus that has bred is already senescing, not merely old[^3].
 
-[^1]: [PostgreSQL docs — Server Settings, postgresql.conf `port`](https://www.postgresql.org/docs/current/runtime-config-connection.html)
-[^2]: [PostgreSQL docs — `postgres` server options](https://www.postgresql.org/docs/current/app-postgres.html)
+[^1]: [National Geographic — Animals 101: Octopuses](https://education.nationalgeographic.org/resource/animals-101-octopuses/)
+[^2]: [Animal Diversity Web — Enteroctopus dofleini](https://animaldiversity.org/site/accounts/information/Enteroctopus_dofleini.html)
+[^3]: [Octopus aquaculture: Welfare practices and challenges — PMC, 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9484201)
 </example>
 
 <example>
-request: why does rust's std have no linked list, and is that a real limitation or just a style thing?
+request: why do we have leap years, and why does the rule have exceptions every century?
 
-It is a real design position, not an oversight: `std::collections::LinkedList` does exist, but the standard library steers you toward `Vec` and `VecDeque` because a linked list is almost always slower in practice — its nodes are scattered across the heap, so iteration pays a cache miss per element, and a `Vec` with its contiguous storage wins on everything except mid-list splices[^1][^2]. The Rust book says outright that `LinkedList` is "rarely the right choice" and names `VecDeque` as the better list in nearly every case[^2]. The genuine limitation is the one the design is built around: Rust's ownership model makes a doubly linked list with safe, ergonomic shared pointers awkward, which is why the book builds one as a lesson in `Rc<RefCell<T>>` rather than shipping a convenient one[^3].
+We have leap years because the year is not a whole number of days — the Earth takes about 365.2422 days to orbit the Sun, so a 365-day calendar drifts a full day every four years, and adding February 29 every fourth year closes most of that gap[^1]. The century exception exists because that correction overshoots: a leap day every four years adds about 45 extra minutes per cycle, roughly three days every 400 years, so the Gregorian rule skips the leap day in any year divisible by 100 unless it is also divisible by 400 — 1700, 1800, and 1900 had no February 29, but 2000 did[^1][^2].
 
-[^1]: [The Rust Book — Choosing a data structure](https://doc.rust-lang.org/std/collections/)
-[^2]: [Rust std docs — `LinkedList`](https://doc.rust-lang.org/std/collections/struct.LinkedList.html)
-[^3]: [The Rust Book — Too Many Linked Lists intro, `Rc<T>` chapter](https://doc.rust-lang.org/book/ch15-04-rc.html)
+[^1]: [US Naval Observatory — Leap Years](https://aa.usno.navy.mil/faq/leap_years)
+[^2]: [NASA JPL — Doing the Math on Why We Have Leap Day](https://www.jpl.nasa.gov/edu/news/doing-the-math-on-why-we-have-leap-day)
 </example>
 
 <example>
-request: define consciousness wrt metaphysical and philosophical definitions, not limited to biological entities. also: can something be conscious if it cannot remember experiences? does consciousness require a temporal aspect? if someone cut off all inputs to a conscious system, would it still be conscious?
+request: what causes the northern lights, why are they different colors, and can you see them from the UK?
 
-Consciousness, in the analytic tradition, is the fact of there being something it is like to be a system — phenomenal experience — and the live metaphysical split is whether that depends on biology or only on functional organization: biological naturalism says a living body is required, while computational functionalism and integrated information theory allow a non-biological substrate if the causal structure is right[^1][^2]. Memory is not required for consciousness but shapes its temporal character: patients with profound amnesia are awake and aware, yet are described as "stuck in time", unable to mentally project a past or future, which suggests a temporal aspect belongs to the *content* of experience rather than to experience itself[^3]. Cutting off every input does not by itself end consciousness — sensory deprivation subjects remain awake and aware, and dreamless as well as dreaming sleep shows experience without external input — but the theories diverge on whether a system with *no* recurrent causal structure could be conscious at all, and integrated information theory answers no[^2][^4].
+The northern lights are caused by charged particles from the Sun striking the upper atmosphere: the solar wind carries them to Earth, the magnetic field funnels them toward the poles, and when they hit oxygen and nitrogen roughly 100 to 300 km up, those molecules emit light as they shed the extra energy[^1][^2]. The colors come from which gas is hit and at what altitude — oxygen gives the common green at 100–200 km and a rarer red above 200 km, while nitrogen gives the pink, purple, and blue fringes at the lower edge of a display, below about 100 km[^1][^3]. You can see them from the UK, but rarely, because the auroral oval normally sits over Scandinavia, Greenland, and Alaska and only dips south over Britain during a strong geomagnetic storm; the far north of Scotland gets a visible display every few months on average, and sightings as far south as England happen only during the biggest solar events[^3][^4].
 
-[^1]: [Stanford Encyclopedia of Philosophy — Consciousness](https://plato.stanford.edu/entries/consciousness/)
-[^2]: [Albantakis et al., Integrated Information Theory 4.0 — PLOS Computational Biology, 2023](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1011465)
-[^3]: [Tulving, Memory and consciousness — Canadian Psychology, 1985](https://doi.org/10.1037/h0080017)
-[^4]: [Bexton, Heron & Scott, Effects of decreased variation in the sensory environment — Canadian Journal of Psychology, 1954](https://doi.org/10.1037/h0084064)
+[^1]: [NASA Science — Auroras](https://science.nasa.gov/sun/auroras)
+[^2]: [Natural History Museum — What are the northern lights?](https://www.nhm.ac.uk/discover/what-are-the-northern-lights-aurora-borealis-causes-explained.html)
+[^3]: [British Geological Survey — Viewing Northern Lights in the UK](http://www.geomag.bgs.ac.uk/education/viewing_aurora.html)
+[^4]: [Met Office — What are the Northern Lights and what causes them?](https://www.metoffice.gov.uk/blog/2025/what-causes-the-northern-lights)
 </example>
 
 <example>
-request: how many people actually use plan9 in production today?
+request: how many languages are there in the world, really?
 
-No reliable number exists — Plan 9 has no vendor tracking installs, so every figure is an estimate from a conference talk or a mailing-list poll, and the best-supported reading is a small community of low thousands of users with a handful of companies running it in production[^1]. The one hard datum is that the 9front fork, the most actively developed descendant, reports a few hundred contributors across its repositories[^2], which bounds the active user base from below and says nothing about everyone else.
+No single number exists — the count depends on where you draw the line between a language and a dialect, and on whether extinct languages are included, so Ethnologue counts 7,170 languages in use today while Glottolog lists 7,674 spoken first languages with Latin and other dead tongues folded in[^1][^2]. The honest answer is "about seven thousand", and what is not disputed is the direction: Ethnologue classes 3,226 of its 7,170 — roughly 44 percent — as endangered, meaning parents are no longer passing the language to their children, so whichever count you take, it is shrinking[^1][^3].
 
-[^1]: [Plan 9 Foundation — About Plan 9](https://p9f.org/about/)
-[^2]: [9front repositories — contributor counts](https://codeserver.9front.org/)
+[^1]: [Ethnologue — How many languages are there in the world?](https://www.ethnologue.com/insights/how-many-languages)
+[^2]: [Glottolog 5.3 — About Languoids](https://glottolog.org/glottolog/glottologinformation)
+[^3]: [Ethnologue — How many languages are endangered?](https://www.ethnologue.com/insights/how-many-languages-endangered)
 </example>
 
 </instructions>
