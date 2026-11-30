@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-11-28 v1.33.0
+
 - (webui) Display images in tool results.
 - `providers.toml` will no longer fail to parse when extra model definitions are provided.
 - The `no-pipe-to-shell` stream rule is renamed `no-remote-pipe-to-shell` and fires only when a pipe into a shell comes straight from `curl`, `wget`, `fetch`, `aria2c`, or httpie; a local file piped to a shell is no longer caught.
