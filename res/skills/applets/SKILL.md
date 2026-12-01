@@ -110,9 +110,11 @@ modules each have one rewrite that matters, and the reference shows it.
    and list what it references: `/vendor/` scripts, `/vendor/`
    stylesheets (and their `media`), KaTeX, a three.js import map, sibling
    files, any `fetch(` of a sibling.
-2. **Get the library bytes** per the reference's §2 — `gunzip -c` the
-   gzip rows of the vendor manifest, copy the identity rows — and read
-   fonts and images as bytes, never as text (§3).
+2. **Get the library bytes** per the reference's §2 — the libraries are
+   embedded in jinn, not on disk, so start the server with the `canvas`
+   tool and fetch `/vendor/<path>` from the URL it returns (the applets
+   server, if the user has it up, serves the same tree). Read fonts and
+   images as bytes, never as text (§3).
 3. **Build the file**, applying the reference's section for each shape
    you found: inline scripts (§4), stylesheets with `media` kept (§5),
    KaTeX's fonts as data URLs (§6), three.js rebuilt as one classic

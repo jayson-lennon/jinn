@@ -40,15 +40,48 @@ file, never an edit.
 
 ## 2. Getting the library bytes
 
-The libraries are jinn's vendored set, committed under:
+The libraries are jinn's vendored set, **embedded in the jinn binary**.
+They are not on disk beside the skills, and an installed jinn ships no
+copy of them. A running jinn serves them at `/vendor/<path>`, and that
+is where you get them.
+
+**Start the server with the `canvas` tool.** The `canvas` tool serves
+one HTML file and, on its first call, starts the server; the result text
+names the URL. Point it at any HTML file — the applet's own
+`index.html` is a fine choice — and read the address out of the result
+(`Serving … at http://<host>:<port>`). The host is whatever `[canvas]
+bind` names, usually loopback, so use the URL exactly as returned. Then
+fetch what the page references:
+
+```
+curl -sS -o chart.umd.js http://<host>:<port>/vendor/chartjs/chart.umd.js
+```
+
+The server sends `Content-Encoding: gzip` for the library files and
+`curl` inflates it on the way in, so the file you land is the text the
+browser would have received — never a gzipped byte. `canvas.css` comes
+off the same route as plain text. The server stays up once started; one
+`canvas` call serves the whole export.
+
+The applets server — the one behind the `<leader>sa` picker — serves
+the **same** `/vendor/` tree with the same headers. If the user already
+has it up, its address works identically; there is no reason to prefer
+one over the other, so use whichever you have.
+
+**Which files are gzipped matters only if you read them from disk**
+(below): every `.js` and `.css` in the vendor tree except `canvas.css`
+and `canvas-telemetry.js` is gzip; the fonts and license files are not.
+Fetched over HTTP, the encoding is handled for you.
+
+**From a jinn source checkout — only if you are in one.** The same tree
+is committed under:
 
 ```
 crates/slices/jinn-canvas/resources/vendor/
 ```
 
-`vendor-manifest.toml` in that directory is the authority on how each
-file is stored. Its rows carry `served` (the path under `/vendor/`),
-`sha256`, and `encoding`:
+and `vendor-manifest.toml` in that directory lists every npm file with
+its `served` path and `encoding`:
 
 ```toml
 [[assets]]
@@ -90,14 +123,6 @@ $ head -c 2 katex/katex.min.js | od -An -tx1
 
 The decompressed bytes are identical to what the server sends; nothing
 inside a library is edited by hand.
-
-**Without the checkout.** A running jinn serves the same bytes: the
-applets server answers `/vendor/<served>` with `Content-Encoding: gzip`
-for the gzip rows, and any HTTP client inflates it on the way in. The
-catch is the port — the server binds an OS-assigned port the first time
-the picker opens, and the address is shown in the picker's footer
-(`serving http://127.0.0.1:<port>`). Read it from there. This route is
-for an agent on a machine with jinn but without the source tree.
 
 ## 3. Binary assets — the one hard rule
 
