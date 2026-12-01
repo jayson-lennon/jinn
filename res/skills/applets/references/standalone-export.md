@@ -196,7 +196,7 @@ fails with `Argument list too long`. Read the file from inside whatever
 tool does the replacement (a script's own file read, an editor's
 insert-file, a templating step), never as a value on a command line.
 
-The two `<link>` lines are §5. For a page with only `canvas.css`
+The `<link>` line is §5. For a page with only `canvas.css`
 (`alphabet-party`, `llm-diffusion-search`), §4 has nothing to do and
 §5 is the whole export.
 
@@ -378,23 +378,31 @@ Object.assign(THREE, (function(THREE){
 
 ### 7c. The main module — and the re-export trap
 
-`three.module.min.js` decompressed has **three** statements to handle.
-At the top, one import from the core file (minified with no spaces):
+`three.module.min.js` decompressed has **three** statements to handle,
+in this order from the top of the file: the import, the re-export, then
+353 KB of body, then the plain export at the very end.
+
+The import comes first (minified with no spaces):
 
 ```js
 import{Matrix3 as e,Vector2 as t,Color as n,Vector3 as i,mergeUniforms as r,...,probeAsync as yn}from"./three.core.min.js";
 ```
 
-At the bottom, **two** export blocks, in this order:
+**Immediately after it** — at the top, not at the bottom — is the
+re-export:
 
 ```js
 export{st as ACESFilmicToneMapping,w as AddEquation,...}from"./three.core.min.js";
+```
+
+and the plain export is the file's **last** statement:
+
+```js
 export{AdditiveAnimationBlendMode,AlwaysStencilFunc,AmbientLight,...,W as warnOnce};
 ```
 
-The **first** is a *re-export*: `export{...}from"./three.core.min.js"`.
-It says "these names come from core". In the bundle they are already on
-`THREE` — core ran first — so the re-export is **deleted whole** and its
+The re-export says "these names come from core". In the bundle they are
+already on `THREE` — core ran first — so it is **deleted whole** and its
 names contribute **nothing** to the return object. Delete only the
 `export{...}` part and the trailing `from"./three.core.min.js";` is left
 dangling in the middle of a classic script:
@@ -404,9 +412,15 @@ Uncaught SyntaxError: Unexpected string
 ```
 
 and the whole bundle fails, so nothing on the page runs. Remove the
-re-export statement from `from` to `;`, inclusive.
+re-export statement from `export` to `;`, inclusive.
 
-The **second** block is a plain export and becomes the return object.
+The plain export at the end becomes the return object.
+
+**These lists are long, and the work is mechanical.** The import binds
+197 names; the re-export lists 245; the plain export lists 196 — all on
+one 365 KB line. Split each list on commas and transform every item by
+the two rules below (an `internal as Public` pair, or a bare name); do
+not hand-edit any of them.
 
 The import at the top becomes local bindings: each `Public as internal`
 in the import list is a name core exports, and the body refers to it by
@@ -609,8 +623,18 @@ a browser and confirm two things:
 
 1. **The browser made no `http(s)` requests.** The page loaded
    everything from inside itself.
-2. **The console has no errors.** No uncaught exception, no failed
-   load, no rejected font.
+2. **The console has no errors from the page.** No uncaught exception,
+   no failed load, no rejected font.
+
+What counts as a page error: an entry that carries the page's `file://`
+URL and a stack frame. Firefox's log stream also carries `error`-level
+entries with **no URL and no frame** — those come from the browser or
+the harness, not the page, and a plain control page reproduces them.
+When an entry names no URL, load an empty `file://` page the same way
+and see whether it logs the same thing; if it does, the export is clean.
+A page may also log **warnings** — three.js's `Clock` deprecation, for
+one — that appear identically under the applets server; warnings are
+not errors.
 
 Headless Chromium and headless Firefox are enough, and a page with
 fonts is checked in **both**: Chromium's font sanitizer tolerates a
@@ -619,7 +643,8 @@ in Chromium alone has not been proven. Use the browser tooling you
 have — drive either browser with its remote protocol and read the
 network and console event streams, or load the page and inspect the
 console by hand. The check is the two facts above, however you get to
-them.
+them. Driving the two headless browsers over their protocols has a few
+traps worth knowing before you start; they are in the appendix below.
 
 What each failure looks like, so you know what you are reading:
 
@@ -640,3 +665,39 @@ that the browser asked for nothing.
 
 A page that renders, made no network requests, and logged no errors is
 a finished export.
+
+## Appendix — driving the two headless browsers
+
+Only if you go the remote-protocol route. Both browsers start headless
+with `--headless --no-remote --remote-debugging-port <port>`; what
+differs is what listens on the port.
+
+**Chromium** speaks the Chrome DevTools Protocol. `GET
+http://127.0.0.1:<port>/json` lists the pages and their WebSocket URLs.
+`Network.enable` and `Runtime.enable` before navigating; then
+`Network.requestWillBeSent` is the request stream and
+`Runtime.exceptionThrown` the uncaught-exception stream. For a WebGL
+page add `--use-gl=swiftshader --enable-unsafe-swiftshader`, or the
+context is software-absent and the page reports a lost context.
+
+**Firefox** speaks WebDriver BiDi — a WebSocket, and nothing else.
+
+- There is no HTTP endpoint to poll. The WebSocket URL is announced on
+  stderr as `WebDriver BiDi listening on ws://127.0.0.1:<port>`.
+- **Write stderr to a file; never pipe it.** A headless Firefox emits
+  enough on stderr to fill a pipe and block, and the launch hangs with
+  no error.
+- The handshake upgrades only on the **`/session` path**. The bare root
+  answers HTTP 200 and a WebSocket client fails with a bare close 1006.
+- `--profile` must name an **existing** directory; Firefox does not
+  create it (Chromium does).
+- A fresh Firefox already has one `about:blank` context; navigate that
+  one (`browsingContext.getTree` to read its id). `browsingContext.create`
+  is unnecessary, and its reply can time out even though the context was
+  created.
+- The parameter is `context` on `browsingContext.navigate` and
+  `target.context` on `script.evaluate`. A result's value is at
+  `result.result.value` — two levels.
+- `session.subscribe` with `log.entryAdded` gives the console stream;
+  count entries whose `level` is `error`, and read §10 for which of
+  those are the page's.
