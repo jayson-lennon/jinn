@@ -4,8 +4,13 @@
 //! `jinn.context-assembly` topic (fed by the kernel bridge's forward
 //! routes). It folds the events that affect context size and runs
 //! `assemble_prompt()` to update `cached_context_size` for the active
-//! session. Uses eager recalculation — each event triggers an immediate
-//! assembly.
+//! session.
+//!
+//! Events are debounced: the first context-affecting event opens a short
+//! window ([`RECALC_DEBOUNCE`]) and every event landing inside it is
+//! absorbed, so one recalculation serves a whole burst. A prune batch
+//! publishes one `ContextOverrideChanged` per changed entry, and one
+//! full-context assembly per event is what once wedged every session.
 
 use trouper::actor::ActorPath;
 use trouper::actor::{MsgHandler, ServiceActor};
@@ -35,6 +40,30 @@ fn handoff_enabled(services: &jinn_kernel::Services) -> bool {
 /// The context size actor's static trouper path.
 pub const CONTEXT_SIZE_PATH: &str = "context-size";
 
+/// How long the first context-affecting event waits before one recalculation
+/// runs. Every event inside the window is absorbed into that one run.
+const RECALC_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The debounce window closed: the actor owes one recalculation if any event
+/// landed since the window opened.
+///
+/// Actor-private — scheduled to self through [`MsgCtx::schedule_self`], never
+/// published, and no other slice sends it.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    trouper::schema::Command,
+)]
+#[schema(description = "The context-size recalculation debounce window closed.")]
+struct ContextSizeRecalcTick;
+
+impl jinn_slices::BusMessage for ContextSizeRecalcTick {}
+
 /// Recalculates context size for the active session after context-affecting changes.
 ///
 /// Folds the events that change what's included in the assembled prompt
@@ -45,6 +74,11 @@ pub struct ContextSizeActor {
     state: State,
     /// Runtime services (the trouper system for assembly asks).
     services: jinn_kernel::common::services::Services,
+    /// Whether an event landed that no recalculation has served yet.
+    recalc_dirty: bool,
+    /// Whether a debounce timer is armed. One at a time: a second event
+    /// inside the window only sets `recalc_dirty`.
+    recalc_armed: bool,
 }
 
 impl ServiceActor for ContextSizeActor {
@@ -78,7 +112,14 @@ impl ContextSizeActor {
                 move || {
                     let state = state.clone();
                     let services = services.clone();
-                    Box::pin(async move { Ok(Self { state, services }) })
+                    Box::pin(async move {
+                        Ok(Self {
+                            state,
+                            services,
+                            recalc_dirty: false,
+                            recalc_armed: false,
+                        })
+                    })
                 }
             })
             .handles::<HistoryAppended>()
@@ -86,7 +127,26 @@ impl ContextSizeActor {
             .handles::<ActiveSessionChanged>()
             .handles::<ChatEntryPinChanged>()
             .handles::<SessionLoadCompleted>()
+            // The debounce timer lands here; `schedule_self` drops silently
+            // on a type the actor does not declare.
+            .handles::<ContextSizeRecalcTick>()
             .start()
+    }
+
+    /// Records that context changed and arms the debounce window if none is open.
+    ///
+    /// The first event in a window arms one timer; every later event inside
+    /// the window only marks the recalculation owed. The timer's handler
+    /// takes the owed flag, so an event landing *during* a recalculation
+    /// (the flag is already cleared, no timer armed) opens the next window
+    /// and exactly one follow-up runs.
+    fn mark_dirty_and_arm(&mut self, ctx: &MsgCtx<'_>) {
+        self.recalc_dirty = true;
+        if self.recalc_armed {
+            return;
+        }
+        self.recalc_armed = true;
+        ctx.schedule_self(ContextSizeRecalcTick, RECALC_DEBOUNCE);
     }
 
     /// Recalculate context size for the active session.
@@ -168,31 +228,46 @@ impl ContextSizeActor {
 }
 
 impl MsgHandler<HistoryAppended> for ContextSizeActor {
-    async fn handle(&mut self, _msg: &HistoryAppended, _ctx: &mut MsgCtx<'_>) {
-        self.recalculate().await;
+    async fn handle(&mut self, _msg: &HistoryAppended, ctx: &mut MsgCtx<'_>) {
+        self.mark_dirty_and_arm(ctx);
     }
 }
 
 impl MsgHandler<ContextOverrideChanged> for ContextSizeActor {
-    async fn handle(&mut self, _msg: &ContextOverrideChanged, _ctx: &mut MsgCtx<'_>) {
-        self.recalculate().await;
+    async fn handle(&mut self, _msg: &ContextOverrideChanged, ctx: &mut MsgCtx<'_>) {
+        self.mark_dirty_and_arm(ctx);
     }
 }
 
 impl MsgHandler<ActiveSessionChanged> for ContextSizeActor {
-    async fn handle(&mut self, _msg: &ActiveSessionChanged, _ctx: &mut MsgCtx<'_>) {
-        self.recalculate().await;
+    async fn handle(&mut self, _msg: &ActiveSessionChanged, ctx: &mut MsgCtx<'_>) {
+        self.mark_dirty_and_arm(ctx);
     }
 }
 
 impl MsgHandler<ChatEntryPinChanged> for ContextSizeActor {
-    async fn handle(&mut self, _msg: &ChatEntryPinChanged, _ctx: &mut MsgCtx<'_>) {
-        self.recalculate().await;
+    async fn handle(&mut self, _msg: &ChatEntryPinChanged, ctx: &mut MsgCtx<'_>) {
+        self.mark_dirty_and_arm(ctx);
     }
 }
 
 impl MsgHandler<SessionLoadCompleted> for ContextSizeActor {
-    async fn handle(&mut self, _msg: &SessionLoadCompleted, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(&mut self, _msg: &SessionLoadCompleted, ctx: &mut MsgCtx<'_>) {
+        self.mark_dirty_and_arm(ctx);
+    }
+}
+
+impl MsgHandler<ContextSizeRecalcTick> for ContextSizeActor {
+    async fn handle(&mut self, _msg: &ContextSizeRecalcTick, _ctx: &mut MsgCtx<'_>) {
+        // The window closed; a stale tick with nothing owed is a no-op.
+        self.recalc_armed = false;
+        if !self.recalc_dirty {
+            return;
+        }
+        // Taken before the await: an event landing while the assembly is in
+        // flight finds the flag clear and no timer armed, so it opens the
+        // next window and exactly one follow-up runs.
+        self.recalc_dirty = false;
         self.recalculate().await;
     }
 }
@@ -221,6 +296,8 @@ mod tests {
         ContextSizeActor {
             state: State::new(AppState::default()),
             services,
+            recalc_dirty: false,
+            recalc_armed: false,
         }
     }
 
@@ -467,5 +544,191 @@ mod tests {
         let session = state.session.get(&session_id).expect("session");
         assert!(session.context_size().is_some(), "fresh write should land");
         assert!(session.work_size().is_some());
+    }
+
+    // ── Debounce ──────────────────────────────────────────────────────
+    //
+    // Driven through a spawned actor so `schedule_self` has a scheduler,
+    // against the counting test stub (an `AssembleContext` ask is not a bus
+    // message, so a bus recorder never sees it).
+    //
+    // The window is driven by REAL time, not tokio's paused clock: the fake
+    // `Services` spawn their actor system onto the shared test runtime — a
+    // separate real-clocked runtime — so `schedule_self`'s sleep lives
+    // outside the `#[tokio::test]` runtime and `time::advance` cannot
+    // reach it. Each test sleeps past the window and yields to let the
+    // actor's timer land.
+
+    /// Sleeps past one debounce window and lets the actor's timer land.
+    async fn pass_window() {
+        tokio::time::sleep(RECALC_DEBOUNCE * 3).await;
+        settle().await;
+    }
+
+    /// Spawns the counting stub and a size actor on one fake `Services`,
+    /// and yields until both have drained their startup mail.
+    async fn spawned_debounce_actor() -> (
+        jinn_kernel::Services,
+        State,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let services = jinn_kernel::Services::new_fake().await;
+        let (_, ask_count) = crate::assembly_test_bridge::spawn(&services.trouper_system);
+        let state = State::new(AppState::default());
+        ContextSizeActor::spawn(&services.trouper_system, state.clone(), services.clone());
+        settle().await;
+        (services, state, ask_count)
+    }
+
+    /// Lets every spawned task and scheduled timer run to its next park.
+    async fn settle() {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// A context-override change for the active session's first entry.
+    fn override_changed(state: &State) -> ContextOverrideChanged {
+        let guard = state.read();
+        let session = guard.active_session();
+        ContextOverrideChanged {
+            session_id: guard.session.active_session_id().clone(),
+            entry_id: session.history().first().expect("one entry").id.clone(),
+        }
+    }
+
+    fn history_appended(state: &State) -> HistoryAppended {
+        let guard = state.read();
+        HistoryAppended {
+            session_id: guard.session.active_session_id().clone(),
+        }
+    }
+
+    /// Seeds the active session with one entry so an override has an id.
+    fn seed_one_entry(state: &State) {
+        state
+            .write()
+            .active_session_mut()
+            .push_entry(ChatEntry::user("hello world"));
+    }
+
+    fn asks(ask_count: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> usize {
+        ask_count.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn override_burst_triggers_one_assembly_ask() {
+        // Given a spawned size actor with one entry to override.
+        let (services, state, ask_count) = spawned_debounce_actor().await;
+        seed_one_entry(&state);
+
+        // When 50 overrides change inside one window, and the window closes.
+        for _ in 0..50 {
+            services.bus.publish(override_changed(&state)).await;
+        }
+        pass_window().await;
+
+        // Then exactly one assembly was asked.
+        assert_eq!(
+            asks(&ask_count),
+            1,
+            "a burst inside one window must collapse to one recalculation"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn history_appended_and_override_change_coalesce() {
+        // Given a spawned size actor with one entry.
+        let (services, state, ask_count) = spawned_debounce_actor().await;
+        seed_one_entry(&state);
+
+        // When three appends and two overrides land in one window, and it closes.
+        for _ in 0..3 {
+            services.bus.publish(history_appended(&state)).await;
+        }
+        for _ in 0..2 {
+            services.bus.publish(override_changed(&state)).await;
+        }
+        pass_window().await;
+
+        // Then every kind of event in the window rides one assembly.
+        assert_eq!(
+            asks(&ask_count),
+            1,
+            "mixed event kinds inside one window must collapse to one recalculation"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn isolated_event_recalculates_after_window() {
+        // Given a spawned size actor with one entry.
+        let (services, state, ask_count) = spawned_debounce_actor().await;
+        seed_one_entry(&state);
+
+        // When a single override lands and the window closes.
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
+
+        // Then exactly one assembly is asked.
+        assert_eq!(
+            asks(&ask_count),
+            1,
+            "one event, one follow-up recalculation"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn no_assembly_is_asked_before_the_window_closes() {
+        // Given a spawned size actor with one entry.
+        let (services, state, ask_count) = spawned_debounce_actor().await;
+        seed_one_entry(&state);
+
+        // When an override lands and only a fraction of the window has passed.
+        services.bus.publish(override_changed(&state)).await;
+        tokio::time::sleep(RECALC_DEBOUNCE / 4).await;
+        settle().await;
+
+        // Then nothing has been asked yet.
+        assert_eq!(
+            asks(&ask_count),
+            0,
+            "an event waits out the window before recalculating"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn event_during_recalc_schedules_one_followup() {
+        // Given a size actor whose assembly stub parks every ask mid-reply,
+        // with one override already asked and parked.
+        let services = jinn_kernel::Services::new_fake().await;
+        let (_, ask_count, hold) =
+            crate::assembly_test_bridge::spawn_held(&services.trouper_system);
+        let state = State::new(AppState::default());
+        ContextSizeActor::spawn(&services.trouper_system, state.clone(), services.clone());
+        settle().await;
+        seed_one_entry(&state);
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
+
+        // When a second override lands while that recalculation is parked,
+        // its own window closes, and the parked asks are let through.
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
+        hold.release_all();
+        settle().await;
+        pass_window().await;
+
+        // Then exactly one follow-up ran: never zero (the event was not lost
+        // while the recalc was in flight), never two (it was not doubled).
+        assert_eq!(
+            asks(&ask_count),
+            2,
+            "an event during a recalculation schedules exactly one follow-up"
+        );
     }
 }
