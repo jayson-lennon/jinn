@@ -293,6 +293,9 @@ pub fn inject_all_with_tool_registration(
 mod browser_tests;
 
 #[cfg(test)]
+mod shape_drift_tests;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::expect_used,
