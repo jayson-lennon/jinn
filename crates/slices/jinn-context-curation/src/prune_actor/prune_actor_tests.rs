@@ -80,6 +80,48 @@ impl HistoryWorker for NoOpWorker {
     }
 }
 
+/// A test worker that records the thread its `evaluate` body ran on.
+struct ThreadRecordingWorker {
+    ran_on: Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>,
+}
+
+#[async_trait]
+impl HistoryWorker for ThreadRecordingWorker {
+    fn name(&self) -> &'static str {
+        "test-thread-recording"
+    }
+
+    async fn evaluate(
+        &self,
+        _session_id: &SessionId,
+        _history: Arc<[ChatEntry]>,
+    ) -> Vec<HistoryMutation> {
+        *self.ran_on.lock().expect("thread recorder lock") = Some(std::thread::current().id());
+        vec![]
+    }
+}
+
+/// A test worker that counts its runs and produces nothing.
+struct RunCountingWorker {
+    runs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl HistoryWorker for RunCountingWorker {
+    fn name(&self) -> &'static str {
+        "test-run-counting"
+    }
+
+    async fn evaluate(
+        &self,
+        _session_id: &SessionId,
+        _history: Arc<[ChatEntry]>,
+    ) -> Vec<HistoryMutation> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        vec![]
+    }
+}
+
 // ── Test helpers ─────────────────────────────────────────────────────
 
 async fn create_actor(workers: Vec<Box<dyn HistoryWorker>>) -> (PruneActor, State, BusAudit) {
@@ -90,7 +132,7 @@ async fn create_actor(workers: Vec<Box<dyn HistoryWorker>>) -> (PruneActor, Stat
         PruneActor {
             state: state.clone(),
             services,
-            workers,
+            workers: workers.into_iter().map(Arc::from).collect(),
             in_flight: std::collections::HashSet::new(),
         },
         state,
@@ -246,4 +288,65 @@ async fn prune_actor_skips_evaluation_for_unknown_session() {
     // Then no SubmitHistoryMutations is published (snapshot found no session).
     let submits: Vec<SubmitHistoryMutations> = audit.of_type::<SubmitHistoryMutations>();
     assert!(submits.is_empty());
+}
+
+// ── Off-runtime evaluation ───────────────────────────────────────────
+
+#[rstest::rstest]
+#[tokio::test]
+async fn prune_evaluate_runs_off_runtime_worker() {
+    // Given a prune actor whose worker records the thread it runs on, and a
+    // session with one entry.
+    let ran_on = Arc::new(std::sync::Mutex::new(None));
+    let (mut actor, state, _audit) = create_actor(vec![Box::new(ThreadRecordingWorker {
+        ran_on: Arc::clone(&ran_on),
+    })])
+    .await;
+    let sid = SessionId::new();
+    state
+        .write()
+        .session_mut_or_create(&sid)
+        .edit_history()
+        .append(ChatEntry::user("one"));
+    let runtime_thread = std::thread::current().id();
+
+    // When the actor evaluates a history snapshot.
+    actor.handle_history_appended(&appended_event(&sid)).await;
+
+    // Then the evaluation ran on a different thread than the runtime worker.
+    let ran_on = *ran_on.lock().expect("thread recorder lock");
+    assert_ne!(
+        ran_on,
+        Some(runtime_thread),
+        "the worker's evaluate must run on the blocking pool, not the runtime worker"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn prune_in_flight_guard_still_skips_second_eval() {
+    // Given a prune actor whose worker counts its runs, with the session
+    // already marked in flight (the state a parked evaluation leaves behind).
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (mut actor, state, _audit) = create_actor(vec![Box::new(RunCountingWorker {
+        runs: Arc::clone(&runs),
+    })])
+    .await;
+    let sid = SessionId::new();
+    state
+        .write()
+        .session_mut_or_create(&sid)
+        .edit_history()
+        .append(ChatEntry::user("one"));
+    actor.in_flight.insert(sid.clone());
+
+    // When a HistoryAppended for that session arrives.
+    actor.handle_history_appended(&appended_event(&sid)).await;
+
+    // Then the worker never ran: the in-flight guard absorbed the event.
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "an evaluation already in flight must absorb a re-trigger"
+    );
 }

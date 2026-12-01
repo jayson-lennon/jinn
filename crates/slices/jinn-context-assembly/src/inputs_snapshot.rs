@@ -125,7 +125,7 @@ mod composition_ask_tests {
         // same path so the live-value ask crosses no compilation boundary (see
         // assembly_test_bridge docs).
         let services = jinn_kernel::Services::new_fake().await;
-        let _ = crate::assembly_test_bridge::spawn(&services.trouper_system);
+        let _ = crate::assembly_test_bridge::spawn(&services.trouper_system).0;
         let state = State::new(AppState::default_with_scope_focus());
         let session_id = state.read().session.active_session_id().clone();
         {

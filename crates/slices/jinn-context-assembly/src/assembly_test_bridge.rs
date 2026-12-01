@@ -14,6 +14,8 @@
 //! plain-rlib service keeps production behavior (single compilation there).
 
 use error_stack::Report;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
@@ -24,22 +26,41 @@ use jinn_context_assembly_msg::{AssembleContext, AssembledResponse};
 /// test callers need no special addressing.
 pub(crate) const CONTEXT_ASSEMBLY_TEST_PATH: &str = "context-assembly";
 
-/// The stateless test stub: same contract as the slice's service, bound to
-/// this compilation of the message types.
-pub(crate) struct TestAssemblyService;
+/// The test stub: same contract as the slice's service, bound to this
+/// compilation of the message types, counting every ask it receives.
+///
+/// `AssembleContext` is a trouper ask, not a bus message, so a bus recorder
+/// never sees it. The counter is per stub instance — one per spawned system —
+/// so tests running in parallel never read each other's asks.
+pub(crate) struct TestAssemblyService {
+    ask_count: Arc<AtomicUsize>,
+    /// When set, every ask parks here until the test releases it — the
+    /// lever a debounce test uses to land an event *during* a recalculation.
+    hold: Option<Arc<tokio::sync::Semaphore>>,
+}
 
 impl ServiceActor for TestAssemblyService {
     #[expect(
         clippy::unused_async_trait_impl,
-        reason = "stateless service: start has nothing to await"
+        reason = "stateless service: spawn uses init_with to inject the counter"
     )]
     async fn init(_args: &trouper::json::Json) -> Result<Self, Report<RegistryError>> {
-        Ok(Self)
+        Err(
+            error_stack::IntoReport::into_report(RegistryError::InvalidSpec)
+                .attach("TestAssemblyService is spawned via init_with"),
+        )
     }
 }
 
 impl MsgHandler<AssembleContext> for TestAssemblyService {
     async fn handle(&mut self, msg: &AssembleContext, ctx: &mut MsgCtx<'_>) {
+        self.ask_count.fetch_add(1, Ordering::SeqCst);
+        if let Some(hold) = &self.hold {
+            hold.acquire()
+                .await
+                .expect("hold semaphore is never closed")
+                .forget();
+        }
         // The serde seam: every domain type in the ask is duplicated by
         // the two compilations, so the inputs cross in wire form — the
         // slice crate (singly compiled) deserializes into ITS types and
@@ -59,14 +80,64 @@ impl MsgHandler<AssembleContext> for TestAssemblyService {
 
 /// Spawns the stub at the service's canonical path.
 ///
+/// Returns the path and the stub's ask counter — the number of
+/// `AssembleContext` asks it has received — for tests that drive a
+/// debouncing caller against it.
+///
 /// Idempotent at test scope via the same once-only path invariant the slice
 /// service relies on: a duplicate registration panics, which the caller may
 /// tolerate (`ensure` variants swallow it).
-pub(crate) fn spawn(system: &trouper::system::ActorSystem) -> ActorPath {
-    trouper::builder::spawn_service_builder::<TestAssemblyService>(system)
+pub(crate) fn spawn(system: &trouper::system::ActorSystem) -> (ActorPath, Arc<AtomicUsize>) {
+    spawn_inner(system, None)
+}
+
+/// Like [`spawn`], but every ask parks until the returned [`AssemblyHold`]
+/// releases it — the lever a test uses to land an event while a recalculation
+/// is in flight.
+pub(crate) fn spawn_held(
+    system: &trouper::system::ActorSystem,
+) -> (ActorPath, Arc<AtomicUsize>, AssemblyHold) {
+    let hold = AssemblyHold::new();
+    let (path, ask_count) = spawn_inner(system, Some(Arc::clone(&hold.semaphore)));
+    (path, ask_count, hold)
+}
+
+/// A test's handle on a held stub: lets parked asks through, one permit each.
+pub(crate) struct AssemblyHold {
+    semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+impl AssemblyHold {
+    fn new() -> Self {
+        Self {
+            semaphore: Arc::new(tokio::sync::Semaphore::new(0)),
+        }
+    }
+
+    /// Lets every ask parked so far through.
+    ///
+    /// A test parks at most a few asks, so a small grant clears them all
+    /// without approaching the semaphore's `MAX_PERMITS`.
+    pub(crate) fn release_all(&self) {
+        self.semaphore.add_permits(64);
+    }
+}
+
+fn spawn_inner(
+    system: &trouper::system::ActorSystem,
+    hold: Option<Arc<tokio::sync::Semaphore>>,
+) -> (ActorPath, Arc<AtomicUsize>) {
+    let ask_count = Arc::new(AtomicUsize::new(0));
+    let injected = Arc::clone(&ask_count);
+    let path = trouper::builder::spawn_service_builder::<TestAssemblyService>(system)
         .at(ActorPath::new(CONTEXT_ASSEMBLY_TEST_PATH))
+        .init_with(move || {
+            let ask_count = Arc::clone(&injected);
+            Box::pin(async move { Ok(TestAssemblyService { ask_count, hold }) })
+        })
         .handles::<AssembleContext>()
         .emits::<AssembledResponse>()
         .mailbox(64, trouper::inbox::OverloadPolicy::Block)
-        .start()
+        .start();
+    (path, ask_count)
 }
