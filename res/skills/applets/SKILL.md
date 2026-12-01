@@ -1,6 +1,6 @@
 ---
 name: applets
-description: Save an agent-built HTML page as a durable applet — a small standalone web page jinn serves and the user reopens any time. Build a fresh applet from scratch, or promote the current canvas artifact by copying it onto the shelf of saved applets. Listed in the `<leader>sa` picker. Use when the user wants to "keep this", "save this app/applet", "make it persistent", or reopen a page later without asking you to rebuild it — but not for ordinary "build me an app/CLI/web app" requests, which are just coding tasks.
+description: Save an agent-built HTML page as a durable applet — a small standalone web page jinn serves and the user reopens any time. Build a fresh applet from scratch, promote the current canvas artifact by copying it onto the shelf of saved applets, or export a saved applet as one standalone HTML file that opens without jinn. Listed in the `<leader>sa` picker. Use when the user wants to "keep this", "save this app/applet", "make it persistent", reopen a page later without asking you to rebuild it, or "export", "standalone", "single file", "send it to someone" for an applet they already have — but not for ordinary "build me an app/CLI/web app" requests, which are just coding tasks.
 ---
 
 # Applets — saved pages the user can reopen
@@ -13,8 +13,8 @@ session that built it is gone.
 
 An applet is a *saved, re-openable* page — a small standalone web page
 hosted by jinn. Ordinary app-building requests ("make me a web app")
-are just coding tasks and do not involve applets; only saving and
-re-opening pages does.
+are just coding tasks and do not involve applets; saving, re-opening,
+and exporting pages does.
 
 ## Workflow 1 — build an applet
 
@@ -89,6 +89,45 @@ re-opening pages does.
    `ENTER` in the picker. If the canvas artifact improves later and the
    user wants the improvements, re-do the promotion (a fresh copy), not
    an edit in place.
+
+## Workflow 3 — export an applet as a standalone file
+
+An export is **one HTML file that opens from `file://` with nothing else
+running** — no applets server, no `/vendor/` tree, no sibling files. It
+is how an applet leaves the machine: send it, keep it after jinn is gone,
+open it by double-click. The saved applet is never touched; the export
+is a new file.
+
+You carry out the export yourself with whatever tools the host has. No
+script is shipped for it. The technique is worked through, shape by
+shape, with the real before-and-after of each, in
+[`references/standalone-export.md`](references/standalone-export.md) —
+read it, and follow the section for every shape the page uses. Plain
+scripts and stylesheets are a paste. KaTeX's fonts and three.js's
+modules each have one rewrite that matters, and the reference shows it.
+
+1. **Read the page** (`~/.local/share/jinn/applets/<id>/index.html`)
+   and list what it references: `/vendor/` scripts, `/vendor/`
+   stylesheets (and their `media`), KaTeX, a three.js import map, sibling
+   files, any `fetch(` of a sibling.
+2. **Get the library bytes** per the reference's §2 — `gunzip -c` the
+   gzip rows of the vendor manifest, copy the identity rows — and read
+   fonts and images as bytes, never as text (§3).
+3. **Build the file**, applying the reference's section for each shape
+   you found: inline scripts (§4), stylesheets with `media` kept (§5),
+   KaTeX's fonts as data URLs (§6), three.js rebuilt as one classic
+   script (§7), a fetched sibling as a constant (§8).
+4. **Write it to the current working directory** as `<id>.html`, where
+   `<id>` is the applet's directory name. A re-export overwrites the
+   earlier file without asking — the id is stable, and a stale copy is
+   the worse outcome.
+5. **Prove it before you report** (the reference's §10): open the file by
+   `file://` in a browser and confirm the page renders, the browser made
+   no `http(s)` requests, and the console has no errors. Check a page
+   with fonts in Firefox as well as Chromium. If it fails, fix the cause
+   and check again.
+6. **Report the path**, and nothing else. One line: `wrote
+   /home/me/proj/<id>.html`. The user opens it themselves.
 
 ## Rules
 

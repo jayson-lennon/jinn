@@ -69,6 +69,12 @@ build an applet from scratch. Either way:
 - An applet reports no clicks. The applets server sends the page exactly
   as saved and has no route to receive a click report, so the
   `<canvas-metrics>` list only ever comes from a live canvas page.
+- Asking the agent to **export** an applet produces one self-contained
+  HTML file in the session's working directory, named after the applet
+  (`scene-camera-lab.html`), that opens straight from the file with no
+  jinn running — every library and font it uses is inside it. The agent
+  checks it in a browser before it reports the path. It is a copy: the
+  saved applet stays on the shelf, and re-exporting overwrites the file.
 - Hand edits work too: each applet is a plain directory with
   `index.html` plus any data files, cataloged in `applets.json` beside
   them. The picker rescans when opened, so external changes show up; an
