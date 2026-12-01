@@ -2,6 +2,7 @@
 
 ## (development)
 
+- Add instructions for single file applet export.
 - Task list previews are now aligned with the sidebar regardless of sidebar scrolling.
 
 ## 2026-11-30 v1.34.0
