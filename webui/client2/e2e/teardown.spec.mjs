@@ -1,8 +1,10 @@
-//! The row `⋮` menu's teardown + archive: the terminal's `x`, end to end.
+//! The teardown + archive: the terminal's `x`, end to end — from a row's
+//! `⋮` menu and from the `☰` menu's session band alike, the two doors into
+//! one gesture.
 //!
 //! The gesture is one publish of the TUI's own `CloseSession`, and the
 //! lifecycle actor owns everything downstream — so these specs assert the
-//! observable contract only: what the menu lists, that a due teardown
+//! observable contract only: what the row menu lists, that a due teardown
 //! runs (a marker file appears), that the fallback archives silently, and
 //! that a busy session is refused. The busy dot is the one thing the web
 //! adds on its own, so the in-flight and failed teardowns are asserted on
@@ -15,6 +17,7 @@ import {
   openSession,
   sel,
   startBusyTurn,
+  teardownThroughMenu,
   teardownThroughRowMenu,
   test,
 } from "./fixture.mjs";
@@ -109,6 +112,62 @@ test("teardown + archive on a busy session is refused with a toast and the row s
 
   // When the page tears it down and archives it.
   await teardownThroughRowMenu(page, id);
+
+  // Then the page reports the refusal and the session is neither archived
+  // nor torn down: the row is still listed.
+  await expect(page.locator(sel.TOAST)).toBeVisible();
+  await expect(page.locator(sel.ROW_WRAP(id))).toBeVisible();
+});
+
+test("teardown + archive from the ☰ menu on a session with a due teardown runs it, then the row leaves the rail", async ({
+  page,
+  jinn,
+}) => {
+  // Given the page viewing a session created with the marker lifecycle —
+  // setup ran, so a teardown is due.
+  const id = await createSessionWithLifecycle(page, MARKER_LIFECYCLE);
+  await openSession(page, id);
+
+  // When the page tears it down and archives it from the ☰ menu.
+  await teardownThroughMenu(page);
+
+  // Then the teardown command ran — the marker file exists — and the row
+  // is gone from the rail.
+  await expect
+    .poll(async () => fs.access(path.join(jinn.root, MARKER)).then(() => true, () => false), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  await expect(page.locator(sel.ROW_WRAP(id))).toHaveCount(0);
+});
+
+test("teardown + archive from the ☰ menu on a session with nothing to tear down archives with no toast", async ({
+  page,
+}) => {
+  // Given the page viewing a session created with the blank lifecycle — no
+  // setup ran, so no teardown is ever due.
+  const id = await createSession(page);
+  await openSession(page, id);
+
+  // When the page tears it down and archives it from the ☰ menu.
+  await teardownThroughMenu(page);
+
+  // Then the session is archived — the row is gone — and the page said
+  // nothing about it: no toast.
+  await expect(page.locator(sel.ROW_WRAP(id))).toHaveCount(0);
+  await expect(page.locator(sel.TOAST)).toHaveCount(0);
+});
+
+test("teardown + archive from the ☰ menu on a busy session is refused with a toast and the row stays", async ({
+  page,
+}) => {
+  // Given the page viewing a session running a turn.
+  const id = await createSession(page);
+  await openSession(page, id);
+  await startBusyTurn(page);
+
+  // When the page tears it down and archives it from the ☰ menu.
+  await teardownThroughMenu(page);
 
   // Then the page reports the refusal and the session is neither archived
   // nor torn down: the row is still listed.

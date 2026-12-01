@@ -90,6 +90,8 @@ export const sel = {
   MENU_SCRIM: '[data-testid="menu-scrim"]',
   MENU_ITEM_SKILLS: '[data-testid="menu-item-skills"]',
   MENU_ITEM_ARCHIVE: '[data-testid="menu-item-archive"]',
+  /** The hamburger's teardown + archive: the terminal's `x`, on the session in view. */
+  MENU_ITEM_TEARDOWN: '[data-testid="menu-item-teardown"]',
   MENU_ITEM_PERSONA: '[data-testid="menu-item-persona"]',
   MENU_ITEM_TOOLS: '[data-testid="menu-item-tools"]',
   MENU_ITEM_MCP: '[data-testid="menu-item-mcp"]',
@@ -417,6 +419,17 @@ export async function toggleLibraryThroughMenu(page, sessionId) {
 export async function archiveThroughMenu(page) {
   await openMenu(page);
   await page.locator(sel.MENU_ITEM_ARCHIVE).click();
+}
+
+/**
+ * Tears down and archives the session the page is viewing through the
+ * hamburger menu's teardown + archive item — the terminal's `x`.
+ *
+ * @param {import('@playwright/test').Page} page the test's own page.
+ */
+export async function teardownThroughMenu(page) {
+  await openMenu(page);
+  await page.locator(sel.MENU_ITEM_TEARDOWN).click();
 }
 
 /**
