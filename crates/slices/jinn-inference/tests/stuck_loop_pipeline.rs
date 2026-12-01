@@ -215,9 +215,12 @@ async fn a_looping_turn_retries_silently_with_a_visible_marker() {
     );
 
     // Drain the rest once each — await_recorded empties buffers, so all
-    // remaining assertions read from snapshots.
+    // remaining assertions read from snapshots. The retried dispatch is
+    // only enqueued when LoopRetried fires, so its provider send still has
+    // the dispatch queue and a full context assembly ahead of it: wait for
+    // it rather than draining whatever has landed.
     let handed = drain_all(&dispatches);
-    let sent = drain_all(&sends);
+    let sent = await_recorded(&sends, 2, std::time::Duration::from_secs(10)).await;
     let completed = drain_all(&completions);
     let recorded = drain_all(&entries);
 

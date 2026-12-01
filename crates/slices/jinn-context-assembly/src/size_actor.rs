@@ -639,6 +639,62 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn five_thousand_overrides_ask_a_bounded_number_of_assemblies() {
+        // Given a spawned size actor with one entry to override.
+        let (services, state, ask_count) = spawned_debounce_actor().await;
+        seed_one_entry(&state);
+
+        // When five thousand overrides are published back-to-back, and the
+        // last window closes.
+        //
+        // The size actor's mailbox is a 64-slot blocking inbox (the trouper
+        // default), so the publisher and the actor run in lock-step rather
+        // than the flood stacking up: a window may close mid-flood on a slow
+        // runner. The claim is therefore a bound, not an exact count — the
+        // pre-fix actor asked once per event (5,000 assemblies).
+        for _ in 0..5_000 {
+            services.bus.publish(override_changed(&state)).await;
+        }
+        pass_window().await;
+
+        // Then the ask count stays in the tens, not the thousands: cost is
+        // per window, never per event.
+        let asked = asks(&ask_count);
+        assert!(
+            asked <= 64,
+            "5,000 events must cost a bounded number of assemblies, got {asked}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_flood_does_not_wedge_the_publisher() {
+        // Given a spawned size actor with one entry to override.
+        let (services, state, _ask_count) = spawned_debounce_actor().await;
+        seed_one_entry(&state);
+
+        // When five thousand overrides are published and the publish side
+        // is raced against a generous deadline.
+        let flood = {
+            let services = services.clone();
+            let state = state.clone();
+            tokio::spawn(async move {
+                for _ in 0..5_000 {
+                    services.bus.publish(override_changed(&state)).await;
+                }
+            })
+        };
+
+        // Then every publish completed: the actor kept draining its mailbox
+        // instead of parking on an assembly behind each event.
+        tokio::time::timeout(std::time::Duration::from_secs(30), flood)
+            .await
+            .expect("the publisher must never be wedged by the recalc flood")
+            .expect("the flood task must not panic");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn history_appended_and_override_change_coalesce() {
         // Given a spawned size actor with one entry.
         let (services, state, ask_count) = spawned_debounce_actor().await;
