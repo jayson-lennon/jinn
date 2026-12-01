@@ -14,9 +14,14 @@
 
 use error_stack::Report;
 use jinn_cli::cli::RemoteCommands;
+use jinn_core_types::FilterMode;
+use jinn_core_types::NameFilter;
+use jinn_core_types::ReasoningEffort;
 use jinn_kernel::AppPaths;
 use jinn_remote_msg::registry::{self, SelectError};
-use jinn_remote_msg::{ErrorBody, SendAck, SendMode, SendRequest};
+use jinn_remote_msg::{
+    ErrorBody, RunOutcome, RunRequest, RunResponse, SendAck, SendMode, SendRequest,
+};
 use wherror::Error;
 
 /// How the client failed before or during the call.
@@ -36,6 +41,13 @@ pub enum RemoteClientError {
     /// The HTTP conversation itself failed (timeout, TLS, decode).
     #[error(debug)]
     Http,
+    /// A structured flag (`--tools`, `--skills`, `--reasoning-effort`)
+    /// did not parse.
+    BadFlag(String),
+    /// Neither `--prompt` nor `--prompt-file` was given.
+    NoPrompt,
+    /// The `--prompt-file` path could not be read.
+    PromptRead(String),
 }
 
 impl RemoteClientError {
@@ -61,6 +73,9 @@ impl RemoteClientError {
                 format!("the instance rejected the send ({status}): {sentence}")
             }
             Self::Http => "the request to the instance failed".to_owned(),
+            Self::BadFlag(sentence) => sentence.clone(),
+            Self::NoPrompt => "give a prompt: --prompt <text> or --prompt-file <path>".to_owned(),
+            Self::PromptRead(path) => format!("could not read the prompt file `{path}`"),
         }
     }
 }
@@ -89,7 +104,221 @@ pub fn run(
             instance,
             message,
         } => runtime.block_on(send(&paths, session, queue, steer, instance, message)),
+        RemoteCommands::Run {
+            prompt,
+            prompt_file,
+            tools,
+            skills,
+            mcp,
+            model,
+            endpoint,
+            persona,
+            reasoning_effort,
+            timeout,
+            instance,
+        } => {
+            let built = match build_run_request(
+                prompt.as_deref(),
+                prompt_file.as_deref(),
+                tools.as_deref(),
+                skills.as_deref(),
+                mcp,
+                model,
+                endpoint,
+                persona,
+                reasoning_effort.as_deref(),
+                timeout,
+            ) {
+                Ok(request) => request,
+                Err(error) => return Err(Report::new(error)),
+            };
+            runtime.block_on(run_request(&paths, instance, built))
+        }
     }
+}
+
+/// Parses a `mode:name,name` flag value into the filter it describes.
+///
+/// The spelling is the `[tools.tool_filter]` section's: `allow` or
+/// `deny`, a colon, then comma-separated names or globs. Whitespace
+/// around names is trimmed; an empty name list is an allow-nothing or a
+/// deny-nothing filter, which is what the user wrote.
+fn parse_filter(raw: &str) -> Result<NameFilter, RemoteClientError> {
+    let (mode, names) = raw.split_once(':').ok_or_else(|| {
+        RemoteClientError::BadFlag(format!(
+            "`{raw}` is not a filter: expected `allow:…` or `deny:…`"
+        ))
+    })?;
+    let mode = match mode.trim() {
+        "allow" => FilterMode::Allow,
+        "deny" => FilterMode::Deny,
+        other => {
+            return Err(RemoteClientError::BadFlag(format!(
+                "`{other}` is not a filter mode: expected `allow` or `deny`"
+            )));
+        }
+    };
+    let names = names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    Ok(NameFilter { mode, names })
+}
+
+/// Parses a reasoning-effort flag through the wire spelling the request
+/// body uses, so the CLI accepts exactly the names the server does.
+fn parse_effort(raw: &str) -> Result<ReasoningEffort, RemoteClientError> {
+    serde_json::from_value(serde_json::Value::String(raw.to_owned())).map_err(|error| {
+        RemoteClientError::BadFlag(format!("`{raw}` is not a reasoning effort: {error}"))
+    })
+}
+
+/// Reads the prompt from the flag or the file, and refuses the
+/// neither-given case before any network.
+fn read_prompt(
+    prompt: Option<&str>,
+    prompt_file: Option<&str>,
+) -> Result<String, RemoteClientError> {
+    match (prompt, prompt_file) {
+        (Some(text), None) => Ok(text.to_owned()),
+        (None, Some(path)) if path == "-" => {
+            use std::io::Read as _;
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|error| RemoteClientError::PromptRead(format!("{path}: {error}")))?;
+            Ok(text)
+        }
+        (None, Some(path)) => std::fs::read_to_string(path)
+            .map_err(|error| RemoteClientError::PromptRead(format!("{path}: {error}"))),
+        (None, None) => Err(RemoteClientError::NoPrompt),
+        // clap's conflict group makes both unparseable; this arm is the
+        // type-level echo of that rule.
+        #[expect(
+            clippy::unreachable,
+            reason = "clap rejects --prompt with --prompt-file; this arm is the type-level echo of that rule, not a runtime path"
+        )]
+        (Some(_), Some(_)) => unreachable!("clap rejects --prompt with --prompt-file"),
+    }
+}
+
+/// Assembles the request from the flags, parsing the structured ones.
+fn build_run_request(
+    prompt: Option<&str>,
+    prompt_file: Option<&str>,
+    tools: Option<&str>,
+    skills: Option<&str>,
+    mcp: Vec<String>,
+    model: Option<String>,
+    endpoint: Option<String>,
+    persona: Option<String>,
+    reasoning_effort: Option<&str>,
+    timeout: u64,
+) -> Result<RunRequest, RemoteClientError> {
+    let prompt = read_prompt(prompt, prompt_file)?;
+    let tools = tools.map(parse_filter).transpose()?;
+    let skills = skills.map(parse_filter).transpose()?;
+    let reasoning_effort = reasoning_effort.map(parse_effort).transpose()?;
+    Ok(RunRequest {
+        prompt,
+        tools,
+        skills,
+        mcp: mcp.into_iter().filter(|n| !n.is_empty()).collect(),
+        model,
+        endpoint,
+        persona,
+        reasoning_effort,
+        timeout_secs: (timeout > 0).then_some(timeout),
+    })
+}
+
+/// `jinn remote run` — resolve the instance, POST `/run`, print the reply.
+///
+/// The text goes to stdout exactly as the model wrote it, so a pipe or a
+/// redirect captures the reply alone; the outcome line goes to stderr,
+/// where a human sees it and a pipe does not.
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::exit,
+    reason = "the `jinn remote run` subcommand IS the process: it prints the reply to stdout and the outcome to stderr, and exits with the outcome's code; no TUI exists"
+)]
+async fn run_request(
+    paths: &AppPaths,
+    instance: Option<u32>,
+    request: RunRequest,
+) -> Result<(), Report<RemoteClientError>> {
+    use error_stack::ResultExt as _;
+
+    let entries = registry::read_live(&paths.remote_instances_path().into_inner());
+    let target = registry::select(&entries, instance).map_err(|error| match error {
+        SelectError::NoInstances => Report::new(RemoteClientError::NoInstances),
+        SelectError::UnknownInstance(pid) => Report::new(RemoteClientError::UnknownInstance(pid)),
+    })?;
+
+    let url = format!("http://127.0.0.1:{}/run", target.port());
+    // The server's own deadline fires first: the client allows the grace
+    // the server takes to cancel and answer after the deadline passes.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(
+            request.effective_timeout_secs() + 30,
+        ))
+        .build()
+        .change_context(RemoteClientError::Http)?;
+    let response = client
+        .post(&url)
+        .json(&request)
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_connect() {
+                Report::new(RemoteClientError::Unreachable {
+                    port: target.port(),
+                    source: std::io::Error::other("connection refused"),
+                })
+            } else {
+                Report::new(RemoteClientError::Http).attach(format!("{error}"))
+            }
+        })?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .change_context(RemoteClientError::Http)?;
+    // A 504 still carries a RunResponse: the partial text and `canceled`.
+    // Every other non-2xx carries the error body.
+    let timed_out = status == reqwest::StatusCode::GATEWAY_TIMEOUT;
+    if !status.is_success() && !timed_out {
+        let sentence = serde_json::from_str::<ErrorBody>(&body)
+            .map_or_else(|_| format!("HTTP {status}"), |error| error.error);
+        return Err(Report::new(RemoteClientError::Rejected {
+            status: status.as_u16(),
+            sentence,
+        }));
+    }
+    let reply: RunResponse = serde_json::from_str(&body).change_context(RemoteClientError::Http)?;
+    println!("{}", reply.text);
+    eprintln!("{}", outcome_line(&reply, timed_out));
+    if timed_out || reply.outcome == RunOutcome::Error {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// The stderr line: the outcome, and the session the run lived in.
+fn outcome_line(reply: &RunResponse, timed_out: bool) -> String {
+    let outcome = if timed_out {
+        format!("{:?} (deadline passed)", RunOutcome::Canceled)
+    } else {
+        format!("{:?}", reply.outcome)
+    };
+    format!(
+        "outcome: {outcome}; session {} (archived)",
+        reply.session_id
+    )
 }
 
 /// `jinn remote instances` — one row per live instance.
@@ -227,6 +456,122 @@ mod tests {
     )]
 
     use super::RemoteClientError;
+    use super::build_run_request;
+    use super::parse_effort;
+    use super::parse_filter;
+    use jinn_core_types::FilterMode;
+    use jinn_core_types::ReasoningEffort;
+
+    #[rstest::rstest]
+    #[test]
+    fn parse_filter_reads_an_allow_list() {
+        // Given an allow filter with two names and stray whitespace.
+        // When parsing.
+        let filter = parse_filter("allow: read, grep ").expect("parses");
+
+        // Then the mode and the trimmed names are the filter's.
+        assert_eq!(filter.mode, FilterMode::Allow);
+        assert_eq!(
+            filter.names,
+            ["grep".to_owned(), "read".to_owned()].into_iter().collect()
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn parse_filter_reads_a_deny_list() {
+        // Given a deny filter naming one glob.
+        // When parsing.
+        let filter = parse_filter("deny:spawn_*").expect("parses");
+
+        // Then the glob is kept verbatim for the filter's matcher.
+        assert_eq!(filter.mode, FilterMode::Deny);
+        assert_eq!(filter.names, ["spawn_*".to_owned()].into_iter().collect());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn parse_filter_refuses_a_value_with_no_mode() {
+        // Given a value with no colon.
+        // When parsing.
+        let result = parse_filter("read,grep");
+
+        // Then the refusal names the value and the expected shape.
+        assert!(
+            matches!(result, Err(RemoteClientError::BadFlag(s)) if s.contains("read,grep") && s.contains("allow"))
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn parse_effort_reads_the_wire_spelling() {
+        // Given the effort spelled as the request body spells it.
+        // When parsing.
+        let effort = parse_effort("xhigh").expect("parses");
+
+        // Then it is the matching variant.
+        assert_eq!(effort, ReasoningEffort::Xhigh);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn parse_effort_refuses_an_unknown_name() {
+        // Given an effort name the wire does not know.
+        // When parsing.
+        let result = parse_effort("ultra");
+
+        // Then the refusal names it.
+        assert!(matches!(result, Err(RemoteClientError::BadFlag(s)) if s.contains("ultra")));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn build_run_request_keeps_a_zero_timeout_as_absent() {
+        // Given flags with the default timeout of zero.
+        // When building the request.
+        let request = build_run_request(
+            Some("hi"),
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+            None,
+            0,
+        )
+        .expect("builds");
+
+        // Then no timeout is sent, so the server applies its own default.
+        assert_eq!(request.timeout_secs, None);
+        assert_eq!(
+            request.effective_timeout_secs(),
+            jinn_remote_msg::DEFAULT_RUN_TIMEOUT_SECS
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn build_run_request_refuses_when_no_prompt_is_given() {
+        // Given flags with neither a prompt nor a prompt file.
+        // When building the request.
+        let result = build_run_request(
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+            None,
+            0,
+        );
+
+        // Then the refusal is the no-prompt one.
+        assert!(matches!(result, Err(RemoteClientError::NoPrompt)));
+    }
     use jinn_remote_msg::registry::{self, InstanceEntry};
     use jinn_testutil::TestRoot;
     use marked_path::MarkedPathAccess as _;

@@ -5136,27 +5136,40 @@ name = "jinn-remote"
 version = "1.35.0"
 dependencies = [
  "axum",
+ "ctor 0.8.0",
  "error-stack",
  "jinn-app-state",
  "jinn-boot-msg",
  "jinn-chat-input-msg",
  "jinn-config",
  "jinn-core-types",
+ "jinn-inference-msg",
  "jinn-kernel",
+ "jinn-luau",
+ "jinn-mcp-msg",
+ "jinn-persona-msg",
  "jinn-preferences-config",
+ "jinn-provider-config",
  "jinn-remote-msg",
+ "jinn-session-init-msg",
+ "jinn-session-lifecycle-msg",
+ "jinn-session-msg",
  "jinn-session-state",
+ "jinn-session-store-msg",
+ "jinn-skills-msg",
  "jinn-slices",
  "jinn-testutil",
  "marked-path",
  "parking_lot",
  "rstest",
+ "rustls 0.23.45",
  "serde",
  "serde_json",
  "tokio",
  "tower",
  "tracing",
  "trouper",
+ "unicode-segmentation",
  "wherror",
 ]
 
@@ -5164,6 +5177,7 @@ dependencies = [
 name = "jinn-remote-msg"
 version = "1.35.0"
 dependencies = [
+ "jinn-core-types",
  "jinn-testutil",
  "marked-path",
  "rstest",

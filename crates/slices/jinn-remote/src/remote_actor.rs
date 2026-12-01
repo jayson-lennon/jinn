@@ -52,6 +52,9 @@ pub struct RemoteListenerActor {
     /// bind` and hot-rebinds (the control surface is plain stateless
     /// HTTP — no held connections a rebind would break).
     config: jinn_config::ConfigLayer,
+    /// What `/run` builds sessions from. A rebind hands the rebuilt
+    /// server the same context over the re-read config.
+    run: crate::run::RunCtx,
 }
 
 /// Dependencies for [`RemoteListenerActor`].
@@ -71,6 +74,9 @@ pub struct RemoteListenerActorDeps {
     pub pid: u32,
     /// The serving binary's version.
     pub version: String,
+    /// What `/run` builds sessions from: config, services, persona
+    /// catalog, over the same state and bus.
+    pub run: crate::run::RunCtx,
 }
 
 impl ServiceActor for RemoteListenerActor {
@@ -143,6 +149,7 @@ impl RemoteListenerActor {
             deps.pid,
             resolved,
             deps.version.clone(),
+            deps.run.clone(),
         ));
         let serve_task = tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, crate::server::router((*shared).clone())).await {
@@ -157,6 +164,7 @@ impl RemoteListenerActor {
         let state = deps.state.clone();
         let bus = deps.bus.clone();
         let version = deps.version.clone();
+        let run = deps.run.clone();
 
         trouper::builder::spawn_service_builder::<Self>(system)
             .at(path.clone())
@@ -167,6 +175,7 @@ impl RemoteListenerActor {
                 let state = state.clone();
                 let bus = bus.clone();
                 let version = version.clone();
+                let run = run.clone();
                 Box::pin(async move {
                     Ok(Self {
                         port,
@@ -177,6 +186,7 @@ impl RemoteListenerActor {
                         bus,
                         version,
                         config: config_layer,
+                        run,
                     })
                 })
             })
@@ -278,6 +288,7 @@ impl MsgHandler<JinnTomlReloaded> for RemoteListenerActor {
             self.pid,
             resolved,
             self.version.clone(),
+            self.run.clone().with_config(self.config.clone()),
         );
         self.serve_task = Some(tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, crate::server::router(shared)).await {

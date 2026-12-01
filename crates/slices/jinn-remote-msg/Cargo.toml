@@ -7,6 +7,10 @@ description = "The remote slice's contract: the HTTP wire payloads and the insta
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The run request carries the session profile's filter and effort types
+# verbatim, so a client writes the same `[tools.tool_filter]` shape it
+# already knows from jinn.toml.
+jinn-core-types = { workspace = true }
 
 [dev-dependencies]
 marked-path = { workspace = true }

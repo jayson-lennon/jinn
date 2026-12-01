@@ -1,0 +1,339 @@
+//! The script-to-server contract: a sample Luau batch script run through
+//! the real `jinn luau` runtime against the real `/run` router, with the
+//! turn's completion faked at the bus.
+//!
+//! This is the test tier the plan named in place of a shipped script: it
+//! proves the shape a user writes against — `jinn.http.request` to
+//! `POST /run`, the reply appended per line — end to end, without booting
+//! a real jinn.
+
+#![allow(
+    clippy::expect_used,
+    reason = "test assertions need expect to state what went wrong"
+)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Installs the rustls crypto provider in this test binary. reqwest is
+/// built with `rustls-no-provider`, so without a process-wide default every
+/// `reqwest::Client` panics with "No provider set" at construction. Test
+/// binaries never run `main()`, hence this hook — the `jinn` crate's own
+/// test binaries carry the same one.
+#[ctor::ctor]
+fn install_rustls_provider_for_tests() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+use jinn_app_state::AppState;
+use jinn_chat_input_msg::EnqueueUserMessage;
+use jinn_config::testutil::config_layer;
+use jinn_core_types::ModelSelection;
+use jinn_kernel::ChatEntry;
+use jinn_kernel::Services;
+use jinn_kernel::State;
+use jinn_persona_msg::Personas;
+use jinn_persona_msg::personas_slot;
+use jinn_provider_config::ProviderEntry;
+use jinn_provider_config::ProviderRegistry;
+use jinn_provider_config::ProviderRegistryService;
+use jinn_provider_config::ProvidersConfig;
+use jinn_remote::run::RunCtx;
+use jinn_remote::server::ServerShared;
+use jinn_remote::server::router;
+use jinn_session_msg::TurnCompleted;
+use jinn_session_msg::TurnOutcome;
+use jinn_slices::Slices;
+use jinn_slices::bus::BusService;
+use jinn_testutil::TestRoot;
+use jinn_testutil::bus_harness::TestHarness;
+use jinn_testutil::bus_harness::await_recorded;
+use marked_path::Absolute;
+use marked_path::MarkedPathAccess as _;
+use marked_path::MarkedPathBuf;
+
+/// The model the fixture registry knows.
+const MODEL: &str = "testprov/testmodel";
+
+/// What the fake turn saw for one run: the prompt and the profile the
+/// request built.
+#[derive(Debug, Clone)]
+struct SeenRun {
+    prompt: String,
+    tool_filter: Option<jinn_core_types::NameFilter>,
+    model: ModelSelection,
+}
+
+/// The whole fixture: harness, server on an ephemeral port, the fake turn.
+struct Server {
+    base_url: String,
+    seen: Arc<parking_lot::Mutex<Vec<SeenRun>>>,
+    _harness: TestHarness,
+    _serve: tokio::task::JoinHandle<()>,
+}
+
+impl Server {
+    /// Boots the real router over a real trouper bus on `127.0.0.1:0`
+    /// and spawns the fake turn that completes every run.
+    async fn boot() -> Self {
+        let harness = TestHarness::new().await;
+        let state = State::new(AppState::default());
+        let mut services = Services::new_fake_with_bus(harness.bus()).await;
+        services.trouper_system = harness.system().clone();
+        services.provider_registry = ProviderRegistryService::new(
+            ProviderRegistry::from_config(ProvidersConfig {
+                providers: [(
+                    "testprov".to_owned(),
+                    ProviderEntry {
+                        backend: "ollama".to_owned(),
+                        models: vec!["testmodel".to_owned()],
+                        base_url: None,
+                        api_key_env: None,
+                        requires_key: false,
+                        extra_body: None,
+                        context_length: None,
+                        model_info: Vec::new(),
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                aliases: Vec::new(),
+                default_provider: None,
+                endpoint_defaults: Vec::new(),
+            })
+            .expect("registry builds"),
+        );
+        let personas = {
+            let slices = Slices::new();
+            slices
+                .register::<Personas>(personas_slot(), Personas::default())
+                .expect("slot is free")
+        };
+        let run = RunCtx::new(
+            state.clone(),
+            config_layer(""),
+            services,
+            personas,
+            harness.bus(),
+        )
+        .with_settle_budget(Duration::from_millis(20));
+        let shared = ServerShared::new(
+            state.clone(),
+            BusService::new_recording().0,
+            4242,
+            0,
+            "test".to_owned(),
+            run,
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("ephemeral bind");
+        let port = listener.local_addr().expect("addr").port();
+        let app = router(shared);
+        let serve = tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, app).await {
+                tracing::warn!("test /run server ended: {e}");
+            }
+        });
+
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        spawn_fake_turn(&harness, &state, seen.clone()).await;
+
+        Self {
+            base_url: format!("http://127.0.0.1:{port}"),
+            seen,
+            _harness: harness,
+            _serve: serve,
+        }
+    }
+}
+
+/// Completes every run: on each `EnqueueUserMessage`, record the run's
+/// prompt and profile, push an assistant entry, and publish the terminal
+/// `TurnCompleted`. The reply echoes the prompt so order is checkable.
+async fn spawn_fake_turn(
+    harness: &TestHarness,
+    state: &State,
+    seen: Arc<parking_lot::Mutex<Vec<SeenRun>>>,
+) {
+    let enqueued = harness.spawn_recorder::<EnqueueUserMessage>().await;
+    let bus = harness.bus();
+    let state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let msgs = await_recorded(&enqueued, 1, Duration::from_secs(30)).await;
+            if msgs.is_empty() {
+                return;
+            }
+            for msg in msgs {
+                let id = msg.session_id.clone();
+                let prompt = msg.entry.text();
+                let profile = {
+                    let guard = state.read();
+                    guard
+                        .session
+                        .get(&id)
+                        .map(|s| (s.profile().tool_filter.clone(), s.profile().model.clone()))
+                };
+                if let Some((tool_filter, model)) = profile {
+                    seen.lock().push(SeenRun {
+                        prompt: prompt.clone(),
+                        tool_filter,
+                        model,
+                    });
+                }
+                state.with_session(|view| {
+                    view.session
+                        .map()
+                        .get_mut(&id)
+                        .expect("run is in the map")
+                        .push_entry(ChatEntry::assistant(format!("reply to: {prompt}")));
+                });
+                bus.publish(TurnCompleted {
+                    session_id: id,
+                    outcome: TurnOutcome::Succeeded,
+                })
+                .await;
+            }
+        }
+    });
+}
+
+/// Writes a file under the test root and returns its absolute path.
+fn write(root: &TestRoot, name: &str, contents: &str) -> MarkedPathBuf<Absolute> {
+    let path = root.join_str(name).expect("name joins");
+    std::fs::write(path.as_path(), contents).expect("write");
+    path
+}
+
+/// The sample script's path, beside this test's source.
+fn sample_script() -> MarkedPathBuf<Absolute> {
+    <MarkedPathBuf<Absolute>>::new(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples/batch.luau"),
+    )
+    .expect("script path is absolute")
+}
+
+/// Runs the sample through the real Luau runtime and returns its outcome.
+///
+/// The Luau runner builds its own tokio runtime, which must not be built
+/// or dropped inside this test's async context — so the call rides a
+/// blocking thread and the inner runtime never touches the outer one.
+async fn run_sample(args: Vec<String>) -> jinn_luau::commands::CommandOutcome {
+    tokio::task::spawn_blocking(move || {
+        jinn_luau::commands::run(
+            &jinn_luau::RunMode::Script(sample_script()),
+            args,
+            jinn_luau::Timeout::Secs(60),
+        )
+        .expect("script runs")
+    })
+    .await
+    .expect("blocking task joins")
+}
+
+/// The request template the tests send: an allow filter over two tools
+/// and the fixture model, no prompt.
+fn template_json() -> String {
+    r#"{"tools":{"mode":"allow","names":["read","grep"]},"model":"testprov/testmodel"}"#.to_owned()
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sample_batch_script_appends_replies_in_input_order() {
+    // Given a server whose fake turn completes every run, and an input of
+    // three lines with one blank.
+    let server = Server::boot().await;
+    let root = TestRoot::new();
+    let input = write(&root, "in.txt", "first\n\n   \nsecond\n");
+    let output = root.join_str("out.txt").expect("name joins");
+    let template = write(&root, "template.json", &template_json());
+
+    // When the sample script runs against it.
+    let outcome = run_sample(vec![
+        input.as_path().display().to_string(),
+        output.as_path().display().to_string(),
+        server.base_url.clone(),
+        template.as_path().display().to_string(),
+    ])
+    .await;
+
+    // Then it exits 0, two replies land in input order, and two prompts ran.
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "{:?}",
+        outcome.lines
+    );
+    let written = std::fs::read_to_string(output.as_path()).expect("output reads");
+    assert_eq!(written, "reply to: first\nreply to: second\n");
+    assert_eq!(server.seen.lock().len(), 2);
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sample_batch_script_passes_the_profile_through() {
+    // Given the same server and a one-line input.
+    let server = Server::boot().await;
+    let root = TestRoot::new();
+    let input = write(&root, "in.txt", "only line\n");
+    let output = root.join_str("out.txt").expect("name joins");
+    let template = write(&root, "template.json", &template_json());
+
+    // When the sample script runs against it.
+    let outcome = run_sample(vec![
+        input.as_path().display().to_string(),
+        output.as_path().display().to_string(),
+        server.base_url.clone(),
+        template.as_path().display().to_string(),
+    ])
+    .await;
+
+    // Then the run session carried the template's filter and model verbatim,
+    // and the prompt was the line.
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "{:?}",
+        outcome.lines
+    );
+    let seen = server.seen.lock();
+    assert_eq!(seen.len(), 1);
+    let run = seen.first().expect("one run was seen");
+    assert_eq!(run.prompt, "only line");
+    let filter = run.tool_filter.as_ref().expect("a tool filter");
+    assert!(filter.permits("read"));
+    assert!(filter.permits("grep"));
+    assert!(!filter.permits("bash"));
+    assert_eq!(run.model, ModelSelection::Single(MODEL.to_owned()));
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sample_batch_script_exits_nonzero_when_the_server_refuses() {
+    // Given a server and a template naming an MCP server that is not configured.
+    let server = Server::boot().await;
+    let root = TestRoot::new();
+    let input = write(&root, "in.txt", "a line\n");
+    let output = root.join_str("out.txt").expect("name joins");
+    let template = write(&root, "template.json", r#"{"mcp":["ghost"]}"#);
+
+    // When the sample script runs against it.
+    let outcome = run_sample(vec![
+        input.as_path().display().to_string(),
+        output.as_path().display().to_string(),
+        server.base_url.clone(),
+        template.as_path().display().to_string(),
+    ])
+    .await;
+
+    // Then it exits 1 and wrote no reply.
+
+    assert_eq!(outcome.status, jinn_luau::ExitStatus(1));
+    let written = std::fs::read_to_string(output.as_path()).expect("output reads");
+    assert_eq!(written, "");
+}

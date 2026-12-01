@@ -85,6 +85,83 @@ jinn luau run summarize.luau          # runs with the default 30s budget
 jinn luau check summarize.luau        # syntax-gate before running
 ```
 
+## Talking to a running jinn
+
+`jinn.http.request` reaches a running jinn's loopback control surface the
+same way `curl` does — and that is how a script gets a model reply with
+tools, skills, and MCP servers behind it, without re-implementing any of
+that in Lua. The surface's `POST /run` takes a prompt plus a profile and
+**holds the connection until the turn finishes**, so one `jinn.http.request`
+call is one provider request and its reply. (`remote.md` has the full body
+and the error table; `jinn remote instances` prints the port.)
+
+```lua
+-- one-run.luau — one prompt, one reply
+local port = jinn.args[1]             -- from `jinn remote instances`
+local res = jinn.http.request{
+    url = "http://127.0.0.1:" .. port .. "/run",
+    method = "POST",
+    headers = { ["content-type"] = "application/json" },
+    body = jinn.json.encode({
+        prompt = "summarize this",
+        tools = { mode = "allow", names = { "read", "grep" } },
+        model = "openrouter/anthropic/claude-sonnet-4",
+    }),
+}
+if res.status ~= 200 then
+    jinn.stdio.eprint(res.body)
+    return 1
+end
+print(jinn.json.decode(res.body).text)
+return 0
+```
+
+**Set `--timeout 0` on the jinn side.** `jinn luau --timeout 0 run …`
+disables the script's thirty-second wall clock; a turn with tools takes
+longer than that, and the kill would land mid-request. The server-side
+deadline — the request's `timeout_secs`, or the instance's ten-minute
+default — is the one that bounds each run, and a timeout comes back as a
+`504` with `outcome: "canceled"` rather than a dropped connection.
+
+**A batch is a loop.** Read a file, send one `/run` per line, append each
+reply. The shape:
+
+```lua
+jinn luau --timeout 0 run batch.luau prompts.txt replies.txt 127.0.0.1:PORT
+```
+
+```lua
+-- batch.luau — the shape of a prompts-file loop
+local input, output, base = jinn.args[1], jinn.args[2], jinn.args[3]
+local template = { tools = { mode = "allow", names = { "read" } } }
+for line in (jinn.fs.read(input) .. "\n"):gmatch("(.-)\n") do
+    if line:match("^%s*$") == nil then            -- skip blank lines
+        template.prompt = line
+        local res = jinn.http.request{
+            url = "http://" .. base .. "/run", method = "POST",
+            headers = { ["content-type"] = "application/json" },
+            body = jinn.json.encode(template),
+        }
+        local reply = jinn.json.decode(res.body)
+        jinn.fs.write(output, (jinn.fs.exists(output) and jinn.fs.read(output) or "")
+            .. reply.text .. "\n")
+    end
+end
+return 0
+```
+
+`jinn.fs` has no append mode, so each write re-reads the file and writes
+it back whole; for long batches write one file per reply instead. The
+runs are serial and the script stops at the first failure — a refused
+request is a non-200 and `return 1` keeps the output file holding only
+the replies that landed.
+
+**`return N` over `jinn.exit(N)` in a loop.** A chunk's integer return is
+the exit code too, and `return` lets the caller — a shell, or a test
+running the script in-process — read the outcome. `jinn.exit` ends the
+process under the script, which is right for a one-shot and wrong for
+anything composed.
+
 ## Serving MCP tools from Lua
 
 One plain Lua file can be one MCP server. `jinn luau serve <script>` executes
@@ -168,3 +245,6 @@ Serve-mode rules:
   string; `jinn.proc.run` output is lossily converted to UTF-8.
 - **`jinn luau check` is a syntax gate.** It checks syntax alone. The
   Luau type checker is outside it.
+- **A `/run` script needs `--timeout 0`.** The default 30-second budget
+  kills a script holding an HTTP connection open for a turn. The server's
+  own deadline bounds the request; the script's budget must not fire first.

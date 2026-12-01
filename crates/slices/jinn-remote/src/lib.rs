@@ -1,20 +1,28 @@
 //! The remote slice — the external control surface of a running jinn.
 //!
 //! A live instance serves an unauthenticated loopback HTTP API (`/health`,
-//! `/sessions`, `/send`) bound per the `[remote]` config section, and
-//! registers itself in an instance-registry file under the state dir so
-//! the `jinn remote` CLI (or plain `curl`) can find it. Delivery reuses
-//! the two tested chat-input paths: queue → `EnqueueUserMessage`, steer
-//! → `SubmitSteeringMessage`, with a steer aimed at an idle session
-//! falling back to queue.
+//! `/sessions`, `/send`, `/run`) bound per the `[remote]` config section,
+//! and registers itself in an instance-registry file under the state dir
+//! so the `jinn remote` CLI (or plain `curl`) can find it.
 //!
-//! Strictly delivery: no external path creates a session, and bot
-//! sessions are refused.
+//! Two delivery shapes, one rule each. `/send` is strictly delivery: it
+//! reuses the two tested chat-input paths (queue → `EnqueueUserMessage`,
+//! steer → `SubmitSteeringMessage`, a steer aimed at an idle session
+//! falling back to queue) and refuses bot targets, because a raw send
+//! would bypass `tell_session`'s bot composition. `/run` is the one
+//! external path that creates a session: a fresh session built from the
+//! request's profile, never active, run to completion, answered with its
+//! last text, and archived.
 //!
 //! Units, by module:
 //!
-//! - [`delivery`] — validate → route → publish; text is delivered
-//!   verbatim, with no added attribution.
+//! - [`delivery`] — `/send`: validate → route → publish; text is
+//!   delivered verbatim, with no added attribution.
+//! - [`run`] — `/run`: build the session, dispatch, await, answer,
+//!   archive.
+//! - [`run_listener_actor`] — the one-shot `TurnCompleted` listener
+//!   the wait rides on.
+//! - [`settle`] — the run's discovery settle gate.
 //! - [`server`] — the axum routes and the shared handler state.
 //! - [`remote_actor`] — the listener actor: bind, registry write, serve
 //!   task, best-effort deregistration.
@@ -25,13 +33,22 @@
 
 pub mod delivery;
 pub mod remote_actor;
+pub mod run;
+pub mod run_listener_actor;
 pub mod server;
+mod settle;
 
 #[cfg(test)]
 mod remote_tests;
 
+#[cfg(test)]
+mod run_tests;
+
 use error_stack::ResultExt as _;
+use jinn_kernel::Services;
 use jinn_kernel::State;
+use jinn_persona_msg::Personas;
+use jinn_persona_msg::personas_slot;
 use jinn_slices::SliceHost;
 
 /// Why remote activation failed.
@@ -54,18 +71,31 @@ pub enum RemoteActivationError {
 /// bind is read here, at activation, and re-read on every config
 /// reload: a changed bind hot-rebinds (the control surface is
 /// stateless HTTP) and rewrites the instance registry so `jinn remote`
-/// discovery stays truthful. The function is async because the bind and the
-/// registry write are; composition's `activate_all` already runs on
-/// the actor runtime.
+/// discovery stays truthful. `services` feeds `/run`: the provider
+/// registry resolves the request's model, the paths give the run its
+/// home, the actor system hosts the completion listener. The function
+/// is async because the bind and the registry write are; composition's
+/// `activate_all` already runs on the actor runtime.
 ///
 /// # Errors
 ///
 /// Returns [`RemoteActivationError`] when the `[remote]` section is
 /// unreadable, the bind is unparseable or not loopback, the port is
 /// taken, or the registry file cannot be written.
+///
+/// # Panics
+///
+/// Panics if the cell catalog has not registered the persona slot —
+/// `/run` could not validate a persona name and would be serving a
+/// surface that pretends to.
+#[expect(
+    clippy::expect_used,
+    reason = "bootstrap assertion: broken slice wiring must abort launch, not continue degraded"
+)]
 pub async fn activate(
     host: &mut SliceHost<'_, jinn_slices::RenderFacts>,
     config: &jinn_config::ConfigLayer,
+    services: &Services,
     bus: jinn_slices::bus::BusService,
     state: State,
     registry_path: marked_path::MarkedPathBuf<marked_path::Absolute>,
@@ -89,6 +119,17 @@ pub async fn activate(
         );
     }
 
+    let personas = host
+        .slices()
+        .reader::<Personas>(&personas_slot())
+        .expect("the cell catalog registers the persona slot before any slice activates");
+    let run = run::RunCtx::new(
+        state.clone(),
+        config.clone(),
+        services.clone(),
+        personas,
+        bus.clone(),
+    );
     let system: trouper::system::ActorSystem = host.system().clone();
     let deps = remote_actor::RemoteListenerActorDeps {
         bind,
@@ -98,6 +139,7 @@ pub async fn activate(
         registry_path,
         pid: std::process::id(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        run,
     };
     remote_actor::RemoteListenerActor::spawn(&system, &deps)
         .await
