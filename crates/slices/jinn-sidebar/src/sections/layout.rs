@@ -474,11 +474,19 @@ pub fn visible_rect(
     Some((rect, skip_rows))
 }
 
-/// Resolves a (section, row) pair to an absolute row in the frame.
+/// Resolves a (section, row) pair to the absolute frame row the column paints
+/// it on.
 ///
-/// Applies the same scroll offset and bottom slack the `Sidebar` container
-/// renders with, so overlays anchored to a row stay attached to it while the
-/// column scrolls. The result is clamped inside the column.
+/// Works in document coordinates: the row's place in the document
+/// (`first_row + row`) reduced by the scroll offset. That single subtraction
+/// is the same arithmetic `visible_rect` performs through `top_in_view` plus
+/// `skip_rows` — the rows a section hides above the window are exactly the
+/// ones the offset takes away. Saturating the section's top at zero *before*
+/// adding the row would drop those hidden rows and land the anchor below the
+/// row it names, by the distance the section has scrolled past its top.
+/// Applies the same bottom slack the `Sidebar` container renders with, so
+/// overlays anchored to a row stay attached to it while the column scrolls.
+/// The result is clamped inside the column.
 #[must_use]
 pub fn frame_row_of(
     sidebar_rect: Rect,
@@ -490,15 +498,14 @@ pub fn frame_row_of(
     let document = document_with_cursor(state, config);
     let offset = scroll_offset(state, config, sidebar_rect.height);
     let slack = document.bottom_slack(sidebar_rect.height);
-    let top = document.span_or_empty(id).top_in_view(offset);
+    let doc_row = document.span_or_empty(id).first_row.saturating_add(row);
     // Only the trailing section is pushed down by the slack; the leading
     // sections stay at the top of the column, matching `Sidebar::render`.
     let push_down = if document.is_last(id) { slack } else { 0 };
     sidebar_rect
         .y
         .saturating_add(push_down)
-        .saturating_add(top)
-        .saturating_add(row)
+        .saturating_add(doc_row.saturating_sub(offset))
         .min(
             sidebar_rect
                 .y

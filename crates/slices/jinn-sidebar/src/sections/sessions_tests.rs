@@ -2942,6 +2942,51 @@ fn archive_tree_prompt_anchors_above_the_cursor_row_at_top_of_list() {
 }
 
 #[rstest::rstest]
+fn archive_tree_prompt_anchors_above_the_cursor_row_after_the_list_scrolled() {
+    // Given 40 sessions in a 20-row column with the cursor on row 30 — deep
+    // enough that the column has scrolled and the sessions list's own top is
+    // gone — and the busy prompt armed.
+    let mut state = crate::sections::testing::state_with_plain_message_sessions(40);
+    state
+        .frontend
+        .scope_push(jinn_sidebar_msg::SidebarSectionId::Sessions.focus_scope());
+    cursor_to_row(&mut state, 30);
+    state.frontend.archive_tree_prompt = Some(ArchiveTreePrompt::Busy);
+
+    // When rendering the sessions section followed by the overlay.
+    let terminal = render_sessions_with_archive_tree_prompt_terminal(&state, 60);
+
+    // Then the banner renders on the row ABOVE the painted cursor row — the
+    // same 2-row gap it keeps at the top of the list, however far the column
+    // has scrolled. The cursor is found by its selection band, since every
+    // session here shares a default title.
+    let (width, height) = (60u16, 20u16);
+    let buffer = terminal.backend().buffer();
+    let theme = jinn_theme::default_theme();
+    let cursor_row = (0..height)
+        .find(|&y| {
+            (0..width).any(|x| {
+                buffer
+                    .cell((x, y))
+                    .is_some_and(|cell| cell.bg == theme.selection_fg)
+            })
+        })
+        .expect("the selected session carries the band");
+    let banner_row = u16::try_from(
+        buffer_rows(&terminal, width, height)
+            .iter()
+            .position(|row| row.contains("Cannot archive tree"))
+            .expect("banner is rendered"),
+    )
+    .expect("a frame row fits in u16");
+    assert_eq!(
+        banner_row,
+        cursor_row.saturating_sub(2),
+        "banner must sit 2 rows above the cursor row once the list has scrolled"
+    );
+}
+
+#[rstest::rstest]
 fn teardown_tree_prompt_renders_teardown_confirm_text() {
     // Given a focused selection with an armed teardown confirm prompt.
     let (mut state, _) = state_with_archive_tree();
@@ -3011,6 +3056,16 @@ fn render_archive_tree_prompt_rows(state: &AppState, sidebar_width: u16) -> Vec<
 /// per row. Goes through the `Sidebar` container so the sessions section gets
 /// the same bottom-anchored sub-rect the production render gives it.
 fn render_sessions_with_archive_tree_prompt(state: &AppState, sidebar_width: u16) -> Vec<String> {
+    let terminal = render_sessions_with_archive_tree_prompt_terminal(state, sidebar_width);
+    buffer_rows(&terminal, 60, 20)
+}
+
+/// Helper: the two-pass sessions-plus-archive-prompt render as a terminal, for
+/// the tests that read cell styles (the selection band) rather than text.
+fn render_sessions_with_archive_tree_prompt_terminal(
+    state: &AppState,
+    sidebar_width: u16,
+) -> Terminal<TestBackend> {
     let (width, height) = (60, 20);
     let frame_area = ratatui::layout::Rect {
         x: 0,
@@ -3024,9 +3079,13 @@ fn render_sessions_with_archive_tree_prompt(state: &AppState, sidebar_width: u16
         width: sidebar_width,
         height,
     };
+    // Every section, in registration order: `scroll_offset` lays the document
+    // out over the full registration order, so a container holding only the
+    // sessions section would paint with a different window than the anchor
+    // resolves against.
     let mut sidebar = crate::sections::Sidebar::default();
-    sidebar.register(Box::new(SessionsSection::new()));
-    let terminal = render_draw_with_ctx(
+    crate::sections::register_sections(&mut sidebar);
+    render_draw_with_ctx(
         state,
         &jinn_slices::Slices::new(),
         width,
@@ -3040,8 +3099,7 @@ fn render_sessions_with_archive_tree_prompt(state: &AppState, sidebar_width: u16
                 ctx,
             );
         },
-    );
-    buffer_rows(&terminal, width, height)
+    )
 }
 
 /// Helper: flattens a terminal's test backend into one string per row.

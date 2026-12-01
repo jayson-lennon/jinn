@@ -369,38 +369,20 @@ pub fn render_archive_tree_prompt_for_state(
 
 /// Computes a section's cursor row inside the sidebar rect.
 ///
-/// Runs the same document layout the `Sidebar` container uses, so the
-/// floating prompts stay attached to the cursor even when the sidebar is
-/// scrolled. `section` says which section's cursor anchors the row; the
-/// close-session and archive-tree prompts pass Sessions.
+/// A thin section-aware wrapper over [`crate::sections::layout::frame_row_of`],
+/// which is the one place that resolves a sidebar row to its frame row. The
+/// floating prompts stay attached to the cursor while the column scrolls
+/// because they share that resolver with every popup, rather than carrying a
+/// copy of its arithmetic. `section` says which section's cursor anchors the
+/// row; the close-session and archive-tree prompts pass Sessions.
 fn render_sidebar_cursor_y(
     sidebar_rect: Rect,
     state: &AppState,
     config: &jinn_slices::ConfigLayer,
     section: jinn_sidebar_msg::SidebarSectionId,
 ) -> u16 {
-    let document = crate::sections::layout::document_with_cursor(state, config);
-    let offset = document.offset(sidebar_rect.height);
-    // `Sidebar::render` pushes a document shorter than the column down by the
-    // slack — but only the document's tail section; the rest sit at the top.
-    // The anchor must apply the same shift or the banner detaches.
-    let slack = if document.is_last(section) {
-        document.bottom_slack(sidebar_rect.height)
-    } else {
-        0
-    };
-    let span = document.span_or_empty(section);
     let row = crate::sections::layout::cursor_row_in_section(state, section).unwrap_or(0);
-    sidebar_rect
-        .y
-        .saturating_add(slack)
-        .saturating_add(span.top_in_view(offset))
-        .saturating_add(row)
-        .min(
-            sidebar_rect
-                .y
-                .saturating_add(sidebar_rect.height.saturating_sub(1)),
-        )
+    crate::sections::layout::frame_row_of(sidebar_rect, state, config, section, row)
 }
 
 /// Renders a one-row banner right-aligned to the frame's right edge.

@@ -465,4 +465,77 @@ mod tests {
             "popup anchors to the second bot, not the section header"
         );
     }
+
+    /// The row the real sidebar column paints the selected bot's band on,
+    /// in a `height`-row column with every section registered.
+    fn painted_bot_row(state: &AppState, height: u16) -> Option<u16> {
+        let mut sidebar = crate::sections::sidebar::Sidebar::new();
+        crate::sections::register_sections(&mut sidebar);
+        let terminal = render_draw(state, 60, height, |frame, _area, frame_ctx| {
+            sidebar.render(frame, Rect::new(0, 0, 60, height), frame_ctx);
+        });
+        let buffer = terminal.backend().buffer();
+        let theme = jinn_theme::default_theme();
+        (0..height).find(|&y| {
+            (0..60).any(|x| {
+                buffer
+                    .cell((x, y))
+                    .is_some_and(|cell| cell.bg == theme.selection_fg)
+            })
+        })
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn reports_popup_anchors_to_the_painted_bot_row_when_the_section_scrolled() {
+        // Given 20 bots in a 20-row column with the cursor on bot 12 — deep
+        // enough that the Bots section's own top has scrolled off the column.
+        let state = state_focused_on_bot(20, 12);
+        let sidebar = Rect::new(90, 0, 30, 20);
+        let painted = painted_bot_row(&state, 20).expect("the selected bot is painted");
+
+        // When resolving the anchor row against the same 20-row column.
+        let anchor = crate::sections::layout::frame_row_of(
+            sidebar,
+            &state,
+            empty_config_layer(),
+            jinn_sidebar_msg::SidebarSectionId::Bot,
+            crate::sections::layout::cursor_row_in_section(
+                &state,
+                jinn_sidebar_msg::SidebarSectionId::Bot,
+            )
+            .unwrap_or(0),
+        );
+
+        // Then it is the row the column painted the selected bot on.
+        assert_eq!(
+            anchor, painted,
+            "anchor must follow the painted bot row once the section has scrolled"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn reports_popup_hangs_from_the_painted_row_when_the_section_scrolled() {
+        // Given the same scrolled Bots section, with enough rows below the
+        // bot for the popup to hang from the row without sliding up.
+        let mut state = state_focused_on_bot(20, 12);
+        let frame = Rect::new(0, 0, 120, 40);
+        let sidebar = Rect::new(90, 0, 30, 20);
+        crate::sections::layout::write_scroll_offset(&mut state, empty_config_layer(), 20);
+        let painted = painted_bot_row(&state, 20).expect("the selected bot is painted");
+
+        // When rendering the popup against that 20-row column.
+        let (buffer, _sidebar) = render_popup(&state, frame, sidebar);
+
+        // Then its top border sits on the row the column painted the bot on.
+        let top = (frame.y..frame.height)
+            .find(|&y| {
+                (0..sidebar.x)
+                    .filter_map(|x| buffer.cell((x, y)))
+                    .any(|cell| cell.symbol() == "\u{250c}")
+            })
+            .unwrap_or_else(|| panic!("no popup top border"));
+        assert_eq!(top, painted, "popup hangs from the painted bot row");
+    }
 }
