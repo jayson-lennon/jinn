@@ -133,6 +133,47 @@ Run TUI apps in a separate task that an agent can interact with.
 - Compaction at a configurable threshold, with customizable compaction prompts per [persona](#persona).
 - Cache hit rate indicator should floor at 98% _during agentic coding loops_ (usually 99%). Anything lower than 98% means your configuration should be adjusted.
 
+### Embedded Luau engine
+
+A [Luau](https://luau.org/) embedding for running automations and creating custom MCP servers.
+
+Scripts are ordinary Luau (a Lua 5.1 dialect with type annotations and string interpolation) and `jinn` provides several host functions:
+
+- `jinn.fs`, `jinn.env`, `jinn.proc`, `jinn.stdio`: files, environment, subprocesses, stdin/stderr
+- `jinn.http.request`: network requests
+- `jinn.json`, `jinn.toml`: encode/decode
+- `jinn.args`, `jinn.sleep`, `jinn.exit`: argv, timing, and the exit code (`return N` from the main chunk works too)
+- `jinn.tool`: register MCP tools, served over stdio by `jinn luau serve`
+- `jinn.browser`: drive the shared browser daemon (same surface as the `browser` MCP server)
+- `require("./module")`: load a sibling file, resolved from the script's directory
+
+#### Custom MCP servers
+
+Lua files can be written as MCP servers. `jinn luau serve <script>` runs the script once to collect its `jinn.tool` registrations, then stays alive speaking MCP over stdio:
+
+```lua
+-- foomart.lua
+jinn.tool(
+  { name = "search_products", description = "Search the shop",
+    input = { query = "string" } },
+  function(args)
+    local res = jinn.http.request{ url = "https://shop.foo/search?q=" .. args.query }
+    return { results = jinn.json.decode(res.body) }  -- the returned table IS the result
+  end
+)
+```
+
+Point a `[mcp.<name>]` entry at it and toggle it in the MCP picker like any other server:
+
+```toml
+[mcp.foomart]
+command = "<jinn>"
+args = ["luau", "serve", "<scripts>/foomart.lua"]
+auto_enable = false
+```
+
+Save Lua MCP scripts under `~/.local/share/jinn/scripts` and reference them with the `<scripts>` token, so it works in any session.
+
 ### etc
 
 `jinn` support many standard agent harness-y things, including:
@@ -355,7 +396,8 @@ teardown_command = "[ -z \"$(fossil changes)\" ] || { echo \"TEARDOWN-DIRTY: unc
 The entire "system" prompt can be indirectly edited by either changing config files or updated directly in the interface. System prompt assembly is constructed using these blocks:
 
 ```
-<persona>      # all sessions must use some persona
+<static>       # always-inserted
+<persona>      # the active persona's body, if it has one
 <AGENTS.md>
 <tool context> # available tools + tool guidelines
 <skills>       # available skills including name, description, path
@@ -365,16 +407,17 @@ The entire "system" prompt can be indirectly edited by either changing config fi
 
 To minimize a system prompt:
 
-- Put the expected agent behavior into a `persona` file
 - Disable all tools (in TUI)
 - Disable all skills (in TUI)
 - Disable all MCP servers (in TUI)
+- Select the `empty` persona (it has no body)
+- Edit `~/.config/jinn/prompts/_static.md` so it's empty. Do not delete. `jinn` will respect your edits, but will write a new file if missing.
 
-This will get you a system prompt with just the persona + date + current working directory.
+This will get you a system prompt with just the date + current working directory.
 
 #### Persona
 
-The body of the active persona - the agent's identity and general behavioral guidance. Personas are markdown files with `+++` TOML frontmatter (holding `name` and `description` for the picker UI) followed by the prompt body. Sessions default to the `coding-assistant` persona and fall back to it if their persona is deleted.
+The body of the active persona - the agent's identity and general behavioral guidance. Personas are markdown files with `+++` TOML frontmatter (holding `name` and `description` for the picker UI) followed by the prompt body, and an optional `<compaction>` block holding the instructions the model is given when the context is compacted. Sessions default to the `coding-assistant` persona and fall back to it if their persona is deleted. The compaction instructions come only from this block: a persona without one falls back to the shipped default prompt and the TUI warns on load.
 
 **Change it:** Create/modify files in `~/.config/jinn/personas/`, then select with the persona picker (`<leader>se` (space)se, or focus the persona section of the sidebar and hit `c`).
 
@@ -417,6 +460,10 @@ As indicated in the [persona](#persona) section, personas describe how the agent
 The default persona tuned for coding or step-by-step tasks. It will explore codebases to gather information, provides needed context when asked about features, and is critical of ideas (it will recommend _against_ an implementation if it has obvious issues or doesn't follow the existing codebase style).
 
 You should still follow the [agentic coding](#agentic-coding) guidelines while using this persona.
+
+### empty
+
+No body at all: the bare model, with only a generic one-line compaction instruction. Use it for one-off provider requests, raw classification, or testing.
 
 ### general
 

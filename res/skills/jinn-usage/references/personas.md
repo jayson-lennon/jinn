@@ -90,8 +90,11 @@ Record:
 
 When handoff compaction fires in a session on that persona, the block's
 text **replaces** the shipped handoff recap prompt wholesale — it is the
-entire instruction the model receives for writing its recap. A persona
-that process compaction its own way (a tutor recording curriculum
+entire instruction the model receives for writing its recap. This block is
+the **only** place the model ever learns how to write a recap: the system
+prompt carries no compaction instructions, and the block is injected as
+the recap turn's instruction, not into assembly. A persona that process
+compaction its own way (a tutor recording curriculum
 position; a brainstorm recording theses and critiques) states its own
 recap structure here.
 
