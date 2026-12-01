@@ -5,7 +5,6 @@
 - (webui) Add teardown to hamburger menu
 - Fix a hang where a large context-curation pass could leave every session unable to send messages or cancel a stream until it timed out, with CPU pegged, for tens of seconds. Context size is now recalculated once per burst of changes instead of once per changed entry.
 - Context assembly and context-curation pruning now run on a background thread, so they no longer stall other actors while tokenizing.
-- Debug builds: the above hang was far more noticeable because tokenization is roughly 40x slower unoptimized.
 
 ## 2026-11-30 v1.35.0
 
