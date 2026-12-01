@@ -20,12 +20,14 @@ pub mod env;
 pub mod fs;
 pub mod http;
 pub mod json;
+pub mod llm;
 pub mod proc;
 pub mod stdio;
 pub mod time;
 pub mod toml;
 pub mod tool;
 
+use std::cell::Cell;
 use std::io::Read as _;
 use std::path::Path;
 use std::rc::Rc;
@@ -107,8 +109,13 @@ pub struct Caps {
     pub args: Vec<String>,
     /// The process cwd captured once; relative fs paths join against it.
     pub cwd: MarkedPathBuf<Absolute>,
-    /// The wall-clock deadline, when a timeout applies.
-    pub deadline: Option<Instant>,
+    /// The wall-clock deadline, when a timeout applies. Mirrored into the VM
+    /// interrupt by the runtime, which reads it on every instruction tick.
+    /// Behind a `Cell` because a blocking capability call cannot be
+    /// interrupted — the tick never fires inside one — and `http` extends
+    /// the deadline by the wait afterward so a slow reply is never lost to
+    /// the clock. The budget therefore counts compute, not network.
+    pub deadline: Cell<Option<Instant>>,
     /// The blocking HTTP client the `jinn.http` family shares.
     pub http: reqwest::blocking::Client,
     /// Where `jinn.stdio.read` slurps from: the process's stdin in
@@ -139,7 +146,7 @@ impl Caps {
         Self {
             args,
             cwd,
-            deadline,
+            deadline: Cell::new(deadline),
             http: reqwest::blocking::Client::new(),
             stdin: StdinSource::process(),
             session_id: std::env::var(SESSION_ID_ENV_VAR)
@@ -162,7 +169,7 @@ impl Caps {
         Self {
             args,
             cwd,
-            deadline,
+            deadline: Cell::new(deadline),
             http,
             stdin: StdinSource::process(),
             session_id: None,
@@ -185,7 +192,7 @@ impl Caps {
         Self {
             args,
             cwd,
-            deadline,
+            deadline: Cell::new(deadline),
             http,
             stdin,
             session_id: None,
@@ -269,6 +276,7 @@ pub fn inject_all_with_tool_registration(
     fs::inject(lua, &jinn, caps)?;
     env::inject(lua, &jinn)?;
     http::inject(lua, &jinn, caps)?;
+    llm::inject(lua, &jinn, caps)?;
     browser::inject(lua, &jinn, caps)?;
     proc::inject(lua, &jinn, caps)?;
     stdio::inject(lua, &jinn, caps)?;

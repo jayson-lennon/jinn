@@ -67,8 +67,8 @@ pub fn build_with_tool_registration(
     lua.set_memory_limit(MEMORY_CAP_BYTES)
         .map_err(|error| harness(format!("cannot set the memory cap: {error}")))?;
 
-    if let Some(deadline) = caps.deadline {
-        install_deadline_interrupt(&lua, deadline);
+    if caps.deadline.get().is_some() {
+        install_deadline_interrupt(&lua, Rc::clone(caps));
     }
 
     crate::caps::inject_all_with_tool_registration(&lua, caps, tool_registration)
@@ -108,13 +108,17 @@ fn harness(sentence: String) -> LuauError {
 /// it returns a runtime error carrying [`TIMEOUT_SENTINEL`], which unwinds
 /// the script and surfaces as [`mlua::Error::RuntimeError`]. Before the
 /// deadline it lets the VM continue.
-fn install_deadline_interrupt(lua: &Lua, deadline: Instant) {
-    lua.set_interrupt(move |_lua| {
-        if Instant::now() >= deadline {
-            Err(mlua::Error::runtime(TIMEOUT_SENTINEL))
-        } else {
-            Ok(VmState::Continue)
-        }
+///
+/// The deadline is read from the [`Cell`] on every tick rather than
+/// captured, because the tick never fires inside a blocking capability
+/// call — `http` extends the deadline by the wait once the call returns,
+/// and the very next tick must see the extended value or the script would
+/// die on the instruction after a reply it waited for. The closure owns an
+/// `Rc` to the same `Caps` the capabilities hold, so they share the cell.
+fn install_deadline_interrupt(lua: &Lua, caps: Rc<Caps>) {
+    lua.set_interrupt(move |_lua| match caps.deadline.get() {
+        Some(deadline) if Instant::now() >= deadline => Err(mlua::Error::runtime(TIMEOUT_SENTINEL)),
+        _ => Ok(VmState::Continue),
     });
 }
 

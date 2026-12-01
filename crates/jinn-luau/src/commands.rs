@@ -442,6 +442,96 @@ mod tests {
         assert!(matches!(report.current_context(), LuauError::Memory));
     }
 
+    /// A listener that accepts, holds each connection open for `stall`,
+    /// and then answers 200, standing in for a slow server.
+    fn stall_server(stall: std::time::Duration) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("stall binds");
+        let port = listener.local_addr().expect("stall addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    return;
+                };
+                std::thread::sleep(stall);
+                // Answer, so a client that outlasted the stall gets a real
+                // reply rather than a closed socket.
+                let _ = std::io::Write::write_all(
+                    &mut stream,
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                );
+            }
+        });
+        port
+    }
+
+    /// Runs `source` with `JINN_PORT` pointed at `port` for the duration
+    /// of the call, restoring whatever was there before.
+    fn run_with_port(
+        source: &str,
+        port: u16,
+        timeout: Timeout,
+    ) -> Result<crate::commands::CommandOutcome, error_stack::Report<crate::LuauError>> {
+        let prior = std::env::var(crate::caps::PORT_ENV_VAR).ok();
+        // SAFETY: set and restored on this thread before any other test
+        // can observe it; the port var is read once inside `Caps::new`,
+        // which happens synchronously within `run` below.
+        unsafe { std::env::set_var(crate::caps::PORT_ENV_VAR, port.to_string()) };
+        let (_dir, path) = script_file(source);
+        let result = run(&RunMode::Script(path), Vec::new(), timeout);
+        match prior {
+            // SAFETY: restoring the prior value on this thread before any
+            // other test observes it; same justification as the set above.
+            Some(value) => unsafe { std::env::set_var(crate::caps::PORT_ENV_VAR, value) },
+            // SAFETY: removing a var this fn set on this thread; idempotent,
+            // and nothing else in this binary sets it.
+            None => unsafe { std::env::remove_var(crate::caps::PORT_ENV_VAR) },
+        }
+        result
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn run_a_slow_request_does_not_count_against_the_deadline() {
+        // Given a server that stalls for 2s, and a script with a 1s
+        // deadline that waits on it and then prints the status.
+        let port = stall_server(std::time::Duration::from_secs(2));
+        let source = r#"
+            local res = jinn.http.request{ url = "/slow", timeout = 10 }
+            print("status=" .. res.status)
+            return 0
+        "#;
+
+        // When running it under a one-second budget.
+        let outcome = run_with_port(source, port, Timeout::Secs(1)).expect("the wait is free");
+
+        // Then the script lived past the deadline, read the reply, and
+        // returned its own exit code.
+        assert_eq!(outcome.status, ExitStatus(0));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn run_compute_after_a_slow_request_still_counts() {
+        // Given the same stall, and a script that then computes for 3s.
+        let port = stall_server(std::time::Duration::from_secs(2));
+        let source = r#"
+            local res = jinn.http.request{ url = "/slow", timeout = 10 }
+            jinn.sleep(3000)
+            print("never printed")
+            return 0
+        "#;
+
+        // When running it under a one-second budget.
+        let report =
+            run_with_port(source, port, Timeout::Secs(1)).expect_err("compute still counts");
+
+        // Then the deadline killed the compute, not the wait.
+        assert!(
+            matches!(report.current_context(), LuauError::Timeout { .. }),
+            "got: {report:?}"
+        );
+    }
+
     #[rstest::rstest]
     #[test]
     fn run_with_a_timeout_zero_budget_runs_bounded_work() {

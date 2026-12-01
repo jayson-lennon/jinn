@@ -11,6 +11,7 @@
 //! shape), body the raw bytes lossy-UTF8 converted.
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use mlua::Lua;
 use mlua::Table;
@@ -34,7 +35,10 @@ pub fn inject(lua: &Lua, jinn: &Table, caps: &Rc<Caps>) -> mlua::Result<()> {
 }
 
 /// Runs one request table through the blocking client.
-fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Table> {
+///
+/// Visible to the `llm` family, which rides this exact path so `JINN_PORT`
+/// resolution and the session header come for free.
+pub(super) fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Table> {
     let url: String = request.get("url")?;
     let method: Option<String> = request.get("method").ok();
     let url = resolve_url(&url, caps.port)?;
@@ -48,12 +52,20 @@ fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Tabl
         None => builder,
     };
     let builder = builder
+        .apply_timeout(request.get::<Option<u64>>("timeout")?)
         .apply_headers(request.get::<Option<Table>>("headers")?)
         .apply_body(request.get::<Option<String>>("body")?);
 
-    let response = builder
-        .send()
-        .map_err(|error| mlua::Error::runtime(format!("request to `{url}` failed: {error}")))?;
+    // The VM's deadline interrupt only fires between Lua instructions, so
+    // it cannot reach this blocking call. It would fire on the very next
+    // instruction after a slow request returns, killing the script before
+    // it could use the reply it waited for. Extending the deadline by the
+    // wait makes the budget count compute, not network.
+    let started = Instant::now();
+    let sent = builder.send();
+    extend_deadline_by_the_wait(caps, started);
+    let response =
+        sent.map_err(|error| mlua::Error::runtime(format!("request to `{url}` failed: {error}")))?;
 
     let status = response.status().as_u16();
 
@@ -118,14 +130,38 @@ fn method_name(method: Option<String>) -> mlua::Result<reqwest::Method> {
     }
 }
 
+/// Moves the script deadline forward by however long a blocking call took,
+/// so the VM interrupt does not kill the script on the instruction after a
+/// reply it waited for. A script with no deadline stays that way.
+fn extend_deadline_by_the_wait(caps: &Caps, started: Instant) {
+    if let Some(deadline) = caps.deadline.get() {
+        caps.deadline.set(Some(deadline + started.elapsed()));
+    }
+}
+
+/// The default per-request timeout, in seconds. A network wait is not
+/// script compute, and no request should die at a budget meant for a loop.
+const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 120;
+
 /// A request builder mid-assembly, so each optional field is one named
 /// step instead of a nested match.
 trait RequestApplying {
+    /// `None` is the default, `Some(0)` disables the client timeout, and
+    /// any other value is the budget in seconds for this one request.
+    fn apply_timeout(self, timeout: Option<u64>) -> Self;
     fn apply_headers(self, headers: Option<Table>) -> Self;
     fn apply_body(self, body: Option<String>) -> Self;
 }
 
 impl RequestApplying for reqwest::blocking::RequestBuilder {
+    fn apply_timeout(self, timeout: Option<u64>) -> Self {
+        match timeout {
+            Some(0) => self,
+            Some(secs) => self.timeout(Duration::from_secs(secs)),
+            None => self.timeout(Duration::from_secs(DEFAULT_REQUEST_TIMEOUT_SECS)),
+        }
+    }
+
     fn apply_headers(self, headers: Option<Table>) -> Self {
         let Some(headers) = headers else {
             return self;
@@ -331,6 +367,112 @@ mod tests {
 
         // Then the absolute url won; the captured port was not consulted.
         mock.assert();
+    }
+
+    /// A listener that accepts, holds each connection open for `stall`,
+    /// and then answers 200. Returns the port it bound. mockito cannot
+    /// delay a response, so this stands in for a slow server.
+    fn stall_server(stall: Duration) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("stall binds");
+        let port = listener.local_addr().expect("stall addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    return;
+                };
+                std::thread::sleep(stall);
+                // Answer, so a client that outlasted the stall gets a real
+                // reply rather than a closed socket.
+                let _ = std::io::Write::write_all(
+                    &mut stream,
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                );
+            }
+        });
+        port
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_applies_the_default_timeout_when_none_is_given() {
+        // Given a client and the builder step with no timeout.
+        let client = reqwest::blocking::Client::new();
+
+        // When applying no timeout.
+        let request = client
+            .get("http://127.0.0.1:1/")
+            .apply_timeout(None)
+            .build()
+            .expect("builds");
+
+        // Then the request carries the 120-second default.
+        assert_eq!(request.timeout(), Some(&Duration::from_secs(120)));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_applies_an_explicit_timeout() {
+        // Given a client and the builder step with a download's budget.
+        let client = reqwest::blocking::Client::new();
+
+        // When applying 600 seconds.
+        let request = client
+            .get("http://127.0.0.1:1/")
+            .apply_timeout(Some(600))
+            .build()
+            .expect("builds");
+
+        // Then the request carries exactly that.
+        assert_eq!(request.timeout(), Some(&Duration::from_secs(600)));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_zero_timeout_disables_the_client_timeout() {
+        // Given a client and the builder step with the escape hatch.
+        let client = reqwest::blocking::Client::new();
+
+        // When applying zero.
+        let request = client
+            .get("http://127.0.0.1:1/")
+            .apply_timeout(Some(0))
+            .build()
+            .expect("builds");
+
+        // Then the client waits as long as the server holds.
+        assert_eq!(request.timeout(), None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_times_out_at_the_requested_timeout() {
+        // Given a server that stalls for 5 seconds and a request allowed 1.
+        install_crypto_provider();
+        let port = stall_server(Duration::from_secs(5));
+        let (caps, _dir) = http_caps_from_instance(port);
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+        let table = request_table(&lua, "GET", "/slow");
+        table.raw_set("timeout", 1).expect("timeout");
+
+        // When the request runs, timed.
+        let started = Instant::now();
+        let error = request.call::<Table>(table).expect_err("times out");
+        let elapsed = started.elapsed();
+
+        // Then it gave up near the 1-second budget, not the server's 5.
+        let message = error.to_string();
+        assert!(message.contains("failed"), "got: {message}");
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "gave up at {elapsed:?}, not the 1s budget"
+        );
     }
 
     #[rstest::rstest]

@@ -140,7 +140,8 @@ A [Luau](https://luau.org/) embedding for running automations and creating custo
 Scripts are ordinary Luau (a Lua 5.1 dialect with type annotations and string interpolation) and `jinn` provides several host functions:
 
 - `jinn.fs`, `jinn.env`, `jinn.proc`, `jinn.stdio`: files, environment, subprocesses, stdin/stderr
-- `jinn.http.request`: network requests
+- `jinn.http.request`: network requests, with a per-request `timeout`
+- `jinn.llm.request`: one provider request through the launching instance, `{ model, prompt, <knobs> }` in and `{ text, session_id }` back; raises on every failure
 - `jinn.json`, `jinn.toml`: encode/decode
 - `jinn.args`, `jinn.sleep`, `jinn.exit`: argv, timing, and the exit code (`return N` from the main chunk works too)
 - `jinn.tool`: register MCP tools, served over stdio by `jinn luau serve`
