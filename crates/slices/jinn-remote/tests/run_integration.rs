@@ -402,6 +402,29 @@ fn port_of(server: &Server) -> String {
 
 #[rstest::rstest]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hello_script_with_a_cwd_knob_roots_the_run_there() {
+    // Given a server, a fresh directory, and the cwd sample run against it.
+    let server = Server::boot().await;
+    let dir = jinn_testutil::tempdir();
+    let raw = dir.path.as_path().to_string_lossy().into_owned();
+    let outcome = run_sample("cwd.luau", vec![port_of(&server), raw, MODEL.to_owned()]).await;
+    let refusal =
+        std::fs::read_to_string(dir.path.as_path().join("refusal.txt")).unwrap_or_default();
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "refusal: {refusal:?}; lines: {:?}",
+        outcome.lines
+    );
+
+    // Then the run session is rooted in the directory the script named.
+    let seen = server.seen.lock();
+    let run = seen.first().expect("one run was seen");
+    assert_eq!(run.cwd, dir.path);
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hello_script_leaves_the_run_session_bare() {
     // Given a server, and the hello script run against it.
     let server = Server::boot().await;

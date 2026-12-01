@@ -206,6 +206,11 @@ pub struct RunRequest {
     /// [`MAX_RUN_TIMEOUT_SECS`] is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
+    /// The directory the run is rooted in. Absolute, and an existing
+    /// directory when given. Absent means the parent session's cwd when
+    /// the request names a parent, else the instance's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 impl RunRequest {
@@ -284,6 +289,7 @@ mod tests {
             static_section: Some(true),
             context_files: Some(true),
             timeout_secs: Some(120),
+            cwd: None,
         };
 
         // When serializing then re-parsing.
@@ -343,6 +349,7 @@ mod tests {
             persona: None,
             reasoning_effort: None,
             timeout_secs: None,
+            cwd: None,
         };
 
         // When reading whether discovery is wanted.

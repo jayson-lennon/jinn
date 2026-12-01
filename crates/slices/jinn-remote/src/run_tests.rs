@@ -43,6 +43,7 @@ use jinn_testutil::bus_harness::Recorder;
 use jinn_testutil::bus_harness::TestHarness;
 use jinn_testutil::bus_harness::await_recorded;
 use marked_path::MarkedPathAccess as _;
+use marked_path::{Absolute, MarkedPathBuf};
 
 use crate::run::Awaited;
 use crate::run::RunCtx;
@@ -70,6 +71,7 @@ fn base_request() -> RunRequest {
         static_section: None,
         context_files: None,
         timeout_secs: None,
+        cwd: None,
     }
 }
 
@@ -372,8 +374,9 @@ async fn run_with_either_discovery_knob_opts_back_in() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn run_takes_the_instance_cwd_not_the_active_sessions() {
-    // Given an active session whose cwd is somewhere specific.
+async fn run_cwd_falls_back_to_the_process_cwd_with_no_caller() {
+    // Given an active session whose cwd is somewhere specific, and a
+    // request that names neither a cwd nor a parent.
     let fixture = Fixture::new("").await;
     let elsewhere = marked_path::MarkedPathBuf::<marked_path::Absolute>::new(
         std::env::temp_dir().join("jinn-run-cwd-elsewhere"),
@@ -388,8 +391,164 @@ async fn run_takes_the_instance_cwd_not_the_active_sessions() {
     // When building the session.
     let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
-    // Then the run's cwd is the instance's own, not the active session's.
+    // Then the run's cwd is the instance's own — not the active
+    // session's, which is not its parent.
     assert_ne!(run.session.cwd(), &elsewhere);
+    assert_eq!(
+        run.session.cwd().as_path(),
+        std::env::current_dir().expect("cwd").as_path()
+    );
+}
+
+/// A tempdir as a marked absolute path, for a parent's cwd.
+fn temp_cwd() -> (jinn_testutil::temp::JinnTempDir, MarkedPathBuf<Absolute>) {
+    let dir = jinn_testutil::tempdir();
+    let path = MarkedPathBuf::<Absolute>::new(dir.path.as_path().to_path_buf())
+        .expect("temp dir is absolute");
+    (dir, path)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_cwd_knob_wins_over_the_parent() {
+    // Given a parent session rooted in one directory, and a request
+    // whose cwd knob names another.
+    let fixture = Fixture::new("").await;
+    let (_parent_dir, parent_cwd) = temp_cwd();
+    let parent = SessionId::new();
+    fixture
+        .state
+        .write()
+        .session_mut_or_create(&parent)
+        .set_cwd(parent_cwd.clone());
+    let (knob_dir, knob) = temp_cwd();
+    let mut request = base_request();
+    request.cwd = Some(knob.as_path().to_string_lossy().into_owned());
+
+    // When building the session with that parent.
+    let run = build_session(&fixture.ctx, &request, Some(parent)).expect("builds");
+
+    // Then the run is rooted where the knob says, not where the parent is.
+    assert_eq!(run.session.cwd(), &knob);
+    drop(knob_dir);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_cwd_defaults_to_the_parent_session_when_no_knob() {
+    // Given a parent session rooted in a specific directory.
+    let fixture = Fixture::new("").await;
+    let (_dir, parent_cwd) = temp_cwd();
+    let parent = SessionId::new();
+    fixture
+        .state
+        .write()
+        .session_mut_or_create(&parent)
+        .set_cwd(parent_cwd.clone());
+
+    // When building the session for that parent with no cwd knob.
+    let run = build_session(&fixture.ctx, &base_request(), Some(parent)).expect("builds");
+
+    // Then the run is rooted in the parent's cwd.
+    assert_eq!(run.session.cwd(), &parent_cwd);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_rejects_a_relative_cwd() {
+    // Given a request whose cwd knob is relative.
+    let fixture = Fixture::new("").await;
+    let mut request = base_request();
+    request.cwd = Some("relative/path".to_owned());
+
+    // When building the session.
+    let error = build_session(&fixture.ctx, &request, None).err();
+
+    // Then the 400 names the absolute-path rule.
+    assert!(
+        matches!(error, Some(RunError::BadCwd { ref reason, .. }) if reason.contains("absolute")),
+        "got: {error:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_rejects_a_cwd_that_is_a_file() {
+    // Given a cwd knob naming an existing file rather than a directory.
+    let fixture = Fixture::new("").await;
+    let dir = jinn_testutil::tempdir();
+    let file = dir.path.as_path().join("note.txt");
+    std::fs::write(&file, b"note").expect("file writes");
+    let mut request = base_request();
+    request.cwd = Some(file.to_string_lossy().into_owned());
+
+    // When building the session.
+    let error = build_session(&fixture.ctx, &request, None).err();
+
+    // Then the 400 names the path as not a directory.
+    assert!(
+        matches!(error, Some(RunError::BadCwd { ref path, ref reason, .. }) if reason == "no such directory" && path.contains("note.txt")),
+        "got: {error:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_rejects_a_missing_cwd() {
+    // Given a cwd knob naming a directory that does not exist.
+    let fixture = Fixture::new("").await;
+    let mut request = base_request();
+    let missing = std::env::temp_dir().join("jinn-run-cwd-does-not-exist");
+    let _ = std::fs::remove_dir_all(&missing);
+    request.cwd = Some(missing.to_string_lossy().into_owned());
+
+    // When building the session.
+    let error = build_session(&fixture.ctx, &request, None).err();
+
+    // Then the 400 names the path.
+    assert!(
+        matches!(error, Some(RunError::BadCwd { ref path, ref reason, .. }) if reason == "no such directory" && path.contains("jinn-run-cwd-does-not-exist")),
+        "got: {error:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_uses_the_parents_cwd_as_is_when_its_directory_is_gone() {
+    // Given a parent session whose cwd existed when it was set, and has
+    // since been deleted.
+    let fixture = Fixture::new("").await;
+    let (dir, parent_cwd) = temp_cwd();
+    let parent = SessionId::new();
+    fixture
+        .state
+        .write()
+        .session_mut_or_create(&parent)
+        .set_cwd(parent_cwd.clone());
+    let raw = dir.path.as_path().to_path_buf();
+    drop(dir);
+    assert!(!raw.is_dir(), "precondition: the directory is gone");
+
+    // When building the session for that parent with no cwd knob.
+    let run = build_session(&fixture.ctx, &base_request(), Some(parent)).expect("no error");
+
+    // Then the run is rooted in the parent's cwd anyway — read at call
+    // time, trusted as-is, never re-validated.
+    assert_eq!(run.session.cwd(), &parent_cwd);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_treats_an_unknown_parent_as_no_parent() {
+    // Given a parent id that names no loaded session — a hand-set header.
+    let fixture = Fixture::new("").await;
+    let stranger = SessionId::new();
+
+    // When building the session for it with no cwd knob.
+    let run =
+        build_session(&fixture.ctx, &base_request(), Some(stranger)).expect("no panic, no error");
+
+    // Then the run falls back to the instance's own cwd.
     assert_eq!(
         run.session.cwd().as_path(),
         std::env::current_dir().expect("cwd").as_path()

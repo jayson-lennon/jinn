@@ -189,6 +189,7 @@ every other field is a knob you add, and absent means none of it:**
 | `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
 | `mcp`               | `[name, …]`                                       | no server            |
 | `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |
+| `cwd`               | string: an absolute path to an existing directory; where the run is rooted | the parent session's cwd, else the instance's |
 | `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
 | `static_section`    | `true`                                            | `_static.md` skipped |
 | `context_files`     | `true`                                            | context files skipped |
@@ -211,6 +212,7 @@ turn.
 | Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
 | `endpoint` the model does not pin | 400 | `model … does not pin endpoint …`        |
 | `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |
+| `cwd` not absolute, or not a directory | 400 | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory` |
 | The deadline passed           | 504    | (a `RunResponse` with `outcome: canceled`) |
 
 The bind lives in `jinn.toml` (see `configuration.md` for the path and
@@ -247,11 +249,15 @@ dashboard row names the new port.
   instance runs as many as arrive concurrently, and the caller owns any
   batching or parallelism. For a Luau loop over a file of prompts, see
   `luau.md`'s "Make a provider request".
-- **A run inherits nothing.** Not the active session's model or cwd,
-  not the instance's `[tools]`/`[skills]` filters, not its auto-enabled
-  MCP servers, not `_static.md` or the cwd's `AGENTS.md`. The request
-  names what it wants; what it leaves out is off. (`model` is the one
-  required field, because there is no "no model".)
+- **A run inherits nothing** except the directory it is in. Not the
+  active session's model, not the instance's `[tools]`/`[skills]`
+  filters, not its auto-enabled MCP servers, not `_static.md` or the
+  cwd's `AGENTS.md`. The request names what it wants; what it leaves
+  out is off. The one thing a run does take from its caller is the cwd:
+  the `cwd` knob when given, else the parent session's cwd when the
+  request names a parent, else the instance's own — because a
+  file-reading run needs a directory and cannot otherwise name one.
+  (`model` is the one required field, because there is no "no model".)
 - **A run's tool filter is always concrete.** Even with no `--tools`, the
   run carries an explicit allow-nothing filter holding the four withheld
   names, so the result is the same from every starting point.

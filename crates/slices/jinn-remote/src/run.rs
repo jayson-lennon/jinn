@@ -24,6 +24,8 @@
 //! built.
 
 use std::collections::BTreeSet;
+
+use marked_path::MarkedPathAccess as _;
 use std::time::Duration;
 
 use jinn_chat_input_msg::EnqueueUserMessage;
@@ -93,6 +95,9 @@ pub enum RunError {
     UnknownEndpoint { model: String, tag: String },
     /// `timeout_secs` exceeds the ceiling.
     BadTimeout(u64),
+    /// The `cwd` knob is not usable: not absolute, or not an existing
+    /// directory. The sentence names the path and which.
+    BadCwd { path: String, reason: String },
 }
 
 impl RunError {
@@ -124,6 +129,9 @@ impl RunError {
                 "timeout_secs {secs} exceeds the ceiling of {}",
                 jinn_remote_msg::MAX_RUN_TIMEOUT_SECS
             ),
+            Self::BadCwd { path, reason } => {
+                format!("cwd `{path}` is not usable: {reason}")
+            }
         }
     }
 }
@@ -189,10 +197,12 @@ pub(crate) fn build_session(
 ) -> Result<BuiltRun, RunError> {
     validate(request)?;
     let profile = build_profile(ctx, request)?;
+    // Resolved before any session exists, so a bad knob costs nothing.
+    let cwd = resolve_cwd(ctx, request, caller.as_ref())?;
     let session = {
         let mut session = ChatSessionState::new_with_profile(profile);
         session.set_enabled_mcp_servers(resolve_mcp(ctx, request)?);
-        stamp_environment(ctx, &mut session);
+        stamp_environment(ctx, &mut session, cwd);
         // The run opts out of environment discovery unless a knob asks
         // for one of its two halves; set before SessionCreated, since
         // the supervisor scans once on that event.
@@ -328,11 +338,11 @@ fn resolve_mcp(ctx: &RunCtx, request: &RunRequest) -> Result<BTreeSet<String>, R
     }
 }
 
-/// The run's cwd and home: the instance's own working directory — the
-/// directory `jinn` was launched in — and the app paths' home. Never the
-/// active session's cwd: a run inherits nothing.
-fn stamp_environment(ctx: &RunCtx, session: &mut ChatSessionState) {
-    session.set_cwd(process_cwd());
+/// Stamps the run's resolved cwd and the app paths' home. The cwd is
+/// whichever of knob, parent session, or process cwd [`resolve_cwd`]
+/// chose; this only writes it.
+fn stamp_environment(ctx: &RunCtx, session: &mut ChatSessionState, cwd: MarkedPathBuf<Absolute>) {
+    session.set_cwd(cwd);
     session.set_home(ctx.services.paths.home_dir().clone());
 }
 
@@ -343,6 +353,66 @@ fn process_cwd() -> MarkedPathBuf<Absolute> {
         .ok()
         .and_then(|cwd| MarkedPathBuf::<Absolute>::new(cwd).ok())
         .unwrap_or_else(|| jinn_kernel::AppPaths::default().home_dir().clone())
+}
+
+/// The `cwd` knob as a marked absolute path. The relative-path rule is
+/// the marked-path constructor's own — it refuses anything but an
+/// absolute path, so the rule has one source — and existence is one
+/// `is_dir`, which covers a missing directory, a file, and a dangling
+/// symlink alike. A knob the script asked for by name is refused loudly
+/// when it is wrong; a silently-substituted cwd would send `AGENTS.md`
+/// discovery and `read` looking in the wrong place.
+fn validate_cwd_knob(raw: &str) -> Result<MarkedPathBuf<Absolute>, RunError> {
+    let path = MarkedPathBuf::<Absolute>::new(std::path::Path::new(raw)).map_err(|error| {
+        RunError::BadCwd {
+            path: raw.to_owned(),
+            // The marked-path error's own sentence — "path is not
+            // absolute" for the relative case, the I/O sentence otherwise.
+            reason: error.to_string(),
+        }
+    })?;
+    if !path.as_path().is_dir() {
+        return Err(RunError::BadCwd {
+            path: raw.to_owned(),
+            reason: "no such directory".to_owned(),
+        });
+    }
+    Ok(path)
+}
+
+/// The parent session's cwd, read at request time and trusted as-is; the
+/// instance's own when the parent names no loaded session.
+///
+/// `try_session`, never `session`: a hand-set header may name a session
+/// that is not loaded, and `session` would panic the instance. Unknown
+/// means "no parent", which is the process cwd.
+fn parent_cwd(ctx: &RunCtx, parent: &jinn_core_types::SessionId) -> MarkedPathBuf<Absolute> {
+    let cwd = ctx
+        .state
+        .read()
+        .try_session(parent)
+        .map(|session| session.cwd().clone());
+    cwd.unwrap_or_else(process_cwd)
+}
+
+/// Where the run is rooted, in priority order: the `cwd` knob when given;
+/// else the parent session's cwd, read from the session at request time
+/// and trusted as-is; else the instance's own working directory.
+///
+/// # Errors
+///
+/// Only the knob can fail — [`RunError::BadCwd`] when it is not an
+/// absolute path to an existing directory. The two defaults never fail.
+fn resolve_cwd(
+    ctx: &RunCtx,
+    request: &RunRequest,
+    caller: Option<&jinn_core_types::SessionId>,
+) -> Result<MarkedPathBuf<Absolute>, RunError> {
+    match (&request.cwd, caller) {
+        (Some(raw), _) => validate_cwd_knob(raw),
+        (None, Some(parent)) => Ok(parent_cwd(ctx, parent)),
+        (None, None) => Ok(process_cwd()),
+    }
 }
 
 /// The title from the prompt's first line, clipped to 40 graphemes so a

@@ -135,9 +135,11 @@ the bash tool — needs no port: the bash tool exports the instance's own
 listener as `JINN_PORT`, and `jinn.llm.request` resolves the launching
 instance from it. That is always the right instance, with two running
 too: each instance exports *its* port to *its* scripts, so a run lands
-where the session that spawned it lives. A script run from a **bare
-terminal** has no `JINN_PORT`, and `jinn.llm.request` is an error naming
-the fix (see [From a bare terminal](#from-a-bare-terminal) below).
+where the session that spawned it lives. The run is rooted in that
+session's cwd, too, unless a `cwd` knob says otherwise. A script run
+from a **bare terminal** has no `JINN_PORT`, and `jinn.llm.request` is
+an error naming the fix (see
+[From a bare terminal](#from-a-bare-terminal) below).
 
 (`remote.md` has the full `/run` request body, the error table, and the
 `jinn remote run` CLI for the same call without a script.)
@@ -187,11 +189,41 @@ means *none of that thing*.
 | `skills`         | The skills it may load, same shape                           | `{"mode":"allow","names":["rust-programming"]}`        |
 | `mcp`            | Configured `[mcp.<name>]` servers to enable                 | `["github"]`                                          |
 | `persona`        | A persona body in the system prompt; absent is `empty`      | `"reviewer"`                                           |
+| `cwd`            | The directory the run is rooted in; absolute, must exist. Absent: the parent session's cwd, else the instance's | `"/home/me/repo"` |
 | `reasoning_effort` | The model's reasoning level                                | `"high"`                                              |
 | `static_section` | The user's `_static.md` in the system prompt                | `true`                                                |
 | `context_files`  | `AGENTS.md`/`CLAUDE.md` from the run's cwd                  | `true`                                                |
 | `endpoint`       | A check that the model pins this routing tag                | `"anthropic"`                                         |
 | `timeout_secs`   | How long the instance holds the turn (default 600)          | `900`                                                 |
+
+Every knob, on one call. In Lua the filter knobs are tables with `mode`
+and `names`, `mcp` is a plain array, and the rest are strings, booleans,
+or a number:
+
+```lua
+local ok, reply = pcall(jinn.llm.request, {
+    model = "zai/glm-5.3-flash",              -- required: an id or a configured alias
+    prompt = "Review src/main.rs for bugs.",  -- required: the one message the model answers
+
+    tools = { mode = "allow", names = { "read", "grep" } },
+                                              -- which tools the run may use; absent means none
+    skills = { mode = "allow", names = { "rust-programming" } },
+                                              -- which skills it may load, same filter shape
+    mcp = { "github" },                       -- configured [mcp.<name>] servers to enable
+    persona = "reviewer",                     -- a persona body in the system prompt; absent is `empty`
+    cwd = "/home/me/repo",                   -- the directory the run is rooted in; absent is the calling session's
+    reasoning_effort = "high",                -- the model's reasoning level
+    static_section = true,                    -- include the user's _static.md
+    context_files = true,                     -- include AGENTS.md/CLAUDE.md from the run's cwd
+    endpoint = "anthropic",                   -- fail unless the model is pinned to this routing tag
+    timeout_secs = 900,                       -- how long the instance holds the turn
+})
+if not ok then
+    jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))
+    return 1
+end
+print(reply.text)
+```
 
 `conclude`, `notify_parent`, `spawn_subagent`, and `load_bot` are
 withheld whatever `tools` says — they only mean something inside a

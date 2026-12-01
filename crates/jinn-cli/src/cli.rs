@@ -404,6 +404,10 @@ pub enum RemoteCommands {
         /// no body.
         #[arg(long)]
         persona: Option<String>,
+        /// The directory the run is rooted in: absolute, and an existing
+        /// directory. Absent is the directory jinn was launched in.
+        #[arg(long)]
+        cwd: Option<String>,
 
         /// The reasoning effort: minimal, low, medium, high, xhigh, max.
         #[arg(long)]
@@ -1006,6 +1010,7 @@ mod tests {
                     model,
                     endpoint,
                     persona,
+                    cwd,
                     reasoning_effort,
                     static_section,
                     context_files,
@@ -1024,6 +1029,7 @@ mod tests {
         assert_eq!(model.as_deref(), Some("prov/model"));
         assert_eq!(endpoint.as_deref(), Some("anthropic"));
         assert_eq!(persona.as_deref(), Some("reviewer"));
+        assert_eq!(cwd.as_deref(), None);
         assert_eq!(reasoning_effort.as_deref(), Some("high"));
         assert!(static_section);
         assert!(context_files);

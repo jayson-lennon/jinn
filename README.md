@@ -175,6 +175,22 @@ auto_enable = false
 
 Save Lua MCP scripts under `~/.local/share/jinn/scripts` and reference them with the `<scripts>` token, so it works in any session.
 
+#### Raw provider requests
+
+A script can make a direct LLM call through the running `jinn` via `jinn.llm.request`. The created session has a _completely empty_ system prompt by default, but tools, skills, etc can all be added if needed. It is rooted in the calling session's directory, or wherever a `cwd` knob says.
+
+```lua
+local ok, reply = pcall(jinn.llm.request, {
+    model = "zai/glm-5.3-flash",
+    prompt = "Say hello world.",
+})
+if not ok then
+    jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))
+    return 1
+end
+print(reply.text)
+```
+
 ### etc
 
 `jinn` support many standard agent harness-y things, including:
