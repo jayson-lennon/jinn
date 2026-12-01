@@ -45,6 +45,7 @@ mod tests {
             ("muted_text", theme.muted_text),
             ("subagent_fg", theme.subagent_fg),
             ("subagent_bg", theme.subagent_bg),
+            ("automated_fg", theme.automated_fg),
             ("error_text", theme.error_text),
             ("success", theme.success),
             ("warning", theme.warning),
@@ -158,6 +159,43 @@ mod tests {
             theme.meter_bg,
             ratatui::style::Color::Rgb(138, 31, 31),
             "meter_bg must stay the hot-mic dark red the recording meter is designed around"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case("default.toml", include_str!("../../../res/themes/default.toml"))]
+    #[case(
+        "catppuccin-mocha.toml",
+        include_str!("../../../res/themes/catppuccin-mocha.toml")
+    )]
+    #[case(
+        "gruvbox-dark.toml",
+        include_str!("../../../res/themes/gruvbox-dark.toml")
+    )]
+    #[case("nord-light.toml", include_str!("../../../res/themes/nord-light.toml"))]
+    #[case("sonokai.toml", include_str!("../../../res/themes/sonokai.toml"))]
+    fn every_shipped_theme_resolves_the_automated_color(#[case] name: &str, #[case] toml: &str) {
+        // Given a shipped theme file, laid over the default the way the
+        // loader does for a theme that leaves a key out.
+        let file: ThemeFile = toml::from_str(toml).expect("shipped theme parses");
+        let theme = file.resolve_with_fallback(&default_theme());
+
+        // When reading the automated color.
+        let automated_fg = theme.automated_fg;
+
+        // Then it resolves — defined in the file, or inherited from the
+        // default — and is never the unset Reset.
+        assert_ne!(
+            automated_fg,
+            ratatui::style::Color::Reset,
+            "{name} must resolve automated_fg"
+        );
+        // And since no shipped theme overrides it, every one lands on the
+        // default's yellow.
+        assert_eq!(
+            automated_fg,
+            ratatui::style::Color::Rgb(255, 215, 0),
+            "{name}"
         );
     }
 }

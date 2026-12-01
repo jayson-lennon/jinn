@@ -249,6 +249,7 @@
 .session-kind { font-size: 11px; line-height: 1.3; }
 .session-kind[data-kind='subagent'] { color: var(--subagent); }
 .session-kind[data-kind='bot'] { color: var(--bot); }
+.session-kind[data-kind='automated'] { color: var(--automated); }
 /* The session row's busy mark: a ring with one bright quarter, turning at a
    constant speed. The shape is always drawn, which is what makes it read as
    moving at this size — a dot whose halo faded out looked like a still

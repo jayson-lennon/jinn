@@ -149,6 +149,7 @@ async fn send(
 /// so a client reads one shape on every outcome.
 async fn run(
     AxumState(shared): AxumState<ServerShared>,
+    headers: axum::http::HeaderMap,
     request: Result<Json<RunRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<RunResponse>), (StatusCode, Json<ErrorBody>)> {
     let Json(request) = request.map_err(|rejection| {
@@ -159,7 +160,12 @@ async fn run(
             }),
         )
     })?;
-    match crate::run::handle_run(&shared.run, &request).await {
+    // The calling session, when a jinn session launched the caller. The
+    // header is ambient metadata the Luau host stamps from the bash tool's
+    // `JINN_SESSION_ID`; a missing or malformed value is simply no caller,
+    // never a refusal — the request body is what `/run` validates.
+    let caller = caller_session(&headers);
+    match crate::run::handle_run(&shared.run, &request, caller).await {
         Ok(reply) => {
             let status = if reply.timed_out {
                 StatusCode::GATEWAY_TIMEOUT
@@ -179,4 +185,24 @@ async fn run(
             ))
         }
     }
+}
+
+/// The header a jinn session's script carries, naming that session: the
+/// Luau host's `http` capability stamps it from the bash tool's
+/// `JINN_SESSION_ID`, and `/run` parents the session it creates to it.
+///
+/// A string twin of `jinn_luau::caps::SESSION_HEADER`, not a shared
+/// constant: the Luau crate is a dev-dependency here (the sample-script
+/// integration test runs it), and the two slices share no crate above
+/// `jinn-common` for one `&str`. The integration test drives the real
+/// producer through to this consumer, which is what keeps them agreed.
+const SESSION_HEADER: &str = "X-Jinn-Session";
+
+/// The session the request's `X-Jinn-Session` header names, if it names a
+/// well-formed id at all.
+fn caller_session(headers: &axum::http::HeaderMap) -> Option<jinn_core_types::SessionId> {
+    headers
+        .get(SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(jinn_core_types::SessionId::try_from_string)
 }

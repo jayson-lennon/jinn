@@ -38,9 +38,15 @@ fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Tabl
     let url: String = request.get("url")?;
     let method: Option<String> = request.get("method").ok();
 
-    let builder = caps
-        .http
-        .request(method_name(method)?, &url)
+    let builder = caps.http.request(method_name(method)?, &url);
+    // The caller's session goes on first, before the script's own headers:
+    // `apply_headers` returns early when the script passed none, and that
+    // bare case is exactly the one `/run` must still see the header for.
+    let builder = match &caps.session_id {
+        Some(id) => builder.header(super::SESSION_HEADER, id),
+        None => builder,
+    };
+    let builder = builder
         .apply_headers(request.get::<Option<Table>>("headers")?)
         .apply_body(request.get::<Option<String>>("body")?);
 
@@ -155,6 +161,16 @@ mod tests {
         )
     }
 
+    /// The same caps, but as if launched from inside session `id`: the
+    /// bash tool exported it and `Caps::new` captured it.
+    fn http_caps_in_session(id: &str) -> (Rc<Caps>, jinn_testutil::temp::JinnTempDir) {
+        let dir = jinn_testutil::tempdir();
+        let client = reqwest::blocking::Client::new();
+        let mut caps = Caps::with_http(Vec::new(), dir.path.clone(), None, client);
+        caps.session_id = Some(id.to_owned());
+        (Rc::new(caps), dir)
+    }
+
     /// A request table built in the given VM (the capability closure reads
     /// it inside that VM, so the table must belong to it).
     fn request_table(lua: &Lua, method: &str, url: &str) -> Table {
@@ -194,6 +210,73 @@ mod tests {
         let body: String = response.get("body").expect("body");
         assert_eq!(status, 200);
         assert_eq!(body, "jinn-http-body");
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_stamps_the_session_header_when_launched_from_a_session() {
+        // Given a mock server that requires the session header, and caps
+        // captured inside a session.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/run")
+            .match_header("x-jinn-session", "s-caller")
+            .with_status(200)
+            .create();
+        let (caps, _dir) = http_caps_in_session("s-caller");
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When sending a bare request — no `headers` table at all, the
+        // shape a `/run` script writes.
+        let table = request_table(&lua, "POST", &format!("{}/run", server.url()));
+        let response: Table = request.call(table).expect("request runs");
+        drop(response);
+
+        // Then the header was on the wire without the script naming it.
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_layers_the_scripts_headers_over_the_session_header() {
+        // Given a mock server that requires both the session header and one
+        // the script sets itself.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/submit")
+            .match_header("x-jinn-session", "s-caller")
+            .match_header("x-jinn-probe", "yes")
+            .with_status(201)
+            .create();
+        let (caps, _dir) = http_caps_in_session("s-caller");
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When sending with the script's own headers table.
+        let table = request_table(&lua, "POST", &format!("{}/submit", server.url()));
+        let headers = lua.create_table().expect("headers");
+        headers.raw_set("x-jinn-probe", "yes").expect("header");
+        table.raw_set("headers", headers).expect("headers set");
+        let response: Table = request.call(table).expect("request runs");
+        drop(response);
+
+        // Then both headers reached the server.
         mock.assert();
     }
 

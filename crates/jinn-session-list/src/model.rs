@@ -36,6 +36,10 @@ pub struct SessionEntry {
     pub is_last_child: bool,
     /// Whether this session is a task-tool subagent.
     pub is_subagent: bool,
+    /// Whether this session is a scripted `POST /run`. Nests under its
+    /// parent like a subagent, but is its own kind: it takes the ordinary
+    /// row symbol and the automated color, never the subagent's.
+    pub is_automated: bool,
     /// Whether this session is a bot of another session.
     pub is_bot: bool,
     /// Whether this bot is still being composed, so nothing will

@@ -34,6 +34,14 @@ use std::time::Instant;
 use marked_path::{Absolute, MarkedPathBuf};
 use mlua::Lua;
 
+/// The environment variable the bash tool exports to a script it runs
+/// from inside a session, naming that session.
+pub const SESSION_ID_ENV_VAR: &str = "JINN_SESSION_ID";
+
+/// The header the `http` family stamps on every request when the script
+/// was launched from a session, so `/run` can parent the session it creates.
+pub const SESSION_HEADER: &str = "X-Jinn-Session";
+
 /// The byte source `jinn.stdio.read` slurps to EOF.
 ///
 /// Production always takes [`StdinSource::process`]; tests construct one
@@ -101,6 +109,12 @@ pub struct Caps {
     /// Where `jinn.stdio.read` slurps from: the process's stdin in
     /// production, a caller-supplied source in tests.
     pub stdin: StdinSource,
+    /// The jinn session that launched this script, when one did: the bash
+    /// tool exports it as `JINN_SESSION_ID`, read here once at capture so
+    /// the `http` family can stamp it on every request as `X-Jinn-Session`.
+    /// A script cannot learn its own session any other way, and `/run`
+    /// reads the header to parent the session it creates.
+    pub session_id: Option<String>,
 }
 
 impl Caps {
@@ -117,6 +131,9 @@ impl Caps {
             deadline,
             http: reqwest::blocking::Client::new(),
             stdin: StdinSource::process(),
+            session_id: std::env::var(SESSION_ID_ENV_VAR)
+                .ok()
+                .filter(|id| !id.is_empty()),
         }
     }
 
@@ -134,6 +151,7 @@ impl Caps {
             deadline,
             http,
             stdin: StdinSource::process(),
+            session_id: None,
         }
     }
 
@@ -155,6 +173,7 @@ impl Caps {
             deadline,
             http,
             stdin,
+            session_id: None,
         }
     }
 

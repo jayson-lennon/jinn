@@ -25,6 +25,13 @@ pub enum SessionOrigin {
     /// conversation, and reports what it concludes back to the user.
     #[serde(alias = "attendant")]
     Bot,
+    /// Created by a scripted `POST /run`: a one-shot provider call whose
+    /// parent, when the caller was a session, is provenance only.
+    ///
+    /// Not the pre-v19 `is_automated` column: that flag was removed, and a
+    /// row still carrying it loads as an ordinary user session. This is
+    /// the origin enum's own kind, persisted inside the metadata blob.
+    Automated,
 }
 
 #[cfg(test)]
@@ -49,6 +56,7 @@ mod tests {
     #[case(SessionOrigin::Fork, "\"fork\"")]
     #[case(SessionOrigin::Subagent, "\"subagent\"")]
     #[case(SessionOrigin::Bot, "\"bot\"")]
+    #[case(SessionOrigin::Automated, "\"automated\"")]
     fn session_origin_serializes_as_snake_case(
         #[case] origin: SessionOrigin,
         #[case] expected: &str,
@@ -67,6 +75,7 @@ mod tests {
     #[case("\"fork\"", SessionOrigin::Fork)]
     #[case("\"subagent\"", SessionOrigin::Subagent)]
     #[case("\"bot\"", SessionOrigin::Bot)]
+    #[case("\"automated\"", SessionOrigin::Automated)]
     fn session_origin_deserializes_from_snake_case(
         #[case] raw: &str,
         #[case] expected: SessionOrigin,

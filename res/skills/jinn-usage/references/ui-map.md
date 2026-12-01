@@ -77,8 +77,9 @@ see Popups below.
 The 1-row line between the chat log and the input box. Three breathing
 dots plus "Working..." while the active session is sending/streaming/compacting; idle
 rows are blank. Shows a queued-message count when messages are waiting.
-The right edge names the session kind (subagent / bot) in its own color at
-all times, busy or idle alike.
+The right edge names the session kind (subagent / bot / automated) in its
+own color at all times, busy or idle alike — `[automated]` in yellow marks
+a session a Luau script's `POST /run` created.
 
 ### Input box
 The message composer, above the status bar. Height grows with the message

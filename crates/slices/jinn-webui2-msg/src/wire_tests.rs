@@ -854,6 +854,7 @@ fn server_sessions_without_the_tree_fields_still_reads() {
 #[case(SessionRowOrigin::Fork, "fork")]
 #[case(SessionRowOrigin::Subagent, "subagent")]
 #[case(SessionRowOrigin::Bot, "bot")]
+#[case(SessionRowOrigin::Automated, "automated")]
 fn row_origin_reads_and_writes_the_core_origins_spelling(
     #[case] origin: SessionRowOrigin,
     #[case] wire: &str,

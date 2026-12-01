@@ -42,7 +42,7 @@ pub enum DeltaField {
 /// the wire.
 ///
 /// A local twin of the session crate's `SessionOrigin`, byte for byte
-/// (`snake_case`, the same four names): a message crate never depends on
+/// (`snake_case`, the same five names): a message crate never depends on
 /// another message crate, so the contract cannot name the original, and a
 /// twin that drifted from it would put one word in the store and another
 /// on the socket. The server converts at the row; the browser only reads.
@@ -58,6 +58,8 @@ pub enum SessionRowOrigin {
     Subagent,
     /// A peer session that runs against a parent.
     Bot,
+    /// Created by a scripted `POST /run`.
+    Automated,
 }
 
 /// One row of the session list the sidebar shows.

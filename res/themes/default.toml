@@ -14,6 +14,8 @@ muted_text = [116, 116, 116]
 subagent_fg = [178, 158, 240]
 subagent_bg = [70, 58, 105]
 bot_fg = [255, 105, 180]
+# Automated (scripted POST /run) session rows, and their [automated] tag.
+automated_fg = [255, 215, 0]
 bot_bg = [56, 48, 17]
 bot_paused = [128, 132, 144]
 bot_parent_trigger = [255, 105, 180]

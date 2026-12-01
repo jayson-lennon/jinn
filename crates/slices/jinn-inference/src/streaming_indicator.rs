@@ -89,6 +89,7 @@ impl StreamingIndicatorElement {
             origin,
             state.frontend.theme.bot_fg,
             state.frontend.theme.subagent_fg,
+            state.frontend.theme.automated_fg,
         );
         // Nothing to draw is the only reason to leave the row untouched: an idle
         // user session is the sole case where the row is blank.
@@ -148,15 +149,23 @@ enum KindLabel {
     Bot(Color),
     /// A subagent's conversation.
     Subagent(Color),
+    /// A scripted `POST /run`'s conversation.
+    Automated(Color),
 }
 
 impl KindLabel {
     /// The label for `origin`, or `None` for a kind the reader can already see
     /// is an ordinary conversation.
-    fn of(origin: SessionOrigin, bot_fg: Color, subagent_fg: Color) -> Option<Self> {
+    fn of(
+        origin: SessionOrigin,
+        bot_fg: Color,
+        subagent_fg: Color,
+        automated_fg: Color,
+    ) -> Option<Self> {
         match origin {
             SessionOrigin::Bot => Some(Self::Bot(bot_fg)),
             SessionOrigin::Subagent => Some(Self::Subagent(subagent_fg)),
+            SessionOrigin::Automated => Some(Self::Automated(automated_fg)),
             SessionOrigin::User | SessionOrigin::Fork => None,
         }
     }
@@ -166,6 +175,7 @@ impl KindLabel {
         match self {
             Self::Bot(_) => "[bot]",
             Self::Subagent(_) => "[subagent]",
+            Self::Automated(_) => "[automated]",
         }
     }
 
@@ -173,7 +183,7 @@ impl KindLabel {
     /// that name the same kind never disagree.
     fn style(self) -> Style {
         let color = match self {
-            Self::Bot(color) | Self::Subagent(color) => color,
+            Self::Bot(color) | Self::Subagent(color) | Self::Automated(color) => color,
         };
         Style::default().fg(color)
     }
@@ -360,6 +370,14 @@ mod tests {
             .subagent_fg
     }
 
+    /// The theme color the session list uses for automated sessions.
+    fn automated_fg() -> Color {
+        jinn_kernel::AppState::default_with_scope_focus()
+            .frontend
+            .theme
+            .automated_fg
+    }
+
     /// An `AppState` whose active session has `origin`, idle.
     fn state_with_origin(origin: SessionOrigin) -> jinn_kernel::AppState {
         let mut state = jinn_kernel::AppState::default_with_scope_focus();
@@ -428,6 +446,34 @@ mod tests {
 
         // Then the row says so, flush against the right edge.
         assert_eq!(text, format!("{}[subagent]", " ".repeat(20)));
+    }
+
+    #[rstest::rstest]
+    fn idle_automated_session_names_its_kind_in_the_automated_color() {
+        // Given an idle automated session.
+        let state = state_with_origin(SessionOrigin::Automated);
+
+        // When the indicator row is rendered — the label sits flush right,
+        // so probe inside its span.
+        let color = color_at(&state, 30, 27);
+
+        // Then the label carries the color the session list uses for one.
+        assert_eq!(color, automated_fg());
+    }
+
+    #[rstest::rstest]
+    fn idle_automated_session_names_its_kind_at_the_right_edge() {
+        // Given an idle automated session.
+        let state = state_with_origin(SessionOrigin::Automated);
+
+        // When the indicator row is rendered.
+        let text = row_text(&state, 30);
+
+        // Then the row says so, flush against the right edge — the pad is
+        // whatever the width leaves after the label.
+        let label = "[automated]";
+        let expected = format!("{}{label}", " ".repeat(30 - label.len()));
+        assert_eq!(text, expected);
     }
 
     #[rstest::rstest]

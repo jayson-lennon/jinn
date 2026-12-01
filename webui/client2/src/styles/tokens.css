@@ -55,6 +55,9 @@
   --subagent: #b29ef0;
   /* a bot's kind — the terminal's `bot_fg` */
   --bot: #ff69b4;
+  /* an automated (scripted `POST /run`) session's kind — the terminal's
+     `automated_fg` */
+  --automated: #ffd700;
   /* the shadow a raised card casts */
   --shadow: rgba(0, 0, 0, .5);
   --radius: 8px;
@@ -109,6 +112,7 @@
   /* the two kind colours are the terminal's own, unchanged in light mode */
   --subagent: #b29ef0;
   --bot: #ff69b4;
+  --automated: #ffd700;
   /* the shadow a raised card casts, lighter over a pale page */
   --shadow: rgba(73, 75, 83, .18);
   color-scheme: light;
@@ -138,6 +142,7 @@
     --on-mark: #494b53;
     --subagent: #b29ef0;
     --bot: #ff69b4;
+    --automated: #ffd700;
     --shadow: rgba(73, 75, 83, .18);
     color-scheme: light;
   }

@@ -24,7 +24,17 @@ export interface SessionStatusProps {
 
 /** The kinds a session is named by. A user or fork session is an ordinary
  *  conversation and has no label: the reader can already tell. */
-type Kind = 'subagent' | 'bot';
+type Kind = 'subagent' | 'bot' | 'automated';
+
+/** The kinds that get a label, as the wire spells them. One list, so the
+ *  status row and the session rail can never disagree about which origins
+ *  are named. */
+export const NAMED_KINDS: readonly Kind[] = ['subagent', 'bot', 'automated'];
+
+/** The kind an origin names, or null for an ordinary conversation. */
+export function kindOf(origin: string | undefined): Kind | null {
+  return NAMED_KINDS.find((k) => k === origin) ?? null;
+}
 
 /** The viewed session's kind, read off its row in whichever list holds it. */
 function viewedKind(store: ClientStore): Kind | null {
@@ -32,7 +42,7 @@ function viewedKind(store: ClientStore): Kind | null {
   if (s.sessionId === null) return null;
   const row = [...s.sessions, ...s.library].find((r) => r.session_id === s.sessionId);
   if (row === undefined) return null;
-  return row.origin === 'subagent' || row.origin === 'bot' ? row.origin : null;
+  return kindOf(row.origin);
 }
 
 export function SessionStatus(props: SessionStatusProps): JSX.Element {

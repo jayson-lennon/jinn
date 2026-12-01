@@ -27,4 +27,5 @@
 .session-status-kind { margin-left: auto; }
 .session-status-kind[data-kind='subagent'] { color: var(--subagent); }
 .session-status-kind[data-kind='bot'] { color: var(--bot); }
+.session-status-kind[data-kind='automated'] { color: var(--automated); }
 

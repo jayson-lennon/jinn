@@ -266,7 +266,7 @@ async fn run_with_prompt_and_model_only_enables_nothing_from_the_config() {
     .await;
 
     // When building a session from a prompt-and-model-only request.
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
     // Then no tool and no skill is enabled and no MCP server is — not the
     // configured filter, not the auto-enabled set.
@@ -283,7 +283,7 @@ async fn run_with_prompt_and_model_only_carries_the_empty_persona() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
     // Then the session's persona is the shipped empty one.
     assert_eq!(
@@ -299,7 +299,7 @@ async fn run_with_prompt_and_model_only_skips_environment_discovery() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
     // Then the session opts out: no `_static.md`, no context files.
     assert!(run.session.skips_environment_discovery());
@@ -312,11 +312,46 @@ async fn run_with_prompt_and_model_only_omits_env_chrome() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
     // Then the session omits the harness tail lines, so a bare run
     // assembles an empty system prompt.
     assert!(run.session.omits_env_chrome());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_is_automated_with_no_parent_when_no_session_called() {
+    // Given a bare request with no calling session — the header was absent.
+    let fixture = Fixture::new("").await;
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+
+    // Then the kind names what made it, and there is no parent to point at.
+    assert_eq!(
+        run.session.origin(),
+        jinn_session_msg::SessionOrigin::Automated
+    );
+    assert_eq!(run.session.parent_session(), &None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_parents_to_the_calling_session() {
+    // Given a request whose `X-Jinn-Session` named a session.
+    let fixture = Fixture::new("").await;
+    let caller = jinn_core_types::SessionId::new();
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &base_request(), Some(caller.clone())).expect("builds");
+
+    // Then that session is the parent, and the kind is unchanged.
+    assert_eq!(run.session.parent_session(), &Some(caller));
+    assert_eq!(
+        run.session.origin(),
+        jinn_session_msg::SessionOrigin::Automated
+    );
 }
 
 #[rstest::rstest]
@@ -328,7 +363,7 @@ async fn run_with_either_discovery_knob_opts_back_in() {
     request.context_files = Some(true);
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None).expect("builds");
 
     // Then the session discovers — one knob is enough, since the two
     // share a session flag and the prompt omits the other's content anyway.
@@ -351,7 +386,7 @@ async fn run_takes_the_instance_cwd_not_the_active_sessions() {
         .set_cwd(elsewhere.clone());
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
     // Then the run's cwd is the instance's own, not the active session's.
     assert_ne!(run.session.cwd(), &elsewhere);
@@ -370,7 +405,7 @@ async fn run_with_allow_filter_withholds_unlisted_tools() {
     request.tools = Some(allow(&["read", "grep"]));
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None).expect("builds");
 
     // Then read and grep are permitted and bash is withheld.
     assert!(run.session.is_tool_enabled("read"));
@@ -393,7 +428,7 @@ async fn run_always_withholds_bot_and_spawn_tools() {
     ]));
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None).expect("builds");
 
     // Then the four are withheld and read survives.
     assert!(!run.session.is_tool_enabled("conclude"));
@@ -415,7 +450,7 @@ async fn run_with_mcp_names_enables_those_servers() {
     request.mcp = ["beta".to_owned()].into_iter().collect();
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None).expect("builds");
 
     // Then exactly the named server is enabled.
     assert_eq!(
@@ -433,7 +468,7 @@ async fn run_rejects_unknown_mcp_name() {
     request.mcp = ["nope".to_owned()].into_iter().collect();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal names the server.
     assert!(matches!(result, Err(RunError::UnknownMcp(name)) if name == "nope"));
@@ -448,7 +483,7 @@ async fn run_rejects_unknown_model() {
     request.model = "nope/nope".to_owned();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal names the model.
     assert!(matches!(result, Err(RunError::UnknownModel(m)) if m == "nope/nope"));
@@ -463,7 +498,7 @@ async fn run_rejects_unknown_persona() {
     request.persona = Some("ghost".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal names the persona.
     assert!(matches!(result, Err(RunError::UnknownPersona(p)) if p == "ghost"));
@@ -486,7 +521,7 @@ async fn run_rejects_a_persona_without_a_compaction_block() {
     request.persona = Some("reviewer".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal names the persona and maps to a client error.
     assert!(matches!(result, Err(RunError::PersonaWithoutCompactionBlock(p)) if p == "reviewer"));
@@ -505,7 +540,7 @@ async fn run_rejects_empty_prompt() {
     request.prompt = "   ".to_owned();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal is the empty-prompt one.
     assert!(matches!(result, Err(RunError::EmptyPrompt)));
@@ -521,7 +556,7 @@ async fn run_rejects_an_endpoint_the_model_does_not_pin() {
     request.endpoint = Some("azure".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal names both.
     assert!(
@@ -539,7 +574,7 @@ async fn run_accepts_the_endpoint_the_model_pins() {
     request.endpoint = Some("anthropic".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then it builds.
     assert!(result.is_ok());
@@ -556,7 +591,7 @@ async fn run_rejects_a_request_that_names_no_model() {
     request.model = String::new();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request);
+    let result = build_session(&fixture.ctx, &request, None);
 
     // Then the refusal is the no-model one, not a silent inherit.
     assert!(matches!(result, Err(RunError::EmptyModel)));
@@ -572,7 +607,7 @@ async fn run_inserts_session_without_setting_active() {
     // Given an active session and a built run.
     let fixture = Fixture::new("").await;
     let active = seed_active_session(&fixture.state);
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
     let run_id = run.session.session_id().clone();
 
     // When dispatching.
@@ -588,7 +623,7 @@ async fn run_inserts_session_without_setting_active() {
 async fn run_publishes_session_created_before_dispatch() {
     // Given a built run over a recording bus.
     let fixture = RecordingFixture::new().await;
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
 
     // When dispatching.
     let _ = dispatch(&fixture.ctx, run).await;
@@ -616,7 +651,7 @@ async fn run_publishes_session_created_before_dispatch() {
 async fn run_answers_with_last_assistant_text_on_success() {
     // Given a dispatched run whose turn completes with an assistant entry.
     let fixture = Fixture::new("").await;
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
     let run_id = run.session.session_id().clone();
     let (_, receiver) = dispatch(&fixture.ctx, run).await;
     finish_turn(
@@ -643,7 +678,7 @@ async fn run_timeout_publishes_a_cancel() {
     // Given a dispatched run whose turn never completes, with a recorder on the cancel.
     let fixture = Fixture::new("").await;
     let cancels = fixture.recorder::<CancelTurn>().await;
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
     let (run_id, receiver) = dispatch(&fixture.ctx, run).await;
 
     // When awaiting past a short deadline.
@@ -681,7 +716,7 @@ async fn handle_run_archives_the_session_after_answering() {
     });
 
     // When handling the run.
-    let reply = handle_run(&fixture.ctx, &base_request())
+    let reply = handle_run(&fixture.ctx, &base_request(), None)
         .await
         .expect("runs");
     fake_turn.await.expect("fake turn ran");
@@ -732,7 +767,7 @@ async fn handle_run_reports_an_error_entry_as_error_outcome() {
     });
 
     // When handling the run.
-    let reply = handle_run(&fixture.ctx, &base_request())
+    let reply = handle_run(&fixture.ctx, &base_request(), None)
         .await
         .expect("runs");
     fake_turn.await.expect("fake turn ran");
@@ -747,7 +782,7 @@ async fn handle_run_reports_an_error_entry_as_error_outcome() {
 async fn run_ignores_non_terminal_turn_completed() {
     // Given a dispatched run.
     let fixture = Fixture::new("").await;
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
     let run_id = run.session.session_id().clone();
     let (_, receiver) = dispatch(&fixture.ctx, run).await;
 
@@ -782,7 +817,7 @@ async fn run_ignores_non_terminal_turn_completed() {
 async fn run_classifies_an_error_entry_on_timeout_as_error() {
     // Given a run whose last entry is an error and whose turn then stalls.
     let fixture = Fixture::new("").await;
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
     let run_id = run.session.session_id().clone();
     let (_, receiver) = dispatch(&fixture.ctx, run).await;
     fixture.state.with_session(|view| {
@@ -821,7 +856,7 @@ async fn run_publishes_session_created_naming_the_run() {
     // Given a built run and a recorder on SessionCreated.
     let fixture = Fixture::new("").await;
     let created = fixture.recorder::<SessionCreated>().await;
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
     let run_id = run.session.session_id().clone();
 
     // When dispatching.

@@ -118,6 +118,8 @@ pub(crate) fn entry_title_style(entry: &SessionEntry, theme: &Theme) -> Style {
         theme.subagent_fg
     } else if entry.is_bot {
         theme.bot_fg
+    } else if entry.is_automated {
+        theme.automated_fg
     } else {
         theme.muted_text
     };
@@ -125,6 +127,8 @@ pub(crate) fn entry_title_style(entry: &SessionEntry, theme: &Theme) -> Style {
         theme.subagent_fg
     } else if entry.is_bot {
         theme.bot_fg
+    } else if entry.is_automated {
+        theme.automated_fg
     } else {
         theme.primary_text
     };

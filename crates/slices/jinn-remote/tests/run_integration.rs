@@ -68,6 +68,8 @@ struct SeenRun {
     cwd: MarkedPathBuf<Absolute>,
     skips_environment_discovery: bool,
     omits_env_chrome: bool,
+    origin: jinn_session_msg::SessionOrigin,
+    parent_session: Option<jinn_core_types::SessionId>,
 }
 
 /// The whole fixture: harness, server on an ephemeral port, the fake turn.
@@ -195,6 +197,8 @@ async fn spawn_fake_turn(
                         cwd: s.cwd().clone(),
                         skips_environment_discovery: s.skips_environment_discovery(),
                         omits_env_chrome: s.omits_env_chrome(),
+                        origin: s.origin(),
+                        parent_session: s.parent_session().clone(),
                     })
                 };
                 if let Some(seen_run) = seen_run {
@@ -413,6 +417,10 @@ async fn hello_script_leaves_the_run_session_bare() {
     assert_eq!(run.persona, jinn_remote_msg::EMPTY_PERSONA_NAME);
     assert!(run.skips_environment_discovery);
     assert!(run.omits_env_chrome);
+    // The script ran with no `JINN_SESSION_ID` in its environment, so this
+    // is the no-caller case: automated, with nothing to parent to.
+    assert_eq!(run.origin, jinn_session_msg::SessionOrigin::Automated);
+    assert_eq!(run.parent_session, None);
     assert_eq!(
         run.cwd.as_path(),
         std::env::current_dir().expect("cwd").as_path()

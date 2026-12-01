@@ -31,6 +31,7 @@ pub struct SessionListKey {
     last_entry_is_error: bool,
     parent_id: Option<SessionId>,
     is_subagent: bool,
+    is_automated: bool,
     is_bot: bool,
     is_bot_prepping: bool,
     bot_fires_on_parent_completion: bool,
@@ -81,6 +82,7 @@ impl SessionListKey {
             }),
             parent_id: session.parent_session().clone(),
             is_subagent: session.origin() == SessionOrigin::Subagent,
+            is_automated: session.origin() == SessionOrigin::Automated,
             is_bot: session.is_bot(),
             // Same expression the tree build uses, so the key and the tree
             // cannot disagree about whether the paused marker should render.
@@ -164,6 +166,7 @@ pub fn sorted_open_sessions_split(
             ancestor_continuations: vec![],
             is_last_child: false,
             is_subagent: session.origin() == SessionOrigin::Subagent,
+            is_automated: session.origin() == SessionOrigin::Automated,
             is_bot: session.is_bot(),
             is_bot_prepping: session.is_bot() && session.bot_is_prepping(),
             bot_fires_on_parent_completion: session.is_bot()

@@ -172,11 +172,21 @@ pub(crate) struct BuiltRun {
 /// Every refusal happens before anything is written, so a refused
 /// request leaves no session behind.
 ///
+/// `caller` is the session that launched the request, read from the
+/// `X-Jinn-Session` header when a jinn session ran the script. The run is
+/// `Automated` either way — the kind names what made it — and the caller
+/// becomes its `parent_session` when one is known: provenance only, since
+/// nothing wires an automated session's completion back to its parent.
+///
 /// # Errors
 ///
 /// Returns [`RunError`] for every refusal; the caller maps it to the
 /// HTTP error response.
-pub(crate) fn build_session(ctx: &RunCtx, request: &RunRequest) -> Result<BuiltRun, RunError> {
+pub(crate) fn build_session(
+    ctx: &RunCtx,
+    request: &RunRequest,
+    caller: Option<jinn_core_types::SessionId>,
+) -> Result<BuiltRun, RunError> {
     validate(request)?;
     let profile = build_profile(ctx, request)?;
     let session = {
@@ -190,7 +200,10 @@ pub(crate) fn build_session(ctx: &RunCtx, request: &RunRequest) -> Result<BuiltR
         // The run owns its prompt: date and cwd are harness chrome the
         // caller never asked for, and a bare run assembles an empty one.
         session.set_omit_env_chrome(true);
-        session.set_origin(jinn_session_msg::SessionOrigin::User);
+        session.set_origin(jinn_session_msg::SessionOrigin::Automated);
+        if let Some(parent) = caller {
+            session.set_parent_session(parent);
+        }
         session.set_title(title_from_prompt(&request.prompt));
         // Without the mark `is_persistable()` gates every save and the
         // turn would run but never reach disk — the tell_session invariant.
@@ -493,8 +506,12 @@ pub(crate) struct RunReply {
     pub timed_out: bool,
 }
 
-pub(crate) async fn handle_run(ctx: &RunCtx, request: &RunRequest) -> Result<RunReply, RunError> {
-    let run = build_session(ctx, request)?;
+pub(crate) async fn handle_run(
+    ctx: &RunCtx,
+    request: &RunRequest,
+    caller: Option<jinn_core_types::SessionId>,
+) -> Result<RunReply, RunError> {
+    let run = build_session(ctx, request, caller)?;
     let (session_id, receiver) = dispatch(ctx, run).await;
     let awaited = await_turn(
         ctx,

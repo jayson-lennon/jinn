@@ -101,7 +101,9 @@ fn child_is_running(
         return false;
     };
     match session.origin() {
-        jinn_session_msg::SessionOrigin::Subagent => true,
+        jinn_session_msg::SessionOrigin::Subagent | jinn_session_msg::SessionOrigin::Automated => {
+            true
+        }
         jinn_session_msg::SessionOrigin::Bot => {
             !matches!(session.phase(), jinn_slices::PhaseView::Idle)
                 || descendant_has_running_work(state, child_id, visited)
@@ -117,7 +119,13 @@ fn child_is_running(
 fn cancellable_children(state: &AppState, session_id: &SessionId) -> Vec<SessionId> {
     let mut child_ids = state.task_spawns.children_of(session_id);
     for (id, session) in state.session.iter() {
-        if session.parent_session().as_ref() == Some(session_id) && session.is_bot() {
+        // Bots and scripted runs are reached by their parent link; subagents
+        // arrive through the task-spawn registry above. An automated child
+        // must be listed here or the walk never sees it, whatever the
+        // origin match below says.
+        let is_linked_child =
+            session.is_bot() || session.origin() == jinn_session_msg::SessionOrigin::Automated;
+        if session.parent_session().as_ref() == Some(session_id) && is_linked_child {
             child_ids.push(id.clone());
         }
     }
@@ -246,10 +254,14 @@ pub fn cascade_descendants(
             .map(jinn_session_state::ChatSessionState::origin);
         match child_origin {
             // The child's result is only valid in the context of the parent
-            // turn that asked the question — stop it and follow its own
-            // subtree.
+            // turn that asked for it — stop it and follow its own subtree.
+            // A scripted run counts: it was spawned from this session's own
+            // turn, and its timeout is the backstop only when the parent
+            // outlives it.
             Some(
-                jinn_session_msg::SessionOrigin::Subagent | jinn_session_msg::SessionOrigin::Bot,
+                jinn_session_msg::SessionOrigin::Subagent
+                | jinn_session_msg::SessionOrigin::Bot
+                | jinn_session_msg::SessionOrigin::Automated,
             ) => {
                 result = result
                     .with_message(jinn_inference_msg::CancelTurn {
@@ -359,6 +371,42 @@ mod tests {
         // the task future's guard drops, not when the cancel publishes (the
         // registry-layer assertion lives in task_tests).
         assert!(state.task_spawns.has_in_flight(&parent_id));
+    }
+
+    #[rstest::rstest]
+    fn confirmed_cancel_stops_an_automated_child() {
+        // Given a parent with an automated child reached only by its parent
+        // link — not through the task-spawn registry, the way a real `/run`
+        // session is not.
+        let mut state = AppState::default_with_scope_focus();
+        let parent_id = state.session.active_session_id().clone();
+        let _automated = link_child(&mut state, &parent_id, SessionOrigin::Automated);
+
+        // When the confirmed cancel runs, through the top-level path that
+        // builds the child set — the filter is the site this test guards.
+        let result = confirmed_cancel(&mut state);
+
+        // Then the child receives a cancel (plus the parent's own).
+        assert_eq!(cancel_count(&result), 2, "parent + automated child");
+    }
+
+    #[rstest::rstest]
+    fn idle_session_with_automated_child_has_cancellable_work() {
+        // Given an idle session with an automated child — idle itself too,
+        // since the kind counts as work whatever its phase, like a subagent.
+        let mut state = AppState::default_with_scope_focus();
+        let parent_id = state.session.active_session_id().clone();
+        let _automated = link_child(&mut state, &parent_id, SessionOrigin::Automated);
+
+        // When the predicate is asked about the active session.
+        let cancellable = subtree_has_running_work(&state, &parent_id);
+
+        // Then the subtree is cancellable: the child set filter reached it.
+        assert!(cancellable);
+        assert!(
+            matches!(state.active_session().phase(), jinn_slices::PhaseView::Idle),
+            "the fixture must really be idle, else this test proves nothing"
+        );
     }
 
     #[rstest::rstest]

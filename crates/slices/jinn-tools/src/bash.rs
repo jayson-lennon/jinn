@@ -421,10 +421,16 @@ async fn read_child_output_and_wait(
 /// `setsid` makes the child a session and group leader (pid == pgid), the
 /// same invariant the kill-on-drop guard relies on to terminate the whole
 /// group (child + all descendants) on cancel.
+///
+/// `session_id`, when the tool runs inside a session, is exported to the
+/// child as `JINN_SESSION_ID`: a script the model runs can then name the
+/// session it was launched from without the model typing the id in. The
+/// Luau host's `http` capability reads it and stamps it on `/run`.
 fn spawn_shell_command(
     command: &str,
     cwd: &MarkedPathBuf<Absolute>,
     shell: &str,
+    session_id: Option<&SessionId>,
 ) -> std::io::Result<KillOnDrop> {
     // The shell was resolved at launch: Git Bash over the WSL `bash.exe`
     // launcher on Windows, `/bin/bash` or bare `bash` on Unix (this tool
@@ -438,6 +444,9 @@ fn spawn_shell_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(id) = session_id {
+        std_cmd.env("JINN_SESSION_ID", id.to_string());
+    }
 
     // Detach from jinn's session on Unix (setsid; no controlling tty, pid ==
     // pgid for the group kill) and from jinn's console on Windows
@@ -494,7 +503,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
         )
         .await;
 
-        let spawn_result = spawn_shell_command(&command, &cwd, &shell);
+        let spawn_result = spawn_shell_command(&command, &cwd, &shell, ctx.session_id.as_ref());
 
         let mut child = match spawn_result {
             Ok(child) => child,
@@ -629,6 +638,68 @@ mod tests {
         assert_eq!(result.tool_call_id.as_str(), "call_1");
         assert!(result.success);
         assert!(result.content.contains("hello world"));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn execute_exports_the_calling_session_id_to_the_child() {
+        jinn_testutil::shell_required();
+
+        // Given a bash tool call that prints the session variable, run from
+        // inside a session.
+        let dir = jinn_testutil::tempdir();
+        let session_id = SessionId::new();
+        let mut ctx = test_ctx(&dir.path);
+        ctx.session_id = Some(session_id.clone());
+        let call = ToolCall {
+            id: "call_env".into(),
+            name: "bash".into(),
+            arguments: serde_json::json!({
+                "command": "echo \"JINN_SESSION_ID=$JINN_SESSION_ID\""
+            })
+            .to_string(),
+        };
+
+        // When executing the bash tool.
+        let result = execute(call, ctx).await;
+
+        // Then the child saw the calling session's id.
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result
+                .content
+                .contains(&format!("JINN_SESSION_ID={session_id}")),
+            "{}",
+            result.content
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn execute_exports_no_session_id_when_the_context_has_none() {
+        jinn_testutil::shell_required();
+
+        // Given the same call, run with no session in the context.
+        let dir = jinn_testutil::tempdir();
+        let call = ToolCall {
+            id: "call_env".into(),
+            name: "bash".into(),
+            arguments: serde_json::json!({
+                "command": "echo \"JINN_SESSION_ID=${JINN_SESSION_ID-unset}\""
+            })
+            .to_string(),
+        };
+
+        // When executing the bash tool.
+        let result = execute(call, test_ctx(&dir.path)).await;
+
+        // Then the variable is absent from the child's environment.
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result.content.contains("JINN_SESSION_ID=unset"),
+            "{}",
+            result.content
+        );
     }
 
     #[rstest::rstest]
@@ -853,7 +924,7 @@ mod tests {
         // Given a shell spawned through the tool's own spawn path, kept
         // alive long enough to inspect.
         let dir = jinn_testutil::tempdir();
-        let child = spawn_shell_command("sleep 5", &dir.path, &shell_for_tests())
+        let child = spawn_shell_command("sleep 5", &dir.path, &shell_for_tests(), None)
             .expect("spawn should succeed");
 
         // When reading the session ids of the test process and the shell

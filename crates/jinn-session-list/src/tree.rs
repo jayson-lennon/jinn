@@ -198,6 +198,7 @@ mod tests {
             ancestor_continuations: vec![],
             is_last_child: false,
             is_subagent: false,
+            is_automated: false,
             is_bot: false,
             is_bot_prepping: false,
             bot_fires_on_parent_completion: false,

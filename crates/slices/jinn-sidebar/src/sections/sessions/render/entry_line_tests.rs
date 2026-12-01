@@ -43,6 +43,7 @@ fn tree_entry(
         ancestor_continuations,
         is_last_child,
         is_subagent,
+        is_automated: false,
         has_live_term: false,
         is_bot: false,
         is_bot_prepping: false,
@@ -199,6 +200,7 @@ fn assembled_line_includes_tree_prefix_for_non_root() {
         ancestor_continuations: vec![true],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -234,6 +236,7 @@ fn assembled_line_has_no_tree_prefix_for_root() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -270,6 +273,7 @@ fn assembled_line_has_tree_prefix_span_for_child() {
         ancestor_continuations: vec![true],
         is_last_child: false,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -310,6 +314,7 @@ fn title_is_truncated_more_at_higher_depth() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -329,6 +334,7 @@ fn title_is_truncated_more_at_higher_depth() {
         ancestor_continuations: vec![true, true, true],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -398,6 +404,53 @@ fn non_bot_row_does_not_use_the_bot_theme_token() {
 }
 
 // ---------------------------------------------------------------------------
+// automated rows: their own color, the ordinary symbol
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+fn automated_row_uses_the_automated_theme_token() {
+    // Given an automated entry, not selected, not active.
+    let theme = default_theme();
+    let entry = SessionEntry {
+        is_automated: true,
+        is_active: false,
+        ..tree_entry(0, vec![], true, false)
+    };
+
+    // When the entry's title style is computed.
+    let style = crate::sections::sessions::render::entry_line::entry_title_style(&entry, &theme);
+
+    // Then the row is tinted with the automated token, and neither the
+    // subagent's nor the bot's.
+    assert_eq!(style.fg, Some(theme.automated_fg));
+    assert_ne!(style.fg, Some(theme.subagent_fg));
+    assert_ne!(style.fg, Some(theme.bot_fg));
+}
+
+#[rstest::rstest]
+fn an_automated_session_is_listed_as_its_own_kind_not_a_subagent() {
+    // Given a session whose origin is `Automated`, loaded and listed the
+    // way the sidebar lists every session.
+    let mut state = jinn_kernel::AppState::default_with_scope_focus();
+    state
+        .active_session_mut()
+        .set_origin(jinn_session_msg::SessionOrigin::Automated);
+
+    // When collecting the visible sessions.
+    let entries = crate::sections::sessions::state::sorted_open_sessions(&state);
+    let active_id = state.session.active_session_id().clone();
+
+    // Then its row carries the automated flag and not the subagent's — the
+    // two are independent, so the row takes the ordinary symbol.
+    let entry = entries
+        .iter()
+        .find(|e| e.id == active_id)
+        .expect("the active session is listed");
+    assert!(entry.is_automated, "automated origin must set is_automated");
+    assert!(!entry.is_subagent, "automated is not the subagent kind");
+}
+
+// ---------------------------------------------------------------------------
 // assemble_entry_line - active arrow at depth > 0
 // ---------------------------------------------------------------------------
 
@@ -417,6 +470,7 @@ fn active_arrow_shows_at_depth_greater_than_zero() {
         ancestor_continuations: vec![true, true],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -457,6 +511,7 @@ fn tree_prefix_uses_muted_text_color() {
         ancestor_continuations: vec![true],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -527,6 +582,7 @@ fn sidebar_marks_child_with_symbol() {
         ancestor_continuations: vec![true],
         is_last_child: true,
         is_subagent: true,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -576,6 +632,7 @@ fn sidebar_omits_symbol_for_regular_session() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -611,6 +668,7 @@ fn sidebar_shows_live_term_symbol_for_session_with_terminal() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -647,6 +705,7 @@ fn sidebar_omits_live_term_symbol_for_session_without_terminal() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent: false,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -682,6 +741,7 @@ fn sidebar_live_term_symbol_consumes_truncation_budget() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent,
+        is_automated: false,
         is_bot: false,
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
@@ -736,6 +796,7 @@ fn sidebar_symbol_consumes_truncation_budget() {
         ancestor_continuations: vec![],
         is_last_child: true,
         is_subagent,
+        is_automated: false,
         has_live_term: false,
         is_bot: false,
         is_bot_prepping: false,
@@ -866,6 +927,7 @@ fn in_flight_tint_covers_every_span() {
         is_last_child: true,
         has_live_term: true,
         is_subagent: true,
+        is_automated: false,
         ..entry_with_in_flight(true)
     };
     let theme = default_theme();

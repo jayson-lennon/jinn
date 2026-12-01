@@ -11,8 +11,17 @@ Two verbs, two jobs. **`/send` is strictly delivery** into an existing live
 session — bot sessions are refused — and answers with an ack, not a reply.
 **`/run` is the one external path that creates a session**: it builds a
 fresh one from the request's prompt and profile, runs the turn, answers
-with the reply, and archives the session. The listener binds loopback only,
-and the OS user boundary is the security model, same as the canvas server.
+with the reply, and archives the session. That session is an **automated**
+session — its own kind, yellow in the session list, `[automated]` on the
+status row — and it is parented to the session that ran the script when a
+jinn session did: the bash tool exports `JINN_SESSION_ID` to every command
+it runs, and the Luau host's `http` capability stamps it on every request
+as `X-Jinn-Session`, so a script's `POST /run` names its caller without the
+script knowing any session id. The parent is provenance only — nothing
+reports the run's completion back to it (that is what bots are for) — but
+cancelling the parent stops the run, like any child. The listener binds
+loopback only, and the OS user boundary is the security model, same as the
+canvas server.
 
 ## Find instances
 
