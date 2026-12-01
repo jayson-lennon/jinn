@@ -2,6 +2,8 @@
 
 ## (development)
 
+- (webui) Add teardown to hamburger menu
+
 ## 2026-11-30 v1.35.0
 
 - Add instructions for single file applet export.
