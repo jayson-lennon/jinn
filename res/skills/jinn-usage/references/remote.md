@@ -52,38 +52,43 @@ Errors are named sentences, exit 1: unknown `--session`, unknown
 
 ## Run: one provider request, reply in hand
 
-`jinn remote run` sends a prompt with everything a turn needs — tool set,
-skill set, MCP servers, model, persona — and **waits for the reply**. The
-instance builds a fresh session for it, runs the turn, and archives the
-session once the reply is out. The reply text goes to **stdout**; one
+`jinn remote run` sends a prompt and a model — plus whatever else you
+name: a tool set, a skill set, MCP servers, a persona — and **waits for
+the reply**. The instance builds a fresh session for it, runs the turn,
+and archives the session once the reply is out. **Nothing is
+inherited**: a run starts as the bare model, and every knob you omit
+means *none of that thing*. The reply text goes to **stdout**; one
 outcome line goes to **stderr**. Exit is 0 on success, 1 on an error or a
 timeout, 2 on a bad flag.
 
 ```bash
-# A prompt from the command line, with an allow-list of tools.
-jinn remote run --prompt "summarize this" --tools allow:read,grep
+# The minimum: a prompt and a model — the bare model, nothing else.
+jinn remote run --prompt "hello world" --model zai/glm-5.3-flash
 
-# A prompt from a file, the configured default tool set, a specific model.
-jinn remote run --prompt-file prompt.md --model openrouter/anthropic/claude-sonnet-4
+# Add an allow-list of tools.
+jinn remote run --prompt "summarize this" --model openrouter/anthropic/claude-sonnet-4 --tools allow:read,grep
 
 # The prompt on stdin, every knob named.
 some-cmd | jinn remote run --prompt-file - \
+  --model openrouter/openai/gpt-5 \
   --tools allow:read,grep,edit --skills allow:rust-programming \
   --mcp github,filesystem --persona reviewer --reasoning-effort high \
-  --model openrouter/openai/gpt-5 --timeout 900
+  --static-section --context-files --timeout 900
 ```
 
 | Flag                      | Meaning                                                                                         |
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | `--prompt <text>`         | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error       |
 | `--prompt-file <path>`    | Read the prompt from this file; `-` reads stdin                                                 |
-| `--tools <mode:names>`    | `allow:read,grep` or `deny:bash` — the `[tools.tool_filter]` spelling; absent = the configured default. Globs are allowed (`deny:spawn_*`) |
-| `--skills <mode:names>`   | Same shape for the skill filter                                                                 |
-| `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = the auto-enabled set      |
-| `--model <id>`            | An expanded `provider/model` id or a configured alias; absent inherits the active session's     |
+| `--model <id>`            | **Required.** An expanded `provider/model` id or a configured alias                              |
+| `--tools <mode:names>`    | `allow:read,grep` or `deny:bash` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
+| `--skills <mode:names>`   | Same shape for the skill filter; absent = no skills                                             |
+| `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
+| `--persona <name>`        | A loaded persona; absent is `empty`, the shipped one with no body                                |
+| `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                 |
+| `--static-section`        | Discover the user's `_static.md` into the run's system prompt; off by default                    |
+| `--context-files`         | Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd; off by default                              |
 | `--endpoint <tag>`        | Must name the model's pinned endpoint (see below); absent = no check                            |
-| `--persona <name>`        | A loaded persona; absent inherits the active session's                                         |
-| `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`                                                 |
 | `--timeout <secs>`        | How long the instance holds the turn; `0` (default) = the instance's ten-minute default        |
 | `--instance <pid>`        | Target a specific instance; the default target is the newest                                  |
 
@@ -153,24 +158,33 @@ The send body is `{"session_id": …, "text": …, "mode": "queue"|"steer"}`;
 ```bash
 PORT=$(jinn remote instances | awk 'NR==2{print $2}')
 
+# The minimum: a prompt and a model.
 curl -s -X POST http://127.0.0.1:$PORT/run \
   -H 'Content-Type: application/json' \
-  -d '{"prompt":"summarize this","tools":{"mode":"allow","names":["read","grep"]},"model":"openrouter/anthropic/claude-sonnet-4"}'
+  -d '{"prompt":"hello world","model":"zai/glm-5.3-flash"}'
 # → {"text":"…the reply…","outcome":"succeeded","session_id":"01a1a05a-…"}
+
+# With tools and a persona added.
+curl -s -X POST http://127.0.0.1:$PORT/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"summarize this","model":"openrouter/anthropic/claude-sonnet-4","tools":{"mode":"allow","names":["read","grep"]},"persona":"reviewer"}'
 ```
 
-The body is the `RunRequest`:
+The body is the `RunRequest`. **`prompt` and `model` are required;
+every other field is a knob you add, and absent means none of it:**
 
-| Field               | Shape                                             | Absent means                                |
-| ------------------- | ------------------------------------------------- | ------------------------------------------- |
-| `prompt`            | string, required, non-blank                       | —                                           |
-| `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | the configured `[tools]`/`[skills]` default |
-| `mcp`               | `[name, …]`                                       | the auto-enabled `[mcp.*]` set              |
-| `model`             | string: an expanded id or an alias                | the active session's model                  |
-| `endpoint`          | string: the model's pinned tag                    | no check                                    |
-| `persona`           | string: a loaded persona's name                   | the active session's persona                |
-| `reasoning_effort`  | one of the lowercase level names                  | the active session's                        |
-| `timeout_secs`      | integer; `0` = the default                        | the ten-minute default                      |
+| Field               | Shape                                             | Absent means         |
+| ------------------- | ------------------------------------------------- | -------------------- |
+| `prompt`            | string, required, non-blank                       | —                    |
+| `model`             | string: an expanded id or an alias. **Required**  | —                    |
+| `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
+| `mcp`               | `[name, …]`                                       | no server            |
+| `persona`           | string: a loaded persona's name                   | `empty`, no body     |
+| `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
+| `static_section`    | `true`                                            | `_static.md` skipped |
+| `context_files`     | `true`                                            | context files skipped |
+| `endpoint`          | string: the model's pinned tag                    | no check             |
+| `timeout_secs`      | integer; `0` = the default                        | the ten-minute default |
 
 The reply is `{"text": …, "outcome": "succeeded"|"error"|"canceled", "session_id": …}`.
 `text` is the last thing the assistant wrote — the error text when the
@@ -181,6 +195,7 @@ turn.
 | Situation                     | Status | Error body says                          |
 | ----------------------------- | ------ | ---------------------------------------- |
 | `prompt` missing or blank     | 400    | `prompt must not be empty`               |
+| `model` missing               | 400    | `model must be named: a run inherits nothing` |
 | Unknown `model`               | 400    | `unknown model: …`                       |
 | Unknown `persona`             | 400    | `unknown persona: …`                     |
 | Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
@@ -221,8 +236,12 @@ dashboard row names the new port.
 - **`/run` is synchronous and serial.** One request is one session; the
   instance runs as many as arrive concurrently, and the caller owns any
   batching or parallelism. For a Luau loop over a file of prompts, see
-  `luau.md`'s "Talking to a running jinn".
-- **A run's tool filter is always concrete.** Even with no `--tools` and
-  no configured `[tools.tool_filter]`, the run carries an explicit filter
-  holding the four withheld names, so the result is the same from every
-  starting point.
+  `luau.md`'s "Make a provider request".
+- **A run inherits nothing.** Not the active session's model or cwd,
+  not the instance's `[tools]`/`[skills]` filters, not its auto-enabled
+  MCP servers, not `_static.md` or the cwd's `AGENTS.md`. The request
+  names what it wants; what it leaves out is off. (`model` is the one
+  required field, because there is no "no model".)
+- **A run's tool filter is always concrete.** Even with no `--tools`, the
+  run carries an explicit allow-nothing filter holding the four withheld
+  names, so the result is the same from every starting point.

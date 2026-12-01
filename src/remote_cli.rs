@@ -46,6 +46,8 @@ pub enum RemoteClientError {
     BadFlag(String),
     /// Neither `--prompt` nor `--prompt-file` was given.
     NoPrompt,
+    /// `--model` was not given. A run inherits nothing, so it has to.
+    NoModel,
     /// The `--prompt-file` path could not be read.
     PromptRead(String),
 }
@@ -75,9 +77,28 @@ impl RemoteClientError {
             Self::Http => "the request to the instance failed".to_owned(),
             Self::BadFlag(sentence) => sentence.clone(),
             Self::NoPrompt => "give a prompt: --prompt <text> or --prompt-file <path>".to_owned(),
+            Self::NoModel => "name a model: --model <provider/model>".to_owned(),
             Self::PromptRead(path) => format!("could not read the prompt file `{path}`"),
         }
     }
+}
+
+/// The `jinn remote run` flags that shape the request, as clap parsed
+/// them — one struct so `build_run_request` reads them by name and a new
+/// knob is a field, not an eleventh positional parameter. `--timeout`
+/// and `--instance` stay out: they shape the call, not the request.
+struct RunFlags {
+    prompt: Option<String>,
+    prompt_file: Option<String>,
+    tools: Option<String>,
+    skills: Option<String>,
+    mcp: Vec<String>,
+    model: Option<String>,
+    endpoint: Option<String>,
+    persona: Option<String>,
+    reasoning_effort: Option<String>,
+    static_section: bool,
+    context_files: bool,
 }
 
 /// Runs the `jinn remote` subcommand. Called from `prepare` before any
@@ -114,21 +135,25 @@ pub fn run(
             endpoint,
             persona,
             reasoning_effort,
+            static_section,
+            context_files,
             timeout,
             instance,
         } => {
-            let built = match build_run_request(
-                prompt.as_deref(),
-                prompt_file.as_deref(),
-                tools.as_deref(),
-                skills.as_deref(),
+            let flags = RunFlags {
+                prompt,
+                prompt_file,
+                tools,
+                skills,
                 mcp,
                 model,
                 endpoint,
                 persona,
-                reasoning_effort.as_deref(),
-                timeout,
-            ) {
+                reasoning_effort,
+                static_section,
+                context_files,
+            };
+            let built = match build_run_request(&flags, timeout) {
                 Ok(request) => request,
                 Err(error) => return Err(Report::new(error)),
             };
@@ -205,31 +230,38 @@ fn read_prompt(
 }
 
 /// Assembles the request from the flags, parsing the structured ones.
-fn build_run_request(
-    prompt: Option<&str>,
-    prompt_file: Option<&str>,
-    tools: Option<&str>,
-    skills: Option<&str>,
-    mcp: Vec<String>,
-    model: Option<String>,
-    endpoint: Option<String>,
-    persona: Option<String>,
-    reasoning_effort: Option<&str>,
-    timeout: u64,
-) -> Result<RunRequest, RemoteClientError> {
-    let prompt = read_prompt(prompt, prompt_file)?;
-    let tools = tools.map(parse_filter).transpose()?;
-    let skills = skills.map(parse_filter).transpose()?;
-    let reasoning_effort = reasoning_effort.map(parse_effort).transpose()?;
+fn build_run_request(flags: &RunFlags, timeout: u64) -> Result<RunRequest, RemoteClientError> {
+    let prompt = read_prompt(flags.prompt.as_deref(), flags.prompt_file.as_deref())?;
+    let tools = flags.tools.as_deref().map(parse_filter).transpose()?;
+    let skills = flags.skills.as_deref().map(parse_filter).transpose()?;
+    let reasoning_effort = flags
+        .reasoning_effort
+        .as_deref()
+        .map(parse_effort)
+        .transpose()?;
+    let model = flags
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .ok_or(RemoteClientError::NoModel)?
+        .to_owned();
     Ok(RunRequest {
         prompt,
         tools,
         skills,
-        mcp: mcp.into_iter().filter(|n| !n.is_empty()).collect(),
+        mcp: flags
+            .mcp
+            .iter()
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .collect(),
         model,
-        endpoint,
-        persona,
+        endpoint: flags.endpoint.clone(),
+        persona: flags.persona.clone(),
         reasoning_effort,
+        static_section: flags.static_section.then_some(true),
+        context_files: flags.context_files.then_some(true),
         timeout_secs: (timeout > 0).then_some(timeout),
     })
 }
@@ -456,6 +488,7 @@ mod tests {
     )]
 
     use super::RemoteClientError;
+    use super::RunFlags;
     use super::build_run_request;
     use super::parse_effort;
     use super::parse_filter;
@@ -524,24 +557,29 @@ mod tests {
         assert!(matches!(result, Err(RemoteClientError::BadFlag(s)) if s.contains("ultra")));
     }
 
+    /// Flags carrying exactly a prompt and a model — the minimal request.
+    fn minimal_flags() -> RunFlags {
+        RunFlags {
+            prompt: Some("hi".to_owned()),
+            prompt_file: None,
+            tools: None,
+            skills: None,
+            mcp: Vec::new(),
+            model: Some("prov/model".to_owned()),
+            endpoint: None,
+            persona: None,
+            reasoning_effort: None,
+            static_section: false,
+            context_files: false,
+        }
+    }
+
     #[rstest::rstest]
     #[test]
     fn build_run_request_keeps_a_zero_timeout_as_absent() {
         // Given flags with the default timeout of zero.
         // When building the request.
-        let request = build_run_request(
-            Some("hi"),
-            None,
-            None,
-            None,
-            Vec::new(),
-            None,
-            None,
-            None,
-            None,
-            0,
-        )
-        .expect("builds");
+        let request = build_run_request(&minimal_flags(), 0).expect("builds");
 
         // Then no timeout is sent, so the server applies its own default.
         assert_eq!(request.timeout_secs, None);
@@ -555,22 +593,62 @@ mod tests {
     #[test]
     fn build_run_request_refuses_when_no_prompt_is_given() {
         // Given flags with neither a prompt nor a prompt file.
+        let mut flags = minimal_flags();
+        flags.prompt = None;
+
         // When building the request.
-        let result = build_run_request(
-            None,
-            None,
-            None,
-            None,
-            Vec::new(),
-            None,
-            None,
-            None,
-            None,
-            0,
-        );
+        let result = build_run_request(&flags, 0);
 
         // Then the refusal is the no-prompt one.
         assert!(matches!(result, Err(RemoteClientError::NoPrompt)));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn build_run_request_refuses_when_no_model_is_given() {
+        // Given flags with no model.
+        let mut flags = minimal_flags();
+        flags.model = None;
+
+        // When building the request.
+        let result = build_run_request(&flags, 0);
+
+        // Then the refusal is the no-model one.
+        assert!(matches!(result, Err(RemoteClientError::NoModel)));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn build_run_request_leaves_every_knob_absent_by_default() {
+        // Given the minimal flags.
+        // When building the request.
+        let request = build_run_request(&minimal_flags(), 0).expect("builds");
+
+        // Then no optional knob is set: the server reads each as "none".
+        assert_eq!(request.tools, None);
+        assert_eq!(request.skills, None);
+        assert!(request.mcp.is_empty());
+        assert_eq!(request.persona, None);
+        assert_eq!(request.static_section, None);
+        assert_eq!(request.context_files, None);
+        assert!(!request.wants_environment_discovery());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn build_run_request_turns_the_two_discovery_flags_into_knobs() {
+        // Given flags with both discovery switches on.
+        let mut flags = minimal_flags();
+        flags.static_section = true;
+        flags.context_files = true;
+
+        // When building the request.
+        let request = build_run_request(&flags, 0).expect("builds");
+
+        // Then both knobs are set and discovery is wanted.
+        assert_eq!(request.static_section, Some(true));
+        assert_eq!(request.context_files, Some(true));
+        assert!(request.wants_environment_discovery());
     }
     use jinn_remote_msg::registry::{self, InstanceEntry};
     use jinn_testutil::TestRoot;

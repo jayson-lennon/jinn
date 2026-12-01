@@ -85,27 +85,46 @@ jinn luau run summarize.luau          # runs with the default 30s budget
 jinn luau check summarize.luau        # syntax-gate before running
 ```
 
-## Talking to a running jinn
+## Make a provider request (a model reply from a script)
 
-`jinn.http.request` reaches a running jinn's loopback control surface the
-same way `curl` does — and that is how a script gets a model reply with
-tools, skills, and MCP servers behind it, without re-implementing any of
-that in Lua. The surface's `POST /run` takes a prompt plus a profile and
-**holds the connection until the turn finishes**, so one `jinn.http.request`
-call is one provider request and its reply. (`remote.md` has the full body
-and the error table; `jinn remote instances` prints the port.)
+The `jinn` table has no `jinn.llm`, and Luau itself talks to no provider.
+A **provider request** — a prompt plus a model, with tools, skills, and
+MCP servers behind it — is made by a **running jinn instance**, over its
+loopback control surface: the script's `jinn.http.request` posts to
+`POST /run`, and the instance **holds the connection until the turn
+finishes** and answers with the reply. One call is one request and its
+reply, and the whole agent stack (tool loop, skills scan, prompt
+assembly) is the instance's job, not the script's.
+
+**Two prerequisites.** A jinn must be **running** (any TUI or web UI
+instance), and the script needs its **port**:
+
+```bash
+jinn remote instances        # PID  PORT  STARTED  CWD — the newest row is the default target
+```
+
+Pass the port in as `jinn.args[1]`, or read the registry file the same
+way `jinn remote instances` does. Everything below is
+`http://127.0.0.1:<port>/run`. (`remote.md` has the full body, the error
+table, and the `jinn remote run` CLI for the same call without a script.)
+
+**The minimal request is `prompt` + `model`, and nothing else is
+inherited.** A `POST /run` session starts as the bare model: no persona
+text, no tools, no skills, no MCP servers, no `_static.md`, no
+`AGENTS.md` from the cwd. The instance's own defaults and the active
+session's settings are never picked up — the script builds up exactly
+what it wants, knob by knob. This is the test case to start with:
 
 ```lua
--- one-run.luau — one prompt, one reply
+-- hello.luau — one prompt to one model, nothing else
 local port = jinn.args[1]             -- from `jinn remote instances`
 local res = jinn.http.request{
     url = "http://127.0.0.1:" .. port .. "/run",
     method = "POST",
     headers = { ["content-type"] = "application/json" },
     body = jinn.json.encode({
-        prompt = "summarize this",
-        tools = { mode = "allow", names = { "read", "grep" } },
-        model = "openrouter/anthropic/claude-sonnet-4",
+        prompt = "hello world",
+        model = "zai/glm-5.3-flash",
     }),
 }
 if res.status ~= 200 then
@@ -115,6 +134,30 @@ end
 print(jinn.json.decode(res.body).text)
 return 0
 ```
+
+```bash
+jinn luau --timeout 0 run hello.luau <port>
+```
+
+**The knobs, and what each one adds.** Every knob is optional; absent
+means *none of that thing*.
+
+| Knob             | Adds                                                        | Shape                                                  |
+| ---------------- | ----------------------------------------------------------- | ------------------------------------------------------ |
+| `model`          | **Required.** An expanded `provider/model` id or an alias    | `"zai/glm-5.3-flash"`                                 |
+| `tools`          | The tools the run may use, as a `[tools.tool_filter]` filter | `{"mode":"allow","names":["read","grep"]}`             |
+| `skills`         | The skills it may load, same shape                           | `{"mode":"allow","names":["rust-programming"]}`        |
+| `mcp`            | Configured `[mcp.<name>]` servers to enable                 | `["github"]`                                          |
+| `persona`        | A persona body in the system prompt; absent is `empty`      | `"reviewer"`                                           |
+| `reasoning_effort` | The model's reasoning level                                | `"high"`                                              |
+| `static_section` | The user's `_static.md` in the system prompt                | `true`                                                |
+| `context_files`  | `AGENTS.md`/`CLAUDE.md` from the run's cwd                  | `true`                                                |
+| `endpoint`       | A check that the model pins this routing tag                | `"anthropic"`                                         |
+| `timeout_secs`   | How long the instance holds the turn (default 600)          | `900`                                                 |
+
+`conclude`, `notify_parent`, `spawn_subagent`, and `load_bot` are
+withheld whatever `tools` says — they only mean something inside a
+session tree. The run's cwd is the directory `jinn` was launched in.
 
 **Set `--timeout 0` on the jinn side.** `jinn luau --timeout 0 run …`
 disables the script's thirty-second wall clock; a turn with tools takes

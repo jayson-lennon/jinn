@@ -55,13 +55,18 @@ use marked_path::MarkedPathBuf;
 /// The model the fixture registry knows.
 const MODEL: &str = "testprov/testmodel";
 
-/// What the fake turn saw for one run: the prompt and the profile the
-/// request built.
+/// What the fake turn saw for one run: the prompt and every profile
+/// fact the bare-run assertion reads.
 #[derive(Debug, Clone)]
 struct SeenRun {
     prompt: String,
     tool_filter: Option<jinn_core_types::NameFilter>,
+    skill_filter: Option<jinn_core_types::NameFilter>,
     model: ModelSelection,
+    persona: String,
+    mcp: std::collections::BTreeSet<String>,
+    cwd: MarkedPathBuf<Absolute>,
+    skips_environment_discovery: bool,
 }
 
 /// The whole fixture: harness, server on an ephemeral port, the fake turn.
@@ -106,7 +111,15 @@ impl Server {
         let personas = {
             let slices = Slices::new();
             slices
-                .register::<Personas>(personas_slot(), Personas::default())
+                .register::<Personas>(
+                    personas_slot(),
+                    Personas::new(vec![jinn_slices::persona::Persona {
+                        name: jinn_remote_msg::EMPTY_PERSONA_NAME.to_owned(),
+                        description: String::new(),
+                        body: String::new(),
+                        handoff_prompt: String::new(),
+                    }]),
+                )
                 .expect("slot is free")
         };
         let run = RunCtx::new(
@@ -168,19 +181,21 @@ async fn spawn_fake_turn(
             for msg in msgs {
                 let id = msg.session_id.clone();
                 let prompt = msg.entry.text();
-                let profile = {
+                let seen_run = {
                     let guard = state.read();
-                    guard
-                        .session
-                        .get(&id)
-                        .map(|s| (s.profile().tool_filter.clone(), s.profile().model.clone()))
-                };
-                if let Some((tool_filter, model)) = profile {
-                    seen.lock().push(SeenRun {
+                    guard.session.get(&id).map(|s| SeenRun {
                         prompt: prompt.clone(),
-                        tool_filter,
-                        model,
-                    });
+                        tool_filter: s.profile().tool_filter.clone(),
+                        skill_filter: s.profile().skill_filter.clone(),
+                        model: s.profile().model.clone(),
+                        persona: s.persona_name().to_owned(),
+                        mcp: s.enabled_mcp_servers().clone(),
+                        cwd: s.cwd().clone(),
+                        skips_environment_discovery: s.skips_environment_discovery(),
+                    })
+                };
+                if let Some(seen_run) = seen_run {
+                    seen.lock().push(seen_run);
                 }
                 state.with_session(|view| {
                     view.session
@@ -206,10 +221,12 @@ fn write(root: &TestRoot, name: &str, contents: &str) -> MarkedPathBuf<Absolute>
     path
 }
 
-/// The sample script's path, beside this test's source.
-fn sample_script() -> MarkedPathBuf<Absolute> {
+/// A sample script's path, beside this test's source.
+fn sample_script(name: &str) -> MarkedPathBuf<Absolute> {
     <MarkedPathBuf<Absolute>>::new(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples/batch.luau"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/samples")
+            .join(name),
     )
     .expect("script path is absolute")
 }
@@ -219,10 +236,11 @@ fn sample_script() -> MarkedPathBuf<Absolute> {
 /// The Luau runner builds its own tokio runtime, which must not be built
 /// or dropped inside this test's async context — so the call rides a
 /// blocking thread and the inner runtime never touches the outer one.
-async fn run_sample(args: Vec<String>) -> jinn_luau::commands::CommandOutcome {
+async fn run_sample(script: &str, args: Vec<String>) -> jinn_luau::commands::CommandOutcome {
+    let script = sample_script(script);
     tokio::task::spawn_blocking(move || {
         jinn_luau::commands::run(
-            &jinn_luau::RunMode::Script(sample_script()),
+            &jinn_luau::RunMode::Script(script),
             args,
             jinn_luau::Timeout::Secs(60),
         )
@@ -254,12 +272,15 @@ async fn sample_batch_script_appends_replies_in_input_order() {
     let template = write(&root, "template.json", &template_json());
 
     // When the sample script runs against it.
-    let outcome = run_sample(vec![
-        input.as_path().display().to_string(),
-        output.as_path().display().to_string(),
-        server.base_url.clone(),
-        template.as_path().display().to_string(),
-    ])
+    let outcome = run_sample(
+        "batch.luau",
+        vec![
+            input.as_path().display().to_string(),
+            output.as_path().display().to_string(),
+            server.base_url.clone(),
+            template.as_path().display().to_string(),
+        ],
+    )
     .await;
 
     // Then it exits 0, two replies land in input order, and two prompts ran.
@@ -285,12 +306,15 @@ async fn sample_batch_script_passes_the_profile_through() {
     let template = write(&root, "template.json", &template_json());
 
     // When the sample script runs against it.
-    let outcome = run_sample(vec![
-        input.as_path().display().to_string(),
-        output.as_path().display().to_string(),
-        server.base_url.clone(),
-        template.as_path().display().to_string(),
-    ])
+    let outcome = run_sample(
+        "batch.luau",
+        vec![
+            input.as_path().display().to_string(),
+            output.as_path().display().to_string(),
+            server.base_url.clone(),
+            template.as_path().display().to_string(),
+        ],
+    )
     .await;
 
     // Then the run session carried the template's filter and model verbatim,
@@ -320,15 +344,22 @@ async fn sample_batch_script_exits_nonzero_when_the_server_refuses() {
     let root = TestRoot::new();
     let input = write(&root, "in.txt", "a line\n");
     let output = root.join_str("out.txt").expect("name joins");
-    let template = write(&root, "template.json", r#"{"mcp":["ghost"]}"#);
+    let template = write(
+        &root,
+        "template.json",
+        r#"{"model":"testprov/testmodel","mcp":["ghost"]}"#,
+    );
 
     // When the sample script runs against it.
-    let outcome = run_sample(vec![
-        input.as_path().display().to_string(),
-        output.as_path().display().to_string(),
-        server.base_url.clone(),
-        template.as_path().display().to_string(),
-    ])
+    let outcome = run_sample(
+        "batch.luau",
+        vec![
+            input.as_path().display().to_string(),
+            output.as_path().display().to_string(),
+            server.base_url.clone(),
+            template.as_path().display().to_string(),
+        ],
+    )
     .await;
 
     // Then it exits 1 and wrote no reply.
@@ -336,4 +367,50 @@ async fn sample_batch_script_exits_nonzero_when_the_server_refuses() {
     assert_eq!(outcome.status, jinn_luau::ExitStatus(1));
     let written = std::fs::read_to_string(output.as_path()).expect("output reads");
     assert_eq!(written, "");
+}
+
+/// The fixture server's port, stripped of its `http://127.0.0.1:` prefix —
+/// the shape a sample script expects in `jinn.args[1]`.
+fn port_of(server: &Server) -> String {
+    server
+        .base_url
+        .strip_prefix("http://127.0.0.1:")
+        .expect("the base url carries the port")
+        .to_owned()
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hello_script_leaves_the_run_session_bare() {
+    // Given a server, and the hello script run against it.
+    let server = Server::boot().await;
+    let outcome = run_sample("hello.luau", vec![port_of(&server), MODEL.to_owned()]).await;
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "{:?}",
+        outcome.lines
+    );
+
+    // Then the run session the server built carries nothing the request
+    // did not name: no tools, no skills, no MCP servers, the empty persona,
+    // no environment discovery, and the instance's own cwd.
+    let seen = server.seen.lock();
+    assert_eq!(seen.len(), 1);
+    let run = seen.first().expect("one run was seen");
+    assert_eq!(run.prompt, "hello world");
+    assert!(!run.tool_filter.as_ref().expect("a filter").permits("read"));
+    assert!(
+        !run.skill_filter
+            .as_ref()
+            .expect("a filter")
+            .permits("any-skill")
+    );
+    assert!(run.mcp.is_empty());
+    assert_eq!(run.persona, jinn_remote_msg::EMPTY_PERSONA_NAME);
+    assert!(run.skips_environment_discovery);
+    assert_eq!(
+        run.cwd.as_path(),
+        std::env::current_dir().expect("cwd").as_path()
+    );
 }

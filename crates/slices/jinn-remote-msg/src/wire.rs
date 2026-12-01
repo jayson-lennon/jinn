@@ -121,6 +121,13 @@ pub const MAX_RUN_TIMEOUT_SECS: u64 = 3600;
 /// the same tool list.
 pub const WITHHELD_TOOLS: &[&str] = &["conclude", "notify_parent", "spawn_subagent", "load_bot"];
 
+/// The persona a `POST /run` session carries when the request names none:
+/// the shipped persona whose body is empty, so the system prompt carries
+/// no persona block at all. A run is a provider call; the caller builds
+/// up the prompt it wants, and a default identity would be a part it
+/// never asked for.
+pub const EMPTY_PERSONA_NAME: &str = "empty";
+
 /// Withholds every name in [`WITHHELD_TOOLS`] from `filter`, whichever
 /// mode it is in.
 ///
@@ -146,43 +153,54 @@ pub fn run_tool_permits(filter: &NameFilter, name: &str) -> bool {
 /// `POST /run` — one provider request: a prompt run in a fresh session
 /// built from the request's profile, answered when the turn ends.
 ///
-/// Every optional field replaces what the instance would otherwise
-/// supply: the tool and skill filters replace the configured `[tools]`
-/// and `[skills]` defaults, `mcp` replaces the auto-enabled servers when
-/// non-empty, `model` and `persona` replace the active session's. An
-/// absent field is the configured default, never "nothing".
+/// **`prompt` and `model` are the whole required surface; every other
+/// knob defaults to nothing.** An absent `tools` permits no tools (beyond
+/// the always-withheld list, which is withheld either way), an absent
+/// `skills` loads no skills, an absent `mcp` enables no server, an absent
+/// `persona` is the shipped `empty` persona, and the static
+/// `_static.md` section and project context files are not discovered.
+/// Nothing is inherited from the active session or the instance's
+/// configured defaults: the caller builds up exactly what it wants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunRequest {
     /// The prompt, run as the session's one user turn.
     pub prompt: String,
     /// The tools the run may use, as a `[tools.tool_filter]`-shaped
-    /// filter. Absent reads as the configured default filter.
+    /// filter. Absent permits no tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<NameFilter>,
     /// The skills the run may load, as a `[skills.skill_filter]`-shaped
-    /// filter. Absent reads as the configured default filter.
+    /// filter. Absent loads no skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<NameFilter>,
     /// The configured `[mcp.<name>]` servers to enable for the run. An
-    /// empty set reads as the configured auto-enabled set.
+    /// empty set enables none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub mcp: BTreeSet<String>,
     /// The model, as an expanded `provider/model` id or a configured
-    /// alias. Absent inherits the active session's model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+    /// alias. Required.
+    pub model: String,
     /// The routing endpoint tag the run's model must already pin. A pin
     /// is a per-model default in `providers.toml`, so this field can
     /// only confirm the pin, never set one; a tag the model does not
     /// pin is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    /// The persona name. Absent inherits the active session's persona.
+    /// The persona name. Absent is [`EMPTY_PERSONA_NAME`], the shipped
+    /// persona with no body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
-    /// The reasoning effort. Absent inherits the active session's.
+    /// The reasoning effort. Absent is the model's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// `true` discovers the user's `_static.md` into the run's system
+    /// prompt. Absent or `false` skips it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_section: Option<bool>,
+    /// `true` discovers `AGENTS.md`/`CLAUDE.md` from the run's cwd into
+    /// the system prompt. Absent or `false` skips them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_files: Option<bool>,
     /// How long the server holds the connection for the turn. `0` or
     /// absent reads as [`DEFAULT_RUN_TIMEOUT_SECS`]; above
     /// [`MAX_RUN_TIMEOUT_SECS`] is refused.
@@ -199,6 +217,15 @@ impl RunRequest {
             Some(secs) if secs > 0 => secs,
             _ => DEFAULT_RUN_TIMEOUT_SECS,
         }
+    }
+
+    /// `true` when the run wants either environment discovery — the
+    /// static section or the project context files. The session-init
+    /// supervisor's two gated writes key off one session flag, so the two
+    /// knobs collapse into it here.
+    #[must_use]
+    pub fn wants_environment_discovery(&self) -> bool {
+        self.static_section == Some(true) || self.context_files == Some(true)
     }
 }
 
@@ -250,10 +277,12 @@ mod tests {
                 names: ["rust-programming".to_owned()].into_iter().collect(),
             }),
             mcp: ["github".to_owned()].into_iter().collect(),
-            model: Some("openrouter/anthropic/claude-sonnet-4".to_owned()),
+            model: "openrouter/anthropic/claude-sonnet-4".to_owned(),
             endpoint: Some("anthropic".to_owned()),
             persona: Some("reviewer".to_owned()),
             reasoning_effort: Some(ReasoningEffort::High),
+            static_section: Some(true),
+            context_files: Some(true),
             timeout_secs: Some(120),
         };
 
@@ -267,17 +296,58 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn a_minimal_run_request_needs_only_a_prompt() {
-        // Given a JSON body carrying nothing but a prompt.
-        let raw = r#"{"prompt":"hello"}"#;
+    fn a_minimal_run_request_needs_only_a_prompt_and_a_model() {
+        // Given a JSON body carrying nothing but a prompt and a model.
+        let raw = r#"{"prompt":"hello","model":"zai/glm-5.3-flash"}"#;
 
         // When parsing.
         let parsed: RunRequest = serde_json::from_str(raw).expect("parse");
 
-        // Then every optional field is absent and the timeout reads as the default.
+        // Then every optional knob is absent, nothing is discovered, and
+        // the timeout reads as the default.
         assert!(parsed.tools.is_none());
+        assert!(parsed.skills.is_none());
         assert!(parsed.mcp.is_empty());
+        assert!(parsed.persona.is_none());
+        assert!(!parsed.wants_environment_discovery());
         assert_eq!(parsed.effective_timeout_secs(), DEFAULT_RUN_TIMEOUT_SECS);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_run_request_without_a_model_is_refused_by_the_wire() {
+        // Given a JSON body with a prompt and no model.
+        let raw = r#"{"prompt":"hello"}"#;
+
+        // When parsing.
+        let result: Result<RunRequest, _> = serde_json::from_str(raw);
+
+        // Then the wire refuses it: model is required, never inherited.
+        let error = result.expect_err("model is required on the wire");
+        assert!(error.to_string().contains("model"), "{error}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn either_discovery_knob_alone_asks_for_discovery() {
+        // Given a request with only the static-section knob on.
+        let request = RunRequest {
+            prompt: "hi".to_owned(),
+            model: "m".to_owned(),
+            static_section: Some(true),
+            context_files: None,
+            tools: None,
+            skills: None,
+            mcp: BTreeSet::new(),
+            endpoint: None,
+            persona: None,
+            reasoning_effort: None,
+            timeout_secs: None,
+        };
+
+        // When reading whether discovery is wanted.
+        // Then one knob alone is enough — the two share one session flag.
+        assert!(request.wants_environment_discovery());
     }
 
     #[rstest::rstest]

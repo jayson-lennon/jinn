@@ -320,3 +320,109 @@ async fn resources_changed_re_runs_discovery_for_every_live_session() {
     })
     .await;
 }
+
+/// The environment fixture: a non-blank `_static.md` under `base`'s user
+/// prompts dir (`<base>/config/jinn/prompts`, the layout `AppPaths::new_in`
+/// builds) and an `AGENTS.md` under `<base>/proj`. Returns `proj` as the
+/// session's cwd — the context walk stops at home without scanning it, so
+/// the cwd must be a directory *below* home for the file to be found.
+fn write_environment_files(base: &MarkedPathBuf<Absolute>) -> MarkedPathBuf<Absolute> {
+    let prompts = base
+        .join_all(["config", "jinn", "prompts"])
+        .expect("home root joins bare names");
+    std::fs::create_dir_all(prompts.as_path()).expect("create prompts dir");
+    std::fs::write(
+        prompts
+            .join("_static.md")
+            .expect("prompts joins a bare name"),
+        "STATIC MARKER",
+    )
+    .expect("write _static.md");
+    let proj = base.join("proj").expect("home root joins a bare name");
+    std::fs::create_dir_all(proj.as_path()).expect("create proj dir");
+    std::fs::write(
+        proj.join("AGENTS.md").expect("proj joins a bare name"),
+        "CONTEXT MARKER",
+    )
+    .expect("write AGENTS.md");
+    proj
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_session_opted_out_of_environment_discovery_receives_neither_static_nor_context() {
+    // Given a wired supervisor, a home holding `_static.md` and a project
+    // holding `AGENTS.md`, and the session opted out before any scan runs.
+    let wired = Wired::wire();
+    let cwd = write_environment_files(&wired.home);
+    wired
+        .state
+        .write()
+        .session
+        .get_mut(&wired.session_id)
+        .expect("the active session is in the map")
+        .set_skip_environment_discovery(true);
+
+    // When SessionCreated crosses and discovery settles.
+    wired
+        .fabric
+        .send_to_topic(SessionCreated {
+            session_id: wired.session_id.clone(),
+            cwd: cwd.clone(),
+        })
+        .await;
+    // The skills scan is ungated: it landing proves the run reached the
+    // write phase, so the gated writes below had their chance and skipped.
+    write_skill(&wired.home, "opt-out-probe");
+    wired
+        .fabric
+        .send_to_topic(SessionCreated {
+            session_id: wired.session_id.clone(),
+            cwd: cwd.clone(),
+        })
+        .await;
+    jinn_testutil::wait::wait_for(Duration::from_secs(2), || {
+        wired
+            .state
+            .read()
+            .session
+            .get(&wired.session_id)
+            .is_some_and(|s| !s.discovered_skills().is_empty())
+    })
+    .await;
+
+    // Then the session holds neither the static section nor a context file.
+    let guard = wired.state.read();
+    let session = guard
+        .session
+        .get(&wired.session_id)
+        .expect("the session is in the map");
+    assert_eq!(session.discovered_static_section(), None);
+    assert!(session.discovered_context_files().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_session_that_did_not_opt_out_receives_static_and_context() {
+    // Given the same files, and the session left at its default.
+    let wired = Wired::wire();
+    let cwd = write_environment_files(&wired.home);
+
+    // When SessionCreated crosses and discovery settles.
+    wired
+        .fabric
+        .send_to_topic(SessionCreated {
+            session_id: wired.session_id.clone(),
+            cwd,
+        })
+        .await;
+
+    // Then the worker writes both into the session.
+    jinn_testutil::wait::wait_for(Duration::from_secs(2), || {
+        let guard = wired.state.read();
+        guard.session.get(&wired.session_id).is_some_and(|s| {
+            s.discovered_static_section().is_some() && !s.discovered_context_files().is_empty()
+        })
+    })
+    .await;
+}

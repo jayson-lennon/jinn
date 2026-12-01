@@ -42,6 +42,7 @@ use jinn_slices::{Slices, TypedCell};
 use jinn_testutil::bus_harness::Recorder;
 use jinn_testutil::bus_harness::TestHarness;
 use jinn_testutil::bus_harness::await_recorded;
+use marked_path::MarkedPathAccess as _;
 
 use crate::run::Awaited;
 use crate::run::RunCtx;
@@ -54,17 +55,20 @@ use crate::run::handle_run;
 /// The model the fixture registry knows, as an expanded id.
 const MODEL: &str = "testprov/testmodel";
 
-/// A request with only a prompt, for the tests that vary one field.
+/// A request with exactly a prompt and a model — the minimal request —
+/// for the tests that vary one field.
 fn base_request() -> RunRequest {
     RunRequest {
         prompt: "say hello".to_owned(),
         tools: None,
         skills: None,
         mcp: BTreeSet::new(),
-        model: None,
+        model: MODEL.to_owned(),
         endpoint: None,
         persona: None,
         reasoning_effort: None,
+        static_section: None,
+        context_files: None,
         timeout_secs: None,
     }
 }
@@ -86,12 +90,19 @@ fn provider_entry() -> ProviderEntry {
 
 /// A services container whose registry knows `testprov/testmodel` and
 /// pins it to endpoint `anthropic`, over the harness's bus and system.
-async fn services_over(harness: &TestHarness) -> Services {
+pub(crate) async fn services_over(harness: &TestHarness) -> Services {
     let mut services = Services::new_fake_with_bus(harness.bus()).await;
     // `new_fake_with_bus` keeps a private actor system of its own; the run
     // listener and the test's recorders must share one fabric, so the
     // harness's system is the one the services carry.
     services.trouper_system = harness.system().clone();
+    with_test_registry(services)
+}
+
+/// Replaces the registry of a fake services container with one that
+/// knows `testprov/testmodel` and pins it to endpoint `anthropic`. The
+/// fake's own registry is empty, and every run now has to name a model.
+pub(crate) fn with_test_registry(mut services: Services) -> Services {
     let config = ProvidersConfig {
         providers: [("testprov".to_owned(), provider_entry())]
             .into_iter()
@@ -109,18 +120,23 @@ async fn services_over(harness: &TestHarness) -> Services {
     services
 }
 
-/// A persona catalog holding one persona named `reviewer`.
-fn personas_cell() -> TypedCell<Personas> {
+/// A persona catalog holding the two the tests name: `reviewer`, and the
+/// shipped `empty` one every request resolves to when it names none.
+pub(crate) fn personas_cell() -> TypedCell<Personas> {
+    let persona = |name: &str| Persona {
+        name: name.to_owned(),
+        description: String::new(),
+        body: String::new(),
+        handoff_prompt: String::new(),
+    };
     let slices = Slices::new();
     slices
         .register::<Personas>(
             personas_slot(),
-            Personas::new(vec![Persona {
-                name: "reviewer".to_owned(),
-                description: String::new(),
-                body: String::new(),
-                handoff_prompt: String::new(),
-            }]),
+            Personas::new(vec![
+                persona("reviewer"),
+                persona(jinn_remote_msg::EMPTY_PERSONA_NAME),
+            ]),
         )
         .expect("slot is free")
 }
@@ -184,7 +200,7 @@ impl RecordingFixture {
         let ctx = RunCtx::new(
             State::new(AppState::default()),
             config_layer(""),
-            Services::new_fake_with_bus(bus.clone()).await,
+            with_test_registry(Services::new_fake_with_bus(bus.clone()).await),
             personas_cell(),
             bus,
         )
@@ -194,7 +210,7 @@ impl RecordingFixture {
 }
 
 /// Inserts a session on `MODEL` and makes it active, so inheritance
-/// tests have an active session to inherit from.
+/// tests have something a run must not pick up.
 fn seed_active_session(state: &State) -> SessionId {
     let mut session = ChatSessionState::new();
     session.set_model(ModelSelection::Single(MODEL.to_owned()));
@@ -237,8 +253,9 @@ async fn finish_turn(ctx: &RunCtx, state: &State, run_id: &SessionId, entry: Cha
 
 #[rstest::rstest]
 #[tokio::test]
-async fn run_with_prompt_only_uses_configured_defaults() {
-    // Given a config denying bash, denying one skill, and auto-enabling alpha.
+async fn run_with_prompt_and_model_only_enables_nothing_from_the_config() {
+    // Given a config denying bash, denying one skill, and auto-enabling alpha —
+    // the instance's defaults, which a run must not pick up.
     let fixture = Fixture::new(
         "[tools.tool_filter]\nmode = \"deny\"\nnames = [\"bash\"]\n\
          [skills.skill_filter]\nmode = \"deny\"\nnames = [\"bad-skill\"]\n\
@@ -246,15 +263,85 @@ async fn run_with_prompt_only_uses_configured_defaults() {
     )
     .await;
 
-    // When building a session from a prompt-only request.
+    // When building a session from a prompt-and-model-only request.
     let run = build_session(&fixture.ctx, &base_request()).expect("builds");
 
-    // Then the profile carries the configured filters and the auto-enabled server.
+    // Then no tool and no skill is enabled and no MCP server is — not the
+    // configured filter, not the auto-enabled set.
+    assert!(!run.session.is_tool_enabled("read"));
     assert!(!run.session.is_tool_enabled("bash"));
-    assert!(!run.session.is_skill_enabled("bad-skill"));
+    assert!(!run.session.is_skill_enabled("good-skill"));
+    assert!(run.session.enabled_mcp_servers().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_with_prompt_and_model_only_carries_the_empty_persona() {
+    // Given no persona named in the request.
+    let fixture = Fixture::new("").await;
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+
+    // Then the session's persona is the shipped empty one.
     assert_eq!(
-        run.session.enabled_mcp_servers(),
-        &["alpha".to_owned()].into_iter().collect()
+        run.session.persona_name(),
+        jinn_remote_msg::EMPTY_PERSONA_NAME
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_with_prompt_and_model_only_skips_environment_discovery() {
+    // Given neither discovery knob set.
+    let fixture = Fixture::new("").await;
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+
+    // Then the session opts out: no `_static.md`, no context files.
+    assert!(run.session.skips_environment_discovery());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_with_either_discovery_knob_opts_back_in() {
+    // Given only the context-files knob on.
+    let fixture = Fixture::new("").await;
+    let mut request = base_request();
+    request.context_files = Some(true);
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &request).expect("builds");
+
+    // Then the session discovers — one knob is enough, since the two
+    // share a session flag and the prompt omits the other's content anyway.
+    assert!(!run.session.skips_environment_discovery());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_takes_the_instance_cwd_not_the_active_sessions() {
+    // Given an active session whose cwd is somewhere specific.
+    let fixture = Fixture::new("").await;
+    let elsewhere = marked_path::MarkedPathBuf::<marked_path::Absolute>::new(
+        std::env::temp_dir().join("jinn-run-cwd-elsewhere"),
+    )
+    .expect("temp dir is absolute");
+    fixture
+        .state
+        .write()
+        .active_session_mut()
+        .set_cwd(elsewhere.clone());
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+
+    // Then the run's cwd is the instance's own, not the active session's.
+    assert_ne!(run.session.cwd(), &elsewhere);
+    assert_eq!(
+        run.session.cwd().as_path(),
+        std::env::current_dir().expect("cwd").as_path()
     );
 }
 
@@ -342,7 +429,7 @@ async fn run_rejects_unknown_model() {
     // Given a request naming a model the registry does not know.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
-    request.model = Some("nope/nope".to_owned());
+    request.model = "nope/nope".to_owned();
 
     // When building the session.
     let result = build_session(&fixture.ctx, &request);
@@ -387,7 +474,7 @@ async fn run_rejects_an_endpoint_the_model_does_not_pin() {
     // Given a request naming a model and an endpoint tag it does not pin.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
-    request.model = Some(MODEL.to_owned());
+    request.model = MODEL.to_owned();
     request.endpoint = Some("azure".to_owned());
 
     // When building the session.
@@ -405,7 +492,7 @@ async fn run_accepts_the_endpoint_the_model_pins() {
     // Given a request naming the model and the tag it pins.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
-    request.model = Some(MODEL.to_owned());
+    request.model = MODEL.to_owned();
     request.endpoint = Some("anthropic".to_owned());
 
     // When building the session.
@@ -417,19 +504,19 @@ async fn run_accepts_the_endpoint_the_model_pins() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn run_inherits_the_active_sessions_model_when_the_request_names_none() {
-    // Given an active session on MODEL and a request naming no model.
+async fn run_rejects_a_request_that_names_no_model() {
+    // Given an active session on MODEL — the one thing a run might have
+    // inherited — and a request naming no model.
     let fixture = Fixture::new("").await;
     seed_active_session(&fixture.state);
+    let mut request = base_request();
+    request.model = String::new();
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+    let result = build_session(&fixture.ctx, &request);
 
-    // Then the run's model is the active session's.
-    assert_eq!(
-        run.session.profile().model,
-        ModelSelection::Single(MODEL.to_owned())
-    );
+    // Then the refusal is the no-model one, not a silent inherit.
+    assert!(matches!(result, Err(RunError::EmptyModel)));
 }
 
 // ---------------------------------------------------------------------------

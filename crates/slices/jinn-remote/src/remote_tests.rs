@@ -821,17 +821,10 @@ mod run_route {
         async fn new() -> Self {
             let harness = jinn_testutil::bus_harness::TestHarness::new().await;
             let state = State::new(AppState::default());
-            let mut services = jinn_kernel::Services::new_fake_with_bus(harness.bus()).await;
-            services.trouper_system = harness.system().clone();
-            let personas = {
-                let slices = jinn_slices::Slices::new();
-                slices
-                    .register::<jinn_persona_msg::Personas>(
-                        jinn_persona_msg::personas_slot(),
-                        jinn_persona_msg::Personas::default(),
-                    )
-                    .expect("slot is free")
-            };
+            // The same registry (knows `testprov/testmodel`) and persona
+            // catalog (holds `reviewer` and `empty`) the unit tests use.
+            let services = crate::run_tests::services_over(&harness).await;
+            let personas = crate::run_tests::personas_cell();
             let run = RunCtx::new(
                 state.clone(),
                 jinn_config::testutil::config_layer(""),
@@ -897,7 +890,11 @@ mod run_route {
         let fixture = RunRouteFixture::new().await;
 
         // When posting the run.
-        let (status, body) = post_run(&fixture.router, r#"{"prompt":"  "}"#).await;
+        let (status, body) = post_run(
+            &fixture.router,
+            r#"{"prompt":"  ","model":"testprov/testmodel"}"#,
+        )
+        .await;
 
         // Then the refusal is 400 with the sentence.
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -951,7 +948,11 @@ mod run_route {
         });
 
         // When posting the run.
-        let (status, body) = post_run(&fixture.router, r#"{"prompt":"hi"}"#).await;
+        let (status, body) = post_run(
+            &fixture.router,
+            r#"{"prompt":"hi","model":"testprov/testmodel"}"#,
+        )
+        .await;
         fake_turn.await.expect("fake turn ran");
 
         // Then the reply is 200 carrying the assistant text and the outcome.
@@ -968,7 +969,11 @@ mod run_route {
         let fixture = RunRouteFixture::new().await;
 
         // When posting a run with a one-second deadline.
-        let (status, body) = post_run(&fixture.router, r#"{"prompt":"hi","timeout_secs":1}"#).await;
+        let (status, body) = post_run(
+            &fixture.router,
+            r#"{"prompt":"hi","model":"testprov/testmodel","timeout_secs":1}"#,
+        )
+        .await;
 
         // Then the reply is 504 with the canceled outcome.
         assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);

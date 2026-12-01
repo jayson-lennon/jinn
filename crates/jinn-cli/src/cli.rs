@@ -376,22 +376,23 @@ pub enum RemoteCommands {
         prompt_file: Option<String>,
 
         /// The tools the run may use, as `mode:name,name` — `allow:read,grep`
-        /// or `deny:bash`. Absent uses the configured `[tools]` default.
-        /// `conclude`, `notify_parent`, `spawn_subagent`, and `load_bot`
-        /// are withheld whatever the list says.
+        /// or `deny:bash`. Absent permits no tools. `conclude`,
+        /// `notify_parent`, `spawn_subagent`, and `load_bot` are withheld
+        /// whatever the list says.
         #[arg(long)]
         tools: Option<String>,
 
-        /// The skills the run may load, as `mode:name,name`.
+        /// The skills the run may load, as `mode:name,name`. Absent loads none.
         #[arg(long)]
         skills: Option<String>,
 
         /// The configured `[mcp.<name>]` servers to enable, comma-separated.
+        /// Absent enables none.
         #[arg(long, value_delimiter = ',')]
         mcp: Vec<String>,
 
         /// The model, as an expanded `provider/model` id or a configured
-        /// alias. Absent inherits the active session's.
+        /// alias. Required: a run inherits nothing.
         #[arg(long)]
         model: Option<String>,
 
@@ -399,13 +400,24 @@ pub enum RemoteCommands {
         #[arg(long)]
         endpoint: Option<String>,
 
-        /// The persona name. Absent inherits the active session's.
+        /// The persona name. Absent is `empty`, the shipped persona with
+        /// no body.
         #[arg(long)]
         persona: Option<String>,
 
         /// The reasoning effort: minimal, low, medium, high, xhigh, max.
         #[arg(long)]
         reasoning_effort: Option<String>,
+
+        /// Discover the user's `_static.md` into the run's system prompt.
+        /// Off by default: a run starts with nothing.
+        #[arg(long)]
+        static_section: bool,
+
+        /// Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd into the
+        /// system prompt. Off by default.
+        #[arg(long)]
+        context_files: bool,
 
         /// How long the instance holds the turn, in seconds. `0` (the
         /// default) is the instance's ten-minute default.
@@ -974,6 +986,8 @@ mod tests {
             "reviewer",
             "--reasoning-effort",
             "high",
+            "--static-section",
+            "--context-files",
             "--timeout",
             "120",
             "--instance",
@@ -993,6 +1007,8 @@ mod tests {
                     endpoint,
                     persona,
                     reasoning_effort,
+                    static_section,
+                    context_files,
                     timeout,
                     instance,
                 },
@@ -1009,6 +1025,8 @@ mod tests {
         assert_eq!(endpoint.as_deref(), Some("anthropic"));
         assert_eq!(persona.as_deref(), Some("reviewer"));
         assert_eq!(reasoning_effort.as_deref(), Some("high"));
+        assert!(static_section);
+        assert!(context_files);
         assert_eq!(timeout, 120);
         assert_eq!(instance, Some(42));
     }

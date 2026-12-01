@@ -27,7 +27,6 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use jinn_chat_input_msg::EnqueueUserMessage;
-use jinn_core_types::DEFAULT_PERSONA_NAME;
 use jinn_core_types::ModelSelection;
 use jinn_core_types::NameFilter;
 use jinn_core_types::SessionProfile;
@@ -43,7 +42,6 @@ use jinn_remote_msg::RunRequest;
 use jinn_remote_msg::RunResponse;
 use jinn_remote_msg::apply_withheld;
 use jinn_session_lifecycle_msg::SessionCreated;
-use jinn_session_msg::SessionSeed;
 use jinn_session_msg::TurnOutcome;
 use jinn_session_state::ChatSessionState;
 use jinn_session_store_msg::ArchiveSession;
@@ -77,6 +75,9 @@ const UNTITLED: &str = "remote run";
 pub enum RunError {
     /// The request carried no prompt text.
     EmptyPrompt,
+    /// The request named no model. A run has no "no model": nothing is
+    /// inherited, so the request has to say.
+    EmptyModel,
     /// The model is neither an expanded `provider/model` id nor a
     /// configured alias.
     UnknownModel(String),
@@ -103,6 +104,7 @@ impl RunError {
     pub fn sentence(&self) -> String {
         match self {
             Self::EmptyPrompt => "prompt must not be empty".to_owned(),
+            Self::EmptyModel => "model must be named: a run inherits nothing".to_owned(),
             Self::UnknownModel(model) => format!(
                 "unknown model `{model}`: not an expanded provider/model id and not a configured alias"
             ),
@@ -174,6 +176,10 @@ pub(crate) fn build_session(ctx: &RunCtx, request: &RunRequest) -> Result<BuiltR
         let mut session = ChatSessionState::new_with_profile(profile);
         session.set_enabled_mcp_servers(resolve_mcp(ctx, request)?);
         stamp_environment(ctx, &mut session);
+        // The run opts out of environment discovery unless a knob asks
+        // for one of its two halves; set before SessionCreated, since
+        // the supervisor scans once on that event.
+        session.set_skip_environment_discovery(!request.wants_environment_discovery());
         session.set_origin(jinn_session_msg::SessionOrigin::User);
         session.set_title(title_from_prompt(&request.prompt));
         // Without the mark `is_persistable()` gates every save and the
@@ -187,11 +193,14 @@ pub(crate) fn build_session(ctx: &RunCtx, request: &RunRequest) -> Result<BuiltR
     })
 }
 
-/// The request-level refusals that need no state: empty prompt, an
-/// over-ceiling timeout.
+/// The request-level refusals that need no state: empty prompt, empty
+/// model, an over-ceiling timeout.
 fn validate(request: &RunRequest) -> Result<(), RunError> {
     if request.prompt.trim().is_empty() {
         return Err(RunError::EmptyPrompt);
+    }
+    if request.model.trim().is_empty() {
+        return Err(RunError::EmptyModel);
     }
     if let Some(secs) = request.timeout_secs
         && secs > jinn_remote_msg::MAX_RUN_TIMEOUT_SECS
@@ -201,42 +210,27 @@ fn validate(request: &RunRequest) -> Result<(), RunError> {
     Ok(())
 }
 
-/// The session profile: filters from the request or the configured
-/// seed, the withheld list applied, model/persona/effort resolved.
+/// The session profile, every knob read from the request alone: the
+/// filters default to allow-nothing, the persona to the shipped empty
+/// one, the effort to none. Nothing is inherited.
 fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProfile, RunError> {
-    let seed = SessionSeed::from_config(&ctx.config);
-    let tool_filter = apply_withheld(request.tools.clone().unwrap_or_else(|| {
-        seed.tool_filter
-            .clone()
-            .unwrap_or_else(NameFilter::inherited)
-    }));
-    let skill_filter = match &request.skills {
-        Some(skills) => Some(skills.clone()),
-        None => seed.skill_filter.clone(),
-    };
+    let tool_filter = apply_withheld(request.tools.clone().unwrap_or_else(NameFilter::none));
+    let skill_filter = Some(request.skills.clone().unwrap_or_else(NameFilter::none));
     let model = resolve_model(ctx, request)?;
     let persona_name = resolve_persona(ctx, request)?;
-    let reasoning_effort = request.reasoning_effort.or_else(|| {
-        let session = active_session(ctx)?;
-        session.profile().reasoning_effort
-    });
     Ok(SessionProfile::new(
         model,
         persona_name,
         Some(tool_filter),
         skill_filter,
-        reasoning_effort,
+        request.reasoning_effort,
     ))
 }
 
-/// The run's model: the request's name through the registry resolver,
-/// else the active session's, else the default selection.
+/// The run's model: the request's name through the registry resolver.
+/// There is no "no model" — the request has to name one.
 fn resolve_model(ctx: &RunCtx, request: &RunRequest) -> Result<ModelSelection, RunError> {
-    let Some(name) = request.model.as_deref() else {
-        return Ok(
-            active_session(ctx).map_or_else(ModelSelection::default, |s| s.profile().model.clone())
-        );
-    };
+    let name = request.model.trim();
     let resolved = registry_model_name_resolver(&ctx.services.provider_registry)
         .resolve(name)
         .ok_or_else(|| RunError::UnknownModel(name.to_owned()))?;
@@ -268,14 +262,14 @@ fn validate_endpoint(ctx: &RunCtx, model: &str, endpoint: Option<&str>) -> Resul
 }
 
 /// The run's persona: the request's name if it is in the catalog, else
-/// the active session's, else the default.
+/// the shipped `empty` one. The empty persona must be in the catalog
+/// like any other — it ships in `res/personas/`, so a catalog without
+/// it is a broken install, refused here rather than silently swapped.
 fn resolve_persona(ctx: &RunCtx, request: &RunRequest) -> Result<String, RunError> {
-    let Some(name) = request.persona.as_deref() else {
-        return Ok(active_session(ctx).map_or_else(
-            || DEFAULT_PERSONA_NAME.to_owned(),
-            |s| s.profile().persona_name.clone(),
-        ));
-    };
+    let name = request
+        .persona
+        .as_deref()
+        .unwrap_or(jinn_remote_msg::EMPTY_PERSONA_NAME);
     if ctx.personas.read().persona(name).is_some() {
         Ok(name.to_owned())
     } else {
@@ -283,11 +277,12 @@ fn resolve_persona(ctx: &RunCtx, request: &RunRequest) -> Result<String, RunErro
     }
 }
 
-/// The run's MCP servers: the request's names when non-empty, each
-/// validated against `[mcp.*]`; else the configured auto-enabled set.
+/// The run's MCP servers: exactly the request's names, each validated
+/// against `[mcp.*]`. An empty set enables none — the configured
+/// auto-enabled servers are not a run's default.
 fn resolve_mcp(ctx: &RunCtx, request: &RunRequest) -> Result<BTreeSet<String>, RunError> {
     if request.mcp.is_empty() {
-        return Ok(SessionSeed::from_config(&ctx.config).enabled_mcp);
+        return Ok(BTreeSet::new());
     }
     let configured = ctx
         .config
@@ -302,19 +297,11 @@ fn resolve_mcp(ctx: &RunCtx, request: &RunRequest) -> Result<BTreeSet<String>, R
     }
 }
 
-/// The active session, cloned out from under one read guard so no
-/// guard crosses the caller's next step.
-fn active_session(ctx: &RunCtx) -> Option<ChatSessionState> {
-    let guard = ctx.state.read();
-    let id = guard.session.active_session_id().clone();
-    guard.session.get(&id).cloned()
-}
-
-/// The run's cwd and home: the active session's cwd when there is one,
-/// else the process cwd; home is always the app paths' home.
+/// The run's cwd and home: the instance's own working directory — the
+/// directory `jinn` was launched in — and the app paths' home. Never the
+/// active session's cwd: a run inherits nothing.
 fn stamp_environment(ctx: &RunCtx, session: &mut ChatSessionState) {
-    let cwd = active_session(ctx).map_or_else(process_cwd, |s| s.cwd().clone());
-    session.set_cwd(cwd);
+    session.set_cwd(process_cwd());
     session.set_home(ctx.services.paths.home_dir().clone());
 }
 

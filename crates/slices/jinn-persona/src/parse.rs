@@ -182,6 +182,21 @@ mod tests {
     }
 
     #[rstest::rstest]
+    fn parse_persona_content_with_frontmatter_only_yields_an_empty_body() {
+        // Given a persona file that is frontmatter and nothing else — the
+        // shape of the shipped `empty` persona.
+        let content = "+++\nname = \"empty\"\ndescription = \"No system prompt at all\"\n+++\n";
+
+        // When parsing.
+        let persona = parse_persona_content(content).expect("parse");
+
+        // Then the body is empty and no handoff block was carved out of it.
+        assert_eq!(persona.name, "empty");
+        assert_eq!(persona.body, "");
+        assert_eq!(persona.handoff_prompt, "");
+    }
+
+    #[rstest::rstest]
     fn parse_persona_content_fails_without_frontmatter() {
         // Given content without +++ delimiter.
         let content = "Just some text without frontmatter.";

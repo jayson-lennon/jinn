@@ -274,6 +274,24 @@ impl ChatSessionState {
         self.core.ephemeral.discovered_workflows = workflows;
     }
 
+    /// Returns `true` when this session opted out of environment discovery
+    /// (`set_skip_environment_discovery`): its static section and project
+    /// context files are never written, so neither reaches the prompt.
+    #[must_use]
+    pub fn skips_environment_discovery(&self) -> bool {
+        self.core.ephemeral.skip_environment_discovery
+    }
+
+    /// Opts this session out of environment discovery: the session-init
+    /// supervisor's writes of the static section and the project context
+    /// files become no-ops for it. Set before the session's
+    /// `SessionCreated` is published — the supervisor runs its scans once,
+    /// on that event. Cleared writes are not restored; a session that opts
+    /// back in is re-scanned by the next `ResourcesChanged`.
+    pub fn set_skip_environment_discovery(&mut self, skip: bool) {
+        self.core.ephemeral.skip_environment_discovery = skip;
+    }
+
     /// Restore the token ledger from persisted data.
     pub fn restore_token_ledger(&mut self, records: Vec<TokenRecord>) {
         self.core.history_work.token_ledger = records;
