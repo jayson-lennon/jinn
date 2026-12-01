@@ -183,8 +183,7 @@ mod tests {
 
     #[rstest::rstest]
     fn parse_persona_content_with_frontmatter_only_yields_an_empty_body() {
-        // Given a persona file that is frontmatter and nothing else — the
-        // shape of the shipped `empty` persona.
+        // Given a persona file that is frontmatter and nothing else.
         let content = "+++\nname = \"empty\"\ndescription = \"No system prompt at all\"\n+++\n";
 
         // When parsing.
@@ -194,6 +193,50 @@ mod tests {
         assert_eq!(persona.name, "empty");
         assert_eq!(persona.body, "");
         assert_eq!(persona.handoff_prompt, "");
+    }
+
+    #[rstest::rstest]
+    fn parse_persona_content_that_is_only_a_compaction_block_yields_an_empty_body() {
+        // Given a persona file that is frontmatter and a `<compaction>`
+        // block and nothing else — the shape of the shipped `empty`
+        // persona, whose system prompt is the bare model.
+        let content = concat!(
+            "+++\n",
+            "name = \"empty\"\n",
+            "description = \"No system prompt at all\"\n",
+            "+++\n",
+            "<compaction>\n",
+            "Stop work. Write only a concise handoff recap.\n",
+            "</compaction>\n",
+        );
+
+        // When parsing.
+        let persona = parse_persona_content(content).expect("parse");
+
+        // Then the body is empty — nothing reaches the system prompt — and
+        // the block text is the handoff prompt.
+        assert_eq!(persona.body, "");
+        assert_eq!(
+            persona.handoff_prompt,
+            "Stop work. Write only a concise handoff recap."
+        );
+    }
+
+    #[rstest::rstest]
+    fn shipped_empty_persona_is_frontmatter_and_the_generic_block() {
+        // Given the shipped `empty.md`, read from disk at compile time.
+        let content = include_str!("../../../../res/personas/empty.md");
+
+        // When parsing.
+        let persona = parse_persona_content(content).expect("parse");
+
+        // Then no system prompt and exactly the generic summary line.
+        assert_eq!(persona.name, "empty");
+        assert_eq!(persona.body, "");
+        assert_eq!(
+            persona.handoff_prompt,
+            "Generate a context compaction summary of this session."
+        );
     }
 
     #[rstest::rstest]

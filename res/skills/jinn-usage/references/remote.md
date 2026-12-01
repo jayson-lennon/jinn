@@ -179,7 +179,7 @@ every other field is a knob you add, and absent means none of it:**
 | `model`             | string: an expanded id or an alias. **Required**  | —                    |
 | `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
 | `mcp`               | `[name, …]`                                       | no server            |
-| `persona`           | string: a loaded persona's name                   | `empty`, no body     |
+| `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |
 | `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
 | `static_section`    | `true`                                            | `_static.md` skipped |
 | `context_files`     | `true`                                            | context files skipped |
@@ -198,6 +198,7 @@ turn.
 | `model` missing               | 400    | `model must be named: a run inherits nothing` |
 | Unknown `model`               | 400    | `unknown model: …`                       |
 | Unknown `persona`             | 400    | `unknown persona: …`                     |
+| `persona` carries no `<compaction>` block | 400 | `persona \`X\` carries no <compaction> block: …` |
 | Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
 | `endpoint` the model does not pin | 400 | `model … does not pin endpoint …`        |
 | `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |

@@ -70,12 +70,19 @@ fn error_to_user_message(text: &str, context_override: ContextOverride) -> LlmMe
     }
 }
 
-/// Formats a compaction summary as a user message wrapping the summary in XML tags.
+/// The fixed frame around a handoff recap as it rides back into context.
+///
+/// Per-fold and persona-neutral: it says what happened and to continue, and
+/// nothing about how to work — that is the persona's `<compaction>` block's
+/// job, injected as the fold's nudge. The `<summary>` tags delimit the
+/// model's own recap from this frame.
+const RECAP_FRAME: &str = "Your context was just compacted and includes a summary and permanently pinned chat entries. Continue the session.";
+
+/// Formats a compaction summary as a user message: the fixed frame, then the
+/// recap inside `<summary>` tags.
 fn compaction_to_user_message(summary: &str) -> LlmMessage {
     LlmMessage::User {
-        content: format!(
-            "The conversation history before this point was compacted into the following summary:\n\n<summary>\n{summary}\n</summary>"
-        ),
+        content: format!("{RECAP_FRAME}\n\n<summary>\n{summary}\n</summary>"),
         attachments: Vec::new(),
     }
 }

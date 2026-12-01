@@ -300,6 +300,14 @@ pub struct SessionStorageFields {
     /// Whether this session participates in durable persistence.
     #[serde(default = "default_persist")]
     pub persist: bool,
+    /// `true` when the assembled system prompt omits the harness-authored
+    /// tail lines — the current date and the working directory. Everything
+    /// the session chose (persona, tools, skills, context files) still
+    /// lands. Persisted with the session so a reloaded one assembles the
+    /// same prompt it was built with. Default `false`; a `POST /run`
+    /// session sets it.
+    #[serde(default)]
+    pub omit_env_chrome: bool,
 }
 
 impl Default for SessionStorageFields {
@@ -308,6 +316,7 @@ impl Default for SessionStorageFields {
             session_state: SessionState::Loaded,
             in_library: false,
             persist: true,
+            omit_env_chrome: false,
         }
     }
 }

@@ -83,6 +83,10 @@ pub enum RunError {
     UnknownModel(String),
     /// The persona name is not in the scanned catalog.
     UnknownPersona(String),
+    /// The named persona carries no `<compaction>` block, so a run on it
+    /// would fall back to the shipped handoff prompt. A run has no user
+    /// watching to catch that downgrade, so it is refused.
+    PersonaWithoutCompactionBlock(String),
     /// An `[mcp.<name>]` server of this name is not configured.
     UnknownMcp(String),
     /// The model has no endpoint pin with this tag.
@@ -109,6 +113,9 @@ impl RunError {
                 "unknown model `{model}`: not an expanded provider/model id and not a configured alias"
             ),
             Self::UnknownPersona(persona) => format!("unknown persona `{persona}`"),
+            Self::PersonaWithoutCompactionBlock(persona) => format!(
+                "persona `{persona}` carries no <compaction> block: a run refuses a persona that would fall back to the shipped handoff prompt"
+            ),
             Self::UnknownMcp(name) => format!("no [mcp.{name}] server is configured"),
             Self::UnknownEndpoint { model, tag } => format!(
                 "model `{model}` does not pin endpoint `{tag}`; an endpoint is a per-model default in providers.toml, not a run setting"
@@ -180,6 +187,9 @@ pub(crate) fn build_session(ctx: &RunCtx, request: &RunRequest) -> Result<BuiltR
         // for one of its two halves; set before SessionCreated, since
         // the supervisor scans once on that event.
         session.set_skip_environment_discovery(!request.wants_environment_discovery());
+        // The run owns its prompt: date and cwd are harness chrome the
+        // caller never asked for, and a bare run assembles an empty one.
+        session.set_omit_env_chrome(true);
         session.set_origin(jinn_session_msg::SessionOrigin::User);
         session.set_title(title_from_prompt(&request.prompt));
         // Without the mark `is_persistable()` gates every save and the
@@ -265,15 +275,23 @@ fn validate_endpoint(ctx: &RunCtx, model: &str, endpoint: Option<&str>) -> Resul
 /// the shipped `empty` one. The empty persona must be in the catalog
 /// like any other — it ships in `res/personas/`, so a catalog without
 /// it is a broken install, refused here rather than silently swapped.
+///
+/// The persona must also carry a `<compaction>` block. A blockless one
+/// would fall back to the shipped handoff prompt at compaction time — a
+/// silent downgrade a run has no user watching to catch — so it is refused
+/// by name.
 fn resolve_persona(ctx: &RunCtx, request: &RunRequest) -> Result<String, RunError> {
     let name = request
         .persona
         .as_deref()
         .unwrap_or(jinn_remote_msg::EMPTY_PERSONA_NAME);
-    if ctx.personas.read().persona(name).is_some() {
-        Ok(name.to_owned())
-    } else {
-        Err(RunError::UnknownPersona(name.to_owned()))
+    let persona = ctx.personas.read().persona(name).cloned();
+    match persona {
+        Some(persona) if persona.handoff_prompt.is_empty() => {
+            Err(RunError::PersonaWithoutCompactionBlock(name.to_owned()))
+        }
+        Some(_) => Ok(name.to_owned()),
+        None => Err(RunError::UnknownPersona(name.to_owned())),
     }
 }
 

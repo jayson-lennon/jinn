@@ -210,7 +210,7 @@ impl SessionPersistenceActor {
         let assembled = {
             let inputs = {
                 let guard = self.state.read();
-                build_assembly_inputs(&guard, &self.services.config, session_id)
+                build_assembly_inputs(&guard, session_id)
             };
             match assemble_via_service(&self.services, inputs).await {
                 Ok(prompt) => prompt,

@@ -67,6 +67,7 @@ struct SeenRun {
     mcp: std::collections::BTreeSet<String>,
     cwd: MarkedPathBuf<Absolute>,
     skips_environment_discovery: bool,
+    omits_env_chrome: bool,
 }
 
 /// The whole fixture: harness, server on an ephemeral port, the fake turn.
@@ -117,7 +118,8 @@ impl Server {
                         name: jinn_remote_msg::EMPTY_PERSONA_NAME.to_owned(),
                         description: String::new(),
                         body: String::new(),
-                        handoff_prompt: String::new(),
+                        handoff_prompt: "Generate a context compaction summary of this session."
+                            .to_owned(),
                     }]),
                 )
                 .expect("slot is free")
@@ -192,6 +194,7 @@ async fn spawn_fake_turn(
                         mcp: s.enabled_mcp_servers().clone(),
                         cwd: s.cwd().clone(),
                         skips_environment_discovery: s.skips_environment_discovery(),
+                        omits_env_chrome: s.omits_env_chrome(),
                     })
                 };
                 if let Some(seen_run) = seen_run {
@@ -409,6 +412,7 @@ async fn hello_script_leaves_the_run_session_bare() {
     assert!(run.mcp.is_empty());
     assert_eq!(run.persona, jinn_remote_msg::EMPTY_PERSONA_NAME);
     assert!(run.skips_environment_discovery);
+    assert!(run.omits_env_chrome);
     assert_eq!(
         run.cwd.as_path(),
         std::env::current_dir().expect("cwd").as_path()

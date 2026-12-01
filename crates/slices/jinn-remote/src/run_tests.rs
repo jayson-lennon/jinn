@@ -121,13 +121,15 @@ pub(crate) fn with_test_registry(mut services: Services) -> Services {
 }
 
 /// A persona catalog holding the two the tests name: `reviewer`, and the
-/// shipped `empty` one every request resolves to when it names none.
+/// shipped `empty` one every request resolves to when it names none. Every
+/// seeded persona carries a block — a blockless one is refused by
+/// `resolve_persona`, which is a test of its own.
 pub(crate) fn personas_cell() -> TypedCell<Personas> {
     let persona = |name: &str| Persona {
         name: name.to_owned(),
         description: String::new(),
         body: String::new(),
-        handoff_prompt: String::new(),
+        handoff_prompt: "Generate a context compaction summary of this session.".to_owned(),
     };
     let slices = Slices::new();
     slices
@@ -305,6 +307,20 @@ async fn run_with_prompt_and_model_only_skips_environment_discovery() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn run_with_prompt_and_model_only_omits_env_chrome() {
+    // Given a bare request.
+    let fixture = Fixture::new("").await;
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &base_request()).expect("builds");
+
+    // Then the session omits the harness tail lines, so a bare run
+    // assembles an empty system prompt.
+    assert!(run.session.omits_env_chrome());
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn run_with_either_discovery_knob_opts_back_in() {
     // Given only the context-files knob on.
     let fixture = Fixture::new("").await;
@@ -451,6 +467,33 @@ async fn run_rejects_unknown_persona() {
 
     // Then the refusal names the persona.
     assert!(matches!(result, Err(RunError::UnknownPersona(p)) if p == "ghost"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_rejects_a_persona_without_a_compaction_block() {
+    // Given a catalog whose `reviewer` carries no `<compaction>` block.
+    let fixture = Fixture::new("").await;
+    fixture.ctx.personas.update(|personas| {
+        personas.replace_entries(vec![Persona {
+            name: "reviewer".to_owned(),
+            description: String::new(),
+            body: "Review the diff.".to_owned(),
+            handoff_prompt: String::new(),
+        }]);
+    });
+    let mut request = base_request();
+    request.persona = Some("reviewer".to_owned());
+
+    // When building the session.
+    let result = build_session(&fixture.ctx, &request);
+
+    // Then the refusal names the persona and maps to a client error.
+    assert!(matches!(result, Err(RunError::PersonaWithoutCompactionBlock(p)) if p == "reviewer"));
+    assert_eq!(
+        RunError::PersonaWithoutCompactionBlock("reviewer".to_owned()).status(),
+        400
+    );
 }
 
 #[rstest::rstest]
