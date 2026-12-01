@@ -345,14 +345,18 @@ The `⋮` on a **session row** in the sidebar is a different menu: see
 The `☰` at the title bar's left opens a full-height panel over a dimmed
 page. It holds **New session**, **Applets**, **Sessions**, the **Light |
 Dark | System** color mode group, and **Notifications** at every time,
-and **Archive session**, **Reset context**, **Copy session id**,
-**Skills**, **Persona**, **Tools**, **MCP servers**, and **Full screen
-transcript** while a session is active. On a window shorter than its
-rows the panel scrolls to the rest.
+and **Archive session**, **teardown + archive**, **Reset context**, **Copy
+session id**, **Skills**, **Persona**, **Tools**, **MCP servers**, and
+**Full screen transcript** while a session is active. On a window shorter
+than its rows the panel scrolls to the rest.
 **Sessions** opens the session list — on a phone the drawer; at
 wider widths the sidebar is already in place. **Applets** lists the
 instance's saved-app catalog. **Archive session** archives the session in
-view; a session running a turn is refused with a toast. **Reset context**
+view; a session running a turn is refused with a toast. **teardown +
+archive** runs the session in view's teardown lifecycle, then archives it
+— the terminal's `x`, and the same item a row's `⋮` carries; a session
+with nothing to tear down is archived at once, and a session running a
+turn is refused with the same toast. **Reset context**
 force-excludes every non-pinned entry of the session in view — the
 terminal's `R` — and refuses a running turn the same way. **Copy session
 id** puts the session in view's id on the clipboard — the terminal's `y`
@@ -374,8 +378,9 @@ moves when its own session is archived. The page switches to another
 session, and when the archived one was the last, jinn creates a fresh
 session and the page lands on it. It applies to **Archive session** here
 and to **archive** in a row's `⋮` alike; archiving some other session
-with a row's `⋮` leaves the page where it is. **teardown + archive** and
-the two tree items do the same once their teardown has run.
+with a row's `⋮` leaves the page where it is. **teardown + archive** —
+from here or from a row's `⋮` — and the two tree items in a row's `⋮`
+do the same once their teardown has run.
 
 ## Notifications
 
