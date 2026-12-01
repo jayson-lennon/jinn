@@ -77,6 +77,12 @@ pub struct RemoteListenerActorDeps {
     /// What `/run` builds sessions from: config, services, persona
     /// catalog, over the same state and bus.
     pub run: crate::run::RunCtx,
+    /// The slot in `Services` the bound port is published to, so the bash
+    /// tool can export it as `JINN_PORT`. A `OnceLock`: the first bind
+    /// sets it; a rebind on the same port is a no-op, and a rebind to a
+    /// different port leaves the original in place — a script already
+    /// running holds the port it was given.
+    pub remote_port: Arc<std::sync::OnceLock<u16>>,
 }
 
 impl ServiceActor for RemoteListenerActor {
@@ -142,6 +148,9 @@ impl RemoteListenerActor {
                 deps.registry_path.as_path().display()
             ))
         })?;
+        // Publish the bound port for `JINN_PORT` before anything can run a
+        // tool: a session's first bash call must already see it.
+        let _ = deps.remote_port.set(resolved);
 
         let shared = Arc::new(crate::server::ServerShared::new(
             deps.state.clone(),

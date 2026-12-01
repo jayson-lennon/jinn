@@ -625,6 +625,7 @@ mod reload {
         Recorder<ServiceStatusUpdate>,
         jinn_testutil::bus_harness::TestHarness,
         jinn_kernel::State,
+        std::sync::Arc<std::sync::OnceLock<u16>>,
     ) {
         let harness = jinn_testutil::bus_harness::TestHarness::new().await;
         let notes = harness.spawn_recorder::<ServiceStatusUpdate>().await;
@@ -639,6 +640,7 @@ mod reload {
             .expect("registry parent dir");
         std::fs::write(&registry_file, b"[]").expect("registry file seeds");
         let run = test_run_ctx(&state, harness.bus()).await;
+        let remote_port = std::sync::Arc::new(std::sync::OnceLock::new());
         let path = crate::remote_actor::RemoteListenerActor::spawn(
             &system,
             &RemoteListenerActorDeps {
@@ -652,11 +654,44 @@ mod reload {
                 pid: std::process::id(),
                 version: "test".to_owned(),
                 run,
+                remote_port: remote_port.clone(),
             },
         )
         .await
         .expect("the actor spawns");
-        (path, system, notes, harness, state)
+        (path, system, notes, harness, state, remote_port)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_bound_listener_publishes_its_port_for_the_tool_layer() {
+        // Given a serving listener actor spawned with the slot `Services`
+        // would hand it.
+        let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
+        let (_actor, _system, _notes, _harness, _state, remote_port) = actor_over(config).await;
+
+        // When the tool layer reads the slot.
+        let published = remote_port.get().copied();
+
+        // Then it holds the port the listener really bound — not the
+        // requested 0 — and that port answers a connection.
+        let port = published.expect("a bound listener publishes its port");
+        assert_ne!(
+            port, 0,
+            "the slot carries the resolved port, not the request"
+        );
+        let reachable = tokio::task::spawn_blocking(move || {
+            std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+                std::time::Duration::from_secs(2),
+            )
+        })
+        .await
+        .expect("blocking joins");
+        assert!(
+            reachable.is_ok(),
+            "the published port must be the serving one"
+        );
     }
 
     #[rstest::rstest]
@@ -665,7 +700,7 @@ mod reload {
         // Given a serving listener actor over a port-0 layer.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
         let layer = config.clone();
-        let (actor, system, notes, _harness, _state) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
 
         // When the bind changes to a concrete port and a reload lands.
         // The port is grabbed by this test's own squatter-listener
@@ -723,7 +758,7 @@ mod reload {
         // Given a serving listener actor on an ephemeral port.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
         let layer = config.clone();
-        let (actor, system, notes, _harness, _state) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
 
         // And a squatter holding the port the reload will name.
         let squatter = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -776,7 +811,7 @@ mod reload {
     async fn a_reload_with_an_unchanged_layer_rebinds_to_a_fresh_port_and_names_it() {
         // Given a serving listener actor whose layer still says :0.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
-        let (actor, system, notes, _harness, _state) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
 
         // When a reload lands with no bind change.
         system.publish(jinn_boot_msg::JinnTomlReloaded).await;

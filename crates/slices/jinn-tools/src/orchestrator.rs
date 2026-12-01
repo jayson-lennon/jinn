@@ -832,6 +832,7 @@ impl ToolOrchestratorActor {
             config: self.services.config.clone(),
             shells: self.services.shells.clone(),
             session_id: Some(session_id.clone()),
+            remote_port: self.services.remote_port.get().copied(),
             app_paths: self.services.paths.clone(),
             bus: Some(self.bus().clone()),
             max_output_lines,
@@ -1379,6 +1380,7 @@ mod timeout_tests {
             timeout: None,
             state: None,
             session_id: None,
+            remote_port: None,
             app_paths: AppPaths::new_in(&dir.as_marked_path()),
             bus: None,
             max_output_lines: None,
@@ -1732,6 +1734,7 @@ mod panic_safety_tests {
                 timeout: None,
                 state: None,
                 session_id: None,
+                remote_port: None,
                 app_paths: jinn_kernel::common::app_paths::AppPaths::new_in(
                     &dir.path.as_marked_path(),
                 ),

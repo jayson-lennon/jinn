@@ -190,6 +190,7 @@ mod tests {
             timeout: None,
             state,
             session_id,
+            remote_port: None,
             app_paths: jinn_kernel::common::app_paths::AppPaths::default(),
             bus: None,
             max_output_lines: None,

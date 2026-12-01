@@ -243,9 +243,23 @@ fn sample_script(name: &str) -> MarkedPathBuf<Absolute> {
 /// The Luau runner builds its own tokio runtime, which must not be built
 /// or dropped inside this test's async context — so the call rides a
 /// blocking thread and the inner runtime never touches the outer one.
+///
+/// The script runs in this process, so `Caps::new` reads this process's
+/// environment. The suite itself runs under the bash tool when launched
+/// from a jinn session, which exports `JINN_SESSION_ID` and `JINN_PORT`
+/// to its children — a value the "no caller" tests here must not inherit,
+/// or every run would parent to the session running the suite. Scrubbed
+/// here, at the one entry point, rather than assumed absent.
 async fn run_sample(script: &str, args: Vec<String>) -> jinn_luau::commands::CommandOutcome {
     let script = sample_script(script);
     tokio::task::spawn_blocking(move || {
+        // SAFETY: every caller removes the same name and nothing in this
+        // test binary sets it, so concurrent removals are idempotent — the
+        // only writer is the bash tool that launched the suite, and it
+        // wrote before this process started.
+        unsafe { std::env::remove_var(jinn_luau::caps::SESSION_ID_ENV_VAR) };
+        // SAFETY: same argument as above, for the port.
+        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
         jinn_luau::commands::run(
             &jinn_luau::RunMode::Script(script),
             args,

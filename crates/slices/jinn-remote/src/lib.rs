@@ -140,6 +140,7 @@ pub async fn activate(
         pid: std::process::id(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         run,
+        remote_port: services.remote_port.clone(),
     };
     remote_actor::RemoteListenerActor::spawn(&system, &deps)
         .await

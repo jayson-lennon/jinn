@@ -38,6 +38,11 @@ use mlua::Lua;
 /// from inside a session, naming that session.
 pub const SESSION_ID_ENV_VAR: &str = "JINN_SESSION_ID";
 
+/// The environment variable the bash tool exports to a script it runs
+/// from inside an instance whose remote listener has bound, naming that
+/// listener's port.
+pub const PORT_ENV_VAR: &str = "JINN_PORT";
+
 /// The header the `http` family stamps on every request when the script
 /// was launched from a session, so `/run` can parent the session it creates.
 pub const SESSION_HEADER: &str = "X-Jinn-Session";
@@ -115,6 +120,12 @@ pub struct Caps {
     /// A script cannot learn its own session any other way, and `/run`
     /// reads the header to parent the session it creates.
     pub session_id: Option<String>,
+    /// The remote listener of the instance that launched this script, when
+    /// one did: the bash tool exports it as `JINN_PORT`, read here once at
+    /// capture so `jinn.http` can resolve a bare-path url (`"/run"`)
+    /// against it. A script cannot learn its own instance any other way,
+    /// and with two instances running "the newest one" would be a guess.
+    pub port: Option<u16>,
 }
 
 impl Caps {
@@ -134,6 +145,9 @@ impl Caps {
             session_id: std::env::var(SESSION_ID_ENV_VAR)
                 .ok()
                 .filter(|id| !id.is_empty()),
+            port: std::env::var(PORT_ENV_VAR)
+                .ok()
+                .and_then(|port| port.trim().parse::<u16>().ok()),
         }
     }
 
@@ -152,6 +166,7 @@ impl Caps {
             http,
             stdin: StdinSource::process(),
             session_id: None,
+            port: None,
         }
     }
 
@@ -174,6 +189,7 @@ impl Caps {
             http,
             stdin,
             session_id: None,
+            port: None,
         }
     }
 

@@ -78,6 +78,7 @@ async fn spawn_subagent_ctx_with(
         timeout: None,
         state: Some(state.clone()),
         session_id: Some(session_id),
+        remote_port: None,
         app_paths: AppPaths::new_in(&paths_root.as_marked_path()),
         bus: Some(harness.bus()),
         max_output_lines: None,

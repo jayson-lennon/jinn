@@ -37,6 +37,7 @@ pub fn inject(lua: &Lua, jinn: &Table, caps: &Rc<Caps>) -> mlua::Result<()> {
 fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Table> {
     let url: String = request.get("url")?;
     let method: Option<String> = request.get("method").ok();
+    let url = resolve_url(&url, caps.port)?;
 
     let builder = caps.http.request(method_name(method)?, &url);
     // The caller's session goes on first, before the script's own headers:
@@ -73,6 +74,23 @@ fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Tabl
     result.raw_set("headers", headers)?;
     result.raw_set("body", String::from_utf8_lossy(&body).into_owned())?;
     Ok(result)
+}
+
+/// The url the request goes to. A bare path (`"/run"`) is the instance
+/// that launched this script: the bash tool exports its listener's port
+/// as `JINN_PORT`, read once at capture. With no port — a bare terminal,
+/// no jinn — a bare path is a script error naming the fix rather than a
+/// guess at "the newest instance", which with two running is wrong half
+/// the time. An absolute url is used as given.
+fn resolve_url(url: &str, port: Option<u16>) -> mlua::Result<String> {
+    match (url.starts_with('/'), port) {
+        (true, Some(port)) => Ok(format!("http://127.0.0.1:{port}{url}")),
+        (true, None) => Err(mlua::Error::runtime(format!(
+            "a bare-path url (`{url}`) needs the launching instance's port, and `{}` is unset: pass an absolute url, or run the script from a jinn session",
+            super::PORT_ENV_VAR
+        ))),
+        (false, _) => Ok(url.to_owned()),
+    }
 }
 
 /// The method word, defaulting to GET; a word outside the HTTP method
@@ -171,6 +189,16 @@ mod tests {
         (Rc::new(caps), dir)
     }
 
+    /// The same caps, but as if launched from an instance whose listener
+    /// bound `port`: the bash tool exported it and `Caps::new` captured it.
+    fn http_caps_from_instance(port: u16) -> (Rc<Caps>, jinn_testutil::temp::JinnTempDir) {
+        let dir = jinn_testutil::tempdir();
+        let client = reqwest::blocking::Client::new();
+        let mut caps = Caps::with_http(Vec::new(), dir.path.clone(), None, client);
+        caps.port = Some(port);
+        (Rc::new(caps), dir)
+    }
+
     /// A request table built in the given VM (the capability closure reads
     /// it inside that VM, so the table must belong to it).
     fn request_table(lua: &Lua, method: &str, url: &str) -> Table {
@@ -210,6 +238,98 @@ mod tests {
         let body: String = response.get("body").expect("body");
         assert_eq!(status, 200);
         assert_eq!(body, "jinn-http-body");
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_resolves_a_bare_path_against_the_launching_instance() {
+        // Given a mock server standing in for the launching instance, and
+        // caps captured with its port.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/run")
+            .with_status(200)
+            .with_body("from-the-instance")
+            .create();
+        let port = server
+            .host_with_port()
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.parse::<u16>().ok())
+            .expect("mockito listens on 127.0.0.1:<port>");
+        let (caps, _dir) = http_caps_from_instance(port);
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When the script names only the path.
+        let table = request_table(&lua, "POST", "/run");
+        let response: Table = request.call(table).expect("request runs");
+
+        // Then it reached the launching instance without the script naming it.
+        let body: String = response.get("body").expect("body");
+        assert_eq!(body, "from-the-instance");
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_without_a_port_refuses_a_bare_path_and_names_the_fix() {
+        // Given caps captured from a bare terminal: no instance, no port.
+        install_crypto_provider();
+        let (caps, _dir) = http_caps();
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When the script names only the path.
+        let table = request_table(&lua, "POST", "/run");
+        let error = request.call::<Table>(table).expect_err("no port, no guess");
+
+        // Then the error names the variable and the two ways out, and no
+        // request went anywhere.
+        let message = error.to_string();
+        assert!(message.contains("JINN_PORT"), "got: {message}");
+        assert!(message.contains("absolute url"), "got: {message}");
+        assert!(message.contains("jinn session"), "got: {message}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_uses_an_absolute_url_as_given_even_with_a_port() {
+        // Given caps captured with a port that names a server with nothing
+        // on it, and an absolute url pointing at a mock.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server.mock("GET", "/elsewhere").with_status(200).create();
+        let (caps, _dir) = http_caps_from_instance(1);
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When the script names the full url.
+        let table = request_table(&lua, "GET", &format!("{}/elsewhere", server.url()));
+        let response: Table = request.call(table).expect("request runs");
+        drop(response);
+
+        // Then the absolute url won; the captured port was not consulted.
         mock.assert();
     }
 

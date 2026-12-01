@@ -96,48 +96,94 @@ finishes** and answers with the reply. One call is one request and its
 reply, and the whole agent stack (tool loop, skills scan, prompt
 assembly) is the instance's job, not the script's.
 
-**Two prerequisites.** A jinn must be **running** (any TUI or web UI
-instance), and the script needs its **port**:
+**Which instance.** A script that jinn itself ran — from a session, through
+the bash tool — needs no port: the bash tool exports the instance's own
+listener as `JINN_PORT`, and a **bare-path url** (`"/run"`) resolves to
+`http://127.0.0.1:<JINN_PORT>`. That is always the right instance, with two
+running too: each instance exports *its* port to *its* scripts, so a run
+lands where the session that spawned it lives. An absolute url is used as
+given. A script run from a **bare terminal** has no `JINN_PORT`, and a bare
+path there is an error naming the fix — the script must say where it is
+going (see [From a bare terminal](#from-a-bare-terminal) below).
 
-```bash
-jinn remote instances        # PID  PORT  STARTED  CWD — the newest row is the default target
-```
-
-Pass the port in as `jinn.args[1]`, or read the registry file the same
-way `jinn remote instances` does. Everything below is
-`http://127.0.0.1:<port>/run`. (`remote.md` has the full body, the error
-table, and the `jinn remote run` CLI for the same call without a script.)
+(`remote.md` has the full request body, the error table, and the
+`jinn remote run` CLI for the same call without a script.)
 
 **The minimal request is `prompt` + `model`, and nothing else is
 inherited.** A `POST /run` session starts as the bare model: no persona
 text, no tools, no skills, no MCP servers, no `_static.md`, no
 `AGENTS.md` from the cwd. The instance's own defaults and the active
 session's settings are never picked up — the script builds up exactly
-what it wants, knob by knob. This is the test case to start with:
+what it wants, knob by knob.
+
+**Three ways a `/run` fails, and one shape for all of them.** A non-200
+(check `status`). A 200 whose `outcome` is `"error"` or `"canceled"`
+(check the body — the HTTP status says the *request* landed, not that the
+turn did). And a transport failure — a refused connection, a dead port —
+which is **not a response**: `jinn.http.request` raises a Lua error, so
+the call must sit inside `pcall`. Wrap all three once and the body of a
+batch loop is one `if`:
 
 ```lua
--- hello.luau — one prompt to one model, nothing else
-local port = jinn.args[1]             -- from `jinn remote instances`
-local res = jinn.http.request{
-    url = "http://127.0.0.1:" .. port .. "/run",
-    method = "POST",
-    headers = { ["content-type"] = "application/json" },
-    body = jinn.json.encode({
-        prompt = "hello world",
-        model = "zai/glm-5.3-flash",
-    }),
-}
-if res.status ~= 200 then
-    jinn.stdio.eprint(res.body)
+-- hello.luau — one prompt to one model, nothing else.
+-- Run from a jinn session: `jinn luau --timeout 0 run hello.luau`
+local function post(path, body)
+    local ok, res = pcall(jinn.http.request, {
+        url = path,                          -- bare path: this instance
+        method = "POST",
+        headers = { ["content-type"] = "application/json" },
+        body = jinn.json.encode(body),
+    })
+    if not ok then
+        return nil, tostring(res):match("^[^\n]*")   -- the message, not the traceback
+    end
+    if res.status ~= 200 then
+        return nil, "HTTP " .. res.status .. ": " .. jinn.json.decode(res.body).error
+    end
+    local reply = jinn.json.decode(res.body)
+    if reply.outcome ~= "succeeded" then
+        return nil, reply.outcome .. ": " .. reply.text
+    end
+    return reply
+end
+
+local reply, err = post("/run", {
+    prompt = "hello world",
+    model = "zai/glm-5.3-flash",
+})
+if not reply then
+    jinn.stdio.eprint(err)
     return 1
 end
-print(jinn.json.decode(res.body).text)
+print(reply.text)
 return 0
 ```
 
+`tostring(res):match("^[^\n]*")` keeps the first line of a raised error:
+Lua's `pcall` appends a `stack traceback:` to every runtime error string,
+and the message before it is the part a user reads. (`--timeout 0` on the
+command line, not here: a `/run` holds the connection until the turn
+ends, and the default script deadline would cut a slow one short.)
+
+### From a bare terminal
+
+No jinn session launched the script, so no `JINN_PORT`. A jinn still has
+to be **running**, and *which* one is the user's call — do not read the
+registry and take "the newest row": with two instances that is a coin
+flip, and it silently mis-parents the run. Pass the port in:
+
 ```bash
+jinn remote instances        # PID  PORT  STARTED  CWD
 jinn luau --timeout 0 run hello.luau <port>
 ```
+
+and build the url from it: `"/run"` becomes `"http://127.0.0.1:" ..
+jinn.args[1] .. "/run"`. When there is exactly one instance and a script
+must find it itself, the registry is
+`~/.local/state/jinn/remote-instances.json` — a JSON array of
+`{ pid, port, cwd, started_at }` rows — and a one-row file is
+`jinn.json.decode(jinn.fs.read(path))[1].port`. Read it with `jinn.fs`,
+not by shelling out to `jinn remote instances` and parsing its columns.
 
 **The knobs, and what each one adds.** Every knob is optional; absent
 means *none of that thing*.
