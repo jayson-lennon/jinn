@@ -1557,6 +1557,125 @@ fn highlighted_row_stays_visible_with_30_phase_task_list() {
     );
 }
 
+/// A state focused on a task list of 30 single-line phases, cursor on
+/// `selected`.
+fn state_focused_on_phase(selected: usize) -> AppState {
+    let mut state = AppState::default_with_scope_focus();
+    let inputs: Vec<jinn_tools_msg::PhaseInput> = (0..30)
+        .map(|i| jinn_tools_msg::PhaseInput {
+            description: format!("Phase {i}"),
+            tasks: vec![("task".to_owned(), jinn_tools_msg::TaskStatus::Pending)],
+        })
+        .collect();
+    state
+        .active_session_mut()
+        .task_list_mut()
+        .set_from_inputs(&inputs);
+    state
+        .frontend
+        .scope_push(jinn_sidebar_msg::SidebarSectionId::TaskList.focus_scope());
+    state
+        .frontend
+        .update_sections(|s| s.task_list.selected_phase_index = Some(selected));
+    state
+}
+
+/// The row the real column paints the selected phase on, in a `height`-row
+/// column, after the pre-render pass has recorded the scroll offset.
+fn painted_phase_row(state: &AppState, height: u16) -> Option<u16> {
+    let mut sidebar = sidebar_with_all_sections();
+    let terminal = render_sidebar_terminal(&mut sidebar, state, 60, height);
+    selected_row(&terminal, 60, height)
+}
+
+#[rstest::rstest]
+#[case(0)]
+#[case(5)]
+#[case(9)]
+#[case(12)]
+#[case(20)]
+#[case(25)]
+fn popup_top_row_equals_highlighted_phase_row(#[case] selected: usize) {
+    // Given a 20-row column with 30 phases, the cursor on phase `selected`,
+    // and the pre-render pass run in production order. Every case leaves at
+    // least MIN_POPUP_HEIGHT rows below the phase, so the popup hangs from the
+    // row instead of sliding up (that path has its own test below).
+    let mut state = state_focused_on_phase(selected);
+    let frame_area = ratatui::layout::Rect::new(0, 0, 120, 20);
+    let sidebar_rect = ratatui::layout::Rect::new(60, 0, 60, 20);
+    crate::sections::task_list_section::preview::write_preview_geometry(
+        &mut state,
+        jinn_kernel::common::render_ctx::empty_config_layer(),
+        frame_area,
+        sidebar_rect,
+    );
+    crate::sections::layout::write_scroll_offset(
+        &mut state,
+        jinn_kernel::common::render_ctx::empty_config_layer(),
+        20,
+    );
+
+    // When resolving the popup's rect.
+    let rect = crate::sections::task_list_section::preview::task_list_preview_popup_rect(
+        &state,
+        jinn_kernel::common::render_ctx::empty_config_layer(),
+        frame_area,
+        sidebar_rect,
+        1,
+    )
+    .expect("the popup has room in a 20-row frame");
+
+    // Then its top edge is the row the column actually painted the selected
+    // phase on, however far the column has scrolled.
+    let painted = painted_phase_row(&state, 20).expect("the selected phase is painted");
+    assert_eq!(
+        rect.y, painted,
+        "popup must hang from the painted phase row (selected phase {selected})"
+    );
+}
+
+#[rstest::rstest]
+fn popup_slides_up_above_the_status_bar_after_the_column_scrolled() {
+    // Given a 12-row column with the cursor on the last of 30 phases — the
+    // column is scrolled to its end and the popup cannot fit below the row.
+    let mut state = state_focused_on_phase(29);
+    let frame_area = ratatui::layout::Rect::new(0, 0, 120, 12);
+    let sidebar_rect = ratatui::layout::Rect::new(60, 0, 60, 12);
+    crate::sections::layout::write_scroll_offset(
+        &mut state,
+        jinn_kernel::common::render_ctx::empty_config_layer(),
+        12,
+    );
+    assert!(
+        crate::sections::layout::scroll_offset(
+            &state,
+            jinn_kernel::common::render_ctx::empty_config_layer(),
+            12,
+        ) > 0,
+        "the column must have scrolled for this test to mean anything"
+    );
+
+    // When resolving the popup's rect for content taller than the space left.
+    let rect = crate::sections::task_list_section::preview::task_list_preview_popup_rect(
+        &state,
+        jinn_kernel::common::render_ctx::empty_config_layer(),
+        frame_area,
+        sidebar_rect,
+        40,
+    )
+    .expect("the popup has room in a 12-row frame");
+
+    // Then it slides up to end above the status bar, never leaving the frame.
+    let bottom_bound = frame_area.height - 2;
+    assert!(
+        rect.y + rect.height <= bottom_bound,
+        "popup must not enter the status bar at {bottom_bound}: y={} h={}",
+        rect.y,
+        rect.height
+    );
+    assert!(rect.y >= frame_area.y, "popup must stay inside the frame");
+}
+
 #[rstest::rstest]
 fn cursor_row_is_middle_of_viewport_when_the_document_has_slack() {
     // Given 40 pins in a 40-row column with the cursor on pin 20.
