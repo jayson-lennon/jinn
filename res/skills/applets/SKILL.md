@@ -92,44 +92,33 @@ and exporting pages does.
 
 ## Workflow 3 — export an applet as a standalone file
 
-An export is **one HTML file that opens from `file://` with nothing else
-running** — no applets server, no `/vendor/` tree, no sibling files. It
-is how an applet leaves the machine: send it, keep it after jinn is gone,
-open it by double-click. The saved applet is never touched; the export
-is a new file.
+An export is **one HTML file that opens from `file://`**: every
+library, font, and data file inside it. It is how an applet leaves the
+machine — sent to someone, kept after jinn is gone, opened by
+double-click. The saved applet stays as it is.
 
-You carry out the export yourself with whatever tools the host has. No
-script is shipped for it. The technique is worked through, shape by
-shape, with the real before-and-after of each, in
-[`references/standalone-export.md`](references/standalone-export.md) —
-read it, and follow the section for every shape the page uses. Plain
-scripts and stylesheets are a paste. KaTeX's fonts and three.js's
-modules each have one rewrite that matters, and the reference shows it.
+[`references/standalone-export.md`](references/standalone-export.md)
+shows every shape a page can have as a before and an after. Read it and
+work the sections the page has.
 
 1. **Read the page** (`~/.local/share/jinn/applets/<id>/index.html`)
    and list what it references: `/vendor/` scripts, `/vendor/`
-   stylesheets (and their `media`), KaTeX, a three.js import map, sibling
+   stylesheets and their `media`, KaTeX, a three.js import map, sibling
    files, any `fetch(` of a sibling.
-2. **Get the library bytes** per the reference's §2 — the libraries are
-   embedded in jinn, not on disk, so start the server with the `canvas`
-   tool and fetch `/vendor/<path>` from the URL it returns (the applets
-   server, if the user has it up, serves the same tree). Read fonts and
-   images as bytes, never as text (§3).
-3. **Build the file**, applying the reference's section for each shape
-   you found: inline scripts (§4), stylesheets with `media` kept (§5),
-   KaTeX's fonts as data URLs (§6), three.js rebuilt as one classic
-   script (§7), a fetched sibling as a constant (§8).
-4. **Write it to the current working directory** as `<id>.html`, where
-   `<id>` is the applet's directory name. A re-export overwrites the
-   earlier file without asking — the id is stable, and a stale copy is
-   the worse outcome.
-5. **Prove it before you report** (the reference's §10): open the file by
-   `file://` in a browser and confirm the page renders, the browser made
-   no `http(s)` requests, and the console has no errors. Check a page
-   with fonts in Firefox as well as Chromium. If it fails, fix the cause
-   and check again.
-6. **Report the path**, and nothing else. One line: `wrote
-   /home/me/proj/<id>.html`. The user opens it themselves.
+2. **Get the library bytes** (§2). Serve any HTML file with the `canvas`
+   tool; the first call starts the server and the result names its URL.
+   Fetch `/vendor/<path>` from that address. Fonts and images are bytes
+   (§3).
+3. **Build the file**, section by section for what you found: inline
+   scripts (§4), stylesheets with `media` (§5), KaTeX's fonts as data
+   URLs (§6), three.js as one classic script (§7), a fetched sibling as
+   a constant (§8).
+4. **Write it to the current working directory** as `<id>.html`. A
+   re-export overwrites.
+5. **Prove it** (§10): open the file by `file://` in a browser and
+   confirm it renders, made no `http(s)` requests, and logged no errors.
+   A page with fonts is checked in Firefox as well as Chromium.
+6. **Report the path.** One line: `wrote /home/me/proj/<id>.html`.
 
 ## Rules
 
