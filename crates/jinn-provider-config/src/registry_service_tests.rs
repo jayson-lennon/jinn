@@ -373,5 +373,5 @@ async fn list_endpoint_tags_is_empty_for_a_model_on_another_provider() {
         .expect("no request is made");
 
     // Then the list is empty, and nothing was asked over the network.
-    assert!(tags.is_empty());
+    assert_eq!(tags, Vec::<String>::new());
 }
