@@ -57,9 +57,16 @@ impl OutputModality {
 /// Stored as a private `u8`; query and mutate exclusively through
 /// [`OutputModality`]. The default is text-only, which is what every model
 /// was before decision models existed — so a cache written before the field
-/// loads with every entry reading as text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// loads with every entry reading as text, and `OutputModalities::default()`
+/// is the one value a plain chat model has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OutputModalities(u8);
+
+impl Default for OutputModalities {
+    fn default() -> Self {
+        Self::text()
+    }
+}
 
 impl OutputModalities {
     /// Text-only — every chat model.
@@ -170,15 +177,15 @@ mod tests {
 
     #[rstest::rstest]
     fn serializes_in_openrouters_vocabulary() {
-        // Given a decisions model.
-        let mut modalities = OutputModalities::default();
+        // Given a decisions model that also completes text.
+        let mut modalities = OutputModalities::text();
         modalities.insert(OutputModality::Decisions);
 
         // When serializing.
         let value = serde_json::to_value(modalities).expect("serialize");
 
-        // Then the wire spelling is OpenRouter's own list.
-        assert_eq!(value, serde_json::json!(["decisions"]));
+        // Then the wire spelling is OpenRouter's own list, text first.
+        assert_eq!(value, serde_json::json!(["text", "decisions"]));
     }
 
     #[rstest::rstest]
@@ -194,17 +201,34 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_empty_listing_reads_as_text() {
-        // Given an empty modality list, which the default flags value
-        // represents.
+    fn the_default_is_text_only() {
+        // Given the default output modalities.
         let modalities = OutputModalities::default();
 
-        // When serializing it.
-        let value = serde_json::to_value(modalities).expect("serialize");
+        // When asking what it contains.
+        let has_text = modalities.contains(OutputModality::Text);
+        let has_decisions = modalities.contains(OutputModality::Decisions);
 
-        // Then nothing is listed, and it does not read as a decision model.
-        assert_eq!(value, serde_json::json!([]));
-        assert!(!modalities.is_decision_model());
+        // Then it is exactly the plain-chat-model value.
+        assert_eq!(modalities, OutputModalities::text());
+        assert!(has_text);
+        assert!(!has_decisions);
+    }
+
+    #[rstest::rstest]
+    fn an_empty_wire_listing_reads_as_text() {
+        // Given a listing whose modality array is empty, which is how a
+        // provider that publishes no modalities at all answers.
+        let modalities: OutputModalities =
+            serde_json::from_value(serde_json::json!([])).expect("deserialize");
+
+        // When asking what it contains.
+        let has_text = modalities.contains(OutputModality::Text);
+        let has_decisions = modalities.contains(OutputModality::Decisions);
+
+        // Then it is the plain-chat-model value, and not a decision model.
+        assert!(has_text);
+        assert!(!has_decisions);
     }
 
     #[rstest::rstest]
@@ -223,7 +247,7 @@ mod tests {
     #[rstest::rstest]
     fn round_trip_preserves_the_decisions_mark() {
         // Given a decisions model.
-        let mut modalities = OutputModalities::default();
+        let mut modalities = OutputModalities::text();
         modalities.insert(OutputModality::Decisions);
 
         // When serializing to a string and back.

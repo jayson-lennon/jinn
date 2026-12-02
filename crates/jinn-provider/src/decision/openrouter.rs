@@ -264,8 +264,10 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::metadata("X-OpenRouter-Experimental-Metadata", "enabled")]
     #[case::referer("HTTP-Referer", "https://jaysonlennon.dev")]
     #[case::title("X-OpenRouter-Title", "jinn")]
+    #[case::categories("X-OpenRouter-Categories", "cli-agent")]
     #[tokio::test]
     async fn decide_sends_the_chat_paths_attribution_headers(
         #[case] header: &'static str,

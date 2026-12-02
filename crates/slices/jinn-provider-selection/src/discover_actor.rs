@@ -219,7 +219,15 @@ impl DiscoverActor {
                     entry.extra_body.clone(),
                     None,
                 );
-                tokio::time::timeout(PROVIDER_TIMEOUT, svc.list_models()).await
+                let wants_decisions = backend == Backend::OpenRouter;
+                tokio::time::timeout(PROVIDER_TIMEOUT, async move {
+                    let mut models = svc.list_models().await?;
+                    if wants_decisions {
+                        merge_decision_models(&svc, &mut models).await?;
+                    }
+                    Ok(models)
+                })
+                .await
             }
         };
         let discovered: Result<Vec<ModelInfo>, Report<LlmServiceError>> = match bounded {
@@ -263,6 +271,44 @@ fn enrich_with_models_dev(
     for model in models {
         models_dev.enrich(model);
     }
+}
+
+/// The listing query that asks OpenRouter for its decision-output models,
+/// which the default `/models` listing omits.
+const DECISION_MODELS_QUERY: &[(&str, &str)] = &[("output_modalities", "decisions")];
+
+/// Append OpenRouter's decision models to a text listing.
+///
+/// The default listing carries text-output models only, so the decision
+/// models are a second request away. Each returned entry is already
+/// stamped with its own `architecture.output_modalities`. A model the text
+/// listing already named is left as it is, so a model that publishes both
+/// keeps the text listing's record rather than appearing twice.
+///
+/// # Errors
+///
+/// Returns [`LlmServiceError::Provider`] when the decision listing fails to
+/// download or parse. One failed pass fails the provider's discovery the
+/// same way the first listing's failure does — a half-known catalog would
+/// otherwise be cached as the whole of it.
+async fn merge_decision_models(
+    svc: &OpenAiCompatibleService,
+    models: &mut Vec<ModelInfo>,
+) -> Result<(), Report<LlmServiceError>> {
+    let decision_models = svc.list_models_with_query(DECISION_MODELS_QUERY).await?;
+    merge_by_id(models, decision_models);
+    Ok(())
+}
+
+/// Extend `models` with every entry of `more` whose id it does not already
+/// hold. The first listing's record wins on a collision.
+fn merge_by_id(models: &mut Vec<ModelInfo>, more: Vec<ModelInfo>) {
+    let known: std::collections::HashSet<String> =
+        models.iter().map(|model| model.id.clone()).collect();
+    models.extend(
+        more.into_iter()
+            .filter(|candidate| !known.contains(&candidate.id)),
+    );
 }
 
 #[cfg(test)]
@@ -366,6 +412,75 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), *v))
                 .collect(),
         }
+    }
+
+    fn decision_model(id: &str) -> jinn_provider::ModelInfo {
+        let mut modalities = jinn_provider::OutputModalities::text();
+        modalities.insert(jinn_provider::OutputModality::Decisions);
+        jinn_provider::ModelInfo {
+            id: id.to_owned(),
+            context_length: None,
+            input_modalities: jinn_provider::InputModalities::text(),
+            output_modalities: modalities,
+        }
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_decision_listing_is_asked_for_by_output_modality() {
+        // Given the query the second pass sends.
+        let query = super::DECISION_MODELS_QUERY;
+
+        // When reading it.
+        let asked = query.iter().find(|(key, _)| *key == "output_modalities");
+
+        // Then it asks OpenRouter for exactly the decisions output modality.
+        assert_eq!(asked, Some(&("output_modalities", "decisions")));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn merge_appends_a_decision_model_absent_from_the_text_listing() {
+        // Given a text listing that does not name the decision model.
+        let mut models = vec![image_model("openai/gpt-4o")];
+
+        // When merging a decision listing that names it.
+        super::merge_by_id(&mut models, vec![decision_model("typesafe/jev-1.14")]);
+
+        // Then the decision model is in the listing, marked as one.
+        let merged = models
+            .iter()
+            .find(|model| model.id == "typesafe/jev-1.14")
+            .expect("the decision model is merged");
+        assert!(merged.output_modalities.is_decision_model());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn merge_keeps_the_text_listings_record_for_a_model_both_listings_name() {
+        // Given a text listing that already names a model.
+        let mut models = vec![image_model("openai/gpt-4o")];
+
+        // When merging a decision listing that names the same model.
+        super::merge_by_id(&mut models, vec![decision_model("openai/gpt-4o")]);
+
+        // Then there is still one record, and it is the text listing's.
+        assert_eq!(models.len(), 1);
+        assert!(!models[0].output_modalities.is_decision_model());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn enrich_preserves_the_decisions_mark() {
+        // Given a discovered decision model and a models.dev that knows it.
+        let mut models = vec![decision_model("typesafe/jev-1.14")];
+        let dev = dev_data(&[("typesafe/jev-1.14", true)]);
+
+        // When enriching with models.dev data.
+        super::enrich_with_models_dev(&mut models, &dev);
+
+        // Then the decisions mark survives the enrichment.
+        assert!(models[0].output_modalities.is_decision_model());
     }
 
     #[rstest::rstest]
