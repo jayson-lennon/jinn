@@ -27,7 +27,9 @@ use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
 use jinn_kernel::common::state::State;
 use jinn_provider_config::ModelCache;
 use jinn_provider_config::ProviderRegistry;
-use jinn_provider_config::{InputModalities, Modality, ModelInfo, ProvidersConfig};
+use jinn_provider_config::{
+    InputModalities, Modality, ModelInfo, OutputModalities, ProvidersConfig,
+};
 use jinn_provider_selection_msg::endpoint::EndpointEntry;
 use jinn_provider_selection_msg::{
     LoadEndpointPickerEntries, LoadProviderPickerEntries, ModelCacheLoaded, ModelCacheStored,
@@ -655,6 +657,7 @@ fn apply_config_overrides(cache: &mut ModelCache, config: &ProvidersConfig) {
                         context_length: block_ctx,
                         input_modalities: parse_modalities(info.input_modalities.as_deref())
                             .unwrap_or_else(InputModalities::text),
+                        output_modalities: OutputModalities::text(),
                     });
                 }
             }
@@ -687,6 +690,7 @@ fn inject_block_level_static_models(
                 id: id.clone(),
                 context_length: entry.context_length,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             });
         }
     }
@@ -730,8 +734,8 @@ mod tests {
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_kernel::common::state::State;
     use jinn_provider_config::{
-        InputModalities, Modality, ModelCache, ModelInfo, ProviderEntry, ProviderRegistry,
-        ProvidersConfig,
+        InputModalities, Modality, ModelCache, ModelInfo, OutputModalities, ProviderEntry,
+        ProviderRegistry, ProvidersConfig,
     };
     use jinn_provider_selection_msg::{ProviderCell, provider_state_slot};
     use jinn_testutil::bus_harness::{Recorder, TestHarness, await_recorded};
@@ -881,6 +885,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: ctx,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -926,6 +931,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1032,6 +1038,7 @@ mod tests {
                 id: "zai-1.5".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1072,6 +1079,7 @@ mod tests {
                     id: "llama3".to_owned(),
                     context_length: Some(8192),
                     input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
                 }],
             )]),
             errors: std::collections::HashMap::new(),
@@ -1138,6 +1146,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: Some(8192),
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1167,6 +1176,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1196,6 +1206,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1248,6 +1259,7 @@ mod tests {
                 id: "zai-1.5".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -1411,6 +1423,7 @@ mod tests {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -1467,6 +1480,7 @@ mod tests {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -1519,6 +1533,7 @@ mod tests {
                 id: "glm-5.1".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1545,6 +1560,7 @@ mod tests {
                 id: "gpt-4o".to_owned(),
                 context_length: Some(100_000),
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1571,6 +1587,7 @@ mod tests {
                 id: "my-custom-llama".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1596,6 +1613,7 @@ mod tests {
                 id: model_id.to_owned(),
                 context_length,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         )
     }
@@ -1651,6 +1669,7 @@ mod tests {
                 id: "glm-5.1".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.entries.insert(
@@ -1659,6 +1678,7 @@ mod tests {
                 id: "claude-sonnet-4-20250514".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1690,6 +1710,7 @@ mod tests {
                 id: "xiaomi/mimo-v2.5".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let mut models_dev = jinn_provider_config::ModelsDevData::new();

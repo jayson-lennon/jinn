@@ -282,7 +282,7 @@ mod tests {
     )]
     use super::*;
     use jinn_core_types::{ChatEntry, ModelSelection, WorkingInterval};
-    use jinn_provider_config::ModelInfo;
+    use jinn_provider_config::{ModelInfo, OutputModalities};
     use jinn_token_count_msg::TokenRecord;
 
     /// The provider and model id the cache below is keyed by.
@@ -306,6 +306,7 @@ mod tests {
                     id: MODEL_ID.to_owned(),
                     context_length: Some(WINDOW),
                     input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
                 }],
             )]
             .into_iter()

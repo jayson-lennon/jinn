@@ -423,6 +423,7 @@ fn create_factory_for_model_succeeds_for_known_provider() {
             id: "mistral".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -484,6 +485,7 @@ fn create_factory_succeeds_for_merged_remote_model() {
             id: "my-real-model".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -545,6 +547,7 @@ fn create_factory_succeeds_for_merged_model_with_slashes() {
             id: "anthropic/claude-sonnet-4".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -617,6 +620,7 @@ fn merge_cache_adds_remote_entries() {
             id: "mistral".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -649,6 +653,7 @@ fn merge_cache_static_wins_on_collision() {
             id: "llama3".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -680,6 +685,7 @@ fn merge_cache_sets_is_remote_true() {
             id: "deepseek-v3".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -715,6 +721,7 @@ fn merge_cache_ignores_unknown_provider() {
             id: "model".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -923,6 +930,7 @@ fn merge_cache_block_level_beats_api_value() {
             id: "mistral".to_owned(),
             context_length: Some(32768),
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -959,6 +967,7 @@ fn merge_cache_per_model_beats_api_and_block() {
             id: "mistral".to_owned(),
             context_length: Some(32768),
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {
@@ -1000,6 +1009,7 @@ fn merge_cache_per_model_extra_body_beats_block_level() {
             id: "mistral".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {

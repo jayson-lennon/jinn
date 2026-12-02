@@ -285,6 +285,7 @@ mod tests {
                 id: "claude-3".to_owned(),
                 context_length: Some(200_000),
                 input_modalities: InputModalities::text(),
+                output_modalities: crate::OutputModalities::text(),
             }
         );
         mock.assert_async().await;

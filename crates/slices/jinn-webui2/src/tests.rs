@@ -7844,6 +7844,7 @@ fn seed_window(handle: &OutboundHandle) {
                     id: "anthropic/claude-sonnet-4".to_owned(),
                     context_length: Some(200_000),
                     input_modalities: jinn_provider_config::InputModalities::text(),
+                    output_modalities: jinn_provider_config::OutputModalities::text(),
                 }],
             )]
             .into_iter()

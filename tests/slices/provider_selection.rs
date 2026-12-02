@@ -121,6 +121,7 @@ async fn models_refreshed_merges_results_into_the_cell_cache() {
             id: "llama3".to_owned(),
             context_length: Some(8192),
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
     app.services
@@ -165,6 +166,7 @@ async fn models_refreshed_keeps_partial_results_when_one_provider_fails() {
             id: "llama3".to_owned(),
             context_length: None,
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
     let mut errors = std::collections::HashMap::new();
@@ -220,6 +222,7 @@ async fn model_cache_loaded_restores_the_disk_cache_into_the_cell() {
             id: "llama3".to_owned(),
             context_length: Some(16384),
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
     app.services.bus.publish(ModelCacheLoaded { cache }).await;

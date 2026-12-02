@@ -633,6 +633,7 @@ mod tests {
                     m.insert(jinn_provider_config::Modality::Image);
                     m
                 },
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             }],
         );
         let cache = jinn_provider_config::ModelCache {
@@ -659,6 +660,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: Some(8192),
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             }],
         );
         let cache = jinn_provider_config::ModelCache {
@@ -703,6 +705,7 @@ mod tests {
                     m.insert(jinn_provider_config::Modality::Image);
                     m
                 },
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             }],
         );
         let cache = jinn_provider_config::ModelCache {

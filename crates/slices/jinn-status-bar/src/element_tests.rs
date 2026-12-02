@@ -729,6 +729,7 @@ fn attach_model_cache(
             id: model_id.to_owned(),
             context_length,
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
     state
@@ -1521,6 +1522,7 @@ fn cache_with_modalities(
             id: "llama3".to_owned(),
             context_length: None,
             input_modalities: modalities,
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
     jinn_provider_config::ModelCache {
@@ -1712,11 +1714,13 @@ fn status_bar_alloy_indicator_reflects_last_dispatched_member() {
                     id: "llama3".to_owned(),
                     context_length: None,
                     input_modalities: jinn_provider_config::InputModalities::text(),
+                    output_modalities: jinn_provider_config::OutputModalities::text(),
                 },
                 jinn_provider_config::ModelInfo {
                     id: "gpt-4o".to_owned(),
                     context_length: None,
                     input_modalities: m,
+                    output_modalities: jinn_provider_config::OutputModalities::text(),
                 },
             ],
         );

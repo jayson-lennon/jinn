@@ -299,6 +299,7 @@ mod tests {
                 id: "gemini-pro".to_owned(),
                 context_length: Some(32_000),
                 input_modalities: InputModalities::text(),
+                output_modalities: crate::OutputModalities::text(),
             }
         );
         mock.assert_async().await;

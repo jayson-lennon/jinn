@@ -353,6 +353,7 @@ mod tests {
             id: id.to_owned(),
             context_length: None,
             input_modalities: jinn_provider::InputModalities::text(),
+            output_modalities: jinn_provider::OutputModalities::text(),
         }
     }
 

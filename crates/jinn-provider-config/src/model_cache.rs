@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use error_stack::{Report, ResultExt as _};
 use jiff::Timestamp;
-use jinn_provider::{InputModalities, ModelInfo};
+use jinn_provider::ModelInfo;
 use marked_path::{Absolute, MarkedPathAccess, MarkedPathBuf};
 use serde::{Deserialize, Serialize};
 use wherror::Error;
@@ -74,11 +74,7 @@ where
             .map(|(k, ids)| {
                 let infos = ids
                     .into_iter()
-                    .map(|id| ModelInfo {
-                        id,
-                        context_length: None,
-                        input_modalities: InputModalities::text(),
-                    })
+                    .map(|id| ModelInfo::text_model(id, None))
                     .collect();
                 (k, infos)
             })
@@ -184,6 +180,7 @@ mod tests {
         reason = "test code"
     )]
     use super::*;
+    use jinn_provider::{InputModalities, OutputModalities};
     use marked_path::MarkedPathAccess;
 
     #[rstest::rstest]
@@ -208,11 +205,13 @@ mod tests {
                     id: "llama3".to_owned(),
                     context_length: Some(8192),
                     input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
                 },
                 ModelInfo {
                     id: "mistral".to_owned(),
                     context_length: None,
                     input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
                 },
             ],
         );

@@ -292,6 +292,7 @@ fn merge_cache_actually_adds_entries_to_registry() {
             id: "mistral".to_owned(),
             context_length: None,
             input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
         }],
     );
     let cache = crate::ModelCache {

@@ -281,6 +281,7 @@ fn static_entries_present_after_cache_merge() {
             id: "mistral".to_owned(),
             context_length: None,
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
 
@@ -315,6 +316,7 @@ fn remote_entries_present_after_cache_merge() {
             id: "mistral".to_owned(),
             context_length: None,
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
 
@@ -351,11 +353,13 @@ fn static_entry_not_duplicated_on_collision() {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             },
             jinn_provider_config::ModelInfo {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             },
         ],
     );
@@ -389,11 +393,13 @@ fn new_remote_entry_added_on_collision() {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             },
             jinn_provider_config::ModelInfo {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             },
         ],
     );
@@ -426,6 +432,7 @@ fn remote_entry_present_when_key_missing() {
             id: "claude-3".to_owned(),
             context_length: None,
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
 
@@ -459,6 +466,7 @@ fn remote_entry_marked_unavailable_when_key_missing() {
             id: "claude-3".to_owned(),
             context_length: None,
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
 
@@ -492,11 +500,13 @@ fn load_provider_entries_includes_all_remote_models() {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             },
             jinn_provider_config::ModelInfo {
                 id: "codellama".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             },
         ],
     );

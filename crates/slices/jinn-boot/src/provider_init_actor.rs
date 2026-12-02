@@ -466,6 +466,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
