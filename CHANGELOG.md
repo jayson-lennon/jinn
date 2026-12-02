@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Mess with plan and goal prompts again.
+
 ## 2026-12-01 v1.36.0
 
 - (webui) Add teardown to hamburger menu
