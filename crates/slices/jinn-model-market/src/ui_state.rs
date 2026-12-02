@@ -221,6 +221,7 @@ mod detail_projection_tests {
                     endpoint("azure/us-east", "Azure", 1.2e-6, 4.5e-6, Some(0.9e-7)),
                     endpoint("", "Lambda", 0.5e-6, 1e-6, None),
                 ],
+                pinned_endpoint: None,
             }),
             ..MarketDataState::default()
         };

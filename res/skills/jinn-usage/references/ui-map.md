@@ -159,6 +159,12 @@ stream rules. One popup each; keys and the full table live in
 `pickers-and-search.md`. Picker footers show a context-cost figure where it
 applies.
 
+The endpoint picker's rows — and each endpoint row of the model market's
+detail mode — lead with two markers: a `★` on the model's pinned default and
+a `●` on the endpoint the active session routes through. A row can carry both.
+The endpoint picker's status line names each by name: `Routing:` for the pin,
+`Session:` for the route.
+
 ## Web UI layout
 
 The browser page the instance serves beside the TUI (what it is and how
@@ -243,6 +249,7 @@ fixed column drawn here, and the `#` button goes away.
 | Model name / token count / turn count | Status bar, line 2 |
 | Session cwd | Status bar, line 1 |
 | "Working…" / queue count / session kind | Streaming indicator row |
+| Which OpenRouter endpoint a session uses / the model's pinned endpoint | The endpoint picker (`<leader>sE`): `★` is the pin, `●` is this session's route; its status line names both (`Routing:`, `Session:`) |
 | Yank / hint messages ("yanked …") | Status bar, line 2 right side |
 | Token-density strip / the `>` arrow | Minimap column |
 | The colored vertical line | Border column (focus accent) |

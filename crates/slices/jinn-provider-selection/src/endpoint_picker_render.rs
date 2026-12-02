@@ -25,7 +25,6 @@ use jinn_provider_selection_msg::endpoint::picker_entry::EndpointEntry;
 use jinn_slices::RenderFacts;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::text::Span;
@@ -70,59 +69,6 @@ pub fn endpoint_picker_binds() -> Vec<jinn_picker::BindRow> {
             category_hint: "input",
         })
         .collect()
-}
-
-/// Renders one picker row: `● name  (tag)` with the active marker bold.
-///
-/// The filter's matches are highlighted within the name.
-#[must_use]
-pub fn endpoint_row(entry: &EndpointEntry, ctx: &jinn_picker::RowCtx<'_>) -> Line<'static> {
-    let theme = &entry.theme;
-    let active_marker = Span::styled(
-        if entry.is_active { "\u{25cf} " } else { "  " },
-        if entry.is_active {
-            Style::default()
-                .fg(theme.picker_active_marker)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-        },
-    );
-
-    let label_style = if ctx.is_selected {
-        Style::default()
-            .fg(theme.primary_text)
-            .bg(theme.picker_selected_bg)
-    } else {
-        Style::default()
-    };
-
-    let suffix = if entry.tag.is_empty() {
-        "(auto-route)".to_owned()
-    } else {
-        format!("({})", entry.tag)
-    };
-
-    let name_spans = if ctx.match_ranges.is_empty() {
-        vec![Span::styled(
-            format!("{}  ", entry.provider_name),
-            label_style,
-        )]
-    } else {
-        let mut spans = jinn_selection_widget::highlight_text_with_bg(
-            &entry.provider_name,
-            label_style,
-            ctx.match_ranges,
-            theme.picker_highlight_bg,
-        );
-        spans.push(Span::styled("  ".to_owned(), label_style));
-        spans
-    };
-
-    let mut all_spans = vec![active_marker];
-    all_spans.extend(name_spans);
-    all_spans.push(Span::styled(suffix, label_style));
-    Line::from(all_spans)
 }
 
 /// Renders the preview pane for the selected endpoint: its routing tag,
@@ -179,7 +125,13 @@ pub fn endpoint_preview(
     ]
 }
 
-/// The status line: the pinned upstream (or auto-route) plus the fetch state.
+/// The status line: the model's pin, the session's own route, and the fetch
+/// state.
+///
+/// Each label prefers the matching marked row's fetched provider name and
+/// falls back to the routing tag the picker was opened with — which is what
+/// makes a scripted session route, or a hand-edited pin, legible during the
+/// window before the rows land and when the upstream no longer advertises it.
 ///
 /// While a fetch is in flight it shows a spinner-style indicator; otherwise
 /// the cache's age, or that nothing has been fetched yet.
@@ -193,24 +145,34 @@ pub fn endpoint_status(
     let gray = Style::default().fg(theme.muted_text);
     let orange = Style::default().fg(theme.accent_action);
 
-    let pinned_name = crate::endpoint_picker_actions::active_routing_label(state)
+    let pinned = crate::endpoint_picker_actions::pinned_label(state)
+        .or_else(|| state.pinned_tag_hint.clone())
         .unwrap_or_else(|| "auto-route".to_owned());
+    let session = crate::endpoint_picker_actions::session_route_label(state)
+        .or_else(|| state.session_tag_hint.clone())
+        .unwrap_or_else(|| "follows pin".to_owned());
 
-    let mut spans = vec![
-        Span::styled("Routing: ".to_owned(), gray),
-        Span::styled(pinned_name, Style::default().fg(theme.primary_text)),
-        Span::styled("  ".to_owned(), gray),
-    ];
+    let field = |label: &str, value: String| {
+        vec![
+            Span::styled(format!("{label}: "), gray),
+            Span::styled(value, Style::default().fg(theme.primary_text)),
+            Span::styled("  ", gray),
+        ]
+    };
+
+    let mut spans = Vec::new();
+    spans.extend(field("Routing", pinned));
+    spans.extend(field("Session", session));
 
     if loading {
-        spans.push(Span::styled("fetching\u{2026}".to_owned(), orange));
+        spans.push(Span::styled("fetching\u{2026}", orange));
     } else if let Some(ts) = fetched_at {
         spans.push(Span::styled(
             format!("fetched {}", crate::endpoint_picker_actions::format_age(ts)),
             gray,
         ));
     } else {
-        spans.push(Span::styled("no fetch yet".to_owned(), gray));
+        spans.push(Span::styled("no fetch yet", gray));
     }
 
     Line::from(spans)
