@@ -30,13 +30,14 @@ const DEFAULT_TURN_TIMEOUT_SECS: u64 = 600;
 /// by the client's.
 const CLIENT_MARGIN_SECS: u64 = 30;
 
-/// Registers `jinn.llm.request`.
+/// Registers `jinn.llm.request` and `jinn.llm.decide`.
 ///
 /// # Errors
 ///
 /// Propagates any registration failure (harness-side, not script-side).
 pub fn inject(lua: &Lua, jinn: &Table, caps: &Rc<Caps>) -> mlua::Result<()> {
     let request_caps = Rc::clone(caps);
+    let decide_caps = Rc::clone(caps);
     let family = lua.create_table()?;
     family.raw_set(
         "request",
@@ -44,8 +45,93 @@ pub fn inject(lua: &Lua, jinn: &Table, caps: &Rc<Caps>) -> mlua::Result<()> {
             run_llm_request(lua, &request_caps, &request)
         })?,
     )?;
+    family.raw_set(
+        "decide",
+        lua.create_function(move |lua, request: Table| {
+            run_llm_decide(lua, &decide_caps, &request)
+        })?,
+    )?;
     jinn.raw_set("llm", family)?;
     Ok(())
+}
+
+/// One decision call: validate, post the script's table to `/decide`, and
+/// hand back the answers keyed by question.
+///
+/// `state` and `questions` are required and named when missing; `model` is
+/// optional and `/decide` falls back to the picked decision model. The
+/// failure model is [`run_llm_request`]'s: a transport failure, a non-200
+/// (with the server's `error` sentence), and an undecodable 200 all raise.
+/// A question the provider refused comes back as `{ type = "refusal" }`
+/// and does not raise — it is an answer, not a failure.
+fn run_llm_decide(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Table> {
+    let body = lua.create_table()?;
+    for field in ["model", "state", "questions"] {
+        let value: Value = request.get(field)?;
+        if matches!(value, Value::Nil) && field != "model" {
+            return Err(mlua::Error::runtime(format!(
+                "`jinn.llm.decide` needs `{field}`"
+            )));
+        }
+        if field == "questions" && !matches!(value, Value::Table(_)) {
+            return Err(mlua::Error::runtime(
+                "`jinn.llm.decide` needs `questions` as a table",
+            ));
+        }
+        if field == "state" && !matches!(value, Value::String(_) | Value::Table(_)) {
+            return Err(mlua::Error::runtime(
+                "`jinn.llm.decide` needs `state` as a string or a table",
+            ));
+        }
+        if !matches!(value, Value::Nil) {
+            body.raw_set(field, value)?;
+        }
+    }
+
+    let body = super::json::to_json(&Value::Table(body)).map_err(|error| {
+        mlua::Error::runtime(format!("cannot encode the request body: {error}"))
+    })?;
+    let body = serde_json::to_string(&body).map_err(|error| {
+        mlua::Error::runtime(format!("cannot encode the request body: {error}"))
+    })?;
+
+    let http_request = lua.create_table()?;
+    http_request.raw_set("url", "/decide")?;
+    http_request.raw_set("method", "POST")?;
+    let headers = lua.create_table()?;
+    headers.raw_set("content-type", "application/json")?;
+    http_request.raw_set("headers", headers)?;
+    http_request.raw_set("body", body)?;
+    http_request.raw_set("timeout", DEFAULT_TURN_TIMEOUT_SECS + CLIENT_MARGIN_SECS)?;
+
+    let response = run_request(lua, caps, &http_request)?;
+    let status: u64 = response.get("status")?;
+    let text: String = response.get("body")?;
+    if status != 200 {
+        return Err(mlua::Error::runtime(format!(
+            "`POST /decide` returned {status}: {}",
+            error_sentence(&text)
+        )));
+    }
+    let reply: Json = serde_json::from_str(&text).map_err(|error| {
+        mlua::Error::runtime(format!(
+            "`POST /decide` returned a body that is not JSON: {error}"
+        ))
+    })?;
+    let result = lua.create_table()?;
+    let answers = reply
+        .get("answers")
+        .ok_or_else(|| mlua::Error::runtime("`POST /decide` returned no `answers`"))?;
+    let answers: Value = super::json::from_json(lua, answers)
+        .map_err(|error| mlua::Error::runtime(format!("cannot decode the answers: {error}")))?;
+    result.raw_set("answers", answers)?;
+    let model = reply
+        .get("model")
+        .and_then(Json::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    result.raw_set("model", model)?;
+    Ok(result)
 }
 
 /// The one call: validate, build the `/run` body from the table's knobs,
@@ -498,17 +584,159 @@ mod tests {
         let lua = Lua::new();
         crate::caps::inject_all(&lua, &caps).expect("injects");
 
-        // When reading `jinn.llm.request` from the global `inject_all` set.
-        let request: mlua::Function = lua
+        // When reading `jinn.llm.request` and `jinn.llm.decide` from the
+        // global `inject_all` set.
+        let llm = lua
             .globals()
             .get::<Table>("jinn")
             .expect("the jinn global")
             .get::<Table>("llm")
-            .expect("llm family")
-            .get("request")
-            .expect("request");
+            .expect("llm family");
+        let request: mlua::Function = llm.get("request").expect("request");
+        let decide: mlua::Function = llm.get("decide").expect("decide");
 
-        // Then it is callable.
+        // Then both are callable.
         assert_eq!(mlua::Value::Function(request).type_name(), "function");
+        assert_eq!(mlua::Value::Function(decide).type_name(), "function");
+    }
+
+    fn lua_with_decide(caps: &Rc<Caps>) -> (Lua, mlua::Function) {
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        super::inject(&lua, &jinn, caps).expect("injects");
+        let decide: mlua::Function = jinn
+            .get::<Table>("llm")
+            .expect("llm family")
+            .get("decide")
+            .expect("decide");
+        (lua, decide)
+    }
+
+    /// A well-formed `decide` table: one `noul` question, no model.
+    fn decide_table(lua: &Lua) -> Table {
+        let questions = lua.create_table().expect("questions");
+        let is_bug = lua.create_table().expect("is_bug");
+        is_bug.raw_set("type", "noul").expect("type");
+        is_bug
+            .raw_set("instructions", "Is this a bug report?")
+            .expect("instructions");
+        questions.raw_set("is_bug", is_bug).expect("is_bug");
+        let table = lua.create_table().expect("table");
+        table
+            .raw_set("state", "checkout shows a blank screen")
+            .expect("state");
+        table.raw_set("questions", questions).expect("questions");
+        table
+    }
+
+    const DECIDE_REPLY: &str = r#"{"answers":{"is_bug":{"type":"noul","noul":0.96,"confidence":0.9}},"model":"openrouter/typesafe/jev-1.14"}"#;
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_returns_the_answers_keyed_by_question() {
+        // Given a mock `/decide` that answers the question.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/decide")
+            .with_status(200)
+            .with_body(DECIDE_REPLY)
+            .create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, decide) = lua_with_decide(&caps);
+
+        // When calling `jinn.llm.decide`.
+        let reply: Table = decide.call(decide_table(&lua)).expect("decide runs");
+
+        // Then the answer is under its question key, with the model named.
+        let is_bug: Table = reply.get("answers").expect("answers");
+        let answer: Table = is_bug.get("is_bug").expect("is_bug");
+        let noul: f64 = answer.get("noul").expect("noul");
+        let model: String = reply.get("model").expect("model");
+        assert!((noul - 0.96).abs() < 1e-9);
+        assert_eq!(model, "openrouter/typesafe/jev-1.14");
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_returns_a_refused_question_as_a_refusal() {
+        // Given a mock `/decide` whose reply refuses the question.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/decide")
+            .with_status(200)
+            .with_body(r#"{"answers":{"is_bug":{"type":"refusal"}},"model":"openrouter/typesafe/jev-1.14"}"#)
+            .create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, decide) = lua_with_decide(&caps);
+
+        // When calling `jinn.llm.decide`.
+        let reply: Table = decide
+            .call(decide_table(&lua))
+            .expect("a refusal is an answer");
+
+        // Then the answer's type is "refusal", and no number is present.
+        let answer: Table = reply
+            .get::<Table>("answers")
+            .expect("answers")
+            .get("is_bug")
+            .expect("is_bug");
+        let kind: String = answer.get("type").expect("type");
+        let noul: Value = answer.get("noul").expect("no noul field");
+        assert_eq!(kind, "refusal");
+        assert!(matches!(noul, Value::Nil));
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_raises_on_a_non_200() {
+        // Given a mock `/decide` that refuses with the no-model sentence.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/decide")
+            .with_status(400)
+            .with_body(
+                r#"{"error":"No decision model is picked. To get started: press <leader>sd"}"#,
+            )
+            .create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, decide) = lua_with_decide(&caps);
+
+        // When calling `jinn.llm.decide`.
+        let error = decide
+            .call::<Table>(decide_table(&lua))
+            .expect_err("a 400 raises");
+
+        // Then the message carries the status and the server's own sentence.
+        let message = error.to_string();
+        assert!(message.contains("400"), "got: {message}");
+        assert!(message.contains("<leader>sd"), "got: {message}");
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_raises_naming_a_missing_field_before_any_request() {
+        // Given a port nothing listens on, so a sent request would fail
+        // with a transport message rather than a validation one.
+        install_crypto_provider();
+        let (caps, _dir) = caps_on(1);
+        let (lua, decide) = lua_with_decide(&caps);
+        let table = lua.create_table().expect("table");
+        table.raw_set("state", "x").expect("state");
+
+        // When calling `jinn.llm.decide` with no `questions`.
+        let error = decide
+            .call::<Table>(table)
+            .expect_err("a missing field raises");
+
+        // Then the message names the field, not the transport.
+        let message = error.to_string();
+        assert!(message.contains("questions"), "got: {message}");
+        assert!(!message.contains("failed"), "got: {message}");
     }
 }

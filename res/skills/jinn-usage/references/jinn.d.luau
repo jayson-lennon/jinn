@@ -89,6 +89,58 @@ export type LlmReply = {
 	session_id: string,
 }
 
+--- A yes/no question for a decision model. The answer is `noul`, the
+--- probability that the condition holds. `criteria` optionally describes
+--- what counts as true and as false.
+export type NoulQuestion = {
+	type: "noul",
+	instructions: string,
+	criteria: { true: string, false: string }?,
+}
+
+--- A pick-one question. `criteria` maps each option's key to its
+--- description; the answer's `choice` is one of those keys.
+export type ChoiceQuestion = {
+	type: "choice",
+	instructions: string,
+	criteria: { [string]: string },
+}
+
+--- An on-a-scale question. `criteria` lists the levels lowest first; the
+--- answer's `score` is an index into it.
+export type ScoreQuestion = {
+	type: "score",
+	instructions: string,
+	criteria: { string },
+}
+
+--- One answer. **Check `type` before reading a number.** A `refusal` has no
+--- `noul`, `choice`, or `score` field: the provider declined the question,
+--- and "not answered" is never a safe or negative verdict.
+export type DecisionAnswer =
+	{ type: "noul", noul: number, confidence: number? }
+	| { type: "choice", choice: string, probabilities: { [string]: number }?, confidence: number? }
+	| { type: "score", score: number, probabilities: { [string]: number }?, confidence: number? }
+	| { type: "refusal" }
+
+--- One decision call. `state` is what the questions are about — a string,
+--- or a table of related context. `questions` maps each question's key to
+--- the question; each answer comes back under the same key. `model` is
+--- optional: absent, the call uses the decision model picked in
+--- `<leader>sd`, and with no model picked the call raises naming the picker.
+export type DecideRequest = {
+	state: string | { [string]: any },
+	questions: { [string]: NoulQuestion | ChoiceQuestion | ScoreQuestion },
+	model: string?,
+}
+
+--- What a successful decision call returns: the answers keyed by question,
+--- and the model that served them.
+export type DecideReply = {
+	answers: { [string]: DecisionAnswer },
+	model: string,
+}
+
 --- A raw HTTP request. `url` may be a bare path (`"/run"`): it resolves to
 --- the launching instance when `JINN_PORT` is set, and is an error naming the
 --- fix when it is not. An absolute url is used as-is.
@@ -276,6 +328,38 @@ declare jinn: {
 	--- ```
 	llm: {
 		request: (request: LlmRequest) -> LlmReply,
+
+		--- Ask a decision model typed questions about `state` and read back
+		--- one calibrated answer per question, in one forward pass — no prose
+		--- to parse. Reaches the instance's `POST /decide`; the API key stays
+		--- on the instance.
+		---
+		--- `state` and `questions` are required; a missing or wrongly-typed
+		--- one raises naming the field before any request is sent. `model`
+		--- is optional and defaults to the decision model picked in
+		--- `<leader>sd`; with no model anywhere the call raises with the
+		--- server's help sentence naming the picker.
+		---
+		--- RAISES on every failure shape — transport, a non-200 (with the
+		--- server's `error` sentence), and a 200 whose body cannot be decoded.
+		--- A **refused question does not raise**: it comes back as
+		--- `{ type = "refusal" }` under its key, so check `type` before
+		--- reading a number.
+		---
+		--- ```lua
+		--- local ok, reply = pcall(jinn.llm.decide, {
+		---     state = "My checkout page shows a blank screen after I click Pay.",
+		---     questions = {
+		---         is_bug = { type = "noul", instructions = "Is the customer reporting a software defect?" },
+		---         team   = { type = "choice", instructions = "Which team should own this ticket?",
+		---                    criteria = { account = "Login or profile", payments = "Checkout or billing" } },
+		---     },
+		--- })
+		--- if not ok then jinn.stdio.eprint(tostring(reply):match("^[^\n]*")) return 1 end
+		--- local bug = reply.answers.is_bug
+		--- if bug.type == "noul" and bug.noul > 0.8 then print("bug:", reply.answers.team.choice) end
+		--- ```
+		decide: (request: DecideRequest) -> DecideReply,
 	},
 
 	--- Run a child process. No shell: `program` is exec'd directly, so no
