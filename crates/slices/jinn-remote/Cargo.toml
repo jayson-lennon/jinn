@@ -6,8 +6,13 @@ description = "The remote slice: the external control surface — a loopback HTT
 
 [dependencies]
 # The remote slice is a leaf like canvas: jinn-preferences-config ([remote]
-# schema), jinn-slices (SliceHost, BusService, State), jinn-remote-msg (the
-# wire + registry contract), jinn-chat-input-msg (the delivery schemas).
+# schema, the mcp server table), jinn-slices (SliceHost, BusService, State),
+# jinn-remote-msg (the wire + registry contract), jinn-chat-input-msg (the
+# delivery schemas), and the msg crates whose commands `/run` publishes or
+# subscribes to — session lifecycle (SessionCreated), session store
+# (PersistSession, ArchiveSession), inference (CancelTurn), session
+# (TurnCompleted, SessionSeed), persona (the catalog cell a request's
+# persona name is validated against), and the discovery-settle events.
 # No other slice's implementation crate; the only workspace consumer is
 # the jinn binary (composition).
 jinn-preferences-config = { workspace = true }
@@ -19,6 +24,15 @@ jinn-config = { workspace = true }
 jinn-boot-msg = { workspace = true }
 jinn-kernel = { workspace = true }
 jinn-core-types = { workspace = true }
+jinn-session-state = { workspace = true }
+jinn-session-msg = { workspace = true }
+jinn-session-store-msg = { workspace = true }
+jinn-session-lifecycle-msg = { workspace = true }
+jinn-inference-msg = { workspace = true }
+jinn-persona-msg = { workspace = true }
+jinn-session-init-msg = { workspace = true }
+jinn-skills-msg = { workspace = true }
+jinn-mcp-msg = { workspace = true }
 axum = { version = "0.8" }
 trouper = { workspace = true }
 tokio = { workspace = true }
@@ -29,14 +43,26 @@ error-stack = { workspace = true }
 tracing = { workspace = true }
 parking_lot = { workspace = true }
 marked-path = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 marked-path = { workspace = true }
 rstest = { workspace = true }
 jinn-testutil = { workspace = true }
 jinn-app-state = { workspace = true }
-jinn-session-state = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
+# The integration test runs a sample batch script through the real Luau
+# runtime against the real router.
+jinn-luau = { workspace = true }
+# The run tests build a provider registry with a known model and endpoint pin.
+jinn-provider-config = { workspace = true }
+# The integration test boots the real router on an ephemeral port.
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+# reqwest is built `rustls-no-provider`; a test binary never runs `main()`,
+# so it installs the provider itself (the `jinn` crate's test hook).
+ctor = "0.8"
+rustls = { workspace = true }
 
 [lints]
 workspace = true

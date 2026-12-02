@@ -42,6 +42,9 @@ pub struct AssemblySessionProjection {
     /// The static system-prompt section discovered for the session;
     /// `None` renders no section.
     pub static_section: Option<String>,
+    /// Whether the assembled prompt omits the harness-authored tail lines
+    /// (date, cwd). Persisted with the session.
+    pub omit_env_chrome: bool,
 
     /// Whether this session is a bot, which decides whether it is
     /// offered the bot-only tools.
@@ -68,6 +71,7 @@ impl AssemblySessionProjection {
             loaded_skills: session.loaded_skills(),
             context_files: session.discovered_context_files().to_vec(),
             static_section: session.discovered_static_section().map(str::to_owned),
+            omit_env_chrome: session.omits_env_chrome(),
             is_bot: session.is_bot(),
             bot_has_parent: session.parent_session().is_some(),
         }

@@ -20,6 +20,7 @@ import { subtreeCount } from './tree_count';
 import { Runs } from '../pickers/runs';
 import { beginSessionLoad } from '../overlays/session_load';
 import { yankSessionId } from '../app/yank';
+import { kindOf } from '../app/status';
 
 /** How far each tree level indents a stored-session row — and, at the same
  *  step, a child in the rail's Sessions list, so the two trees on the page
@@ -266,7 +267,7 @@ export function SessionRail(props: RailProps): JSX.Element {
               // the page indents by it. `?? 0` because a frame from an older
               // server omits the field, and `undefined * 14` is `NaN`.
               const depth = row.depth ?? 0;
-              const kind = row.origin === 'subagent' || row.origin === 'bot' ? row.origin : null;
+              const kind = kindOf(row.origin);
               return (
                 <li>
                   <div

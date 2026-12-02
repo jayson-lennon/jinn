@@ -110,9 +110,16 @@ the handoff rarely fires. The tuning lives in `jinn.toml`:
   model-request boundary after accumulated work reaches
   `workset_trigger_tokens`, jinn asks the same session model to write
   a handoff recap of the work so far. That turn runs with tools
-  withheld. jinn then drops everything except pins and the recap from
+  withheld, and its instruction is the persona's `<compaction>` block
+  (the shipped handoff prompt when the persona has none — see
+  `personas.md`); the system prompt itself carries no compaction
+  instructions. jinn then drops everything except pins and the recap from
   context and continues: your own past messages fold away with the rest
-  of the conversation, and the recap is the sole task carrier. The fire
+  of the conversation, and the recap is the sole task carrier. To the
+  model it rides back in under a fixed frame — "Your context was just
+  compacted and includes a summary and permanently pinned chat entries.
+  Continue the session." — while the transcript shows the bare recap.
+  The fire
   line is
   work-relative: it counts the assembled prompt minus its system share
   (system prompt, tools, skills), so a large system floor leaves the

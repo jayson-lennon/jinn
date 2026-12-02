@@ -157,6 +157,19 @@ impl NameFilter {
         Self::default()
     }
 
+    /// The filter that permits nothing: an allow filter naming nothing.
+    ///
+    /// The opposite of [`Self::inherited`]. A caller that wants "none of
+    /// these" from an absent knob reaches for this by name rather than
+    /// relying on the derived default, which is the permissive one.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            mode: FilterMode::Allow,
+            names: BTreeSet::new(),
+        }
+    }
+
     /// Whether any pattern covers `name`.
     ///
     /// A pattern equal to `name` short-circuits before any glob work, which

@@ -137,7 +137,7 @@ export interface SessionRow {
 }
 
 /** The kind of session a row is, as the core's origin spells it. */
-export type SessionOrigin = 'user' | 'fork' | 'subagent' | 'bot';
+export type SessionOrigin = 'user' | 'fork' | 'subagent' | 'bot' | 'automated';
 
 /** The page's color mode. */
 export type Theme = 'light' | 'dark' | 'system';

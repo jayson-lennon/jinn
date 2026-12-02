@@ -5,6 +5,15 @@
 - (webui) Add teardown to hamburger menu
 - Fix a hang where a large context-curation pass could leave every session unable to send messages or cancel a stream until it timed out, with CPU pegged, for tens of seconds. Context size is now recalculated once per burst of changes instead of once per changed entry.
 - Context assembly and context-curation pruning now run on a background thread, so they no longer stall other actors while tokenizing.
+- Add new `automated` session type used when a session is spawned from a Lua script.
+- (remote) Add `POST /run` on `jinn remote` and `jinn remote run`.
+  - Only `prompt` and `model` are required. Every other knob is opt-in; absent means none.
+  - A `/run` session has an empty system prompt and a new `automated` kind, shown in yellow and nested under the session that spawned it.
+  - A persona without a `<compaction>` block is refused with a 400.
+- Compaction instructions come only from the persona's `<compaction>` block, no longer from a hard-coded section in every system prompt. The `empty` persona ships with a generic one.
+- (tools) The bash tool exports `JINN_SESSION_ID` and `JINN_PORT`. A Luau script's `jinn.http.request` resolves a bare path like `"/run"` against the launching instance and stamps the session header automatically.
+- (skills) `jinn-usage` now loads for luau script and batch request asks, and its luau reference opens with a self-tested `/run` example.
+- (skills) Add `jinn.d.luau` type definitions to `jinn-usage`
 
 ## 2026-11-30 v1.35.0
 

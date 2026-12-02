@@ -2309,6 +2309,39 @@ fn serde_round_trips_lifecycle_fields() {
 }
 
 #[rstest::rstest]
+fn omit_env_chrome_survives_a_serialization_round_trip() {
+    // Given a session flagged to omit env chrome.
+    let mut session = ChatSessionState::new();
+    session.set_omit_env_chrome(true);
+
+    // When serializing and deserializing.
+    let json = serde_json::to_string(&session).expect("serialize");
+    let back: ChatSessionState = serde_json::from_str(&json).expect("deserialize");
+
+    // Then the flag is still set, so a reloaded session assembles the same
+    // prompt it was built with.
+    assert!(back.omits_env_chrome());
+}
+
+#[rstest::rstest]
+fn omit_env_chrome_defaults_to_false_for_a_snapshot_written_before_it_existed() {
+    // Given a session serialized without the flag's key, as a snapshot
+    // persisted before this field existed would be.
+    let mut value = serde_json::to_value(ChatSessionState::new()).expect("serialize");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("omit_env_chrome");
+
+    // When deserializing.
+    let back: ChatSessionState = serde_json::from_value(value).expect("pre-flag snapshot");
+
+    // Then the load succeeds with the flag unset, so the prompt keeps its
+    // date and cwd lines as it always did.
+    assert!(!back.omits_env_chrome());
+}
+
+#[rstest::rstest]
 fn serde_lifecycle_group_remains_flat() {
     // Given a session with lifecycle fields set.
     let mut session = ChatSessionState::new();

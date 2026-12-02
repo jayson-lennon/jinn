@@ -331,6 +331,18 @@ fn the_bot_fg_is_hot_pink() {
 }
 
 #[rstest::rstest]
+fn the_automated_fg_is_yellow() {
+    // Given the default theme.
+
+    // When reading the color that marks automated sessions.
+    let automated_fg = crate::default_theme().automated_fg;
+
+    // Then it is yellow — distinct from bot pink and subagent purple, so a
+    // scripted run's row and its `[automated]` tag read as their own kind.
+    assert_eq!(automated_fg, Color::Rgb(255, 215, 0));
+}
+
+#[rstest::rstest]
 fn the_bot_color_is_not_confusable_with_subagent_purple() {
     // Given the default theme's two session-kind markers.
     let theme = crate::default_theme();

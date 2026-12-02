@@ -35,6 +35,9 @@ pub struct Theme {
     /// Bot session rows in the session tree — distinct from the error
     /// colour and from the subagent pair.
     pub bot_fg: Color,
+    /// Automated (scripted `POST /run`) session rows, and the `[automated]`
+    /// tag the transcript row carries for them.
+    pub automated_fg: Color,
     /// Marker for a bot that will not dispatch on this run.
     ///
     /// Carries the streaming color's meaning — a session with no messages
@@ -208,6 +211,7 @@ impl Theme {
             "muted_text" => muted_text,
             "subagent_fg" => subagent_fg,
             "bot_fg" => bot_fg,
+            "automated_fg" => automated_fg,
             "bot_paused" => bot_paused,
             "bot_parent_trigger" => bot_parent_trigger,
             "error_text" => error_text,
@@ -289,6 +293,9 @@ pub struct ThemeFile {
     /// Bot session rows in the session tree.
     #[serde(default)]
     pub bot_fg: Option<ThemeColor>,
+    /// Automated (scripted `POST /run`) session rows.
+    #[serde(default)]
+    pub automated_fg: Option<ThemeColor>,
     #[serde(default)]
     pub bot_paused: Option<ThemeColor>,
     #[serde(default)]
@@ -450,6 +457,9 @@ impl ThemeFile {
             bot_fg: self
                 .bot_fg
                 .map_or(fallback.bot_fg, crate::color::ThemeColor::inner),
+            automated_fg: self
+                .automated_fg
+                .map_or(fallback.automated_fg, crate::color::ThemeColor::inner),
             bot_paused: self
                 .bot_paused
                 .map_or(fallback.bot_paused, crate::color::ThemeColor::inner),
@@ -626,6 +636,7 @@ impl ThemeFile {
             subagent_fg: Self::resolve_field(self.subagent_fg),
             subagent_bg: Self::resolve_field(self.subagent_bg),
             bot_fg: Self::resolve_field(self.bot_fg),
+            automated_fg: Self::resolve_field(self.automated_fg),
             bot_paused: Self::resolve_field(self.bot_paused),
             bot_parent_trigger: Self::resolve_field(self.bot_parent_trigger),
             bot_bg: Self::resolve_field(self.bot_bg),
@@ -700,6 +711,7 @@ mod tests {
             subagent_fg: None,
             subagent_bg: None,
             bot_fg: None,
+            automated_fg: None,
             bot_paused: None,
             bot_parent_trigger: None,
             bot_bg: None,
@@ -762,6 +774,7 @@ mod tests {
             subagent_fg: Some(ThemeColor(Color::Rgb(152, 128, 208))),
             subagent_bg: Some(ThemeColor(Color::Rgb(70, 58, 105))),
             bot_fg: Some(ThemeColor(Color::Rgb(255, 105, 180))),
+            automated_fg: Some(ThemeColor(Color::Rgb(255, 215, 0))),
             bot_bg: Some(ThemeColor(Color::Rgb(56, 48, 17))),
             bot_paused: Some(ThemeColor(Color::Rgb(128, 132, 144))),
             bot_parent_trigger: Some(ThemeColor(Color::Rgb(255, 105, 180))),

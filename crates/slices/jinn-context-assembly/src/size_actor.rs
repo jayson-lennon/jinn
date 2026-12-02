@@ -28,15 +28,6 @@ use jinn_session_history_msg::HistoryAppended;
 use jinn_session_store_msg::SessionLoadCompleted;
 use tracing::error;
 
-/// The live `handoff_compaction.enabled` flag, for callers building
-/// assembly inputs without the config layer in hand.
-fn handoff_enabled(services: &jinn_kernel::Services) -> bool {
-    services
-        .config
-        .get::<jinn_preferences_config::schemas::HandoffCompactionConfig>()
-        .is_ok_and(|config| config.enabled)
-}
-
 /// The context size actor's static trouper path.
 pub const CONTEXT_SIZE_PATH: &str = "context-size";
 
@@ -174,14 +165,11 @@ impl ContextSizeActor {
         };
 
         let state_clone = self.state.clone();
-        let services_clone = self.services.clone();
         let id_for_blocking = session_id.clone();
         let result = async {
             let inputs = {
                 let guard = state_clone.read();
-                let mut inputs = build_assembly_inputs_snapshot(&guard, &id_for_blocking);
-                inputs.handoff_enabled = handoff_enabled(&services_clone);
-                inputs
+                build_assembly_inputs_snapshot(&guard, &id_for_blocking)
             };
             assemble_via_service(&self.services, inputs).await
         }

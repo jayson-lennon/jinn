@@ -1,11 +1,13 @@
-//! The axum control surface — three routes over loopback HTTP.
+//! The axum control surface — four routes over loopback HTTP.
 //!
 //! [`router`] builds the application; [`ServerShared`] is the state the
 //! handlers reach through axum's `State` extractor: the live session
-//! state, the bus, and this instance's identity for `/health`.
+//! state, the bus, this instance's identity for `/health`, and the run
+//! context `/run` builds sessions from.
 //!
-//! Delivery logic lives in [`crate::delivery`]; the handlers here are
-//! the HTTP layer only — parse the request, call it, map the outcome.
+//! Delivery logic lives in [`crate::delivery`] and run logic in
+//! [`crate::run`]; the handlers here are the HTTP layer only — parse
+//! the request, call it, map the outcome.
 
 use axum::Json;
 use axum::Router;
@@ -16,11 +18,15 @@ use axum::routing::post;
 use jinn_kernel::State;
 use jinn_remote_msg::ErrorBody;
 use jinn_remote_msg::HealthResponse;
+use jinn_remote_msg::RunRequest;
+use jinn_remote_msg::RunResponse;
 use jinn_remote_msg::SendAck;
 use jinn_remote_msg::SendRequest;
 use jinn_remote_msg::SessionInfo;
 use jinn_remote_msg::SessionsResponse;
 use jinn_slices::bus::BusService;
+
+use crate::run::RunCtx;
 
 /// The state every handler shares.
 #[derive(Clone)]
@@ -35,18 +41,37 @@ pub struct ServerShared {
     port: u16,
     /// The serving binary's version (reported by `/health`).
     version: String,
+    /// What `/run` builds a session from: the same state and bus plus
+    /// the config, services, and persona catalog.
+    run: RunCtx,
 }
 
 impl ServerShared {
     #[must_use]
-    pub fn new(state: State, bus: BusService, pid: u32, port: u16, version: String) -> Self {
+    pub fn new(
+        state: State,
+        bus: BusService,
+        pid: u32,
+        port: u16,
+        version: String,
+        run: RunCtx,
+    ) -> Self {
         Self {
             state,
             bus,
             pid,
             port,
             version,
+            run,
         }
+    }
+
+    /// The same shared state over a re-read run context — what a rebind
+    /// hands the rebuilt server.
+    #[must_use]
+    pub fn with_run_ctx(mut self, run: RunCtx) -> Self {
+        self.run = run;
+        self
     }
 }
 
@@ -56,6 +81,7 @@ pub fn router(shared: ServerShared) -> Router {
         .route("/health", get(health))
         .route("/sessions", get(sessions))
         .route("/send", post(send))
+        .route("/run", post(run))
         .with_state(shared)
 }
 
@@ -113,4 +139,70 @@ async fn send(
             ))
         }
     }
+}
+
+/// `POST /run` — one provider request, answered when its turn ends.
+///
+/// A refused request answers 400 with the refusal's sentence. A run
+/// whose deadline passed answers 504 with whatever the session had
+/// produced and `outcome: canceled`; the body is still a `RunResponse`,
+/// so a client reads one shape on every outcome.
+async fn run(
+    AxumState(shared): AxumState<ServerShared>,
+    headers: axum::http::HeaderMap,
+    request: Result<Json<RunRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<RunResponse>), (StatusCode, Json<ErrorBody>)> {
+    let Json(request) = request.map_err(|rejection| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorBody {
+                error: format!("malformed request body: {rejection}"),
+            }),
+        )
+    })?;
+    // The calling session, when a jinn session launched the caller. The
+    // header is ambient metadata the Luau host stamps from the bash tool's
+    // `JINN_SESSION_ID`; a missing or malformed value is simply no caller,
+    // never a refusal — the request body is what `/run` validates.
+    let caller = caller_session(&headers);
+    match crate::run::handle_run(&shared.run, &request, caller).await {
+        Ok(reply) => {
+            let status = if reply.timed_out {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::OK
+            };
+            Ok((status, Json(reply.response)))
+        }
+        Err(error) => {
+            let status =
+                StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            Err((
+                status,
+                Json(ErrorBody {
+                    error: error.sentence(),
+                }),
+            ))
+        }
+    }
+}
+
+/// The header a jinn session's script carries, naming that session: the
+/// Luau host's `http` capability stamps it from the bash tool's
+/// `JINN_SESSION_ID`, and `/run` parents the session it creates to it.
+///
+/// A string twin of `jinn_luau::caps::SESSION_HEADER`, not a shared
+/// constant: the Luau crate is a dev-dependency here (the sample-script
+/// integration test runs it), and the two slices share no crate above
+/// `jinn-common` for one `&str`. The integration test drives the real
+/// producer through to this consumer, which is what keeps them agreed.
+const SESSION_HEADER: &str = "X-Jinn-Session";
+
+/// The session the request's `X-Jinn-Session` header names, if it names a
+/// well-formed id at all.
+fn caller_session(headers: &axum::http::HeaderMap) -> Option<jinn_core_types::SessionId> {
+    headers
+        .get(SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(jinn_core_types::SessionId::try_from_string)
 }

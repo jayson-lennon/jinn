@@ -227,6 +227,7 @@ fn tool_ctx(
         timeout: None,
         state: None,
         session_id,
+        remote_port: None,
         app_paths: AppPaths::new_in(&paths_root.as_marked_path()),
         bus: None,
         max_output_lines: None,

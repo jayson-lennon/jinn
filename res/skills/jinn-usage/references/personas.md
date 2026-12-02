@@ -2,7 +2,10 @@
 
 A persona is the session's identity: the `<persona>` block of the system
 prompt. Every session runs one: sessions default to `coding-assistant`
-and fall back to it if their persona is deleted. Select with the persona
+and fall back to it if their persona is deleted. A persona with an empty
+body (`empty`, below) is still a persona — the `<persona>` block is simply
+left out, and its `<compaction>` block is the generic summary line, so
+"no persona" is a name you select rather than a state to configure. Select with the persona
 picker (`<leader>se`, or `c` in the sidebar's persona section). In the
 web UI, click the persona name in the status bar, or the `☰` menu's
 **Persona** item (`webui.md` → [Status
@@ -17,6 +20,7 @@ and install path are in `extending-jinn.md`.
 | `general`         | "You are a helpful assistant" plus a few lines on batching tool calls and planning before acting           | general chat; or as the base to hand-write your own |
 | `learning-tutor`  | Teaches a topic: spawns a background bot to research it (grounding answers over guessing), generates visual guides and examples, adapts the teaching method to you | learning something new |
 | `brainstorm`      | A Socratic facilitator: attacks your idea, forces other perspectives, and deliberately stops short of picking for you | discovering, validating, or refining an idea |
+| `empty`           | Nothing but a one-line `<compaction>` block ("Generate a context compaction summary of this session."), so the system prompt carries no `<persona>` block at all | the bare model — a one-off provider request, a raw classification, a test |
 
 Pairings worth knowing: `learning-tutor` asks you to think out loud;
 dictation (`<M-i>`) or long pasted answers feed the curriculum. The
@@ -86,8 +90,11 @@ Record:
 
 When handoff compaction fires in a session on that persona, the block's
 text **replaces** the shipped handoff recap prompt wholesale — it is the
-entire instruction the model receives for writing its recap. A persona
-that process compaction its own way (a tutor recording curriculum
+entire instruction the model receives for writing its recap. This block is
+the **only** place the model ever learns how to write a recap: the system
+prompt carries no compaction instructions, and the block is injected as
+the recap turn's instruction, not into assembly. A persona that process
+compaction its own way (a tutor recording curriculum
 position; a brainstorm recording theses and critiques) states its own
 recap structure here.
 

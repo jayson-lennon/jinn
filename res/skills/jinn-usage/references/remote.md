@@ -2,15 +2,26 @@
 
 Every running jinn instance serves an **unauthenticated HTTP control surface
 on loopback** and registers itself in an instance registry. Scripts, hooks,
-or plain `curl` can deliver a message into a live session of that instance.
-The `jinn remote` subcommand is the friendly client for the same surface;
-use it first. Reach for curl when you're already in a shell script or hook.
+or plain `curl` can deliver a message into a live session of that instance,
+or ask it to run one provider request and wait for the reply. The
+`jinn remote` subcommand is the friendly client for the same surface; use
+it first. Reach for curl when you're already in a shell script or hook.
 
-**Strictly delivery.** An external send lands in an existing live session,
-and delivery is the surface's entire job; bot sessions are refused. The
-listener binds loopback only, and the OS user boundary is the security
-model, same as the canvas server. Text arrives verbatim; write your own
-attribution into the message if you want it.
+Two verbs, two jobs. **`/send` is strictly delivery** into an existing live
+session — bot sessions are refused — and answers with an ack, not a reply.
+**`/run` is the one external path that creates a session**: it builds a
+fresh one from the request's prompt and profile, runs the turn, answers
+with the reply, and archives the session. That session is an **automated**
+session — its own kind, yellow in the session list, `[automated]` on the
+status row — and it is parented to the session that ran the script when a
+jinn session did: the bash tool exports `JINN_SESSION_ID` to every command
+it runs, and the Luau host's `http` capability stamps it on every request
+as `X-Jinn-Session`, so a script's `POST /run` names its caller without the
+script knowing any session id. The parent is provenance only — nothing
+reports the run's completion back to it (that is what bots are for) — but
+cancelling the parent stops the run, like any child. The listener binds
+loopback only, and the OS user boundary is the security model, same as the
+canvas server.
 
 ## Find instances
 
@@ -48,13 +59,76 @@ jinn remote send --instance 4242 --session 01a1a05a-f0f3-77d6-8521-b48c3e420f40 
 Errors are named sentences, exit 1: unknown `--session`, unknown
 `--instance`, zero instances running.
 
+## Run: one provider request, reply in hand
+
+`jinn remote run` sends a prompt and a model — plus whatever else you
+name: a tool set, a skill set, MCP servers, a persona — and **waits for
+the reply**. The instance builds a fresh session for it, runs the turn,
+and archives the session once the reply is out. **Nothing is
+inherited**: a run starts as the bare model, and every knob you omit
+means *none of that thing*. The reply text goes to **stdout**; one
+outcome line goes to **stderr**. Exit is 0 on success, 1 on an error or a
+timeout, 2 on a bad flag.
+
+```bash
+# The minimum: a prompt and a model — the bare model, nothing else.
+jinn remote run --prompt "hello world" --model zai/glm-5.3-flash
+
+# Add an allow-list of tools.
+jinn remote run --prompt "summarize this" --model openrouter/anthropic/claude-sonnet-4 --tools allow:read,grep
+
+# The prompt on stdin, every knob named.
+some-cmd | jinn remote run --prompt-file - \
+  --model openrouter/openai/gpt-5 \
+  --tools allow:read,grep,edit --skills allow:rust-programming \
+  --mcp github,filesystem --persona reviewer --reasoning-effort high \
+  --static-section --context-files --timeout 900
+```
+
+| Flag                      | Meaning                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------- |
+| `--prompt <text>`         | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error       |
+| `--prompt-file <path>`    | Read the prompt from this file; `-` reads stdin                                                 |
+| `--model <id>`            | **Required.** An expanded `provider/model` id or a configured alias                              |
+| `--tools <mode:names>`    | `allow:read,grep` or `deny:bash` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
+| `--skills <mode:names>`   | Same shape for the skill filter; absent = no skills                                             |
+| `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
+| `--persona <name>`        | A loaded persona; absent is `empty`, the shipped one with no body                                |
+| `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                 |
+| `--static-section`        | Discover the user's `_static.md` into the run's system prompt; off by default                    |
+| `--context-files`         | Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd; off by default                              |
+| `--endpoint <tag>`        | Must name the model's pinned endpoint (see below); absent = no check                            |
+| `--timeout <secs>`        | How long the instance holds the turn; `0` (default) = the instance's ten-minute default        |
+| `--instance <pid>`        | Target a specific instance; the default target is the newest                                  |
+
+**The four withheld tools.** `conclude`, `notify_parent`, `spawn_subagent`,
+and `load_bot` are withheld from every run whatever the filter says — they
+only mean something inside a session tree, and a run is a provider call.
+
+**The session is visible while it works.** A run is an ordinary session in
+the sidebar (and the web UI's rail) for the length of its turn, then moves
+to the Archive picker. Nothing in the TUI or the page moves to it: the
+active session and the viewed session stay where you left them.
+
+**`--endpoint` is a check, not a pin.** An endpoint pin is a per-model
+default in `providers.toml`, not something one request can set. The run
+routes through the model's pinned endpoint; the flag refuses a tag the
+model does not pin, so a script cannot ask for a route it will not get.
+The flag is optional and most runs omit it.
+
+**The two zeros.** `--timeout 0` on the client sends no timeout, so the
+instance applies its ten-minute default. `jinn luau --timeout 0` disables
+Luau's own wall clock entirely — a batch of long turns needs that, or the
+thirty-second script budget kills it.
+
 ## The HTTP surface (plain curl)
 
 | Route       | Method | Purpose                                                        |
 | ----------- | ------ | -------------------------------------------------------------- |
 | `/health`   | GET    | `{"pid":…,"version":"…","port":…}` (liveness probe)            |
 | `/sessions` | GET    | Live sessions: `id`, `title`, `phase` (`idle`/`streaming`/`working`/`cancelling`), `bot` |
-| `/send`     | POST   | Deliver a message; JSON body                                   |
+| `/send`     | POST   | Deliver a message into a live session; JSON body               |
+| `/run`      | POST   | Run one provider request in a fresh session and wait for the reply; JSON body |
 
 The port comes from `jinn remote instances` (or the registry); discovery
 runs through jinn. All requests are plain `http://127.0.0.1:<port>/…`.
@@ -88,7 +162,58 @@ The send body is `{"session_id": …, "text": …, "mode": "queue"|"steer"}`;
 | Target is a bot session| 400    | `session … is a bot run; external delivery does not target bot sessions` |
 | Ended or unknown session id | 404  | `no live session with id …`                      |
 
-## Configuration
+### `/run` over curl
+
+```bash
+PORT=$(jinn remote instances | awk 'NR==2{print $2}')
+
+# The minimum: a prompt and a model.
+curl -s -X POST http://127.0.0.1:$PORT/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"hello world","model":"zai/glm-5.3-flash"}'
+# → {"text":"…the reply…","outcome":"succeeded","session_id":"01a1a05a-…"}
+
+# With tools and a persona added.
+curl -s -X POST http://127.0.0.1:$PORT/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"summarize this","model":"openrouter/anthropic/claude-sonnet-4","tools":{"mode":"allow","names":["read","grep"]},"persona":"reviewer"}'
+```
+
+The body is the `RunRequest`. **`prompt` and `model` are required;
+every other field is a knob you add, and absent means none of it:**
+
+| Field               | Shape                                             | Absent means         |
+| ------------------- | ------------------------------------------------- | -------------------- |
+| `prompt`            | string, required, non-blank                       | —                    |
+| `model`             | string: an expanded id or an alias. **Required**  | —                    |
+| `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
+| `mcp`               | `[name, …]`                                       | no server            |
+| `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |
+| `cwd`               | string: an absolute path to an existing directory; where the run is rooted | the parent session's cwd, else the instance's |
+| `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
+| `static_section`    | `true`                                            | `_static.md` skipped |
+| `context_files`     | `true`                                            | context files skipped |
+| `endpoint`          | string: the model's pinned tag                    | no check             |
+| `timeout_secs`      | integer; `0` = the default                        | the ten-minute default |
+
+The reply is `{"text": …, "outcome": "succeeded"|"error"|"canceled", "session_id": …}`.
+`text` is the last thing the assistant wrote — the error text when the
+turn ended in an error, the partial text when the deadline passed. A
+timeout answers **504** with `outcome: "canceled"` after cancelling the
+turn.
+
+| Situation                     | Status | Error body says                          |
+| ----------------------------- | ------ | ---------------------------------------- |
+| `prompt` missing or blank     | 400    | `prompt must not be empty`               |
+| `model` missing               | 400    | `model must be named: a run inherits nothing` |
+| Unknown `model`               | 400    | `unknown model: …`                       |
+| Unknown `persona`             | 400    | `unknown persona: …`                     |
+| `persona` carries no `<compaction>` block | 400 | `persona \`X\` carries no <compaction> block: …` |
+| Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
+| `endpoint` the model does not pin | 400 | `model … does not pin endpoint …`        |
+| `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |
+| `cwd` not absolute, or not a directory | 400 | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory` |
+| The deadline passed           | 504    | (a `RunResponse` with `outcome: canceled`) |
 
 The bind lives in `jinn.toml` (see `configuration.md` for the path and
 the reload categories; a bind edit takes effect at once):
@@ -120,3 +245,19 @@ dashboard row names the new port.
 - **`Cancelling` counts as busy** for steer routing. A steer during a
   cancel drain is accepted and lands at the next boundary; the turn
   finishes unwinding before any new turn starts.
+- **`/run` is synchronous and serial.** One request is one session; the
+  instance runs as many as arrive concurrently, and the caller owns any
+  batching or parallelism. For a Luau loop over a file of prompts, see
+  `luau.md`'s "Make a provider request".
+- **A run inherits nothing** except the directory it is in. Not the
+  active session's model, not the instance's `[tools]`/`[skills]`
+  filters, not its auto-enabled MCP servers, not `_static.md` or the
+  cwd's `AGENTS.md`. The request names what it wants; what it leaves
+  out is off. The one thing a run does take from its caller is the cwd:
+  the `cwd` knob when given, else the parent session's cwd when the
+  request names a parent, else the instance's own — because a
+  file-reading run needs a directory and cannot otherwise name one.
+  (`model` is the one required field, because there is no "no model".)
+- **A run's tool filter is always concrete.** Even with no `--tools`, the
+  run carries an explicit allow-nothing filter holding the four withheld
+  names, so the result is the same from every starting point.

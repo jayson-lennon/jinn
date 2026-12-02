@@ -132,6 +132,11 @@ pub struct ToolContext {
     pub shells: jinn_common::shell::ShellsService,
     /// Session ID (only available for tools that need it).
     pub session_id: Option<SessionId>,
+    /// This instance's remote control port, once the listener has bound.
+    /// The bash tool exports it as `JINN_PORT` so a script a session runs
+    /// reaches this instance — and no other — without being told where
+    /// it is. `None` until the remote slice binds, or when it never does.
+    pub remote_port: Option<u16>,
     /// Application filesystem paths (for tools that need filesystem access).
     pub app_paths: jinn_common::app_paths::AppPaths,
     /// Bus service for emitting streaming events.
@@ -227,6 +232,7 @@ mod tests {
             config: jinn_config::testutil::config_layer(""),
             shells: jinn_common::shell::ShellsService::default(),
             session_id: Some(jinn_core_types::SessionId::new()),
+            remote_port: None,
             app_paths: jinn_common::app_paths::AppPaths::default(),
             bus: None,
             max_output_lines: None,

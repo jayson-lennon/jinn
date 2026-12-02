@@ -359,6 +359,79 @@ pub enum RemoteCommands {
 
     /// List the running jinn instances a client can reach.
     Instances,
+
+    /// Run one provider request in a fresh session and print the reply.
+    ///
+    /// The session is built from the flags (tools, skills, MCP servers,
+    /// model, persona), never becomes the active one, and is archived
+    /// once the reply is printed. The reply text goes to stdout; the
+    /// outcome line goes to stderr.
+    Run {
+        /// The prompt text. Conflicts with `--prompt-file`.
+        #[arg(long, conflicts_with = "prompt_file", group = "remote_prompt")]
+        prompt: Option<String>,
+
+        /// Read the prompt from this file (`-` for stdin).
+        #[arg(long, group = "remote_prompt")]
+        prompt_file: Option<String>,
+
+        /// The tools the run may use, as `mode:name,name` — `allow:read,grep`
+        /// or `deny:bash`. Absent permits no tools. `conclude`,
+        /// `notify_parent`, `spawn_subagent`, and `load_bot` are withheld
+        /// whatever the list says.
+        #[arg(long)]
+        tools: Option<String>,
+
+        /// The skills the run may load, as `mode:name,name`. Absent loads none.
+        #[arg(long)]
+        skills: Option<String>,
+
+        /// The configured `[mcp.<name>]` servers to enable, comma-separated.
+        /// Absent enables none.
+        #[arg(long, value_delimiter = ',')]
+        mcp: Vec<String>,
+
+        /// The model, as an expanded `provider/model` id or a configured
+        /// alias. Required: a run inherits nothing.
+        #[arg(long)]
+        model: Option<String>,
+
+        /// The routing endpoint tag the model must already pin.
+        #[arg(long)]
+        endpoint: Option<String>,
+
+        /// The persona name. Absent is `empty`, the shipped persona with
+        /// no body.
+        #[arg(long)]
+        persona: Option<String>,
+        /// The directory the run is rooted in: absolute, and an existing
+        /// directory. Absent is the directory jinn was launched in.
+        #[arg(long)]
+        cwd: Option<String>,
+
+        /// The reasoning effort: minimal, low, medium, high, xhigh, max.
+        #[arg(long)]
+        reasoning_effort: Option<String>,
+
+        /// Discover the user's `_static.md` into the run's system prompt.
+        /// Off by default: a run starts with nothing.
+        #[arg(long)]
+        static_section: bool,
+
+        /// Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd into the
+        /// system prompt. Off by default.
+        #[arg(long)]
+        context_files: bool,
+
+        /// How long the instance holds the turn, in seconds. `0` (the
+        /// default) is the instance's ten-minute default.
+        #[arg(long, default_value_t = 0)]
+        timeout: u64,
+
+        /// The target instance's pid. Omit for the most recently launched.
+        #[arg(long)]
+        instance: Option<u32>,
+    },
 }
 
 /// MCP server subcommands.
@@ -890,6 +963,120 @@ mod tests {
 
         // Then parsing fails naming the missing flag.
         assert!(result.is_err());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_run_parses_every_flag() {
+        // Given a run argv carrying every flag.
+        // When parsing.
+        let cli = Cli::parse_from([
+            "jinn",
+            "remote",
+            "run",
+            "--prompt",
+            "hello",
+            "--tools",
+            "allow:read,grep",
+            "--skills",
+            "deny:slow-skill",
+            "--mcp",
+            "alpha,beta",
+            "--model",
+            "prov/model",
+            "--endpoint",
+            "anthropic",
+            "--persona",
+            "reviewer",
+            "--reasoning-effort",
+            "high",
+            "--static-section",
+            "--context-files",
+            "--timeout",
+            "120",
+            "--instance",
+            "42",
+        ]);
+
+        // Then each flag lands in its field and the defaults hold where absent.
+        let Some(Commands::Remote {
+            subcommand:
+                RemoteCommands::Run {
+                    prompt,
+                    prompt_file,
+                    tools,
+                    skills,
+                    mcp,
+                    model,
+                    endpoint,
+                    persona,
+                    cwd,
+                    reasoning_effort,
+                    static_section,
+                    context_files,
+                    timeout,
+                    instance,
+                },
+        }) = cli.command
+        else {
+            panic!("remote run should parse");
+        };
+        assert_eq!(prompt.as_deref(), Some("hello"));
+        assert_eq!(prompt_file, None);
+        assert_eq!(tools.as_deref(), Some("allow:read,grep"));
+        assert_eq!(skills.as_deref(), Some("deny:slow-skill"));
+        assert_eq!(mcp, vec!["alpha".to_owned(), "beta".to_owned()]);
+        assert_eq!(model.as_deref(), Some("prov/model"));
+        assert_eq!(endpoint.as_deref(), Some("anthropic"));
+        assert_eq!(persona.as_deref(), Some("reviewer"));
+        assert_eq!(cwd.as_deref(), None);
+        assert_eq!(reasoning_effort.as_deref(), Some("high"));
+        assert!(static_section);
+        assert!(context_files);
+        assert_eq!(timeout, 120);
+        assert_eq!(instance, Some(42));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_run_rejects_a_prompt_with_a_prompt_file() {
+        // Given a run argv carrying both --prompt and --prompt-file.
+        // When parsing.
+        let result = Cli::try_parse_from([
+            "jinn",
+            "remote",
+            "run",
+            "--prompt",
+            "hello",
+            "--prompt-file",
+            "p.md",
+        ]);
+
+        // Then parsing fails: the caller must pick one source.
+        assert!(result.is_err());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_run_accepts_a_prompt_file_dash_for_stdin() {
+        // Given a run argv reading the prompt from stdin.
+        // When parsing.
+        let cli = Cli::parse_from(["jinn", "remote", "run", "--prompt-file", "-"]);
+
+        // Then the file flag carries the dash and the timeout is the default.
+        let Some(Commands::Remote {
+            subcommand:
+                RemoteCommands::Run {
+                    prompt_file,
+                    timeout,
+                    ..
+                },
+        }) = cli.command
+        else {
+            panic!("remote run should parse");
+        };
+        assert_eq!(prompt_file.as_deref(), Some("-"));
+        assert_eq!(timeout, 0);
     }
 
     #[rstest::rstest]

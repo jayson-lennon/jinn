@@ -196,7 +196,7 @@ impl QueueActor {
     async fn assemble(&self, session_id: &SessionId, label: &str) -> Option<AssembledPrompt> {
         let inputs = {
             let guard = self.state.read();
-            build_assembly_inputs(&guard, &self.services.config, session_id)
+            build_assembly_inputs(&guard, session_id)
         };
         match assemble_via_service(&self.services, inputs).await {
             Ok(prompt) => Some(prompt),

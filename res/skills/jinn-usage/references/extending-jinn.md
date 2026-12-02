@@ -308,13 +308,18 @@ Every session's system prompt is built from seven blocks, in order:
 
 ```
 <static>        # the user's _static.md — harness facts, under # jinn (omit if absent)
-<persona>       # the active persona — every session has one
+<persona>       # the active persona's body (omit if it has none, e.g. `empty`)
 <AGENTS.md>     # discovered project-context files, under # Project Context
 <tool context>  # available tools + tool guidelines
 <skills>        # every discovered skill's name, description, path
 <date>          # current date, injected at assembly time
 <cwd>           # the session's working directory
 ```
+
+Every block is content-driven and omitted when empty, so a session on the
+`empty` persona with no tools, skills, or context files assembles just the
+date and cwd. A `POST /run` session omits those two as well and assembles
+a literally empty prompt; see `remote.md`.
 
 AGENTS.md discovery: each directory from the session's working directory
 up to the project root may contribute one file: the first of `AGENTS.md`

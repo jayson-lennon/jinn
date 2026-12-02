@@ -53,6 +53,7 @@ fn ctx_with(
         timeout: None,
         state: None,
         session_id,
+        remote_port: None,
         app_paths: AppPaths::new_in(&app_paths_root.as_marked_path()),
         bus: None,
         max_output_lines: None,
