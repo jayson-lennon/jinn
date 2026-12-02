@@ -200,6 +200,7 @@ impl MsgHandler<ProviderSwitch> for ProviderActor {
 impl MsgHandler<LoadProviderPickerEntries> for ProviderActor {
     async fn handle(&mut self, _msg: &LoadProviderPickerEntries, _ctx: &mut MsgCtx<'_>) {
         self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
     }
 }
 
@@ -258,6 +259,42 @@ impl ProviderActor {
 
     /// LoadProviderPickerEntries: reload the provider picker entries from
     /// the current model cache + registry.
+    /// Re-seeds the decision-model picker's rows from the current cache
+    /// and pick, keeping any filter the user has typed — so a picker left
+    /// open through a `<c-r>` refresh fills in place.
+    ///
+    /// The cell is resolved from the registry rather than carried as a
+    /// dep: the decision picker activates on its own, and this actor
+    /// must not depend on that call's order. With the cell absent (a test
+    /// registry), this is a no-op.
+    fn handle_reload_decision_picker(&self) {
+        let Some(cell) = self
+            .deps
+            .services
+            .slices
+            .reader::<jinn_provider_selection_msg::decision::DecisionPickerState>(
+            &jinn_provider_selection_msg::decision::decision_picker_slot(),
+        ) else {
+            return;
+        };
+        let (theme, active) = {
+            let s = self.state.read();
+            (
+                s.frontend.theme.clone(),
+                s.frontend.app_state.decision_model.clone(),
+            )
+        };
+        let cache = self.model_cache();
+        cell.update(|picker| {
+            crate::decision_picker_actions::refresh(
+                picker,
+                cache.as_ref(),
+                active.as_deref(),
+                &theme,
+            );
+        });
+    }
+
     fn handle_load_provider_picker_entries(&self) {
         let (model_cache, theme, model_selection, alloy_mode) = {
             let s = self.state.read();
@@ -306,6 +343,7 @@ impl ProviderActor {
         self.deps.services.provider_registry.merge_cache(&cache);
         self.store_model_cache(cache);
         self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&event.session_id);
             session.push_entry(jinn_core_types::ChatEntry::transient(
@@ -340,6 +378,7 @@ impl ProviderActor {
         self.deps.services.provider_registry.merge_cache(&cache);
         self.store_model_cache(cache);
         self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
         // Same post-write ordering as the refresh path: the web UI's
         // push must not precede the cell write it answers.
         self.publish_after_cache_write().await;

@@ -24,8 +24,10 @@
 
 use std::sync::Arc;
 
+use jinn_kernel::ChatEntry;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
 use jinn_provider_selection_msg::ProviderCell;
+use jinn_provider_selection_msg::RefreshModels;
 use jinn_provider_selection_msg::decision::DecisionPickerState;
 use jinn_provider_selection_msg::decision::decision_picker_scope;
 use jinn_provider_selection_msg::provider_state_slot;
@@ -47,7 +49,11 @@ type DecisionPickerCell = TypedCell<DecisionPickerState>;
 ///
 /// The footer renders from this, and a test asserts every entry is a key the
 /// picker actually binds — a footer advertising a dead key is a bug.
-pub const DECISION_PICKER_BINDINGS: &[(&str, &str)] = &[("<enter>", "apply"), ("<esc>", "cancel")];
+pub const DECISION_PICKER_BINDINGS: &[(&str, &str)] = &[
+    ("<c-r>", "refresh"),
+    ("<enter>", "apply"),
+    ("<esc>", "cancel"),
+];
 
 /// The kernel's application state behind an [`ActionCtx`].
 ///
@@ -118,6 +124,13 @@ pub fn attach_decision_picker_rows(routes: &KeyRoutes, cell: &DecisionPickerCell
         "general",
         "apply the highlighted decision model and close",
         action(cell, confirm_decision_picker),
+    ));
+    routes.attach(row(
+        "refresh-decision-picker",
+        "<c-r>",
+        "general",
+        "refresh the model cache from OpenRouter",
+        action(cell, refresh_models),
     ));
     routes.attach(row(
         "cancel-decision-picker",
@@ -256,6 +269,26 @@ fn open_decision_picker(ctx: &mut ActionCtx<'_>, cell: &DecisionPickerCell) -> I
         .frontend
         .scope_push(jinn_kernel::FocusScope::Dynamic(decision_picker_scope()));
     IntentResult::empty()
+}
+
+/// Ctrl-R: refresh the model cache through the provider actor, with a
+/// transient note explaining the pause — the provider picker's refresh,
+/// on the picker that lists decision models.
+///
+/// Gated on a provider being configured, exactly as the provider picker's
+/// is. The actor re-seeds this picker's rows when the new cache lands, so
+/// the open picker fills without being reopened.
+fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &DecisionPickerCell) -> IntentResult {
+    let Some(state) = app(ctx) else {
+        return IntentResult::empty();
+    };
+    if jinn_kernel::session_lifecycle::validator::validate_refresh_models(state).is_err() {
+        return IntentResult::empty();
+    }
+    state
+        .active_session_mut()
+        .push_entry(ChatEntry::transient("Refreshing models..."));
+    IntentResult::new_message(RefreshModels)
 }
 
 /// Enter: write the picked decision model and close.

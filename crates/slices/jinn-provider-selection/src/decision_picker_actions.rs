@@ -102,6 +102,23 @@ pub fn open(
         .set_items(wrap_entries(build_decision_entries(cache, active, theme)));
 }
 
+/// Re-seeds the rows from a cache that changed under an open picker.
+///
+/// Unlike [`open`], the filter text survives — the widget re-filters the
+/// new rows against it and clamps the highlight — so a refresh the user
+/// triggered with `<c-r>` lands as new rows, not as a reset.
+pub fn refresh(
+    state: &mut jinn_provider_selection_msg::decision::DecisionPickerState,
+    cache: Option<&ModelCache>,
+    active: Option<&str>,
+    theme: &Theme,
+) {
+    state.active_name = active.map(ToOwned::to_owned);
+    state
+        .selection
+        .set_items(wrap_entries(build_decision_entries(cache, active, theme)));
+}
+
 /// The model id the highlight currently selects, if any.
 #[must_use]
 pub fn highlighted_model(

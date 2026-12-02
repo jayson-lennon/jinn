@@ -28,6 +28,7 @@
 
 use std::collections::HashMap;
 
+use jinn_core_types::ModelSelection;
 use jinn_provider::ModelInfo;
 use jinn_provider::OutputModality;
 use jinn_provider_config::ModelCache;
@@ -114,6 +115,46 @@ impl Wired {
     /// confirm would have left it.
     fn pick(&self, model: &str) {
         self.state.borrow_mut().frontend.app_state.decision_model = Some(model.to_owned());
+    }
+
+    /// Puts the active session on a model, which is what the refresh
+    /// gate checks — a session on no provider correctly declines.
+    fn set_session_model(&self, model: &str) {
+        self.state
+            .borrow_mut()
+            .active_session_mut()
+            .profile_mut()
+            .model = ModelSelection::Single(model.to_owned());
+    }
+
+    /// Replaces the provider cell's model cache, as the discovery actor
+    /// does when a refresh lands.
+    fn set_cache(&self, cache: ModelCache) {
+        self.slices
+            .reader::<jinn_provider_selection_msg::ProviderCell>(&provider_state_slot())
+            .expect("the catalog registers the provider cell")
+            .update(|cell: &mut jinn_provider_selection_msg::ProviderCell| {
+                cell.model_cache = Some(cache);
+            });
+    }
+
+    /// The provider actor's post-write re-seed of the decision picker, run
+    /// by hand: the actor resolves the cell and calls the same action.
+    fn reseed_as_the_actor_does(&self) {
+        let cache = self
+            .slices
+            .reader::<jinn_provider_selection_msg::ProviderCell>(&provider_state_slot())
+            .and_then(|cell| cell.read().model_cache.clone());
+        let theme = self.state.borrow().frontend.theme.clone();
+        let active = self.picked();
+        self.cell().update(|picker| {
+            crate::decision_picker_actions::refresh(
+                picker,
+                cache.as_ref(),
+                active.as_deref(),
+                &theme,
+            );
+        });
     }
 
     /// The currently picked decision model.
@@ -490,5 +531,170 @@ async fn every_key_the_footer_advertises_is_bound_in_the_picker_scope() {
             "the footer advertises {} but the scope binds {attached:?}",
             row.notation
         );
+    }
+}
+
+// ── 6. Refresh ───────────────────────────────────────────────────────────
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_r_publishes_the_model_refresh() {
+    // Given an open picker, with a session on a model — the refresh is
+    // gated on one, so a session on no provider would correctly decline.
+    let wired = Wired::new().await;
+    wired.open();
+    wired.set_session_model("openrouter/gpt-4");
+
+    // When pressing ctrl-r.
+    let result = wired.fire("refresh-decision-picker");
+
+    // Then the provider actor is told to refresh.
+    assert!(
+        result
+            .message_names
+            .iter()
+            .any(|n| n.contains("RefreshModels")),
+        "ctrl-r should refresh the model cache, got: {:?}",
+        result.message_names
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_r_declines_when_the_session_has_no_provider() {
+    // Given an open picker over a session on no provider.
+    let wired = Wired::new().await;
+    wired.open();
+
+    // When pressing ctrl-r.
+    let result = wired.fire("refresh-decision-picker");
+
+    // Then nothing is published.
+    assert!(
+        !result
+            .message_names
+            .iter()
+            .any(|n| n.contains("RefreshModels")),
+        "ctrl-r with no provider must not refresh, got: {:?}",
+        result.message_names
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_refresh_that_lands_under_an_open_picker_fills_it_in_place() {
+    // Given an open picker over one decision model, with a filter typed.
+    let wired = Wired::new().await;
+    wired.open();
+    wired.edit(&EditIntent::InsertChar('j'));
+    assert_eq!(wired.visible_names(), ["typesafe/jev-1.14"]);
+
+    // When a refresh lands: the cache now holds a second `j…` model, and
+    // the actor re-seeds the open picker.
+    let mut cache = cache_with_models();
+    let mut second = ModelInfo::text_model("liquid/jev-mini".to_owned(), None);
+    second.output_modalities.insert(OutputModality::Decisions);
+    cache
+        .entries
+        .get_mut("openrouter")
+        .expect("the openrouter entry")
+        .push(second);
+    wired.set_cache(cache);
+    wired.reseed_as_the_actor_does();
+
+    // Then the new row is visible beside the old one — rows are listed by
+    // name — and the filter the user typed survived the refresh.
+    assert_eq!(
+        wired.visible_names(),
+        ["liquid/jev-mini", "typesafe/jev-1.14"]
+    );
+    assert_eq!(wired.filter(), "j");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_refresh_that_removes_the_highlighted_row_clamps_the_highlight() {
+    // Given an open picker over two decision models, the second (`typesafe`)
+    // highlighted — rows list by name, so `liquid` is first.
+    let wired = Wired::new().await;
+    let mut cache = cache_with_models();
+    let mut second = ModelInfo::text_model("liquid/jev-mini".to_owned(), None);
+    second.output_modalities.insert(OutputModality::Decisions);
+    cache
+        .entries
+        .get_mut("openrouter")
+        .expect("the openrouter entry")
+        .push(second);
+    wired.set_cache(cache);
+    wired.open();
+    wired.fire("move-decision-picker-down");
+    assert_eq!(wired.visible_names().len(), 2);
+    {
+        let cell = wired.cell();
+        let guard = cell.read();
+        assert_eq!(
+            guard
+                .selection
+                .selected_item()
+                .map(|i| i.entry().id.as_str()),
+            Some("openrouter/typesafe/jev-1.14")
+        );
+    }
+
+    // When a refresh lands that drops the highlighted model.
+    let mut one = cache_with_models();
+    one.entries
+        .get_mut("openrouter")
+        .expect("the openrouter entry")
+        .retain(|m| m.id != "typesafe/jev-1.14");
+    let mut second = ModelInfo::text_model("liquid/jev-mini".to_owned(), None);
+    second.output_modalities.insert(OutputModality::Decisions);
+    one.entries
+        .get_mut("openrouter")
+        .expect("the openrouter entry")
+        .push(second);
+    wired.set_cache(one);
+    wired.reseed_as_the_actor_does();
+
+    // Then only the remaining row is listed and the highlight clamped onto
+    // it rather than pointing past the end.
+    assert_eq!(wired.visible_names(), ["liquid/jev-mini"]);
+    let cell = wired.cell();
+    let guard = cell.read();
+    assert_eq!(
+        guard
+            .selection
+            .selected_item()
+            .map(|i| i.entry().id.as_str()),
+        Some("openrouter/liquid/jev-mini")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn every_decision_model_in_the_cache_is_a_row() {
+    // Given a cache with every one of forty-six decision models.
+    let wired = Wired::with_cache(Some(cache_with_decision_models(46))).await;
+
+    // When the picker opens.
+    wired.open();
+
+    // Then every model is a row — the list is not capped.
+    assert_eq!(wired.visible_names().len(), 46);
+}
+
+/// A cache of `n` decision models under the openrouter table, named so a
+/// filter can pick one out.
+fn cache_with_decision_models(n: usize) -> ModelCache {
+    let models = (0..n)
+        .map(|i| {
+            let mut info = ModelInfo::text_model(format!("vendor/model-{i}"), None);
+            info.output_modalities.insert(OutputModality::Decisions);
+            info
+        })
+        .collect();
+    ModelCache {
+        entries: HashMap::from([("openrouter".to_owned(), models)]),
+        last_updated_at: None,
     }
 }
