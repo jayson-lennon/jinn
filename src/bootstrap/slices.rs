@@ -79,10 +79,11 @@ fn activate_producer_slices(ctx: &mut Ctx<'_>) {
     let state_snapshot = ctx.state().clone();
     jinn_provider_selection::activate(&mut ctx.host(), &services_snapshot, state_snapshot);
 
-    // The provider slice's three pickers. `activate` registered their
+    // The provider slice's four pickers. `activate` registered their
     // cells; the menus attach their overlay and key rows here. Without
     // these the keys resolve to nothing.
     jinn_provider_selection::activate_picker(&mut ctx.host());
+    jinn_provider_selection::activate_decision_picker(&mut ctx.host());
     let provider_picker_cell = ctx.cell::<jinn_provider_selection_msg::ProviderPickerState>(
         &jinn_provider_selection_msg::provider_picker_slot(),
     );
