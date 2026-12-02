@@ -193,6 +193,21 @@ impl ChatSessionState {
         );
     }
 
+    /// Whether this session is the record of a decision call — a node a
+    /// user opens to read, never one they type into.
+    ///
+    /// The presence of the record is the fact: an `Automated` session whose
+    /// first entry is a `decide` tool call. `/run` sessions are also
+    /// `Automated`, so the origin alone would not tell them apart.
+    #[must_use]
+    pub fn is_decision_record(&self) -> bool {
+        self.origin() == SessionOrigin::Automated
+            && matches!(
+                self.history().first().map(|e| &e.kind),
+                Some(jinn_core_types::ChatEntryKind::ToolCall { name, .. }) if name == "decide"
+            )
+    }
+
     /// This session's unique identifier.
     pub fn session_id(&self) -> &SessionId {
         &self.core.identity.session_id
