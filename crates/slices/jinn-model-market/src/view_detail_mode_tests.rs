@@ -98,6 +98,7 @@ fn detail_for(id: &str, endpoints: Vec<MarketEndpointRow>) -> MarketDetail {
     MarketDetail {
         model_id: id.to_owned(),
         endpoints,
+        pinned_endpoint: None,
     }
 }
 

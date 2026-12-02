@@ -8989,6 +8989,7 @@ async fn market_detail_for_a_cached_model_answers_from_the_cell() {
                     quantization: None,
                     overrides: Vec::new(),
                 }],
+                pinned_endpoint: None,
             });
         });
 
@@ -9034,6 +9035,7 @@ async fn market_detail_sorts_the_endpoints_under_the_asked_view() {
                     detail_endpoint("slow", 900.0),
                     detail_endpoint("fast", 100.0),
                 ],
+                pinned_endpoint: None,
             });
         });
 
@@ -9099,6 +9101,7 @@ async fn market_detail_names_the_models_pinned_endpoint() {
             cell.detail = Some(jinn_model_market_msg::MarketDetail {
                 model_id: "openrouter/a/cheap".to_owned(),
                 endpoints: Vec::new(),
+                pinned_endpoint: None,
             });
         });
 
@@ -9281,6 +9284,7 @@ async fn an_endpoints_load_pushes_the_detail_only_to_the_pinned_model() {
             cell.detail = Some(jinn_model_market_msg::MarketDetail {
                 model_id: "openrouter/a/dear".to_owned(),
                 endpoints: Vec::new(),
+                pinned_endpoint: None,
             });
         });
     crate::market::detail_changed(&h.handle);

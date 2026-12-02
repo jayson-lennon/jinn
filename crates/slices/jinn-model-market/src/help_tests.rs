@@ -348,6 +348,73 @@ fn drawn_card_documents_the_detail_mode_semantics() {
     }
 }
 
+/// The card's text, drawn once.
+fn drawn_card_text() -> String {
+    let ui = MarketUiState {
+        help_visible: true,
+        ..MarketUiState::default()
+    };
+    let card = card_for(&ui).expect("a visible help produces a card");
+    let frame = popup_frame();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
+        frame.terminal.width,
+        120,
+    ))
+    .expect("test terminal");
+    terminal.draw(|f| card.draw(f)).expect("draw");
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}
+
+#[rstest::rstest]
+fn the_card_documents_the_session_route_confirm() {
+    // Given the drawn card.
+    let text = drawn_card_text();
+
+    // When reading its detail-mode section.
+    // Then ENTER is described as routing the session, not pinning.
+    assert!(
+        text.contains("Switch the session to this model and route it"),
+        "card: {text:?}"
+    );
+}
+
+#[rstest::rstest]
+fn the_card_documents_the_pin_and_route_confirm() {
+    // Given the drawn card.
+    let text = drawn_card_text();
+
+    // When reading its detail-mode section.
+    // Then CTRL+ENTER is described as the pin plus the route.
+    assert!(
+        text.contains("CTRL+ENTER: The same switch, and also pin"),
+        "card: {text:?}"
+    );
+}
+
+#[rstest::rstest]
+fn the_card_documents_the_two_row_markers() {
+    // Given the drawn card.
+    let text = drawn_card_text();
+
+    // When reading the ENDPOINT entry.
+    // Then both glyphs are named with what each marks.
+    assert!(
+        text.contains("\u{2605} marks the model's pinned default"),
+        "card: {text:?}"
+    );
+    assert!(text.contains("\u{25cf} the endpoint"), "card: {text:?}");
+    assert!(
+        text.contains("this session routes through"),
+        "card: {text:?}"
+    );
+}
+
 #[rstest::rstest]
 fn attribution_file_carries_the_required_wording() {
     // Given the shipped third-party license file, whitespace-normalized

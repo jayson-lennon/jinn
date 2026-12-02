@@ -619,6 +619,10 @@ UI, say it is TUI-only and name the surface that has it.
   toggle and **Pin** at the relative position.
 - **Steer mode.** The TUI's `<s-enter>` steers a running turn. On the
   web a send while working queues; to steer, cancel and send.
+- **Routing a session through an OpenRouter endpoint.** The TUI's endpoint
+  picker `<enter>` (and the model market's detail mode) sets a route for this
+  session only. The web's **Use this model** on an endpoint row pins the
+  model's default for every session instead.
 - **The `@path` and `/command` input tokens.** The TUI's chat input expands
   them. The web composer sends that text verbatim and attaches a file
   through the `+` button. The `#prompt` token works on both — see
