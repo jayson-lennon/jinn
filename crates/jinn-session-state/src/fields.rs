@@ -307,7 +307,7 @@ pub struct SessionStorageFields {
     /// same prompt it was built with. Default `false`; a `POST /run`
     /// session sets it.
     #[serde(default)]
-    pub omit_env_chrome: bool,
+    pub bare_system_prompt: bool,
     /// The routing tag this session sends every turn through, when the
     /// caller asked for one. `None` means the model's pinned default.
     /// Persisted with the session, so a reloaded session routes the same
@@ -322,7 +322,7 @@ impl Default for SessionStorageFields {
             session_state: SessionState::Loaded,
             in_library: false,
             persist: true,
-            omit_env_chrome: false,
+            bare_system_prompt: false,
             endpoint_override: None,
         }
     }

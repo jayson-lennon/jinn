@@ -294,18 +294,18 @@ impl ChatSessionState {
 
     /// Returns `true` when this session's assembled system prompt omits
     /// the harness-authored tail lines — current date and working
-    /// directory (`set_omit_env_chrome`).
+    /// directory (`set_bare_system_prompt`).
     #[must_use]
-    pub fn omits_env_chrome(&self) -> bool {
-        self.core.storage.omit_env_chrome
+    pub fn is_bare_system_prompt(&self) -> bool {
+        self.core.storage.bare_system_prompt
     }
 
     /// Omits the date and cwd tail lines from this session's assembled
     /// system prompt. Persisted with the session, so the choice survives
     /// a reload. The persona, tool, skill, and context-file sections are
     /// untouched: each is already gated on its own presence.
-    pub fn set_omit_env_chrome(&mut self, omit: bool) {
-        self.core.storage.omit_env_chrome = omit;
+    pub fn set_bare_system_prompt(&mut self, bare: bool) {
+        self.core.storage.bare_system_prompt = bare;
     }
 
     /// The routing tag this session sends every turn through, when one

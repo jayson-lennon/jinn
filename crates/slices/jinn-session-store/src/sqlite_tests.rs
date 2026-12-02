@@ -2005,6 +2005,7 @@ fn metadata_blob_is_unchanged_by_group_composition() {
             r#""blobs":{{}},"lifecycle_name":"dev","lifecycle_args":[["$1","--fast"]],"#,
             r#""lifecycle_script_state":"setup_ran","task_list":{{"phases":[]}},"#,
             r#""enabled_mcp_servers":[],"persist":false,"#,
+            r#""bare_system_prompt":false,"endpoint_override":null,"#,
             r#""behavior":"reset","prep_mode":true,"trigger":"manual","#,
             r#""seed_template":"The parent session's id is <parent_id>. The previous run of this bot reported: <prior_report>.","#,
             r#""reports":[]}}"#
@@ -4070,4 +4071,109 @@ async fn archive_rows_match_the_full_summary_read() {
     let archive: Vec<_> = archive.iter().map(key).collect();
     let full: Vec<_> = full.iter().map(key).collect();
     assert_eq!(archive, full);
+}
+
+/// A session saved with both storage-policy fields set, in a store rooted
+/// at a scratch `sessions.db`, plus the path for a raw column read.
+async fn saved_session_with_storage_fields()
+-> (jinn_testutil::JinnTempDir, SessionId, SqliteSessionStore) {
+    let dir = jinn_testutil::tempdir();
+    let store = SqliteSessionStore::new_in(&dir.path).await.expect("store");
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.mark_interacted();
+    session.set_bare_system_prompt(true);
+    session.set_endpoint_override(Some("anthropic".to_owned()));
+    session.push_entry(ChatEntry::user("hi"));
+    store.save(&session.capture_snapshot()).await.expect("save");
+    (dir, session_id, store)
+}
+
+/// The raw `metadata` JSON for one row, read straight off the file — the
+/// column the store actually writes, not what the API reports back.
+fn raw_metadata_json(db_dir: &jinn_testutil::JinnTempDir, id: &SessionId) -> serde_json::Value {
+    let conn = rusqlite::Connection::open(db_dir.path.join("sessions.db").expect("db path"))
+        .expect("open sessions.db");
+    let text: String = conn
+        .query_row(
+            "SELECT metadata FROM sessions WHERE id = ?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+        .expect("row present");
+    serde_json::from_str(&text).expect("metadata is JSON")
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn bare_system_prompt_survives_the_sqlite_column() {
+    // Given a session saved with `bare_system_prompt` set.
+    let (dir, session_id, store) = saved_session_with_storage_fields().await;
+
+    // When reading the raw metadata blob and reloading through the store.
+    let json = raw_metadata_json(&dir, &session_id);
+    let reloaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+
+    // Then the flag is a real key in the blob, and the reloaded session reports it.
+    assert_eq!(json["bare_system_prompt"], serde_json::Value::Bool(true));
+    assert!(reloaded.metadata.bare_system_prompt);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn endpoint_override_survives_the_sqlite_column() {
+    // Given a session saved with an endpoint override.
+    let (dir, session_id, store) = saved_session_with_storage_fields().await;
+
+    // When reading the raw metadata blob and reloading through the store.
+    let json = raw_metadata_json(&dir, &session_id);
+    let reloaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+
+    // Then the tag is in the blob, and the reloaded session carries it intact.
+    assert_eq!(
+        json["endpoint_override"],
+        serde_json::Value::String("anthropic".to_owned())
+    );
+    assert_eq!(
+        reloaded.metadata.endpoint_override.as_deref(),
+        Some("anthropic")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_row_without_the_storage_keys_loads_with_defaults() {
+    // Given a saved row stripped back to the on-disk shape every pre-fix
+    // row has: neither key present in the blob.
+    let (dir, session_id, store) = saved_session_with_storage_fields().await;
+    {
+        let conn = rusqlite::Connection::open(dir.path.join("sessions.db").expect("db path"))
+            .expect("open sessions.db");
+        conn.execute(
+            "UPDATE sessions SET metadata = json_remove(metadata, '$.bare_system_prompt', '$.endpoint_override') WHERE id = ?1",
+            [session_id.to_string()],
+        )
+        .expect("strip the keys");
+    }
+
+    // When loading it through the store.
+    let reloaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+
+    // Then it loads without error and both fields take their defaults —
+    // no migration is needed for rows written before the fields existed.
+    assert!(!reloaded.metadata.bare_system_prompt);
+    assert_eq!(reloaded.metadata.endpoint_override, None);
 }

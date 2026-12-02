@@ -315,7 +315,7 @@ async fn run_with_prompt_and_model_only_skips_environment_discovery() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn run_with_prompt_and_model_only_omits_env_chrome() {
+async fn run_with_prompt_and_model_only_assembles_a_bare_system_prompt() {
     // Given a bare request.
     let fixture = Fixture::new("").await;
 
@@ -326,7 +326,7 @@ async fn run_with_prompt_and_model_only_omits_env_chrome() {
 
     // Then the session omits the harness tail lines, so a bare run
     // assembles an empty system prompt.
-    assert!(run.session.omits_env_chrome());
+    assert!(run.session.is_bare_system_prompt());
 }
 
 #[rstest::rstest]

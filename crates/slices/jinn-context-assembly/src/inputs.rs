@@ -52,7 +52,7 @@ pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> Assemb
         loaded_skills: session.loaded_skills,
         context_files: session.context_files,
         static_section: session.static_section,
-        omit_env_chrome: session.omit_env_chrome,
+        bare_system_prompt: session.bare_system_prompt,
     }
 }
 

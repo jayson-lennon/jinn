@@ -742,6 +742,15 @@ pub(crate) struct PersistableCore {
     /// Defaults to true for blobs written by older versions.
     #[serde(default = "default_persist")]
     persist: bool,
+    /// `true` when the assembled system prompt omits the harness-authored
+    /// date and cwd lines. Projected from the session so a reloaded one
+    /// assembles the prompt it was built with. Absent in older blobs.
+    #[serde(default)]
+    bare_system_prompt: bool,
+    /// The routing tag this session sends every turn through, when the
+    /// caller asked for one; `None` is the model's pin. Absent in older blobs.
+    #[serde(default)]
+    endpoint_override: Option<String>,
     /// What a run in a bot sees of the conversation.
     #[serde(default)]
     behavior: BotBehavior,
@@ -792,6 +801,8 @@ impl From<&SessionSnapshotMetadata> for PersistableCore {
             task_list: metadata.task_list.clone(),
             enabled_mcp_servers: metadata.enabled_mcp_servers.clone(),
             persist: metadata.persist,
+            bare_system_prompt: metadata.bare_system_prompt,
+            endpoint_override: metadata.endpoint_override.clone(),
             behavior: metadata.behavior,
             prep_mode: metadata.prep_mode,
             trigger: metadata.trigger,
@@ -824,6 +835,8 @@ impl From<PersistableCore> for SessionSnapshotMetadata {
             task_list: core.task_list,
             enabled_mcp_servers: core.enabled_mcp_servers,
             persist: core.persist,
+            bare_system_prompt: core.bare_system_prompt,
+            endpoint_override: core.endpoint_override.clone(),
             behavior: core.behavior,
             prep_mode: core.prep_mode,
             trigger: core.trigger,

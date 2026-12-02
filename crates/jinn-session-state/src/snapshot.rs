@@ -115,6 +115,16 @@ pub struct SessionSnapshotMetadata {
     /// Library membership, reconstructed from the sessions table.
     #[serde(skip, default)]
     pub in_library: bool,
+    /// `true` when the assembled system prompt omits the harness-authored
+    /// date and cwd lines. A real key in the blob, so a reloaded session
+    /// assembles the prompt it was built with.
+    #[serde(default)]
+    pub bare_system_prompt: bool,
+    /// The routing tag this session sends every turn through, when the
+    /// caller asked for one; `None` is the model's pin. A real key in the
+    /// blob, so a reloaded session routes the same way.
+    #[serde(default)]
+    pub endpoint_override: Option<String>,
     /// What a run in a bot sees of the conversation.
     #[serde(default)]
     pub behavior: BotBehavior,
@@ -174,6 +184,8 @@ impl From<&SessionCore> for SessionSnapshotMetadata {
             persist: core.storage.persist,
             session_state: core.storage.session_state,
             in_library: core.storage.in_library,
+            bare_system_prompt: core.storage.bare_system_prompt,
+            endpoint_override: core.storage.endpoint_override.clone(),
             behavior: core.bot.behavior,
             prep_mode: core.bot.prep_mode,
             trigger: core.bot.trigger,
@@ -214,6 +226,8 @@ impl From<SessionSnapshotMetadata> for SessionCore {
         core.storage.persist = metadata.persist;
         core.storage.session_state = metadata.session_state;
         core.storage.in_library = metadata.in_library;
+        core.storage.bare_system_prompt = metadata.bare_system_prompt;
+        core.storage.endpoint_override = metadata.endpoint_override;
         core.bot.behavior = metadata.behavior;
         core.bot.prep_mode = metadata.prep_mode;
         core.bot.trigger = metadata.trigger;

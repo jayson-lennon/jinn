@@ -238,7 +238,7 @@ pub(crate) async fn build_session(
         session.set_skip_environment_discovery(!request.wants_environment_discovery());
         // The run owns its prompt: date and cwd are harness chrome the
         // caller never asked for, and a bare run assembles an empty one.
-        session.set_omit_env_chrome(true);
+        session.set_bare_system_prompt(true);
         // The knob is a selector: `None` leaves the model's pin in charge,
         // `Some(tag)` routes every turn of this run through that tag.
         session.set_endpoint_override(request.endpoint.clone());

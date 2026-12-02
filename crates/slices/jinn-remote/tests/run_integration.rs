@@ -67,7 +67,7 @@ struct SeenRun {
     mcp: std::collections::BTreeSet<String>,
     cwd: MarkedPathBuf<Absolute>,
     skips_environment_discovery: bool,
-    omits_env_chrome: bool,
+    is_bare_system_prompt: bool,
     origin: jinn_session_msg::SessionOrigin,
     parent_session: Option<jinn_core_types::SessionId>,
 }
@@ -216,7 +216,7 @@ async fn spawn_fake_turn(
                         mcp: s.enabled_mcp_servers().clone(),
                         cwd: s.cwd().clone(),
                         skips_environment_discovery: s.skips_environment_discovery(),
-                        omits_env_chrome: s.omits_env_chrome(),
+                        is_bare_system_prompt: s.is_bare_system_prompt(),
                         origin: s.origin(),
                         parent_session: s.parent_session().clone(),
                     })
@@ -528,7 +528,7 @@ async fn hello_script_leaves_the_run_session_bare() {
     assert!(run.mcp.is_empty());
     assert_eq!(run.persona, jinn_remote_msg::EMPTY_PERSONA_NAME);
     assert!(run.skips_environment_discovery);
-    assert!(run.omits_env_chrome);
+    assert!(run.is_bare_system_prompt);
     // The script ran with no `JINN_SESSION_ID` in its environment, so this
     // is the no-caller case: automated, with nothing to parent to.
     assert_eq!(run.origin, jinn_session_msg::SessionOrigin::Automated);
