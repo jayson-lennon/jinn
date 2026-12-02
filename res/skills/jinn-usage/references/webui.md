@@ -389,7 +389,9 @@ do the same once their teardown has run.
 A turn that ends while no page of this jinn is visible raises a banner
 titled **jinn** with the body **Turn finished: <session title>**. It
 carries no message content. Tapping it opens or focuses the page on that
-session, and activates it. The terminal switches too.
+session, and activates it. The terminal switches too. Subagents, bots, and
+scripted `/run` sessions never notify; a fork of any of them does, like
+any session you opened yourself.
 
 The menu's **Notifications** item is the only place permission is asked
 for, and browsers require a click for the prompt, so it waits for one.

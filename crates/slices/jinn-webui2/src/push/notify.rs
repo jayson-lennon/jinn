@@ -1,6 +1,6 @@
 //! The push sender: a settle becomes one request per subscription.
 //!
-//! Called from the settle handler for every non-subagent session that lands
+//! Called from the settle handler for every user or fork session that lands
 //! on Idle — the same fact that turns its row gold — whether or not a page is
 //! viewing it. The sender never asks who is watching: whether a banner is
 //! *shown* is the service worker's call, because only it can see whether any

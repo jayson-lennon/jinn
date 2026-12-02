@@ -11,7 +11,8 @@
 //! In memory only, for the process lifetime: a restarted server knows
 //! no settle times, so every row carries none until a turn next ends.
 //! Nothing here is persisted — an unviewed mark is a within-run signal.
-//! Subagent sessions are never recorded, so their rows never mark.
+//! Subagent, bot, and automated sessions are never recorded, so their rows
+//! never mark.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,7 +31,7 @@ impl SettleTracker {
     /// The last settle-to-Idle time recorded for the session.
     ///
     /// `None` when it has not settled since the server started, or when
-    /// it is a subagent's.
+    /// it is a subagent's, a bot's, or an automated session's.
     #[must_use]
     pub fn last_settled(&self, session_id: &SessionId) -> Option<Timestamp> {
         self.last_settled.lock().get(session_id).copied()
