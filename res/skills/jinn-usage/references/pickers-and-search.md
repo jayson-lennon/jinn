@@ -16,6 +16,7 @@ also listed under the `<leader>s` group in the which-key popup (`?`).
 | `<leader>sM` | MCP server       | Enable/disable/restart MCP servers (inspector)        |
 | `<leader>sh` | Theme            | UI theme                                              |
 | `<leader>sr` | Reasoning effort | Model reasoning-effort level                          |
+| `<leader>sd` | Decision model   | The decision model `jinn.llm.decide` uses when a call names none |
 | `<leader>sE` | Endpoint         | OpenRouter routing: the session's route and the model's pin |
 | `<leader>sp` | Project          | Curated project dirs for quick session creation       |
 | `<leader>sl` | Lifecycle        | Lifecycle recipes for new sessions                    |

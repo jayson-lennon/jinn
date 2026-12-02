@@ -153,9 +153,9 @@ sidebar's task-list section), which replaces the main column content.
 ## Pickers
 
 The `<leader>s` family opens centered filtered lists: models, sessions,
-personas, tools, skills, MCP servers, themes, reasoning effort, endpoints,
-projects, lifecycles, bots, workflows, applets, the OpenRouter model market,
-stream rules. One popup each; keys and the full table live in
+personas, tools, skills, MCP servers, themes, reasoning effort, decision
+models, endpoints, projects, lifecycles, bots, workflows, applets, the
+OpenRouter model market, stream rules. One popup each; keys and the full table live in
 `pickers-and-search.md`. Picker footers show a context-cost figure where it
 applies.
 
