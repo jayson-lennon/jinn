@@ -334,6 +334,54 @@ fn remote_entries_present_after_cache_merge() {
 }
 
 #[rstest::rstest]
+fn decision_models_are_absent_after_cache_merge() {
+    // Given a registry with one keyless provider, and a cache for it holding
+    // one chat model and one decision model.
+    let config = make_config(
+        BTreeMap::from([("ollama".to_owned(), ollama_entry())]),
+        vec![],
+        None,
+    );
+    let registry = ProviderRegistry::from_config(config).expect("registry");
+    let api_keys = ApiKeys::new();
+    let mut cache = jinn_provider_config::ModelCache::new();
+    let mut decision = jinn_provider_config::ModelInfo {
+        id: "jev".to_owned(),
+        context_length: None,
+        input_modalities: jinn_provider_config::InputModalities::text(),
+        output_modalities: jinn_provider_config::OutputModalities::text(),
+    };
+    decision
+        .output_modalities
+        .insert(jinn_provider_config::OutputModality::Decisions);
+    cache.entries.insert(
+        "ollama".to_owned(),
+        vec![
+            jinn_provider_config::ModelInfo {
+                id: "mistral".to_owned(),
+                context_length: None,
+                input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
+            },
+            decision,
+        ],
+    );
+
+    // When loading provider entries with the cache.
+    let entries = load_provider_entries(&registry, &api_keys, Some(&cache), &default_theme());
+
+    // Then the chat model is a row and the decision model is not.
+    assert!(
+        entries.iter().any(|e| e.model == "mistral"),
+        "the chat model is listed"
+    );
+    assert!(
+        !entries.iter().any(|e| e.model == "jev"),
+        "a decision model is never a chat row"
+    );
+}
+
+#[rstest::rstest]
 fn static_entry_not_duplicated_on_collision() {
     // Given a registry with ollama/llama3.
     let config = make_config(

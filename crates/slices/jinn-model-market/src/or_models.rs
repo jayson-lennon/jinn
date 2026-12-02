@@ -296,6 +296,8 @@ mod or_models_tests {
     #[case(Some(&["text", "image"][..]), true)]
     #[case(Some(&["image"][..]), false)]
     #[case(Some(&["audio"][..]), false)]
+    #[case(Some(&["decisions"][..]), false)]
+    #[case(Some(&["decisions", "text"][..]), true)]
     #[case(None, true)]
     fn is_text_output_filters_non_text_modalities(
         #[case] modalities: Option<&[&str]>,
