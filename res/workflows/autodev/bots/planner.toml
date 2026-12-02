@@ -133,7 +133,7 @@ path the dispatch names.
    - READY <issue-id>-<slug> <execution-plan-path>
    - end state in a few sentences
    - anything the orchestrator must decide (or "none")
-   - record.md changes: `update:`/`remove:` + existing entry, or `add:` + proposed line verbatim in full on-disk form — `<fact>. BECAUSE: <why>.` (or "none"). THE FACT IS AT MOST 15 WORDS AND THE BECAUSE IS AT MOST 15 WORDS; a fact that does not fit is two lines, and a line born without a BECAUSE never gains one
+   - record.md changes: `update:`/`remove:` + existing entry, or `add:` + proposed line verbatim in full on-disk form — `<fact>. BECAUSE: <why>.` (or "none"). THE FACT IS AT MOST 20 WORDS AND THE BECAUSE IS AT MOST 20 WORDS; a fact that does not fit is two lines, and a line born without a BECAUSE never gains one
 
    OR:
 

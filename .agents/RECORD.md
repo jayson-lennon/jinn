@@ -27,8 +27,8 @@ Read this file before you propose work on a task.
 - **Single tag.** Each line starts with exactly one subsystem tag: `- (tools) The bash tool runs...`. One line, one tag. This keeps the tag count meaningful: a tag that grows large is over-specified, or should be split. If you cannot decide between two tags, that is a signal to **re-evaluate the line**, not to assign both. Use `(tag)` rather than `[tag]` so the line does not read as a task checkbox.
 - **Tag subsystem scope.** The right tag is not always obvious. Pick from the existing tags, or from a related subsystem. When a tag grows large, decide from its content whether it should be a new subsystem. Subsystems often form after the fact, so re-tagging existing lines is fine.
 - **ONE LINE, ONE FACT.** An entry states one thing. A line that needs "and", "while", or "which" to carry a second fact is two entries. Write both.
-- **THE FACT IS AT MOST 15 WORDS.** The fact is the text between the tag and `BECAUSE:`. A word is a whitespace-separated token; a hyphenated or `snake_case` form is one word. If the fact does not fit in 15 words, it is more than one fact: split it.
-- **THE BECAUSE IS AT MOST 15 WORDS.** The because is the text after `BECAUSE:`, and it is one sentence. It states the reason the fact holds, settled in the dialogue that produced the entry. It is never history ("we originally used X") and never a restatement of the fact.
+- **THE FACT IS AT MOST 20 WORDS.** The fact is the text between the tag and `BECAUSE:`. A word is a whitespace-separated token; a hyphenated or `snake_case` form is one word. If the fact does not fit in 20 words, it is more than one fact: split it.
+- **THE BECAUSE IS AT MOST 20 WORDS.** The because is the text after `BECAUSE:`, and it is one sentence. It states the reason the fact holds, settled in the dialogue that produced the entry. It is never history ("we originally used X") and never a restatement of the fact.
 - **NO PACKING TRICKS.** A semicolon, an em dash, a parenthetical, or a comma-separated list inside a fact is a second fact wearing a disguise. Each becomes its own line. A fact is read in one breath; a because is read in one breath.
 - **Every line carries its why.** The entry is `<fact>. BECAUSE: <why>.` A line written before this rule has no because and keeps none; never invent one for it.
 
@@ -37,11 +37,11 @@ Read this file before you propose work on a task.
 | Pattern     | Form                                                                             | Example                                                                                                                                                                              |
 | ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | State       | `[Scope] currently [does X / is Y]. BECAUSE: <why>.`                             | "(TUI) The TUI's first screen at startup is the chat screen, never a landing page. BECAUSE: startup always resumes or creates a session, so no landing screen is ever needed."         |
-| Persistence | `[Scope] persists [what] to [where]. BECAUSE: <why>.`                            | "(sessions) Sessions persist to SQLite, one embedded file under the data directory. BECAUSE: one embedded file needs no server and makes every save transactional for free."          |
+| Persistence | `[Scope] persists [what] to [where]. BECAUSE: <why>.`                            | "(sessions) Sessions and chat history persist to one SQLite database under the user's data directory. BECAUSE: one embedded file needs no server and makes every save transactional for free." |
 | Flow        | `[Input/event] is handled by [actor/subsystem], which [action]. BECAUSE: <why>.` | "(tools) File edits route through the `edit` tool, which requires a unique match or `replace_all`. BECAUSE: a non-unique match must fail loudly rather than edit an occurrence nobody chose." |
 | Boundary    | `[Scope] is bounded by [constraint]. BECAUSE: <why>.`                            | "(projects) Project discovery walks ancestors until a VCS root or `$HOME`, whichever comes first. BECAUSE: a repo under `$HOME` must not swallow the whole home directory as one project." |
 
-Every example fits the rule: fact at most 15 words, because at most 15 words. Read one aloud; that is the length.
+Every example fits the rule: fact at most 20 words, because at most 20 words. Read one aloud; that is the length.
 
 ## Absence
 
@@ -314,7 +314,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (prompts) Shipped prompts live in `res/prompts`, embedded at compile time via the `BUNDLED` install catalogue.
 - (prompts) Launch-time reconciliation writes prompts to the user prompts dir when missing or jinn-owned and stale.
 - (prompts) The static system-prompt section is `_static.md` content from the prompts dir, bundled in `res/prompts`.
-- (prompts) The static system-prompt section is scanned with prompts discovery via `ResourcesChanged` re-scan, stored per session, and rendered first under `# jinn`.
+- (prompts) The static system-prompt section is re-scanned on `ResourcesChanged`, stored per session, and rendered first.
 - (prompts) A missing or blank static system-prompt section is omitted and never causes an error.
 - (prompts) `#answer` is a shipped prompt that keeps lookup's search discipline.
 - (prompts) `#answer` delivers 1-2 chat paragraphs, answer first, with numbered footnote citations, no assumptions block, headings, or source-kind labels. BECAUSE: lookup's comprehensive output shape suits rigorous paragraph answers at any question size.
@@ -364,7 +364,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slices) Status-bar slice crate owns status bar element and status-hint cell: IntentHandler, clipboard writer, slice actions write hint, element renders hint.
 - (clipboard) All system-clipboard writes use jinn-tui's clipboard writer via a clipboard-backend trait with arboard production backend.
 - (clipboard) Clipboard writer's thread raises status hint post-write: "copied <label> to the clipboard" or "could not copy <label> to the clipboard".
-- (ui) The status hint renders warning-colored on the status bar's second line instead of the model string and clears on the next intent.
+- (ui) The status hint renders warning-colored on the status bar's second line, replacing the model string until the next intent.
 - (ui) FrontendState holds cancel-stream, close-session, and archive-tree confirm prompts, rendered near invocation outside the status bar.
 - (slices) The scope-focus slice owns the focus-scope stack, TUI signals, and quit latch behind one cell.
 - (slices) The IntentHandler writes through a facade on FrontendState.
@@ -541,7 +541,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (keybinds) Mouse-wheel chat-log scrolling uses kernel's crossterm mouse handler, which the route table cannot express.
 - (keybinds) Composition-level test over chat log rows guards Normal-scope p pin binding against Leaf-to-Branch keymap promotion.
 - (keybinds) Keymap owns Which-key labels, not route rows: slice-owned prefixes use feature strings, so wording stays local and only leaves migrate.
-- (slices) Kernel-side dispatcher compares the family's -msg crate action names instead of calling the slice, because the kernel may not name a slice implementation symbol.
+- (slices) The kernel dispatcher matches action names from the family's -msg crate and never names a slice implementation symbol.
 - (testing) TUI test builder skips slice activation, so register TUI-render-adapter-read cells in builder or tests pass green while adapter renders nothing.
 - (slices) The render pass reads slice registries for draw functions, per-scope render hints, and pre-render hooks.
 - (slices) The slice registries are cell payloads whose collections the cell alone guards, reached through Slices methods, not through caller-held handles.
@@ -728,7 +728,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (watchdog) Activity resets silence clock, not count: a retry connecting then dying is same recurring fault.
 - (watchdog) Watchdog restart budget is restored by a completed generation, `Finished` or `ToolUse` boundary, or surrender.
 - (watchdog) An exhausted budget belongs to the turn that gave up, not the user's next turn.
-- (watchdog) Restart budget deliberately survives a stall retry's dispatch because re-arm shares dispatch path, so clearing it resets retries to attempt 1.
+- (watchdog) The restart budget survives a stall retry's dispatch, so a clear there would reset retries to attempt 1.
 - (watchdog) A stall retry excludes partial entries from context instead of removal, so discarded attempts stay visible in the chat log.
 - (watchdog) Exclusion gives the same valid prompt without deleting evidence, unlike removal, which hides the stall when visibility matters most.
 - (watchdog) Exclusion alone is insufficient.
