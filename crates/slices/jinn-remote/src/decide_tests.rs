@@ -751,3 +751,54 @@ async fn two_hundred_nodes_roll_up_to_exactly_their_sum() {
     let expected = 200.0 * 0.000_004_2;
     assert!((stats.total_cost() - expected).abs() < 1e-12);
 }
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_node_is_announced_and_persisted_by_the_seed() {
+    // Given a context wired to a recording bus, and a mock host.
+    let server = answering_server(REPLY).await;
+    let (bus, audit) = BusService::new_recording();
+    let mut services = Services::new_fake_with_bus(bus.clone()).await;
+    services.provider_registry = ProviderRegistryService::new(
+        ProviderRegistry::from_config(providers_config(&[(
+            "openrouter",
+            openrouter_entry(&server.url()),
+        )]))
+        .expect("registry builds"),
+    );
+    services
+        .api_keys
+        .insert(KEY_ENV.to_owned(), "test-key".to_owned());
+    let ctx = RunCtx::new(
+        State::new(AppState::default()),
+        config_layer(""),
+        services,
+        personas_cell(),
+        bus,
+    );
+
+    // When handling a request.
+    handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the bus carried the node's creation and its persistence, in
+    // that order.
+    let names = audit.names();
+    let created = names.iter().position(|n| n.contains("SessionCreated"));
+    let persisted = names.iter().position(|n| n.contains("PersistSession"));
+    assert!(created.is_some(), "SessionCreated was published: {names:?}");
+    assert!(
+        persisted.is_some(),
+        "PersistSession was published: {names:?}"
+    );
+    assert!(
+        created.zip(persisted).is_some_and(|(c, p)| c < p),
+        "created before persisted: {names:?}"
+    );
+}

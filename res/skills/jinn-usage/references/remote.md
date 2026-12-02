@@ -132,7 +132,7 @@ thirty-second script budget kills it.
 | `/sessions` | GET    | Live sessions: `id`, `title`, `phase` (`idle`/`streaming`/`working`/`cancelling`), `bot` |
 | `/send`     | POST   | Deliver a message into a live session; JSON body               |
 | `/run`      | POST   | Run one provider request in a fresh session and wait for the reply; JSON body |
-| `/decide`   | POST   | Ask a decision model typed questions about a state; JSON body, no session |
+| `/decide`   | POST   | Ask a decision model typed questions about a state; JSON body; leaves a read-only node |
 
 The port comes from `jinn remote instances` (or the registry); discovery
 runs through jinn. All requests are plain `http://127.0.0.1:<port>/…`.
@@ -225,8 +225,12 @@ turn.
 
 `POST /decide` asks a **decision model** typed questions about a `state`
 and answers one calibrated result per question — a probability, a pick, or
-a position on a scale. It creates no session and runs no turn: one call,
-one answer map. `model` is optional; absent, the picked decision model
+a position on a scale. It runs no turn: one call, one answer map. Each
+call leaves a **node** in the session tree — a read-only record of what
+was asked, what answered, the model, the latency, the tokens, and the
+cost — nested under the session the `X-Jinn-Session` header names, or
+top-level when it names none. Open it to see the call. `model` is
+optional; absent, the picked decision model
 (`<leader>sd`) is used. Three question types: `noul` (yes/no), `choice`
 (pick one of `criteria`'s keys), `score` (an index into `criteria`'s
 levels, lowest first).

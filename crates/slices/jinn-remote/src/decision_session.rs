@@ -14,7 +14,9 @@
 //!
 //! The insert happens before `SessionCreated` is published, every time —
 //! the same ordering `spawn_subagent` follows, because an event that
-//! expects the node must never arrive before the node exists.
+//! expects the node must never arrive before the node exists. The node
+//! takes no turn, and a turn's end is what persists a session, so the seed
+//! publishes `PersistSession` itself.
 
 use jinn_core_types::SessionProfile;
 use jinn_core_types::chat_entry::ChatEntry;
@@ -26,6 +28,7 @@ use jinn_kernel::State;
 use jinn_session_lifecycle_msg::SessionCreated;
 use jinn_session_msg::SessionOrigin;
 use jinn_session_state::ChatSessionState;
+use jinn_session_store_msg::PersistSession;
 use jinn_slices::bus::BusService;
 use marked_path::Absolute;
 use marked_path::MarkedPathBuf;
@@ -164,6 +167,12 @@ pub async fn seed_decision_session(
     bus.publish(SessionCreated {
         session_id: node_id.clone(),
         cwd: cwd.clone(),
+    })
+    .await;
+    // A node takes no turn, and a turn's end is what persists a session —
+    // so the seed persists it itself, or a restart would lose the record.
+    bus.publish(PersistSession {
+        session_id: node_id.clone(),
     })
     .await;
 
