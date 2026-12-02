@@ -22,6 +22,7 @@ jinn-chat-input-msg = { workspace = true }
 jinn-config = { workspace = true }
 # The live-reload trigger: a jinn.toml change re-reads [remote] bind.
 jinn-boot-msg = { workspace = true }
+async-trait = { workspace = true }
 jinn-kernel = { workspace = true }
 jinn-core-types = { workspace = true }
 # `POST /decide` builds the one decision wire (OpenRouter's) from the

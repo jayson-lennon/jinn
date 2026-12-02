@@ -4374,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "jinn-discord-msg"
-version = "0.0.0"
+version = "1.36.0"
 dependencies = [
  "jinn-core-types",
  "jinn-slices",
@@ -5138,6 +5138,7 @@ dependencies = [
 name = "jinn-remote"
 version = "1.36.0"
 dependencies = [
+ "async-trait",
  "axum",
  "ctor 0.8.0",
  "error-stack",

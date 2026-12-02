@@ -134,6 +134,14 @@ pub async fn activate(
         personas,
         bus.clone(),
     );
+    // The one production decision handle: the `/decide` route and the
+    // `decide` tool both reach OpenRouter through it. Set before the
+    // listener spawns so no request can arrive first.
+    {
+        let handle = decide::RemoteDecisionHandle::new(services.clone(), run.http.clone());
+        let _ = services.decision.set(handle);
+    }
+
     let system: trouper::system::ActorSystem = host.system().clone();
     let deps = remote_actor::RemoteListenerActorDeps {
         bind,

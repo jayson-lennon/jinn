@@ -258,15 +258,25 @@ async fn decide(
             }),
         )
     })?;
-    match crate::decide::handle_decide(&shared.run, &shared.state, &request).await {
+    // Set by `activate` before the listener spawns, so unset here means
+    // the slice booted out of order — a 503, never a panic on a request.
+    let handle = shared.run.services.decision.get().cloned().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ErrorBody {
+                error: "the decision handle is not set".to_owned(),
+            }),
+        )
+    })?;
+    match crate::decide::handle_decide(handle.as_ref(), &shared.state, &request).await {
         Ok(response) => Ok((StatusCode::OK, Json(response))),
         Err(report) => {
-            let status = StatusCode::from_u16(report.current_context().status())
+            let status = StatusCode::from_u16(crate::decide::status(report.current_context()))
                 .unwrap_or(StatusCode::BAD_REQUEST);
             Err((
                 status,
                 Json(ErrorBody {
-                    error: crate::decide::sentence(&report),
+                    error: jinn_kernel::common::decision_resolution::sentence(&report),
                 }),
             ))
         }

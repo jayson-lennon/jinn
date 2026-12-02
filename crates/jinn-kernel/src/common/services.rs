@@ -126,6 +126,15 @@ pub struct Services {
     #[debug(skip)]
     pub interactive_term: Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_term_msg::TermHandle>>>,
 
+    /// Decision-model handle, exposed to the tool layer (the `decide`
+    /// tool) and the `/decide` route after the remote slice mints the
+    /// implementation. Unset until then; the tool's help-sentence path
+    /// covers the gap.
+    #[debug(skip)]
+    pub decision: Arc<
+        std::sync::OnceLock<std::sync::Arc<dyn crate::common::decision_resolution::DecisionHandle>>,
+    >,
+
     /// The port this instance's remote control surface bound, published by
     /// the remote actor at bind (and rebind). Unset until the listener is
     /// up. The bash tool exports it to every command as `JINN_PORT`, so a
@@ -262,6 +271,7 @@ impl Services {
             canvas_server: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
             remote_port: Arc::new(std::sync::OnceLock::new()),
+            decision: Arc::new(std::sync::OnceLock::new()),
             request_dump: RequestDumpService::default(),
             task_spawns: jinn_tools_msg::TaskSpawnRegistry::default(),
             slices: seeded_slices(),
@@ -336,6 +346,7 @@ impl Services {
             canvas_server: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
             remote_port: Arc::new(std::sync::OnceLock::new()),
+            decision: Arc::new(std::sync::OnceLock::new()),
             request_dump: RequestDumpService::default(),
             task_spawns: jinn_tools_msg::TaskSpawnRegistry::default(),
             slices: seeded_slices(),

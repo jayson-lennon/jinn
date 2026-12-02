@@ -16,18 +16,28 @@
 //! **One wire.** Decision calls are served by OpenRouter; a model on any
 //! other provider is refused with a sentence that says so, rather than
 //! sent somewhere that cannot answer.
+//!
+//! **The handle.** [`RemoteDecisionHandle`] is the one production
+//! [`DecisionHandle`]: it owns the HTTP client, resolves the model through
+//! the kernel's resolver, and asks OpenRouter. The slice sets it on
+//! `Services.decision` at activation so the `decide` tool reaches the same
+//! wire this route does — one resolver, two callers, and the bare slug
+//! reaches the wire from both.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use error_stack::{Report, ResultExt as _};
 use jinn_core_types::decision::{DecisionAnswer, DecisionQuestion, DecisionState};
-use jinn_kernel::common::provider_resolution::registry_model_name_resolver;
+use jinn_kernel::common::decision_resolution::{
+    DecisionHandle, DecisionResolveError, ResolvedDecision, resolve_decision_model,
+};
 use jinn_kernel::common::state::State;
-use jinn_provider::{DecisionRequest, DecisionService, OpenRouterDecisionService, ProviderConfig};
+use jinn_provider::{
+    DecisionReply, DecisionRequest, DecisionService, OpenRouterDecisionService, ProviderConfig,
+};
 use jinn_provider_config::ProviderId;
 use serde::{Deserialize, Serialize};
-
-use crate::run::RunCtx;
 
 /// The request body of `POST /decide`.
 ///
@@ -57,88 +67,104 @@ pub struct DecideResponse {
 
 /// Why a `POST /decide` was refused or failed.
 ///
-/// Every refusal is a client error: the request named something the
-/// instance does not have, or named no model and none is picked. A
-/// provider failure is a 502: the instance is up, the upstream is not.
-#[derive(Debug, wherror::Error)]
-#[error(debug)]
-pub enum DecideError {
-    /// No model on the request and none picked. The sentence is the chat
-    /// path's help sentence, naming the `<leader>sd` picker.
-    NoModel,
-    /// The model is not an expanded `provider/model` id and not an alias.
-    UnknownModel(String),
-    /// The model's provider is not OpenRouter, the one decision wire.
-    NotOpenRouter(String),
-    /// The provider's API key is not resolved for this instance.
-    NoApiKey(String),
-    /// The decision service failed to answer: transport, provider, or
-    /// decode. The original report rides the chain.
-    Service,
-}
+/// The route shares the kernel's [`DecisionResolveError`] with the `decide`
+/// tool, so both answer a refusal with the same wording.
+pub type DecideError = DecisionResolveError;
 
-impl DecideError {
-    /// The HTTP status this failure maps to. A refusal is the client's;
-    /// a failed upstream is a gateway error.
-    #[must_use]
-    pub const fn status(&self) -> u16 {
-        match self {
-            Self::NoModel | Self::UnknownModel(_) | Self::NotOpenRouter(_) | Self::NoApiKey(_) => {
-                400
-            }
-            Self::Service => 502,
-        }
-    }
-}
-
-/// The error sentence a failure's JSON body carries.
-///
-/// A [`DecideError::Service`] failure names the decision service's own
-/// attachments, so the client reads the provider's sentence rather than a
-/// bare "failed".
+/// The HTTP status a failure maps to: a refusal is the client's, a failed
+/// upstream is a gateway error.
 #[must_use]
-pub fn sentence(report: &Report<DecideError>) -> String {
-    match report.current_context() {
-        DecideError::NoModel => NO_MODEL_SENTENCE.to_owned(),
-        DecideError::UnknownModel(model) => format!(
-            "unknown model `{model}`: not an expanded provider/model id and not a configured alias"
-        ),
-        DecideError::NotOpenRouter(model) => format!(
-            "model `{model}` is not on OpenRouter, and decision calls are served by OpenRouter"
-        ),
-        DecideError::NoApiKey(provider) => format!(
-            "no API key is set for provider `{provider}`: set the key its providers.toml entry names"
-        ),
-        DecideError::Service => {
-            let mut sentence = "decision provider failed".to_owned();
-            for frame in report.frames() {
-                if let error_stack::FrameKind::Attachment(error_stack::AttachmentKind::Printable(
-                    printable,
-                )) = frame.kind()
-                {
-                    sentence.push_str(": ");
-                    sentence.push_str(&printable.to_string());
-                }
-            }
-            sentence
-        }
+pub fn status(error: &DecideError) -> u16 {
+    match error {
+        DecideError::Service => 502,
+        DecideError::NoModel
+        | DecideError::UnknownModel(_)
+        | DecideError::NotOpenRouter(_)
+        | DecideError::NoApiKey(_) => 400,
     }
 }
-
-/// The sentence for a decision call with no model anywhere: the chat path's
-/// help sentence, adapted to name the decision picker.
-const NO_MODEL_SENTENCE: &str = "No decision model is picked. To get started:\n\
-    \n\
-    1. Open the decision model picker (press <leader>sd)\n\
-    2. Select a decision model\n\
-    \n\
-    Or name a model on the call: jinn.llm.decide{ model = \"openrouter/typesafe/jev-1.14\", ... }";
 
 /// The help sentence a no-model refusal answers with, exposed so the Luau
 /// capability's tests and the skill can quote the one wording.
 #[must_use]
 pub fn no_model_sentence() -> &'static str {
-    NO_MODEL_SENTENCE
+    jinn_kernel::common::decision_resolution::NO_MODEL_SENTENCE
+}
+
+/// The production [`DecisionHandle`]: resolves through `Services` with the
+/// kernel's resolver and asks OpenRouter over the slice's HTTP client.
+///
+/// The wire is given the model's **bare slug** — never the registry's
+/// `provider/model` id, whose prefix is jinn's table name and unknown to
+/// OpenRouter.
+pub struct RemoteDecisionHandle {
+    services: jinn_kernel::Services,
+    http: reqwest::Client,
+}
+
+impl RemoteDecisionHandle {
+    /// Builds the handle over `services` and the slice's HTTP client.
+    #[must_use]
+    pub fn new(services: jinn_kernel::Services, http: reqwest::Client) -> Arc<Self> {
+        Arc::new(Self { services, http })
+    }
+
+    /// Builds the one decision wire for a resolved model: OpenRouter's,
+    /// keyed by the provider's configured API key.
+    ///
+    /// The decisions URL derives from the provider's base URL, which falls
+    /// back to OpenRouter's default when the entry names none.
+    fn build_service(
+        &self,
+        resolved: &ResolvedDecision,
+    ) -> Result<OpenRouterDecisionService, Report<DecisionResolveError>> {
+        let provider = self
+            .services
+            .provider_registry
+            .get(&ProviderId::new(resolved.id.clone()))
+            .ok_or(DecisionResolveError::UnknownModel(resolved.id.clone()))?;
+        let api_key = provider
+            .api_key_env
+            .as_deref()
+            .and_then(|env| self.services.api_keys.get(env))
+            .ok_or(DecisionResolveError::NoApiKey(provider.name.clone()))?;
+        let base_url = provider
+            .base_url
+            .clone()
+            .unwrap_or_else(|| ProviderConfig::openrouter().default_base_url.to_owned());
+        Ok(OpenRouterDecisionService::with_client(
+            self.http.clone(),
+            &base_url,
+            api_key,
+        ))
+    }
+}
+
+#[async_trait::async_trait]
+impl DecisionHandle for RemoteDecisionHandle {
+    fn name(&self) -> &'static str {
+        "remote-decision-handle"
+    }
+
+    async fn decide(
+        &self,
+        requested: Option<&str>,
+        picked: Option<&str>,
+        state: &DecisionState,
+        questions: &BTreeMap<String, DecisionQuestion>,
+    ) -> Result<DecisionReply, Report<DecisionResolveError>> {
+        let resolved =
+            resolve_decision_model(&self.services, requested, picked.map(str::to_owned))?;
+        let service = self.build_service(&resolved)?;
+        service
+            .decide(&DecisionRequest {
+                model: resolved.slug,
+                state: state.clone(),
+                questions: questions.clone(),
+            })
+            .await
+            .change_context(DecisionResolveError::Service)
+    }
 }
 
 /// `POST /decide`'s handler body, separate from the axum wrapper so the
@@ -155,77 +181,27 @@ pub fn no_model_sentence() -> &'static str {
 /// the model is unknown or off OpenRouter, when its key is missing, or when
 /// the decision service fails.
 pub async fn handle_decide(
-    run: &RunCtx,
+    handle: &dyn DecisionHandle,
     state: &State,
     request: &DecideRequest,
 ) -> Result<DecideResponse, Report<DecideError>> {
-    let model = resolve_model(run, state, request)?;
-    let service = build_service(run, &model)?;
-    let reply = service
-        .decide(&DecisionRequest {
-            model: model.clone(),
-            state: request.state.clone(),
-            questions: request.questions.clone(),
-        })
-        .await
-        .change_context(DecideError::Service)?;
+    let picked = picked_decision_model(state);
+    let reply = handle
+        .decide(
+            request.model.as_deref(),
+            picked.as_deref(),
+            &request.state,
+            &request.questions,
+        )
+        .await?;
     Ok(DecideResponse {
         answers: reply.answers,
         model: reply.model,
     })
 }
 
-/// Which model answers: the request's, else the picked one, else none.
-fn resolve_model(
-    run: &RunCtx,
-    state: &State,
-    request: &DecideRequest,
-) -> Result<String, Report<DecideError>> {
-    let named = match &request.model {
-        Some(model) => model.clone(),
-        None => picked_decision_model(state).ok_or(DecideError::NoModel)?,
-    };
-    let resolver = registry_model_name_resolver(&run.services.provider_registry);
-    let canonical = resolver
-        .resolve(&named)
-        .ok_or(DecideError::UnknownModel(named.clone()))?;
-    Ok(canonical)
-}
-
 /// The picked decision model, read from the live app state — the same
 /// `AppStateFile` the `UpdateAppState` command writes, never the file.
 fn picked_decision_model(state: &State) -> Option<String> {
     state.read().frontend.app_state.decision_model.clone()
-}
-
-/// Build the one decision wire for a resolved model: OpenRouter's, keyed by
-/// the provider's configured API key.
-///
-/// The decisions URL derives from the provider's base URL, which falls back
-/// to OpenRouter's default when the entry names none.
-fn build_service(
-    run: &RunCtx,
-    model: &str,
-) -> Result<OpenRouterDecisionService, Report<DecideError>> {
-    let registry = &run.services.provider_registry;
-    let provider = registry
-        .get(&ProviderId::new(model.to_owned()))
-        .ok_or(DecideError::UnknownModel(model.to_owned()))?;
-    if provider.backend != "openrouter" {
-        return Err(Report::new(DecideError::NotOpenRouter(model.to_owned())));
-    }
-    let api_key = provider
-        .api_key_env
-        .as_deref()
-        .and_then(|env| run.services.api_keys.get(env))
-        .ok_or(DecideError::NoApiKey(provider.name.clone()))?;
-    let base_url = provider
-        .base_url
-        .clone()
-        .unwrap_or_else(|| ProviderConfig::openrouter().default_base_url.to_owned());
-    Ok(OpenRouterDecisionService::with_client(
-        run.http.clone(),
-        &base_url,
-        api_key,
-    ))
 }

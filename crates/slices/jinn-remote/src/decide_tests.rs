@@ -20,12 +20,16 @@ use jinn_provider_config::ProviderRegistryService;
 use jinn_provider_config::ProvidersConfig;
 use jinn_slices::bus::BusService;
 
-use crate::decide::{DecideError, DecideRequest, handle_decide};
+use crate::decide::{DecideError, DecideRequest, RemoteDecisionHandle, handle_decide, status};
 use crate::run::RunCtx;
 use crate::run_tests::personas_cell;
 
-/// The one decision model the registry knows, on the OpenRouter provider.
+/// The one decision model the registry knows, on the OpenRouter provider —
+/// the registry's `{table}/{slug}` form, as the picker stores it.
 const MODEL: &str = "openrouter/typesafe/jev-1.14";
+/// The same model as OpenRouter names it: the slug without jinn's table
+/// prefix. This is the only string the wire may carry.
+const SLUG: &str = "typesafe/jev-1.14";
 /// The env var the OpenRouter entry reads its key from.
 const KEY_ENV: &str = "TEST_OPENROUTER_KEY";
 
@@ -105,6 +109,12 @@ async fn ctx_at(base_url: &str) -> RunCtx {
     .await
 }
 
+/// The production handle over a context's services and HTTP client — the
+/// one `activate` sets on `Services.decision`.
+fn handle(ctx: &RunCtx) -> std::sync::Arc<RemoteDecisionHandle> {
+    RemoteDecisionHandle::new(ctx.services.clone(), ctx.http.clone())
+}
+
 /// Picks `MODEL` in the context's live app state, the way the picker's
 /// `UpdateAppState` would.
 fn pick_model(ctx: &RunCtx, model: &str) {
@@ -131,14 +141,15 @@ async fn answering_server(body: &str) -> mockito::ServerGuard {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_request_naming_a_model_is_served_by_that_model() {
-    // Given a mock host that records the body it is sent, and a picked
-    // model that is NOT the one the request names.
+    // Given a mock host that records the body it is sent — accepting only
+    // the bare slug, never the registry's prefixed id — and a picked model
+    // that is NOT the one the request names.
     let mut server = mockito::Server::new_async().await;
     let mock = server
         .mock("POST", "/api/alpha/decisions")
         .match_header("authorization", "Bearer test-key")
         .match_body(mockito::Matcher::PartialJson(
-            serde_json::json!({ "model": "openrouter/typesafe/jev-1.14" }),
+            serde_json::json!({ "model": SLUG }),
         ))
         .with_status(200)
         .with_body(REPLY)
@@ -148,7 +159,7 @@ async fn a_request_naming_a_model_is_served_by_that_model() {
     pick_model(&ctx, "openrouter/something-else");
 
     // When handling a request that names MODEL.
-    let reply = handle_decide(&ctx, &ctx.state, &request(Some(MODEL)))
+    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
         .await
         .expect("a reply");
 
@@ -164,12 +175,12 @@ async fn a_request_naming_a_model_is_served_by_that_model() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_request_naming_no_model_uses_the_picked_one() {
-    // Given a mock host that accepts only MODEL's name, and MODEL picked.
+    // Given a mock host that accepts only the bare slug, and MODEL picked.
     let mut server = mockito::Server::new_async().await;
     let mock = server
         .mock("POST", "/api/alpha/decisions")
         .match_body(mockito::Matcher::PartialJson(
-            serde_json::json!({ "model": "openrouter/typesafe/jev-1.14" }),
+            serde_json::json!({ "model": SLUG }),
         ))
         .with_status(200)
         .with_body(REPLY)
@@ -179,7 +190,7 @@ async fn a_request_naming_no_model_uses_the_picked_one() {
     pick_model(&ctx, MODEL);
 
     // When handling a request that names no model.
-    let reply = handle_decide(&ctx, &ctx.state, &request(None))
+    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None))
         .await
         .expect("a reply");
 
@@ -198,13 +209,13 @@ async fn a_request_naming_no_model_with_none_picked_is_refused_naming_the_picker
     let ctx = ctx_at("http://unused.invalid").await;
 
     // When handling a request that names no model.
-    let report = handle_decide(&ctx, &ctx.state, &request(None))
+    let report = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None))
         .await
         .expect_err("no model anywhere refuses");
 
     // Then the refusal's sentence names the <leader>sd picker.
     assert!(matches!(report.current_context(), DecideError::NoModel));
-    assert!(crate::decide::sentence(&report).contains("<leader>sd"));
+    assert!(jinn_kernel::common::decision_resolution::sentence(&report).contains("<leader>sd"));
 }
 
 #[rstest::rstest]
@@ -214,9 +225,13 @@ async fn a_request_naming_an_unknown_model_is_refused() {
     let ctx = ctx_at("http://unused.invalid").await;
 
     // When handling a request naming a model the registry does not have.
-    let report = handle_decide(&ctx, &ctx.state, &request(Some("nowhere/nothing")))
-        .await
-        .expect_err("an unknown model refuses");
+    let report = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some("nowhere/nothing")),
+    )
+    .await
+    .expect_err("an unknown model refuses");
 
     // Then it is refused as unknown.
     assert!(matches!(
@@ -242,9 +257,13 @@ async fn a_request_naming_a_model_off_openrouter_is_refused() {
     let ctx = ctx_with(providers_config(&[("ollama", ollama)])).await;
 
     // When handling a request naming the Ollama model.
-    let report = handle_decide(&ctx, &ctx.state, &request(Some("ollama/llama3")))
-        .await
-        .expect_err("an off-OpenRouter model refuses");
+    let report = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some("ollama/llama3")),
+    )
+    .await
+    .expect_err("an off-OpenRouter model refuses");
 
     // Then it is refused as off OpenRouter.
     assert!(matches!(
@@ -262,7 +281,7 @@ async fn a_decide_creates_no_session() {
     let before = ctx.state.read().session.iter().count();
 
     // When handling a request.
-    let _ = handle_decide(&ctx, &ctx.state, &request(Some(MODEL)))
+    let _ = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
         .await
         .expect("a reply");
 
@@ -285,13 +304,13 @@ async fn a_failed_upstream_maps_to_a_gateway_error() {
     let ctx = ctx_at(&server.url()).await;
 
     // When handling a request.
-    let report = handle_decide(&ctx, &ctx.state, &request(Some(MODEL)))
+    let report = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
         .await
         .expect_err("a 500 fails");
 
     // Then the failure maps to 502.
     assert!(matches!(report.current_context(), DecideError::Service));
-    assert_eq!(report.current_context().status(), 502);
+    assert_eq!(status(report.current_context()), 502);
 }
 
 #[rstest::rstest]
@@ -305,10 +324,48 @@ async fn a_refused_question_comes_back_as_a_refusal_answer() {
     let ctx = ctx_at(&server.url()).await;
 
     // When handling a request.
-    let reply = handle_decide(&ctx, &ctx.state, &request(Some(MODEL)))
+    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
         .await
         .expect("a reply");
 
     // Then the answer is a refusal, never a number.
     assert_eq!(reply.answers["is_bug"], DecisionAnswer::Refusal);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_registry_prefix_never_reaches_the_wire() {
+    // Given a mock that would match the registry's prefixed id were it
+    // ever sent, answering 200 so a hit would look like success.
+    let mut server = mockito::Server::new_async().await;
+    let prefixed = server
+        .mock("POST", "/api/alpha/decisions")
+        .match_body(mockito::Matcher::PartialJson(
+            serde_json::json!({ "model": MODEL }),
+        ))
+        .with_status(200)
+        .with_body(REPLY)
+        .create_async()
+        .await;
+    let bare = server
+        .mock("POST", "/api/alpha/decisions")
+        .match_body(mockito::Matcher::PartialJson(
+            serde_json::json!({ "model": SLUG }),
+        ))
+        .with_status(200)
+        .with_body(REPLY)
+        .create_async()
+        .await;
+    let ctx = ctx_at(&server.url()).await;
+    pick_model(&ctx, MODEL);
+
+    // When handling a request that names no model, so the picked —
+    // prefixed — id is what gets resolved.
+    let _ = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None))
+        .await
+        .expect("a reply");
+
+    // Then the wire saw the slug and never the prefix.
+    bare.assert_async().await;
+    prefixed.expect(0);
 }
