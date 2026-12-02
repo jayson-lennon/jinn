@@ -98,7 +98,7 @@ if res.status ~= 200 then
     jinn.exit(1)
 end
 local repo = jinn.json.decode(res.body)
-print(("{} stars").format(repo.stargazers_count))
+print(string.format("%d stars", repo.stargazers_count))
 ```
 
 ```
@@ -318,9 +318,19 @@ if not ok then
 end
 local bug = reply.answers.is_bug
 if bug.type == "noul" and bug.noul > 0.8 then
-    print("bug:", reply.answers.team.choice)
+    print(string.format("is_bug: %.2f -> %s", bug.noul, reply.answers.team.choice))
 end
 ```
+
+Two Luau rules the example follows. A `noul` question's `criteria` keys are
+the **strings** `["true"]` / `["false"]` — `true` and `false` are keywords
+and cannot be bare table keys, and a boolean key fails at encode time with
+`cannot use a value as a JSON object key`. And format with
+`string.format("%s: %.2f", …)` or backtick interpolation
+`` `is_bug: {bug.noul:.2f}` `` — `{}` is not a Luau placeholder. Call string
+methods with `:`, never `("x").format(a)`: Luau parses that as a call of the
+literal, drops it, and shifts the arguments left, so `("x{}y").format("a")`
+prints `a`.
 
 `state` is what the questions are about — a string, or a table of related
 context. `questions` maps each question's key to the question, and each

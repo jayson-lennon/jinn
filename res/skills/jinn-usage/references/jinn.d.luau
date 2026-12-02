@@ -91,11 +91,13 @@ export type LlmReply = {
 
 --- A yes/no question for a decision model. The answer is `noul`, the
 --- probability that the condition holds. `criteria` optionally describes
---- what counts as true and as false.
+--- what counts as true and as false. Its keys are the **strings** `"true"`
+--- and `"false"` — Luau's `true`/`false` are keywords and cannot be table
+--- keys, so write `["true"] = "…"` / `["false"] = "…"`.
 export type NoulQuestion = {
 	type: "noul",
 	instructions: string,
-	criteria: { true: string, false: string }?,
+	criteria: { ["true"]: string, ["false"]: string }?,
 }
 
 --- A pick-one question. `criteria` maps each option's key to its
@@ -350,15 +352,22 @@ declare jinn: {
 		--- local ok, reply = pcall(jinn.llm.decide, {
 		---     state = "My checkout page shows a blank screen after I click Pay.",
 		---     questions = {
-		---         is_bug = { type = "noul", instructions = "Is the customer reporting a software defect?" },
+		---         is_bug = { type = "noul", instructions = "Is the customer reporting a software defect?",
+		---                    criteria = { ["true"] = "A behaviour that differs from what was intended",
+		---                                ["false"] = "A question, a request, or feedback" } },
 		---         team   = { type = "choice", instructions = "Which team should own this ticket?",
 		---                    criteria = { account = "Login or profile", payments = "Checkout or billing" } },
 		---     },
 		--- })
 		--- if not ok then jinn.stdio.eprint(tostring(reply):match("^[^\n]*")) return 1 end
 		--- local bug = reply.answers.is_bug
-		--- if bug.type == "noul" and bug.noul > 0.8 then print("bug:", reply.answers.team.choice) end
+		--- if bug.type == "noul" then print(string.format("is_bug: %.2f", bug.noul)) end
 		--- ```
+		---
+		--- Format with `string.format("%s: %.2f", …)` or backtick interpolation
+		--- `` `is_bug: {bug.noul:.2f}` `` — `{}` is not a Luau placeholder. Call
+		--- string methods with `:`, never `("x").format(a)`: Luau parses that as
+		--- a call of the literal, drops it, and shifts the arguments left.
 		decide: (request: DecideRequest) -> DecideReply,
 	},
 
