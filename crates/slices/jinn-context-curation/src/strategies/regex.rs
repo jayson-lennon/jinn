@@ -57,19 +57,79 @@ struct CompiledRegexRule {
 /// Holds a set of compiled regex rules. On each `HistoryAppended` event,
 /// scans history for matching tool calls and prunes older ones by emitting
 /// `SetContextOverride::ForcedExclude` for both the call and its result.
+/// Compiles every rule in `section`, skipping any pattern the `regex`
+/// crate rejects.
+///
+/// A bad pattern is a warning, not a failure: one typo should cost the user
+/// that one rule, not the whole strategy.
+fn compile_rules(
+    section: &jinn_preferences_config::schemas::RegexAutoPruneConfig,
+) -> Vec<CompiledRegexRule> {
+    section
+        .rules
+        .iter()
+        .filter_map(|rule| match regex::Regex::new(&rule.pattern) {
+            Ok(regex) => Some(CompiledRegexRule {
+                regex,
+                tool_name: rule.tool_name.clone(),
+                keep_last: rule.keep_last.max(1),
+                min_age: rule.min_age,
+            }),
+            Err(error) => {
+                tracing::warn!(
+                    pattern = %rule.pattern,
+                    err = ?error,
+                    "invalid regex in auto_prune config, skipping rule",
+                );
+                None
+            }
+        })
+        .collect()
+}
+
+/// The rule set a pass compiled, with the section it came from.
+///
+/// The section is kept alongside so the next pass can tell whether the
+/// configured rules changed without recompiling to find out.
+type CompiledRuleSet = (
+    jinn_preferences_config::schemas::RegexAutoPruneConfig,
+    Vec<CompiledRegexRule>,
+);
+
 #[derive(Clone)]
 pub struct RegexAutoPruneWorker {
-    /// The configuration layer. The rules are compiled from it on every
-    /// pass rather than once at wiring: a pattern the user fixes in their
-    /// editor should start working on the next pass, not require a restart.
+    /// The configuration layer. The rules are read from it on every pass
+    /// rather than once at wiring: a pattern the user fixes in their editor
+    /// should start working on the next pass, not require a restart.
     layer: jinn_config::ConfigLayer,
+    /// The compiled rule set for the last rule list seen, keyed on that
+    /// list's config value. Compiling is CPU-bound and a pass runs on every
+    /// history append, so recompiling an unchanged rule list was pure waste;
+    /// a changed list misses, recompiles once, and replaces the entry.
+    compiled: std::sync::Arc<std::sync::Mutex<Option<CompiledRuleSet>>>,
+    /// How many times a rule list was actually compiled (not served from
+    /// cache). Test-only observation of the cache's whole point.
+    #[cfg(test)]
+    compile_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl RegexAutoPruneWorker {
-    /// Constructs a worker that compiles its rules from `layer` per pass.
+    /// Constructs a worker that reads its rules from `layer` per pass and
+    /// compiles each distinct rule list once.
     #[must_use]
     pub fn new(layer: jinn_config::ConfigLayer) -> Self {
-        Self { layer }
+        Self {
+            layer,
+            compiled: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(test)]
+            compile_count: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    /// Times a rule list was compiled rather than served from the cache.
+    #[cfg(test)]
+    pub(crate) fn compile_count(&self) -> usize {
+        self.compile_count.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Compiles the configured rules, skipping any pattern the `regex`
@@ -83,32 +143,25 @@ impl RegexAutoPruneWorker {
             .layer
             .get::<jinn_preferences_config::schemas::AutoPruneConfig>()
             .ok()?;
-        let section = &config.regex;
+        let section = config.regex.clone();
         if !section.enabled || section.rules.is_empty() {
             return None;
         }
-        Some(
-            section
-                .rules
-                .iter()
-                .filter_map(|rule| match regex::Regex::new(&rule.pattern) {
-                    Ok(regex) => Some(CompiledRegexRule {
-                        regex,
-                        tool_name: rule.tool_name.clone(),
-                        keep_last: rule.keep_last.max(1),
-                        min_age: rule.min_age,
-                    }),
-                    Err(error) => {
-                        tracing::warn!(
-                            pattern = %rule.pattern,
-                            err = ?error,
-                            "invalid regex in auto_prune config, skipping rule",
-                        );
-                        None
-                    }
-                })
-                .collect(),
-        )
+        let mut cached = self
+            .compiled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((seen, rules)) = cached.as_ref()
+            && seen == &section
+        {
+            return Some(rules.clone());
+        }
+        let rules = compile_rules(&section);
+        *cached = Some((section, rules.clone()));
+        #[cfg(test)]
+        self.compile_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(rules)
     }
 }
 
@@ -356,6 +409,92 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         let history: std::sync::Arc<[ChatEntry]> = history.into();
         rt.block_on(async { worker.evaluate(&SessionId::new(), history).await })
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_unchanged_rule_list_is_compiled_once() {
+        // Given a worker with one rule, warmed by a first pass.
+        let worker = worker_for_cargo_check(1);
+        let history = vec![
+            ChatEntry::tool_call("call_a", "bash", "cargo check"),
+            ChatEntry::tool_result("call_a", "bash", "ok", ToolResultStatus::Success),
+        ];
+        evaluate(&worker, history.clone());
+        assert_eq!(worker.compile_count(), 1, "the first pass compiles");
+
+        // When two more passes run against the same rule list.
+        evaluate(&worker, history.clone());
+        evaluate(&worker, history);
+
+        // Then the rule list was not compiled again.
+        assert_eq!(
+            worker.compile_count(),
+            1,
+            "an unchanged rule list must be served from the cache"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_changed_rule_list_is_recompiled_and_used() {
+        // Given a worker whose layer carries a "cargo check" rule, warmed.
+        let storage = std::sync::Arc::new(jinn_config::InMemoryConfigStorage::new(
+            "[context_curation.auto_prune.regex]\nenabled = true\n[[context_curation.auto_prune.regex.rules]]\npattern = \"cargo check\"\ntool_name = \"bash\"\nkeep_last = 1\nmin_age = 0\n"
+                .parse()
+                .expect("TOML parses"),
+        ));
+        let layer = jinn_config::ConfigLayer::load(std::sync::Arc::clone(&storage)
+            as std::sync::Arc<dyn jinn_config::ConfigDocumentStorage>)
+        .expect("layer loads");
+        let worker = RegexAutoPruneWorker::new(layer.clone());
+        // Two matching pairs each: `keep_last = 1` always spares the most
+        // recent match, so a prune needs a second, older one to remove.
+        let check: Vec<ChatEntry> = bash_call_result("call_a", "cargo check", "ok")
+            .into_iter()
+            .chain(bash_call_result("call_b", "cargo check", "ok"))
+            .collect();
+        let clippy: Vec<ChatEntry> = bash_call_result("call_c", "cargo clippy", "ok")
+            .into_iter()
+            .chain(bash_call_result("call_d", "cargo clippy", "ok"))
+            .collect();
+        // A pruned pair is two mutations: the call and its result.
+        assert_eq!(
+            evaluate(&worker, check.clone()).len(),
+            2,
+            "check matches rule A"
+        );
+        assert_eq!(
+            evaluate(&worker, clippy.clone()).len(),
+            0,
+            "clippy does not match rule A"
+        );
+        assert_eq!(worker.compile_count(), 1, "an unchanged list compiles once");
+
+        // When the user rewrites the rule to target "cargo clippy" and the
+        // layer reloads — the next pass must see it, with no restart.
+        // Written through the storage trait, the way a real config save is.
+        jinn_config::ConfigDocumentStorage::write(
+            storage.as_ref(),
+            &"[context_curation.auto_prune.regex]\nenabled = true\n[[context_curation.auto_prune.regex.rules]]\npattern = \"cargo clippy\"\ntool_name = \"bash\"\nkeep_last = 1\nmin_age = 0\n"
+                .parse()
+                .expect("TOML parses"),
+        )
+        .expect("storage write succeeds");
+        layer.reload().expect("reload succeeds");
+
+        // Then the next pass uses the new rule: clippy is pruned, check is not.
+        assert_eq!(
+            evaluate(&worker, clippy).len(),
+            2,
+            "a changed rule list must take effect on the very next pass"
+        );
+        assert_eq!(evaluate(&worker, check).len(), 0);
+        assert_eq!(
+            worker.compile_count(),
+            2,
+            "exactly one recompile for the new list"
+        );
     }
 
     #[rstest::rstest]

@@ -62,52 +62,22 @@ impl SessionPersistenceActor {
             return;
         }
 
-        // Resolve token costs for all incoming context-override mutations in a
-        // single read-guard pass, before taking the write lock. The cost map is
-        // then consumed by the accumulator inside the write lock without any
-        // self-borrow (which would deadlock against the held write guard).
+        // Resolve token costs for the prune `ForcedExclude` mutations in
+        // three steps: an indexed snapshot under one read guard, one
+        // blocking tokenization pass over the cache misses, then a merge.
+        // The previous shape did a linear history scan and an inline
+        // tiktoken pass per mutation on this actor's own task — a 500-entry
+        // prune batch on a 3,000-entry session parked the actor for seconds,
+        // taking every session's load, input and cancel down with it.
+        let token_costs = self
+            .resolve_prune_token_costs(&payload.session_id, &payload.mutations)
+            .await;
         let threshold = self
             .services
             .config
             .get::<AutoPruneConfig>()
             .unwrap_or_default()
             .accumulation_threshold_tokens;
-        let token_costs: std::collections::HashMap<jinn_core_types::ChatEntryId, u32> = {
-            use jinn_llm_support::token_estimator::TokenCounter;
-            let state = self.state.read();
-            let session = state.session.get(&payload.session_id);
-            payload
-                .mutations
-                .iter()
-                .filter_map(|m| match m {
-                    jinn_core_types::HistoryMutation::SetContextOverride {
-                        entry_id,
-                        value: jinn_core_types::ContextOverride::ForcedExclude,
-                        ..
-                    } => {
-                        // Only prune ForcedExclude mutations reach the
-                        // accumulator, so only their cost is relevant.
-                        // Worker ForcedInclude overrides apply immediately
-                        // and need no cost.
-                        Some(entry_id)
-                    }
-                    _ => None,
-                })
-                .map(|entry_id| {
-                    let cost = self
-                        .token_cache
-                        .get(&payload.session_id, entry_id)
-                        .or_else(|| {
-                            session
-                                .and_then(|s| s.history().iter().find(|e| &e.id == entry_id))
-                                .and_then(|e| e.prompt_text())
-                                .map(|t| self.counter.count(t) as u32)
-                        })
-                        .unwrap_or(0);
-                    (entry_id.clone(), cost)
-                })
-                .collect()
-        };
 
         // Capture what changed (if anything) so events can be emitted after releasing the write lock.
         let (session_id, changed) = {
@@ -168,6 +138,109 @@ impl SessionPersistenceActor {
             })
             .await;
         }
+    }
+
+    /// Resolves a token cost for every prune `ForcedExclude` entry in a
+    /// mutation batch, so the accumulator can count it toward the flush
+    /// threshold.
+    ///
+    /// Returns costs keyed by entry id. An entry that cannot be resolved —
+    /// removed between the snapshot and the tokenization, or a batch that
+    /// failed — is simply absent; the caller treats a missing cost as `0`,
+    /// which is the accumulator's existing contract for an unresolvable
+    /// entry.
+    ///
+    /// The cost map is built before the caller takes the write lock, so the
+    /// accumulator consumes it inside that lock without a self-borrow.
+    async fn resolve_prune_token_costs(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        mutations: &[jinn_core_types::HistoryMutation],
+    ) -> std::collections::HashMap<jinn_core_types::ChatEntryId, u32> {
+        use jinn_llm_support::token_estimator::TokenCounter;
+
+        // Step A: one indexed pass under the read guard. Every distinct
+        // prune target splits into a cache hit or a miss carrying its text.
+        let (hits, misses) = {
+            let state = self.state.read();
+            let entries_by_id: std::collections::HashMap<
+                &jinn_core_types::ChatEntryId,
+                &ChatEntry,
+            > = state
+                .session
+                .get(session_id)
+                .map_or_else(std::collections::HashMap::new, |session| {
+                    session.history().iter().map(|e| (&e.id, e)).collect()
+                });
+            let mut hits = std::collections::HashMap::new();
+            let mut misses = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for entry_id in mutations.iter().filter_map(|m| match m {
+                jinn_core_types::HistoryMutation::SetContextOverride { entry_id, .. }
+                    if is_prune_override(m) =>
+                {
+                    Some(entry_id)
+                }
+                _ => None,
+            }) {
+                if !seen.insert(entry_id) {
+                    continue;
+                }
+                match self.token_cache.get(session_id, entry_id) {
+                    Some(cost) => {
+                        hits.insert(entry_id.clone(), cost);
+                    }
+                    None => {
+                        // Only prune ForcedExclude mutations reach the
+                        // accumulator, so only their cost is relevant.
+                        // Worker ForcedInclude overrides apply immediately
+                        // and need no cost.
+                        if let Some(text) = entries_by_id
+                            .get(entry_id)
+                            .and_then(|entry| entry.prompt_text())
+                        {
+                            misses.push((entry_id.clone(), text.to_owned()));
+                        }
+                    }
+                }
+            }
+            (hits, misses)
+        };
+
+        // Step B: one blocking pass over the misses. The tokenizer is
+        // CPU-bound; a batch of N misses is N passes on this actor's task
+        // if done inline. Each result is written straight through to the
+        // shared cache, so the next identical batch is all hits.
+        let computed: Vec<(jinn_core_types::ChatEntryId, u32)> = if misses.is_empty() {
+            Vec::new()
+        } else {
+            let counter = self.counter;
+            let cache = self.token_cache.clone();
+            let session_id = session_id.clone();
+            tokio::task::spawn_blocking(move || {
+                misses
+                    .into_iter()
+                    .map(|(entry_id, text)| {
+                        let cost = counter.count(&text) as u32;
+                        cache.insert(session_id.clone(), entry_id.clone(), cost);
+                        (entry_id, cost)
+                    })
+                    .collect()
+            })
+            .await
+            .unwrap_or_else(|join_error| {
+                tracing::error!(
+                    error = %join_error,
+                    "prune token-cost batch panicked; costs degrade to zero for this batch"
+                );
+                Vec::new()
+            })
+        };
+
+        // Step C: merge.
+        let mut token_costs = hits;
+        token_costs.extend(computed);
+        token_costs
     }
 }
 
@@ -602,6 +675,111 @@ mod tests {
         assert!(
             session.accumulated_prune_count() == 1,
             "the worker exclude must be buffered regardless of its name"
+        );
+    }
+
+    /// Seeds `texts` as user entries in the active session, returning the
+    /// session id and every entry id in order.
+    fn seed_entry_session(
+        actor: &SessionPersistenceActor,
+        texts: &[&str],
+    ) -> (SessionId, Vec<jinn_core_types::ChatEntryId>) {
+        let session_id = {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            for text in texts {
+                session.push_entry(ChatEntry::user(*text));
+            }
+            state.session.active_session_id().clone()
+        };
+        let ids = {
+            let state = actor.state.read();
+            state
+                .session
+                .get(&session_id)
+                .unwrap()
+                .history()
+                .iter()
+                .map(|e| e.id.clone())
+                .collect()
+        };
+        (session_id, ids)
+    }
+
+    /// Submits a whole prune batch at once, the way the prune actor does.
+    async fn submit_prune_batch(
+        actor: &SessionPersistenceActor,
+        session_id: SessionId,
+        entry_ids: &[jinn_core_types::ChatEntryId],
+    ) {
+        actor
+            .handle_submit_history_mutations(&jinn_session_history_msg::SubmitHistoryMutations {
+                session_id,
+                mutations: entry_ids
+                    .iter()
+                    .cloned()
+                    .map(prune_override_mutation)
+                    .collect(),
+            })
+            .await;
+    }
+
+    /// The costs the shared cache holds for `entry_ids`, in order.
+    fn cached_costs(
+        actor: &SessionPersistenceActor,
+        session_id: &SessionId,
+        entry_ids: &[jinn_core_types::ChatEntryId],
+    ) -> Vec<Option<u32>> {
+        entry_ids
+            .iter()
+            .map(|id| actor.token_cache.get(session_id, id))
+            .collect()
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_prune_batch_populates_the_shared_token_cache() {
+        // Given a session with three entries and a cold cache.
+        let (actor, _audit) = test_actor_recording().await;
+        let (session_id, ids) =
+            seed_entry_session(&actor, &["alpha one", "beta two words", "gamma"]);
+
+        // When one prune batch excludes all three.
+        submit_prune_batch(&actor, session_id.clone(), &ids).await;
+
+        // Then the cache holds a cost for each of the three entries.
+        let costs = cached_costs(&actor, &session_id, &ids);
+        assert!(
+            costs.iter().all(Option::is_some),
+            "every prune target must land in the shared cache, got {costs:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_second_identical_prune_batch_tokenizes_nothing() {
+        // Given a prune batch has warmed the cache for three entries, and the
+        // first entry's cached cost is then replaced by a sentinel that no
+        // tokenization of its text could produce.
+        const SENTINEL: u32 = u32::MAX;
+        let (actor, _audit) = test_actor_recording().await;
+        let (session_id, ids) =
+            seed_entry_session(&actor, &["alpha one", "beta two words", "gamma"]);
+        submit_prune_batch(&actor, session_id.clone(), &ids).await;
+        actor
+            .token_cache
+            .insert(session_id.clone(), ids[0].clone(), SENTINEL);
+
+        // When the identical batch lands again.
+        submit_prune_batch(&actor, session_id.clone(), &ids).await;
+
+        // Then the sentinel survives: the second batch was served from the
+        // cache and never re-tokenized the entry (a re-count would overwrite
+        // it with the real, small token count).
+        assert_eq!(
+            actor.token_cache.get(&session_id, &ids[0]),
+            Some(SENTINEL),
+            "a warm cache must serve the second batch without re-tokenizing"
         );
     }
 }

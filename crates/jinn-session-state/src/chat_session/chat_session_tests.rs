@@ -8442,3 +8442,76 @@ fn reset_context_is_idempotent() {
     // Then nothing changes — already-excluded entries are no-ops.
     assert_eq!(changed, Vec::<ChatEntryId>::new());
 }
+
+// ── Batched apply: one layout per batch ───────────────────────────────
+
+/// Builds a session from user entries with the given texts, returning it
+/// with every entry id in order.
+fn session_from_texts(texts: &[&str]) -> (ChatSessionState, Vec<ChatEntryId>) {
+    let mut builder = super::ChatSessionState::builder();
+    for text in texts {
+        builder = builder.with_entry(ChatEntry::user(*text));
+    }
+    let session = builder.build();
+    let ids = session
+        .history()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    (session, ids)
+}
+
+#[rstest::rstest]
+#[test]
+fn apply_rebuilds_the_layout_after_an_insert() {
+    // Given three entries, and a batch that inserts a new entry after the
+    // first and then excludes the third by its original id.
+    let (mut session, ids) = session_from_texts(&["one", "two", "three"]);
+    let inserted = ChatEntry::user("inserted");
+
+    // When the batch applies.
+    let changed = session.apply_mutations(vec![
+        HistoryMutation::InsertEntry {
+            after_entry_id: Some(ids[0].clone()),
+            entry: inserted,
+        },
+        HistoryMutation::SetContextOverride {
+            entry_id: ids[2].clone(),
+            value: ContextOverride::ForcedExclude,
+            source: ChangeSource::Internal {
+                label: "test".into(),
+            },
+        },
+    ]);
+
+    // Then the exclusion landed on the entry with that id — which now sits
+    // one position later than it did when the batch began.
+    assert!(
+        changed.contains(&ids[2]),
+        "the id addressed after the insert must still resolve, got {changed:?}"
+    );
+    let excluded_ids: Vec<ChatEntryId> = session
+        .history()
+        .iter()
+        .filter(|entry| entry.context_override() == ContextOverride::ForcedExclude)
+        .map(|entry| entry.id.clone())
+        .collect();
+    assert_eq!(excluded_ids, vec![ids[2].clone()]);
+}
+
+#[rstest::rstest]
+#[test]
+fn single_entry_set_context_still_works() {
+    // Given three entries.
+    let (mut session, ids) = session_from_texts(&["one", "two", "three"]);
+
+    // When the one-at-a-time path excludes the middle entry directly.
+    let changed = session.edit_history().set_context(
+        &ids[1],
+        ContextOverride::ForcedExclude,
+        &ChangeSource::User,
+    );
+
+    // Then exactly that entry changed.
+    assert_eq!(changed, vec![ids[1].clone()]);
+}
