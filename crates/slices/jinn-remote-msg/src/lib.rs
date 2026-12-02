@@ -20,7 +20,7 @@ pub mod wire;
 
 pub use registry::InstanceEntry;
 pub use wire::{
-    DEFAULT_RUN_TIMEOUT_SECS, EMPTY_PERSONA_NAME, ErrorBody, HealthResponse, MAX_RUN_TIMEOUT_SECS,
-    RunOutcome, RunRequest, RunResponse, SendAck, SendMode, SendRequest, SendStatus, SessionInfo,
-    SessionsResponse, WITHHELD_TOOLS, apply_withheld, run_tool_permits,
+    DEFAULT_RUN_TIMEOUT_SECS, EMPTY_PERSONA_NAME, EndpointsResponse, ErrorBody, HealthResponse,
+    MAX_RUN_TIMEOUT_SECS, RunOutcome, RunRequest, RunResponse, SendAck, SendMode, SendRequest,
+    SendStatus, SessionInfo, SessionsResponse, WITHHELD_TOOLS, apply_withheld, run_tool_permits,
 };

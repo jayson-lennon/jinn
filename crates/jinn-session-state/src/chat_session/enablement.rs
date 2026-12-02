@@ -5,9 +5,12 @@ use super::*;
 impl ChatSessionState {
     /// Set the model selection for this session.
     ///
-    /// No endpoint bookkeeping is needed here: a routing pin is a per-model
-    /// default in `providers.toml`, so switching models switches which pin
-    /// applies by construction rather than by clearing a session field.
+    /// A routing pin is a per-model default in `providers.toml`, so
+    /// switching models switches which pin applies by construction. A
+    /// session-level [`endpoint_override`](Self::endpoint_override) is
+    /// carried across the switch unchanged: a `/run` sets one for the one
+    /// model it runs, and a surface that lets a user switch models with an
+    /// override in place must clear or re-validate it itself.
     pub fn set_model(&mut self, model: ModelSelection) {
         self.core.integrations.profile.model = model;
     }

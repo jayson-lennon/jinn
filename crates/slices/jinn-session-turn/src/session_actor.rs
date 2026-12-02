@@ -23,6 +23,7 @@
 
 mod handlers;
 mod helpers;
+pub mod token_cost_worker;
 
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
@@ -171,6 +172,7 @@ impl SessionPersistenceActor {
             .handles::<EnqueueResumeTurn>()
             .handles::<PushChatEntry>()
             .handles::<SubmitHistoryMutations>()
+            .handles::<token_cost_worker::TokenCostsResolved>()
             .handles::<MarkSessionInteracted>()
             .handles::<RetryStalledSession>()
             // The provider-error watchdog's surrender: settle the turn a
@@ -280,6 +282,12 @@ impl MsgHandler<MarkSessionInteracted> for SessionPersistenceActor {
 impl MsgHandler<SubmitHistoryMutations> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &SubmitHistoryMutations, _ctx: &mut MsgCtx<'_>) {
         self.handle_submit_history_mutations(msg).await;
+    }
+}
+
+impl MsgHandler<token_cost_worker::TokenCostsResolved> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &token_cost_worker::TokenCostsResolved, _ctx: &mut MsgCtx<'_>) {
+        self.handle_token_costs_resolved(msg).await;
     }
 }
 

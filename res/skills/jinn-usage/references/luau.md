@@ -75,6 +75,9 @@ the def file:
 - **`http` and `llm` have opposite failure models.** `http.request` returns
   a non-200 as a status (only transport failure raises); `jinn.llm.request`
   raises on every failure shape, so it is always wrapped in `pcall`.
+- **`endpoint` selects a route.** `jinn remote endpoints <model>` lists a
+  model's routing tags, the pinned one marked `*`; the knob accepts any of
+  them for one run.
 - **`names = {}` is `{}`, not `[]`.** An empty Lua table encodes as the
   JSON object, and `/run` refuses it. A `NameFilter` needs at least one
   name; to deny nothing, deny a name that does not exist.
@@ -173,7 +176,7 @@ means _none of that thing_.
 | `reasoning_effort` | The model's reasoning level                                                                         | `"high"`                                        |
 | `static_section`   | The user's `_static.md` in the system prompt                                                        | `true`                                          |
 | `context_files`    | `AGENTS.md`/`CLAUDE.md` from the run's cwd                                                          | `true`                                          |
-| `endpoint`         | A check that the model pins this routing tag                                                        | `"anthropic"`                                   |
+| `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the pin | `"gmicloud/fp8"`                   |
 | `timeout_secs`     | How long the instance holds the turn (default 600)                                                  | `900`                                           |
 
 Every knob, on one call. In Lua the filter knobs are tables with `mode`
@@ -195,7 +198,7 @@ local ok, reply = pcall(jinn.llm.request, {
     reasoning_effort = "high",                -- the model's reasoning level
     static_section = true,                    -- include the user's _static.md
     context_files = true,                     -- include AGENTS.md/CLAUDE.md from the run's cwd
-    endpoint = "anthropic",                   -- fail unless the model is pinned to this routing tag
+    endpoint = "example/fp4",                -- a tag from `jinn remote endpoints <model>`; routes through it for this run
     timeout_secs = 900,                       -- how long the instance holds the turn
 })
 if not ok then

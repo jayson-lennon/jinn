@@ -58,7 +58,7 @@ pub struct AssemblyInputs {
     /// prompt it was built with. The serde default keeps older
     /// serialized inputs deserializing.
     #[serde(default)]
-    pub omit_env_chrome: bool,
+    pub bare_system_prompt: bool,
 }
 
 /// Ask message: assemble a prompt from these inputs.

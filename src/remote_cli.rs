@@ -20,7 +20,8 @@ use jinn_core_types::ReasoningEffort;
 use jinn_kernel::AppPaths;
 use jinn_remote_msg::registry::{self, SelectError};
 use jinn_remote_msg::{
-    ErrorBody, RunOutcome, RunRequest, RunResponse, SendAck, SendMode, SendRequest,
+    EndpointsResponse, ErrorBody, RunOutcome, RunRequest, RunResponse, SendAck, SendMode,
+    SendRequest,
 };
 use wherror::Error;
 
@@ -119,6 +120,9 @@ pub fn run(
         RemoteCommands::Instances => {
             list_instances(&paths);
             Ok(())
+        }
+        RemoteCommands::Endpoints { model, instance } => {
+            runtime.block_on(list_endpoints(&paths, instance, model))
         }
         RemoteCommands::Send {
             session,
@@ -341,6 +345,81 @@ async fn run_request(
     eprintln!("{}", outcome_line(&reply, timed_out));
     if timed_out || reply.outcome == RunOutcome::Error {
         std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `jinn remote endpoints <model>` — asks the instance for the model's
+/// routing tags and prints them one per line, the pinned one marked `*`.
+/// An empty list exits 1 saying so: the model's provider has no endpoints,
+/// and `/run` would refuse the `endpoint` knob for it.
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::exit,
+    reason = "the `jinn remote endpoints` subcommand IS the process: it prints the tags to stdout and the no-endpoints verdict to stderr, and exits 1 on it; no TUI exists"
+)]
+async fn list_endpoints(
+    paths: &AppPaths,
+    instance: Option<u32>,
+    model: String,
+) -> Result<(), Report<RemoteClientError>> {
+    use error_stack::ResultExt as _;
+
+    let entries = registry::read_live(&paths.remote_instances_path().into_inner());
+    let target = registry::select(&entries, instance).map_err(|error| match error {
+        SelectError::NoInstances => Report::new(RemoteClientError::NoInstances),
+        SelectError::UnknownInstance(pid) => Report::new(RemoteClientError::UnknownInstance(pid)),
+    })?;
+
+    // `Url::parse_with_params` percent-encodes the model id, whose `/`
+    // separators would otherwise split the query value.
+    let url = reqwest::Url::parse_with_params(
+        &format!("http://127.0.0.1:{}/endpoints", target.port()),
+        &[("model", model.trim())],
+    )
+    .change_context(RemoteClientError::Http)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .change_context(RemoteClientError::Http)?;
+    let response = client.get(url).send().await.map_err(|error| {
+        if error.is_connect() {
+            Report::new(RemoteClientError::Unreachable {
+                port: target.port(),
+                source: std::io::Error::other("connection refused"),
+            })
+        } else {
+            Report::new(RemoteClientError::Http).attach(format!("{error}"))
+        }
+    })?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .change_context(RemoteClientError::Http)?;
+    if !status.is_success() {
+        let sentence = serde_json::from_str::<ErrorBody>(&body)
+            .map_or_else(|_| format!("HTTP {status}"), |error| error.error);
+        return Err(Report::new(RemoteClientError::Rejected {
+            status: status.as_u16(),
+            sentence,
+        }));
+    }
+    let reply: EndpointsResponse =
+        serde_json::from_str(&body).change_context(RemoteClientError::Http)?;
+    if reply.endpoints.is_empty() {
+        eprintln!("`{}`'s provider has no endpoints", reply.model);
+        std::process::exit(1);
+    }
+    for tag in &reply.endpoints {
+        let marker = if reply.pinned.as_deref() == Some(tag.as_str()) {
+            "*"
+        } else {
+            " "
+        };
+        println!("{marker} {tag}");
     }
     Ok(())
 }

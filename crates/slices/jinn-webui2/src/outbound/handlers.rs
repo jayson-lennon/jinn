@@ -409,7 +409,7 @@ impl MsgHandler<jinn_context_assembly_msg::ContextOverrideChanged> for OutboundA
         msg: &jinn_context_assembly_msg::ContextOverrideChanged,
         _ctx: &mut MsgCtx<'_>,
     ) {
-        context_override_changed(&self.handle, msg);
+        context_override_changed(&mut self.reconcile_dirty, &self.handle, msg);
     }
 }
 
@@ -424,11 +424,15 @@ impl MsgHandler<jinn_context_assembly_msg::ContextOverrideChanged> for OutboundA
 /// toggle made in the terminal would reach the page only at the next
 /// turn's settle.
 pub(crate) fn context_override_changed(
+    dirty: &mut std::collections::HashSet<SessionId>,
     handle: &super::OutboundHandle,
     msg: &jinn_context_assembly_msg::ContextOverrideChanged,
 ) {
+    // O(1): the reconcile itself runs once per tick per dirty session, not
+    // once per event. A prune burst of hundreds of events would otherwise
+    // each clone and re-serialize the whole history.
     handle.bump(&msg.session_id);
-    reconcile(handle, &msg.session_id);
+    dirty.insert(msg.session_id.clone());
 }
 
 impl MsgHandler<jinn_chat_input_msg::ChatEntrySubmitted> for OutboundActor {

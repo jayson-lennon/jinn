@@ -15,6 +15,7 @@ use parking_lot::RwLockReadGuard;
 use jinn_provider::{LlmServiceError, LlmServiceFactory, ReasoningEffort};
 
 use super::api_keys::ApiKeys;
+use super::api_keys_service::ApiKeysService;
 use super::config::{AliasEntry, ProvidersConfig};
 use super::endpoint_default;
 use super::provider_id::ProviderId;
@@ -165,6 +166,54 @@ impl ProviderRegistryService {
     #[must_use]
     pub fn pinned_endpoint_tag(&self, model: &str) -> Option<String> {
         endpoint_default::pinned_tag(self.inner.read().config(), model)
+    }
+
+    /// The routing tags `model` can be sent through, from its provider's
+    /// live endpoint list — the same request the model picker reads.
+    ///
+    /// Read off `model`'s own resolved row: its backend decides whether it
+    /// has endpoints at all (only `openrouter` does), its `base_url`
+    /// overrides the default when the user set one, and its `api_key_env`
+    /// names the key. A model whose provider is not OpenRouter answers an
+    /// empty list, and the caller decides what that means.
+    ///
+    /// The client is the caller's: this crate never builds one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider crate's [`LlmServiceError`] report when the
+    /// request or its parse fails.
+    pub async fn list_endpoint_tags(
+        &self,
+        client: &reqwest::Client,
+        api_keys: &ApiKeysService,
+        model: &str,
+    ) -> Result<Vec<String>, Report<LlmServiceError>> {
+        let Some(row) = self.get(&ProviderId::new(model.to_owned())) else {
+            return Ok(Vec::new());
+        };
+        if row.backend != "openrouter" {
+            return Ok(Vec::new());
+        }
+        let api_key = row.api_key_env.as_deref().and_then(|env| api_keys.get(env));
+        let base_url = row
+            .base_url
+            .clone()
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| {
+                jinn_provider::ProviderConfig::openrouter()
+                    .default_base_url
+                    .to_owned()
+            });
+        let endpoints = jinn_provider::list_endpoints(
+            client,
+            &base_url,
+            &row.model,
+            api_key.as_deref().unwrap_or_default(),
+            &[],
+        )
+        .await?;
+        Ok(endpoints.into_iter().map(|endpoint| endpoint.tag).collect())
     }
 
     /// Returns a snapshot of the current config for persistence.

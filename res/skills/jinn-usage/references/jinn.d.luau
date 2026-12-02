@@ -47,8 +47,12 @@ export type RunKnobs = {
 	--- Absent means none.
 	mcp: { string }?,
 
-	--- A provider endpoint tag. Absent uses the model's default from
-	--- providers.toml; a tag the model does not pin is a 400.
+	--- The routing tag to send this run through, instead of the model's
+	--- pinned default. A selector: absent means the pin (the session sets
+	--- it, no work needed), present means that tag. Learn the names with
+	--- `jinn remote endpoints <model>`. A tag not among the model's is a
+	--- 400 listing the known ones; a model whose provider has no endpoints
+	--- (zai, subscriptions) refuses the knob outright.
 	endpoint: string?,
 
 	--- A persona name. Absent is `empty`, the shipped persona with no body

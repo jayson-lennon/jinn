@@ -39,6 +39,19 @@ pub fn resolve_effort(session_effort: Option<ReasoningEffort>) -> Option<Reasoni
     session_effort
 }
 
+/// The routing tag a turn goes through: the session's override when the
+/// caller asked for a route, else the model's pin. An override wins for
+/// every turn the session runs, so a config change underneath it — a
+/// re-pinned default — cannot re-route a session that named its route.
+///
+/// Every dispatch path calls this with the session's endpoint override and
+/// the registry's pinned tag; a path that reads the pin directly routes
+/// around the session's choice.
+#[must_use]
+pub fn resolve_endpoint_tag(override_tag: Option<&str>, pinned: Option<String>) -> Option<String> {
+    override_tag.map(str::to_owned).or(pinned)
+}
+
 #[cfg(test)]
 mod tests_mod {
     #![allow(
@@ -48,6 +61,42 @@ mod tests_mod {
         clippy::indexing_slicing,
         reason = "test code"
     )]
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_endpoint_override_wins_over_the_pin() {
+        // Given a session override and a pin that disagree.
+        let override_tag = Some("pearl/flex");
+        let pinned = Some("gmicloud/fp8".to_owned());
+
+        // When resolving the tag a turn goes through.
+        let tag = super::resolve_endpoint_tag(override_tag, pinned);
+
+        // Then the override wins.
+        assert_eq!(tag.as_deref(), Some("pearl/flex"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_without_an_override_uses_the_pin() {
+        // Given no override and a pin.
+        // When resolving the tag.
+        let tag = super::resolve_endpoint_tag(None, Some("gmicloud/fp8".to_owned()));
+
+        // Then the pin decides.
+        assert_eq!(tag.as_deref(), Some("gmicloud/fp8"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_with_neither_an_override_nor_a_pin_carries_no_tag() {
+        // Given neither an override nor a pin.
+        // When resolving the tag.
+        let tag = super::resolve_endpoint_tag(None, None);
+
+        // Then there is no tag to route by.
+        assert!(tag.is_none());
+    }
 
     use super::*;
 

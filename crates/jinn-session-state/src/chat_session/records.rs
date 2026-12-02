@@ -294,18 +294,32 @@ impl ChatSessionState {
 
     /// Returns `true` when this session's assembled system prompt omits
     /// the harness-authored tail lines — current date and working
-    /// directory (`set_omit_env_chrome`).
+    /// directory (`set_bare_system_prompt`).
     #[must_use]
-    pub fn omits_env_chrome(&self) -> bool {
-        self.core.storage.omit_env_chrome
+    pub fn is_bare_system_prompt(&self) -> bool {
+        self.core.storage.bare_system_prompt
     }
 
     /// Omits the date and cwd tail lines from this session's assembled
     /// system prompt. Persisted with the session, so the choice survives
     /// a reload. The persona, tool, skill, and context-file sections are
     /// untouched: each is already gated on its own presence.
-    pub fn set_omit_env_chrome(&mut self, omit: bool) {
-        self.core.storage.omit_env_chrome = omit;
+    pub fn set_bare_system_prompt(&mut self, bare: bool) {
+        self.core.storage.bare_system_prompt = bare;
+    }
+
+    /// The routing tag this session sends every turn through, when one
+    /// was asked for. `None` means the model's pinned default decides.
+    pub fn endpoint_override(&self) -> Option<&str> {
+        self.core.storage.endpoint_override.as_deref()
+    }
+
+    /// Routes every turn of this session through `tag` instead of the
+    /// model's pinned default. `None` returns to the pin. Persisted with
+    /// the session. The tag is not validated here: a `/run` validates it
+    /// against the model's endpoint list before the session exists.
+    pub fn set_endpoint_override(&mut self, tag: Option<String>) {
+        self.core.storage.endpoint_override = tag;
     }
 
     /// Restore the token ledger from persisted data.

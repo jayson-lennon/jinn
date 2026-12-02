@@ -2,6 +2,9 @@
 
 ## (development)
 
+- Mess with plan and goal prompts again.
+- Fix session processing hang during pruner context mutation application when working with long sessions.
+
 ## 2026-12-01 v1.36.0
 
 - (webui) Add teardown to hamburger menu

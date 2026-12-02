@@ -81,6 +81,20 @@ pub struct SessionsResponse {
     pub sessions: Vec<SessionInfo>,
 }
 
+/// `GET /endpoints?model=<id>` — the routing tags a model can be sent
+/// through, from the provider's live endpoint list, and the one pinned as
+/// its default. The `endpoint` knob of `/run` accepts any tag in
+/// `endpoints`; an empty list means the model's provider has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointsResponse {
+    /// The model the tags were listed for, as the request named it.
+    pub model: String,
+    /// The routing tags, in the provider's order.
+    pub endpoints: Vec<String>,
+    /// The tag pinned as this model's default, or `None` to auto-route.
+    pub pinned: Option<String>,
+}
+
 /// `GET /health` — instance identity, so a client can confirm it is
 /// talking to the instance it selected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

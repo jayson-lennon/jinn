@@ -60,7 +60,7 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         loaded_skills,
         context_files,
         static_section: static_section_content,
-        omit_env_chrome,
+        bare_system_prompt,
     } = inputs;
 
     let persona = persona.as_ref();
@@ -133,7 +133,7 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         if !skills_block.is_empty() {
             system_parts.push(skills_block);
         }
-        if !*omit_env_chrome {
+        if !*bare_system_prompt {
             system_parts.push(date_section());
             system_parts.push(cwd_section(cwd));
         }
@@ -2162,10 +2162,13 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn assemble_prompt_omits_date_and_cwd_when_the_session_omits_env_chrome() {
+    fn assemble_prompt_omits_date_and_cwd_when_the_session_is_bare_system_prompt() {
         // Given a session with no content sections that omits env chrome.
         let (state, session_id) = state_with_a_bare_session();
-        state.write().active_session_mut().set_omit_env_chrome(true);
+        state
+            .write()
+            .active_session_mut()
+            .set_bare_system_prompt(true);
 
         // When assembling the prompt.
         let guard = state.read();
@@ -2193,13 +2196,13 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn assemble_prompt_omits_env_chrome_but_keeps_discovered_skills() {
+    fn assemble_prompt_is_bare_system_prompt_but_keeps_discovered_skills() {
         // Given a session that omits env chrome and has discovered a skill.
         let (state, session_id) = state_with_a_bare_session();
         {
             let mut guard = state.write();
             let session = guard.active_session_mut();
-            session.set_omit_env_chrome(true);
+            session.set_bare_system_prompt(true);
             session.set_discovered_skills(vec![make_skill("kept-skill")]);
         }
 

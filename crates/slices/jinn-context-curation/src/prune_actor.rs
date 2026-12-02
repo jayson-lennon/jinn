@@ -98,6 +98,12 @@ impl PruneActor {
                 }
             })
             .handles::<HistoryAppended>()
+            // Unbounded: `HistoryAppended` is fanned out by the session
+            // actor, which awaits each publish — a Block inbox here would
+            // park the session actor once the queue filled. The actor's
+            // own `in_flight` guard already collapses a backlog to one
+            // evaluation per session.
+            .mailbox_unbounded()
             .start()
     }
 

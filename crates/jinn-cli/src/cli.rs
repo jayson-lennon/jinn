@@ -45,8 +45,7 @@ pub struct Cli {
     #[arg(long, value_name = "N")]
     pub log_tail_lines: Option<usize>,
 
-    /// Path to the `jinn.toml` configuration file. Defaults to the platform's
-    /// config directory (e.g. `~/.config/jinn/jinn.toml` on Linux).
+    /// Path to the `jinn.toml` configuration file.
     ///
     /// The override applies to both reads and writes for the whole run, so the
     /// run's config stays a single coherent source of truth. A run that reads
@@ -186,9 +185,7 @@ pub enum Commands {
     /// Serve a bundled MCP server.
     ///
     /// Each subcommand runs one bundled server as a child process over
-    /// stdio, driven by jinn's MCP subsystem (see `[mcp]` entries in
-    /// jinn.toml). Not a TUI command: the process stays on the terminal
-    /// until the client disconnects.
+    /// stdio, driven by jinn's MCP subsystem
     Mcp {
         /// The mcp subcommand to run.
         #[command(subcommand)]
@@ -199,8 +196,7 @@ pub enum Commands {
     ///
     /// Discovers instances through the registry file each running jinn
     /// maintains (pid, port, working directory) and delivers a message
-    /// into a live session. Not a TUI command: a short-lived HTTP
-    /// client that needs no config or session store.
+    /// into a live session.
     Remote {
         /// The remote subcommand to run.
         #[command(subcommand)]
@@ -359,6 +355,17 @@ pub enum RemoteCommands {
 
     /// List the running jinn instances a client can reach.
     Instances,
+    /// List the routing tags a model can be sent through.
+    ///
+    /// Those marked with `*` are configured to be used whenever the model is selected. This can be
+    /// changed in the TUI or by editing `providers.toml`
+    Endpoints {
+        /// The model, as `/run` names it.
+        model: String,
+        /// The instance pid to ask; the newest when absent.
+        #[arg(long)]
+        instance: Option<u32>,
+    },
 
     /// Run one provider request in a fresh session and print the reply.
     ///
@@ -1165,6 +1172,48 @@ mod tests {
         }) = cli.command
         else {
             panic!("remote send should parse");
+        };
+        assert_eq!(instance, Some(4242));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_endpoints_parses_a_model() {
+        // Given an endpoints argv naming a model.
+        // When parsing.
+        let cli = Cli::parse_from(["jinn", "remote", "endpoints", "openrouter/foo/bar"]);
+
+        // Then the model lands in the variant with no instance selected.
+        let Some(Commands::Remote {
+            subcommand: RemoteCommands::Endpoints { model, instance },
+        }) = cli.command
+        else {
+            panic!("remote endpoints should parse");
+        };
+        assert_eq!(model, "openrouter/foo/bar");
+        assert_eq!(instance, None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_endpoints_parses_an_instance_pid() {
+        // Given an endpoints argv targeting an explicit instance.
+        // When parsing.
+        let cli = Cli::parse_from([
+            "jinn",
+            "remote",
+            "endpoints",
+            "--instance",
+            "4242",
+            "prov/model",
+        ]);
+
+        // Then the pid rides the variant.
+        let Some(Commands::Remote {
+            subcommand: RemoteCommands::Endpoints { instance, .. },
+        }) = cli.command
+        else {
+            panic!("remote endpoints should parse");
         };
         assert_eq!(instance, Some(4242));
     }

@@ -109,6 +109,67 @@ pub struct Chunk {
     pub range: Range<usize>,
 }
 
+/// Everything a batch of mutations needs to locate entries and their chunks
+/// in one history, computed in a single pass.
+///
+/// Resolving an id's chunk per mutation rebuilt the chunk list and re-scanned
+/// the history for every entry in a batch — several full walks per mutation,
+/// O(N·N') under the caller's write lock. A layout is built once per batch
+/// ([`HistoryEditor::apply`]) or once per single-shot call, and every lookup
+/// against it is O(1). It is a per-call value, never stored: any history edit
+/// would silently invalidate it.
+#[derive(Debug)]
+pub struct BatchLayout {
+    chunks: Vec<Chunk>,
+    /// Index of the chunk covering each history position.
+    chunk_at: Vec<usize>,
+    /// Every entry's index by id. The ids are owned so the layout borrows
+    /// nothing: it is built from the history and then used across `&mut`
+    /// edits of it.
+    index_of: std::collections::HashMap<ChatEntryId, usize>,
+}
+
+impl BatchLayout {
+    /// Lays out `history`: its chunk list, the chunk at each position, and
+    /// every entry's index by id.
+    #[must_use]
+    pub fn build(history: &[ChatEntry]) -> Self {
+        let chunks = chunking(history);
+        let mut chunk_at = vec![0; history.len()];
+        for (chunk_index, chunk) in chunks.iter().enumerate() {
+            for position in chunk.range.clone() {
+                if let Some(slot) = chunk_at.get_mut(position) {
+                    *slot = chunk_index;
+                }
+            }
+        }
+        let index_of = history
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.clone(), index))
+            .collect();
+        Self {
+            chunks,
+            chunk_at,
+            index_of,
+        }
+    }
+
+    /// The history index of the entry with `id`.
+    #[must_use]
+    pub fn index_of(&self, id: &ChatEntryId) -> Option<usize> {
+        self.index_of.get(id).copied()
+    }
+
+    /// The chunk containing the entry with `id`; `None` for an unknown id.
+    #[must_use]
+    pub fn chunk_for(&self, id: &ChatEntryId) -> Option<Chunk> {
+        let index = self.index_of(id)?;
+        let chunk_index = *self.chunk_at.get(index)?;
+        self.chunks.get(chunk_index).cloned()
+    }
+}
+
 /// The end of a mutation attempt: what changed, or why nothing did.
 #[derive(Debug)]
 enum MutationOutcome {
@@ -191,14 +252,18 @@ where
         value: ContextOverride,
         source: &ChangeSource,
     ) -> Vec<ChatEntryId> {
-        match self.mutate_chunk(id, value, source) {
-            MutationOutcome::Changed(ids) => ids,
-            MutationOutcome::Refused(reason) => {
-                tracing::debug!(entry_id = %id, reason, "context override refused");
-                Vec::new()
-            }
-            MutationOutcome::Noop => Vec::new(),
-        }
+        let layout = BatchLayout::build(self.session.history());
+        self.set_context_in(&layout, id, value, source)
+    }
+
+    /// Pins the chunk containing `id` at `position`, resolved through `layout`.
+    fn pin_in(
+        &mut self,
+        layout: &BatchLayout,
+        id: &ChatEntryId,
+        position: PinPosition,
+    ) -> Vec<ChatEntryId> {
+        self.apply_chunk_pins(layout, id, Some(position))
     }
 
     /// Pins the chunk containing `id` at `position`.
@@ -206,14 +271,21 @@ where
     /// Every member receives the pin, mirroring the ToolResult kind-level pin.
     /// Returns the ids whose pin actually changed.
     pub fn pin(&mut self, id: &ChatEntryId, position: PinPosition) -> Vec<ChatEntryId> {
-        self.apply_chunk_pins(id, Some(position))
+        let layout = BatchLayout::build(self.session.history());
+        self.pin_in(&layout, id, position)
+    }
+
+    /// Removes the pin from the chunk containing `id`, resolved through `layout`.
+    fn unpin_in(&mut self, layout: &BatchLayout, id: &ChatEntryId) -> Vec<ChatEntryId> {
+        self.apply_chunk_pins(layout, id, None)
     }
 
     /// Removes the pin from the chunk containing `id`.
     ///
     /// Returns the ids whose pin actually changed.
     pub fn unpin(&mut self, id: &ChatEntryId) -> Vec<ChatEntryId> {
-        self.apply_chunk_pins(id, None)
+        let layout = BatchLayout::build(self.session.history());
+        self.unpin_in(&layout, id)
     }
 
     /// Applies a batch of [`HistoryMutation`]s in order.
@@ -224,6 +296,11 @@ where
     /// override or pin state actually changed (the existing `apply_mutations`
     /// contract, driving `ContextOverrideChanged` events).
     pub fn apply(&mut self, mutations: Vec<HistoryMutation>) -> Vec<ChatEntryId> {
+        // One layout per batch: every id lookup and chunk resolution below
+        // is O(1) against it. Resolving per mutation instead re-walked the
+        // whole history several times per entry — O(N·N') under the write
+        // lock, seconds for a 500-entry prune batch on a 3,000-entry session.
+        let mut layout = BatchLayout::build(self.session.history());
         let mut changed = Vec::new();
         for mutation in mutations {
             match mutation {
@@ -231,22 +308,43 @@ where
                     entry_id,
                     value,
                     source,
-                } => changed.extend(self.set_context(&entry_id, value, &source)),
+                } => changed.extend(self.set_context_in(&layout, &entry_id, value, &source)),
                 HistoryMutation::InsertEntry {
                     after_entry_id,
                     entry,
                 } => {
                     self.insert_standalone_after(after_entry_id.as_ref(), entry);
+                    // An insert shifts every later index: positions and chunk
+                    // ranges in the layout are stale from here on.
+                    layout = BatchLayout::build(self.session.history());
                 }
                 HistoryMutation::PinEntry { entry_id, position } => {
-                    changed.extend(self.pin(&entry_id, position));
+                    changed.extend(self.pin_in(&layout, &entry_id, position));
                 }
                 HistoryMutation::UnpinEntry { entry_id } => {
-                    changed.extend(self.unpin(&entry_id));
+                    changed.extend(self.unpin_in(&layout, &entry_id));
                 }
             }
         }
         changed
+    }
+
+    /// Applies `value` to the chunk containing `id`, resolved through `layout`.
+    fn set_context_in(
+        &mut self,
+        layout: &BatchLayout,
+        id: &ChatEntryId,
+        value: ContextOverride,
+        source: &ChangeSource,
+    ) -> Vec<ChatEntryId> {
+        match self.mutate_chunk(layout, id, value, source) {
+            MutationOutcome::Changed(ids) => ids,
+            MutationOutcome::Refused(reason) => {
+                tracing::debug!(entry_id = %id, reason, "context override refused");
+                Vec::new()
+            }
+            MutationOutcome::Noop => Vec::new(),
+        }
     }
 
     /// Removes entries at `indices`, descending so earlier indices stay valid.
@@ -486,64 +584,56 @@ where
             .flatten()
     }
 
-    /// Sets the override on every member of the chunk containing `id`.
+    /// Sets the override on every member of the chunk containing `id`,
+    /// located through `layout`.
+    ///
+    /// An unknown id resolves to an empty chunk, exactly as before.
     fn mutate_chunk(
         &mut self,
+        layout: &BatchLayout,
         id: &ChatEntryId,
         value: ContextOverride,
         source: &ChangeSource,
     ) -> MutationOutcome {
-        let chunk = self.chunk_for(id);
+        let chunk = layout.chunk_for(id).unwrap_or_else(|| {
+            tracing::warn!(entry_id = %id, "history editor: unknown entry id");
+            Chunk { range: 0..0 }
+        });
         let guard = evaluate_exclusion_guard(self.session.history(), &chunk, value, source);
         if let Err(reason) = guard {
             return MutationOutcome::Refused(reason);
         }
-        let members: Vec<ChatEntryId> = {
-            // The chunk range comes from chunking this same history.
-            self.session
-                .history()
-                .get(chunk.range.clone())
-                .into_iter()
-                .flatten()
-                .map(|entry| entry.id.clone())
-                .collect()
-        };
-        self.apply_override_members(&members, value, source)
+        // Member indices come straight from the layout, so no per-member
+        // id scan is needed to reach each entry.
+        self.apply_override_at(&chunk.range, value, source)
     }
 
-    /// Applies one override value to a fixed list of member ids.
+    /// Applies one override value to every entry in `range`.
     ///
     /// A `ForcedInclude` member is never overwritten by `ForcedExclude` — the
     /// include sticks, chunk-wide.
-    fn apply_override_members(
+    fn apply_override_at(
         &mut self,
-        members: &[ChatEntryId],
+        range: &Range<usize>,
         value: ContextOverride,
         source: &ChangeSource,
     ) -> MutationOutcome {
         let mut changed = Vec::new();
-        for member in members {
-            let applied = self
-                .session
-                .with_history_entry_mut(member, |entry| {
-                    // A worker/internal ForcedInclude sticks against a later
-                    // ForcedExclude; the user's `x` key may always flip it.
-                    let protected_include = entry.context_override()
-                        == ContextOverride::ForcedInclude
-                        && value == ContextOverride::ForcedExclude
-                        && !matches!(source, ChangeSource::User);
-                    if protected_include {
-                        return false;
-                    }
-                    let was = entry.context_override() != value;
-                    if was {
-                        entry.apply_context_override(value, source.clone());
-                    }
-                    was
-                })
-                .unwrap_or(false);
-            if applied {
-                changed.push(member.clone());
+        for index in range.clone() {
+            let Some(entry) = self.session.history_get_mut(index) else {
+                continue;
+            };
+            // A worker/internal ForcedInclude sticks against a later
+            // ForcedExclude; the user's `x` key may always flip it.
+            let protected_include = entry.context_override() == ContextOverride::ForcedInclude
+                && value == ContextOverride::ForcedExclude
+                && !matches!(source, ChangeSource::User);
+            if protected_include {
+                continue;
+            }
+            if entry.context_override() != value {
+                entry.apply_context_override(value, source.clone());
+                changed.push(entry.id.clone());
             }
         }
         if changed.is_empty() {
@@ -553,43 +643,32 @@ where
         }
     }
 
-    /// Applies `position` (or clears pins) on every member of the chunk.
+    /// Applies `position` (or clears pins) on every member of the chunk
+    /// containing `id`, located through `layout`.
     fn apply_chunk_pins(
         &mut self,
+        layout: &BatchLayout,
         id: &ChatEntryId,
         position: Option<PinPosition>,
     ) -> Vec<ChatEntryId> {
-        let chunk = self.chunk_for(id);
-        // The chunk range comes from chunking this same history.
-        let members: Vec<ChatEntryId> = self
-            .session
-            .history()
-            .get(chunk.range.clone())
-            .into_iter()
-            .flatten()
-            .map(|entry| entry.id.clone())
-            .collect();
+        let Some(chunk) = layout.chunk_for(id) else {
+            return Vec::new();
+        };
         let mut changed = Vec::new();
-        for member in members {
-            if self
-                .session
-                .with_history_entry_mut(&member, |entry| {
-                    let was = entry.pin_position != position;
-                    if was {
-                        entry.pin_position = position;
-                        if let ChatEntryKind::ToolResult {
-                            pin_position: kind_pin,
-                            ..
-                        } = &mut entry.kind
-                        {
-                            *kind_pin = position;
-                        }
-                    }
-                    was
-                })
-                .unwrap_or(false)
-            {
-                changed.push(member);
+        for index in chunk.range.clone() {
+            let Some(entry) = self.session.history_get_mut(index) else {
+                continue;
+            };
+            if entry.pin_position != position {
+                entry.pin_position = position;
+                if let ChatEntryKind::ToolResult {
+                    pin_position: kind_pin,
+                    ..
+                } = &mut entry.kind
+                {
+                    *kind_pin = position;
+                }
+                changed.push(entry.id.clone());
             }
         }
         changed
@@ -613,19 +692,6 @@ where
             // loop ended at `id` itself: insert directly after it.
             _ => Some(index + 1),
         }
-    }
-
-    /// Locates the chunk containing `id`. Unknown ids resolve to a standalone
-    /// chunk that matches nothing (a no-op mutation).
-    fn chunk_for(&self, id: &ChatEntryId) -> Chunk {
-        let history = self.session.history();
-        let Some(index) = history.iter().position(|entry| &entry.id == id) else {
-            tracing::warn!(entry_id = %id, "history editor: unknown entry id");
-            return Chunk { range: 0..0 };
-        };
-        chunk_containing(&chunking(history), index).unwrap_or(Chunk {
-            range: index..index + 1,
-        })
     }
 }
 

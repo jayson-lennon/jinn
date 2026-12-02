@@ -67,7 +67,7 @@ struct SeenRun {
     mcp: std::collections::BTreeSet<String>,
     cwd: MarkedPathBuf<Absolute>,
     skips_environment_discovery: bool,
-    omits_env_chrome: bool,
+    is_bare_system_prompt: bool,
     origin: jinn_session_msg::SessionOrigin,
     parent_session: Option<jinn_core_types::SessionId>,
 }
@@ -76,14 +76,28 @@ struct SeenRun {
 struct Server {
     base_url: String,
     seen: Arc<parking_lot::Mutex<Vec<SeenRun>>>,
+    /// The provider registry the server resolves against — shared with
+    /// it, so a pin set here is visible to `/endpoints`.
+    registry: jinn_provider_config::ProviderRegistryService,
     _harness: TestHarness,
     _serve: tokio::task::JoinHandle<()>,
 }
 
 impl Server {
+    /// Pins `tag` as `model`'s default route, as `providers.toml` would.
+    fn registry_pin(&self, model: &str, tag: &str) {
+        self.registry.set_endpoint_default(model, tag);
+    }
+
     /// Boots the real router over a real trouper bus on `127.0.0.1:0`
     /// and spawns the fake turn that completes every run.
     async fn boot() -> Self {
+        Self::boot_with_lister(None).await
+    }
+
+    /// [`Self::boot`] with an injected endpoint lister, so `/endpoints`
+    /// and the `endpoint` knob can be exercised without the network.
+    async fn boot_with_lister(lister: Option<jinn_remote::run::EndpointLister>) -> Self {
         let harness = TestHarness::new().await;
         let state = State::new(AppState::default());
         let mut services = Services::new_fake_with_bus(harness.bus()).await;
@@ -126,6 +140,7 @@ impl Server {
                 )
                 .expect("slot is free")
         };
+        let registry = services.provider_registry.clone();
         let run = RunCtx::new(
             state.clone(),
             config_layer(""),
@@ -134,6 +149,10 @@ impl Server {
             harness.bus(),
         )
         .with_settle_budget(Duration::from_millis(20));
+        let run = RunCtx {
+            endpoint_lister: lister,
+            ..run
+        };
         let shared = ServerShared::new(
             state.clone(),
             BusService::new_recording().0,
@@ -159,6 +178,7 @@ impl Server {
         Self {
             base_url: format!("http://127.0.0.1:{port}"),
             seen,
+            registry,
             _harness: harness,
             _serve: serve,
         }
@@ -196,7 +216,7 @@ async fn spawn_fake_turn(
                         mcp: s.enabled_mcp_servers().clone(),
                         cwd: s.cwd().clone(),
                         skips_environment_discovery: s.skips_environment_discovery(),
-                        omits_env_chrome: s.omits_env_chrome(),
+                        is_bare_system_prompt: s.is_bare_system_prompt(),
                         origin: s.origin(),
                         parent_session: s.parent_session().clone(),
                     })
@@ -425,6 +445,61 @@ async fn hello_script_with_a_cwd_knob_roots_the_run_there() {
 
 #[rstest::rstest]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn endpoints_route_lists_the_models_tags_with_the_pin_marked() {
+    // Given a server whose endpoint lister answers two tags for the
+    // fixture model, with the first pinned as its default.
+    let server = Server::boot_with_lister(Some(Arc::new(|model| {
+        assert_eq!(model, MODEL, "the lister is asked for the resolved model");
+        Ok(vec!["gmicloud/fp8".to_owned(), "pearl/flex".to_owned()])
+    })))
+    .await;
+    server.registry_pin(MODEL, "gmicloud/fp8");
+    let client = reqwest::Client::new();
+
+    // When asking the route for that model.
+    let reply: jinn_remote_msg::EndpointsResponse = client
+        .get(format!("{}/endpoints", server.base_url))
+        .query(&[("model", MODEL)])
+        .send()
+        .await
+        .expect("reachable")
+        .json()
+        .await
+        .expect("json");
+
+    // Then the tags come back in order with the pin named.
+    assert_eq!(reply.model, MODEL);
+    assert_eq!(reply.endpoints, vec!["gmicloud/fp8", "pearl/flex"]);
+    assert_eq!(reply.pinned.as_deref(), Some("gmicloud/fp8"));
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn endpoints_route_refuses_an_unknown_model() {
+    // Given a server with any lister, and a model it does not resolve.
+    let server = Server::boot_with_lister(Some(Arc::new(|_| Ok(vec![])))).await;
+    let client = reqwest::Client::new();
+
+    // When asking the route for that model.
+    let response = client
+        .get(format!("{}/endpoints", server.base_url))
+        .query(&[("model", "nope/nope")])
+        .send()
+        .await
+        .expect("reachable");
+
+    // Then it is a 400 naming the model, and the lister was never asked.
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let error: jinn_remote_msg::ErrorBody = response.json().await.expect("json");
+    assert!(
+        error.error.contains("unknown model `nope/nope`"),
+        "got: {}",
+        error.error
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hello_script_leaves_the_run_session_bare() {
     // Given a server, and the hello script run against it.
     let server = Server::boot().await;
@@ -453,7 +528,7 @@ async fn hello_script_leaves_the_run_session_bare() {
     assert!(run.mcp.is_empty());
     assert_eq!(run.persona, jinn_remote_msg::EMPTY_PERSONA_NAME);
     assert!(run.skips_environment_discovery);
-    assert!(run.omits_env_chrome);
+    assert!(run.is_bare_system_prompt);
     // The script ran with no `JINN_SESSION_ID` in its environment, so this
     // is the no-caller case: automated, with nothing to parent to.
     assert_eq!(run.origin, jinn_session_msg::SessionOrigin::Automated);
