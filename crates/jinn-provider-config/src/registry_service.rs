@@ -168,15 +168,14 @@ impl ProviderRegistryService {
         endpoint_default::pinned_tag(self.inner.read().config(), model)
     }
 
-    /// The routing tags `model` can be sent through, from the provider's
+    /// The routing tags `model` can be sent through, from its provider's
     /// live endpoint list — the same request the model picker reads.
     ///
-    /// The model id is `author/slug` to the provider; a leading
-    /// `openrouter/` is stripped. The base URL is the OpenRouter row's
-    /// `base_url` when the user set one, the provider's default otherwise —
-    /// the same resolution the market actor makes. A model whose provider
-    /// is not OpenRouter answers an empty list: that provider has no
-    /// routing tags, and the caller decides what an empty list means.
+    /// Read off `model`'s own resolved row: its backend decides whether it
+    /// has endpoints at all (only `openrouter` does), its `base_url`
+    /// overrides the default when the user set one, and its `api_key_env`
+    /// names the key. A model whose provider is not OpenRouter answers an
+    /// empty list, and the caller decides what that means.
     ///
     /// The client is the caller's: this crate never builds one.
     ///
@@ -190,17 +189,14 @@ impl ProviderRegistryService {
         api_keys: &ApiKeysService,
         model: &str,
     ) -> Result<Vec<String>, Report<LlmServiceError>> {
-        let openrouter = self
-            .inner
-            .read()
-            .get(&ProviderId::new("openrouter".to_owned()))
-            .cloned();
-        let Some(openrouter) = openrouter else {
+        let Some(row) = self.get(&ProviderId::new(model.to_owned())) else {
             return Ok(Vec::new());
         };
-        let listing_id = model.strip_prefix("openrouter/").unwrap_or(model);
-        let api_key = api_keys.get("OPENROUTER_API_KEY");
-        let base_url = openrouter
+        if row.backend != "openrouter" {
+            return Ok(Vec::new());
+        }
+        let api_key = row.api_key_env.as_deref().and_then(|env| api_keys.get(env));
+        let base_url = row
             .base_url
             .clone()
             .filter(|url| !url.is_empty())
@@ -212,7 +208,7 @@ impl ProviderRegistryService {
         let endpoints = jinn_provider::list_endpoints(
             client,
             &base_url,
-            listing_id,
+            &row.model,
             api_key.as_deref().unwrap_or_default(),
             &[],
         )
