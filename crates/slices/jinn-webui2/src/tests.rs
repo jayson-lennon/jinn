@@ -9403,22 +9403,25 @@ async fn an_endpoints_load_pushes_the_detail_only_to_the_pinned_model() {
 // every session's input and cancel. These tests spawn the real actor on a
 // real fabric and assert what the publisher sees.
 
-/// Pace between publishes so the burst spans several flush ticks: the
-/// tick's reconcile is what parks on the held lock, so the flood must
-/// still be arriving when a tick fires.
+/// How long to pause between publish batches, so the burst spans several
+/// flush ticks: the tick's reconcile is what parks on the held lock, so
+/// the flood must still be arriving when a tick fires.
 const PACE: std::time::Duration = std::time::Duration::from_millis(2);
-/// Publish this many events between paces.
+/// Publish this many events between pauses.
 const PACE_EVERY: usize = 20;
 
 /// How long the publisher gets to push the whole burst. Generous over the
 /// ~700 ms a parked publisher needs, so CI load cannot turn a pass into a
-/// timeout; the park itself is proven by `RELEASE_AT`, not by this.
+/// timeout. Only the blocking case, which must finish *after* the hold, is
+/// bounded by this; the unbounded case is judged against the release
+/// instant, not against a wall-clock budget.
 const FLOOD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// When the held lock is released — the line between the two cases. Measured
-/// on this machine: the unbounded publisher finishes the 2,000-event burst in
-/// ~330 ms; the parked one in ~700 ms, i.e. the 500 ms hold plus the resume.
-/// 500 ms sits ~170 ms clear of each.
+/// How long the state lock is held. The two cases are told apart by
+/// *when the flood finished relative to the release*, never by a budget:
+/// an unbounded inbox finishes before the release, a blocking one after.
+/// Any hold long enough for the burst to be published against a parked
+/// actor works, so this is not a machine-calibrated number.
 const RELEASE_AT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The burst size: a prune round on a long session fans out hundreds.
@@ -9473,13 +9476,21 @@ fn override_burst(session_id: &SessionId, count: usize) -> Vec<ContextOverrideCh
 async fn an_override_burst_never_parks_the_publisher() {
     // Given an unbounded outbound actor whose flush tick's reconcile is
     // parked on a held state lock, and the burst published across it.
-    let (elapsed, _) = time_flood(crate::outbound::OutboundMailbox::Unbounded).await;
+    let flood = time_flood(crate::outbound::OutboundMailbox::Unbounded).await;
 
-    // Then the publisher finished well before the lock was ever released:
-    // an unbounded inbox never pushes back, parked consumer or not.
+    // Then the publisher finished before the lock was ever released: an
+    // unbounded inbox never pushes back, parked consumer or not. Judged
+    // against the release instant itself, so no machine's speed can turn a
+    // pass into a fail.
     assert!(
-        elapsed < RELEASE_AT,
-        "the publisher waited on the outbound actor: {elapsed:?}"
+        flood.completed,
+        "the flood must complete: {:?}",
+        flood.duration
+    );
+    assert!(
+        flood.finished_at < flood.released_at,
+        "the publisher waited on the outbound actor: finished {:?} after the lock released",
+        flood.finished_at.duration_since(flood.released_at)
     );
 }
 
@@ -9489,66 +9500,116 @@ async fn a_blocking_outbound_inbox_parks_the_publisher() {
     // Given trouper's default inbox. The handler is O(1); it is the flush
     // TICK's reconcile that parks on the state read lock, and a parked
     // actor with a 64-slot Block inbox fills it and then holds the sender.
-    let (elapsed, completed) = time_flood(crate::outbound::OutboundMailbox::BlockingDefault).await;
+    let flood = time_flood(crate::outbound::OutboundMailbox::BlockingDefault).await;
 
     // Then the publisher could not finish until the lock was released: it
     // was parked for the whole hold. Measured, not inferred from a hang —
     // the flood always completes, so no parked task survives teardown.
     assert!(
-        completed,
-        "the flood must complete once the lock is released: {elapsed:?}"
+        flood.completed,
+        "the flood must complete once the lock is released: {:?}",
+        flood.duration
     );
     assert!(
-        elapsed >= RELEASE_AT,
-        "a blocking inbox must park the publisher: {elapsed:?}"
+        flood.finished_at >= flood.released_at,
+        "a blocking inbox must park the publisher until the lock releases: finished {:?} before the release",
+        flood.released_at.duration_since(flood.finished_at)
     );
 }
 
+/// What one flood run observed.
+struct Flood {
+    /// When the last publish returned.
+    finished_at: std::time::Instant,
+    /// When the held state lock was released.
+    released_at: std::time::Instant,
+    /// How long the flood took, start to last publish.
+    duration: std::time::Duration,
+    /// Whether the flood finished inside `FLOOD_DEADLINE`.
+    completed: bool,
+}
+
 /// Runs the burst against a spawned outbound actor with the state lock
-/// held, releasing the lock from an independent timer task at
-/// `RELEASE_AT` so a parked publisher resumes and completes normally.
-/// Returns (elapsed, completed). Never cancels a publish mid-send: a
-/// cancelled kanal sender inside trouper's broadcast orphans the actor's
-/// wake and keeps the test runtime alive.
-async fn time_flood(mailbox: crate::outbound::OutboundMailbox) -> (std::time::Duration, bool) {
+/// held, releasing the lock from an independent OS thread at `RELEASE_AT`
+/// so a parked publisher resumes and completes normally. The two cases are
+/// told apart by comparing `finished_at` with `released_at`, so the result
+/// does not depend on how fast the machine publishes. Never cancels a
+/// publish mid-send: a cancelled kanal sender inside trouper's broadcast
+/// orphans the actor's wake and keeps the test runtime alive.
+async fn time_flood(mailbox: crate::outbound::OutboundMailbox) -> Flood {
     let spawned = spawned_outbound(mailbox).await;
     // The hold is released on its own OS thread at RELEASE_AT. Nothing the
     // test runtime owns can strand it: a tokio-owned releaser is dropped
     // with the runtime, and the lock thread would then block the multi-
-    // thread runtime's own drop forever.
-    let release_thread = hold_state_lock(spawned.state.clone(), RELEASE_AT);
+    // thread runtime's own drop forever. The thread records the instant it
+    // released, which is the line both cases are judged against.
+    let released_at = Arc::new(parking_lot::Mutex::new(None));
+    let release_thread = hold_state_lock(spawned.state.clone(), RELEASE_AT, &released_at);
     let burst = override_burst(&spawned.session_id, BURST);
 
     let started = std::time::Instant::now();
-    let completed = tokio::time::timeout(FLOOD_DEADLINE, flood(&spawned, burst))
-        .await
-        .is_ok();
-    let elapsed = started.elapsed();
+    let published = tokio::time::timeout(FLOOD_DEADLINE, flood(&spawned, burst)).await;
+    let finished_at = std::time::Instant::now();
+    let duration = started.elapsed();
 
     spawned.shutdown();
     release_thread.join().expect("the lock thread exits");
-    (elapsed, completed)
+    let released_at = released_at
+        .lock()
+        .expect("the lock thread recorded its release before exiting");
+
+    Flood {
+        finished_at,
+        released_at,
+        duration,
+        completed: published.is_ok(),
+    }
 }
 
 /// Holds the state write lock on a dedicated OS thread for `hold`, then
-/// releases it and exits. The actor's reconcile takes the read lock, so
-/// this is what parks it. Returns the thread so the test can join it.
-fn hold_state_lock(state: State, hold: std::time::Duration) -> std::thread::JoinHandle<()> {
+/// releases it, records the release instant in `released_at`, and exits.
+/// The actor's reconcile takes the read lock, so this is what parks it.
+/// Returns the thread so the test can join it.
+fn hold_state_lock(
+    state: State,
+    hold: std::time::Duration,
+    released_at: &Arc<parking_lot::Mutex<Option<std::time::Instant>>>,
+) -> std::thread::JoinHandle<()> {
+    let released_at = Arc::clone(released_at);
     std::thread::spawn(move || {
-        let _guard = state.write();
-        std::thread::sleep(hold);
+        {
+            let _guard = state.write();
+            std::thread::sleep(hold);
+        }
+        *released_at.lock() = Some(std::time::Instant::now());
     })
 }
 
-/// Publishes the burst paced so it spans at least one flush tick. Tokio's
-/// sleep granularity is ~1 ms, so pacing every event would make the flood
-/// itself exceed the deadline; pace every `PACE_EVERY` events instead.
+/// Publishes the burst paced so it spans at least one flush tick.
+///
+/// The pause is a wall-clock busy-yield, never `tokio::time::sleep`. The
+/// tick's reconcile parks a worker *synchronously* on the held state lock,
+/// and a tokio timer sleeping across that park is starved with it: the
+/// 2 ms sleep at event 0 then takes the whole 500 ms hold, and the test
+/// measures the timer, not the publisher. A busy-yield reads the clock
+/// and yields the task — it needs no timer driver, so no parked worker
+/// can stretch it. Yielding every event would make scheduler overhead
+/// dominate; pace every `PACE_EVERY` events instead.
 async fn flood(spawned: &SpawnedOutbound, burst: Vec<ContextOverrideChanged>) {
     for (n, event) in burst.into_iter().enumerate() {
         spawned.services.bus.publish(event).await;
         if n % PACE_EVERY == 0 {
-            tokio::time::sleep(PACE).await;
+            busy_yield(PACE).await;
         }
+    }
+}
+
+/// Spins on the wall clock for `pause`, yielding the task each round so
+/// the publisher's own worker stays available to the runtime.
+async fn busy_yield(pause: std::time::Duration) {
+    let until = std::time::Instant::now() + pause;
+    while std::time::Instant::now() < until {
+        tokio::task::yield_now().await;
     }
 }
 
