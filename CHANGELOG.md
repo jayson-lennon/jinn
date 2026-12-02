@@ -4,9 +4,10 @@
 
 - Mess with plan and goal prompts again.
 - Fix session processing hang during pruner context mutation application when working with long sessions.
-- (pickers) The endpoint picker and the model market's detail mode split endpoint routing by key: `<enter>` routes the active session through the highlighted endpoint, `<c-enter>` also pins it as the model's default. Either key on "Default (auto-route)" clears the session's route; `<c-enter>` there clears the pin too. Both keys in the market still switch the session to that model.
+- Routing endpoints can now be customized per-session.
+- (pickers) The endpoint picker and OpenRouter model market detail panel both allow setting the pinned system endpoint (`<c-enter>`) and the session endpoint (`<enter>`)
   - Every endpoint row leads with two markers: `★` on the model's pinned default and `●` on the endpoint the session routes through. A row can carry both.
-  - The endpoint picker's status line names each (`Routing:` for the pin, `Session:` for the route), so a route set by a script is visible on open.
+  - The endpoint picker's status displays both the pinned endpoint and the session endpoint
 
 ## 2026-12-01 v1.36.0
 
