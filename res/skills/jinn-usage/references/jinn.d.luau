@@ -368,6 +368,8 @@ declare jinn: {
 		--- `` `is_bug: {bug.noul:.2f}` `` — `{}` is not a Luau placeholder. Call
 		--- string methods with `:`, never `("x").format(a)`: Luau parses that as
 		--- a call of the literal, drops it, and shifts the arguments left.
+		--- Iterate arrays with `ipairs` and the answers map with `pairs`; print
+		--- in a fixed key order when order matters, since `pairs` has none.
 		decide: (request: DecideRequest) -> DecideReply,
 	},
 

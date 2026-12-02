@@ -332,6 +332,11 @@ methods with `:`, never `("x").format(a)`: Luau parses that as a call of the
 literal, drops it, and shifts the arguments left, so `("x{}y").format("a")`
 prints `a`.
 
+Iterate arrays with `ipairs`, and answer maps with `pairs`. A bare
+`for _, x in { … } do` happens to work in Luau (it iterates the table
+directly), but it is not portable Lua, and `pairs` over an answers map has
+no order — print in a fixed key order when the order matters.
+
 `state` is what the questions are about — a string, or a table of related
 context. `questions` maps each question's key to the question, and each
 answer comes back under the same key. Three question types exist:
