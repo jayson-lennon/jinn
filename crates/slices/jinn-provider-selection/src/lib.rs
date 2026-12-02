@@ -45,6 +45,7 @@ use trouper::actor::ActorPath;
 
 pub use jinn_provider_selection_msg::endpoint::endpoint_picker_scope;
 pub use jinn_provider_selection_msg::reasoning_picker_scope;
+pub use jinn_provider_selection_msg::resolve_endpoint_tag;
 pub use reasoning_picker_routes::open_from_scope as open_reasoning_picker_from_scope;
 
 /// The handles `activate` returns to composition.

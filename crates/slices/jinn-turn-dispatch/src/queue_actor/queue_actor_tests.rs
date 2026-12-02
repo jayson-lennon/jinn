@@ -1421,6 +1421,32 @@ async fn dispatch_forces_the_endpoint_pinned_for_the_model() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn dispatch_routes_through_the_sessions_endpoint_override_not_the_pin() {
+    // Given a provider config pinning the model to one upstream, and a
+    // session that asked for a different route.
+    let services = services_pinning(PINNED_MODEL, Some("anthropic")).await;
+    let (actor, state, sid, audit) = actor_on(services, PINNED_MODEL);
+    state
+        .write()
+        .session_mut_or_create(&sid)
+        .set_endpoint_override(Some("pearl-research/fp4".to_owned()));
+
+    // When dispatching the session's first turn.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the send carries the session's route, not the pin.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert_eq!(
+        sends.first().expect("one send").endpoint_tag.as_deref(),
+        Some("pearl-research/fp4"),
+        "the first turn must honor the session's endpoint override"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn dispatch_auto_routes_a_model_with_no_pinned_endpoint() {
     // Given a provider config with no endpoint pins.
     let services = services_pinning(PINNED_MODEL, None).await;

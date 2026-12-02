@@ -9,7 +9,9 @@ use jinn_context_assembly_msg::ContextOverrideChanged;
 use jinn_core_types::PinPosition;
 use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
+use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_session_state::ChatSessionState;
 use jinn_token_count_msg::TokenRecord;
 use jinn_tools_msg::{
     ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
@@ -254,14 +256,8 @@ impl SessionPersistenceActor {
                     // override wins over the pin: the caller asked for that
                     // route, and a config change underneath must not
                     // re-route it.
-                    let endpoint_tag = if is_single {
-                        let pinned = model_used
-                            .as_deref()
-                            .and_then(|resolved| registry.pinned_endpoint_tag(resolved));
-                        resolve_endpoint_tag(session.endpoint_override(), pinned)
-                    } else {
-                        None
-                    };
+                    let endpoint_tag =
+                        routing_tag_for_turn(session, &registry, model_used.as_deref(), is_single);
                     (provider_id, model_used, endpoint_tag)
                 };
 
@@ -441,12 +437,23 @@ impl SessionPersistenceActor {
     }
 }
 
-/// The routing tag a turn goes through: the session's override when the
-/// caller asked for a route, else the model's pin. An override wins for
-/// every turn the session runs, so a config change underneath it — a
-/// re-pinned default — cannot re-route a session that named its route.
-fn resolve_endpoint_tag(override_tag: Option<&str>, pinned: Option<String>) -> Option<String> {
-    override_tag.map(str::to_owned).or(pinned)
+/// The routing tag this turn goes through: the session's override when it
+/// named a route, else the pin for the model the turn resolved to — but
+/// only for a `Single` selection. An alloy rotates, and a row keyed to one
+/// of its members would pin whichever member this turn landed on rather
+/// than expressing a choice.
+fn routing_tag_for_turn(
+    session: &ChatSessionState,
+    registry: &ProviderRegistryService,
+    model_used: Option<&str>,
+    is_single: bool,
+) -> Option<String> {
+    let pinned = if is_single {
+        model_used.and_then(|resolved| registry.pinned_endpoint_tag(resolved))
+    } else {
+        None
+    };
+    jinn_provider_selection::resolve_endpoint_tag(session.endpoint_override(), pinned)
 }
 
 #[cfg(test)]
@@ -2344,39 +2351,5 @@ mod tests {
                 "steering entry at {steer_idx} must come after tool_result at {tr_idx}"
             );
         }
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn a_session_endpoint_override_wins_over_the_pin() {
-        // Given a session routed through a tag it asked for, and a model
-        // pinned to a different one.
-        // When resolving the turn's routing tag.
-        let tag = super::resolve_endpoint_tag(Some("pearl/flex"), Some("gmicloud/fp8".to_owned()));
-
-        // Then the override is the route, not the pin.
-        assert_eq!(tag.as_deref(), Some("pearl/flex"));
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn a_session_without_an_override_uses_the_pin() {
-        // Given a session with no override, and a model pinned to a tag.
-        // When resolving the turn's routing tag.
-        let tag = super::resolve_endpoint_tag(None, Some("gmicloud/fp8".to_owned()));
-
-        // Then the pin decides, as it always did.
-        assert_eq!(tag.as_deref(), Some("gmicloud/fp8"));
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn a_session_with_neither_an_override_nor_a_pin_carries_no_tag() {
-        // Given a session with no override, and a model pinned to nothing.
-        // When resolving the turn's routing tag.
-        let tag = super::resolve_endpoint_tag(None, None);
-
-        // Then the turn carries no routing tag.
-        assert!(tag.is_none());
     }
 }
