@@ -45,8 +45,7 @@ pub struct Cli {
     #[arg(long, value_name = "N")]
     pub log_tail_lines: Option<usize>,
 
-    /// Path to the `jinn.toml` configuration file. Defaults to the platform's
-    /// config directory (e.g. `~/.config/jinn/jinn.toml` on Linux).
+    /// Path to the `jinn.toml` configuration file.
     ///
     /// The override applies to both reads and writes for the whole run, so the
     /// run's config stays a single coherent source of truth. A run that reads
