@@ -8,6 +8,7 @@
 - (pickers) The endpoint picker and OpenRouter model market detail panel both allow setting the pinned system endpoint (`<c-enter>`) and the session endpoint (`<enter>`)
   - Every endpoint row leads with two markers: `★` on the model's pinned default and `●` on the endpoint the session routes through. A row can carry both.
   - The endpoint picker's status displays both the pinned endpoint and the session endpoint
+- (webui) Subagents, bots, and scripted `/run` sessions no longer raise notifications or mark their rows gold; forks of them still do.
 
 ## 2026-12-01 v1.36.0
 
