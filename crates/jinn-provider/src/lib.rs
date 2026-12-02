@@ -17,6 +17,7 @@ fn install_rustls_provider_for_tests() {
 }
 
 mod backend;
+mod decision;
 mod fake;
 mod input_modalities;
 mod no_providers;
@@ -32,6 +33,13 @@ pub mod anthropic;
 pub mod google;
 
 pub use anthropic::AnthropicFactory;
+pub use decision::fake::{FakeDecisionService, FakeDecisionServiceFactory, RecordedDecision};
+pub use decision::openrouter::{
+    OpenRouterDecisionFactory, OpenRouterDecisionService, decisions_url,
+};
+pub use decision::{
+    DecisionError, DecisionReply, DecisionRequest, DecisionService, DecisionServiceFactory,
+};
 pub use google::GoogleFactory;
 
 pub use backend::{Backend, BackendError};
