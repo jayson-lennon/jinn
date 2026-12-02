@@ -56,12 +56,15 @@ A **decision model** answers typed questions with calibrated probabilities
 instead of prose — yes/no, pick-one, on-a-scale — in one forward pass. It is
 a model kind beside the chat model, not a chat model: it cannot complete a
 prompt, and a chat model cannot return a probability. `<leader>sd` picks
-the one `jinn.llm.decide` uses when a call names no model, and the pick
-persists in `state.toml` across restarts. The picker lists every decision
-model discovery found on OpenRouter; the chat model picker (`<leader>sm`)
-and the model market (`<leader>so`) never list one. With no model picked, a
-decision call that names none raises with the help sentence naming
-`<leader>sd`. Scripts make the call; see `luau.md`.
+the one `jinn.llm.decide` and the `decide` tool use when a call names no
+model, and the pick persists in `state.toml` across restarts. The picker
+lists every decision model discovery found on OpenRouter — `<c-r>`
+refreshes the list in place, which is how a cache that predates the feature
+fills — and the chat model picker (`<leader>sm`) and the model market
+(`<leader>so`) never list one. With no model picked, a call that names none
+raises with the help sentence naming `<leader>sd`. Scripts make the call
+through `jinn.llm.decide`; the chat model makes it through the `decide`
+tool. See `luau.md`.
 
 ## OpenRouter endpoint routing
 

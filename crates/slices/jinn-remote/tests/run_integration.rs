@@ -651,6 +651,17 @@ impl DecideServer {
                 )
                 .expect("slot is free")
         };
+        // What `activate` does: mint the one production decision handle
+        // and set it on `Services.decision`, so `/decide` and the `decide`
+        // tool reach the wire through it in this harness as in production.
+        let decision_http = reqwest::Client::new();
+        {
+            let handle = jinn_remote::decide::RemoteDecisionHandle::new(
+                services.clone(),
+                decision_http.clone(),
+            );
+            let _ = services.decision.set(handle);
+        }
         let run = RunCtx::new(
             state.clone(),
             config_layer(""),
@@ -688,17 +699,18 @@ impl DecideServer {
 #[rstest::rstest]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sample_decide_script_reads_the_answer_from_the_picked_model() {
-    // Given a mock OpenRouter decisions endpoint that answers the question,
-    // and a booted instance with the decision model picked.
+    // Given a mock OpenRouter decisions endpoint that answers the question
+    // — and accepts only the model's BARE slug, never jinn's prefixed
+    // registry id — and a booted instance with the decision model picked.
     let mut upstream = mockito::Server::new_async().await;
     let mock = upstream
         .mock("POST", "/api/alpha/decisions")
         .match_body(mockito::Matcher::JsonString(
-            r#"{"model":"openrouter/typesafe/jev-1.14","state":"My checkout page shows a blank screen after I click Pay.","questions":{"is_bug":{"type":"noul","instructions":"Is the customer reporting a software defect?"}}}"#
+            r#"{"model":"typesafe/jev-1.14","state":"My checkout page shows a blank screen after I click Pay.","questions":{"is_bug":{"type":"noul","instructions":"Is the customer reporting a software defect?"}}}"#
                 .to_owned(),
         ))
         .with_status(200)
-        .with_body(r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"openrouter/typesafe/jev-1.14"}"#)
+        .with_body(r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"typesafe/jev-1.14"}"#)
         .create_async()
         .await;
     let server = DecideServer::boot(upstream.url().as_str()).await;
@@ -728,7 +740,7 @@ async fn sample_decide_script_reads_the_answer_from_the_picked_model() {
     );
     assert_eq!(
         std::fs::read_to_string(&result_file).expect("result reads"),
-        "noul=0.96 model=openrouter/typesafe/jev-1.14"
+        "noul=0.96 model=typesafe/jev-1.14"
     );
     mock.assert_async().await;
 }
@@ -771,9 +783,7 @@ async fn sample_decide_script_reports_a_refused_question_without_raising() {
     upstream
         .mock("POST", "/api/alpha/decisions")
         .with_status(200)
-        .with_body(
-            r#"{"answers":{"is_bug":{"type":"refusal"}},"model":"openrouter/typesafe/jev-1.14"}"#,
-        )
+        .with_body(r#"{"answers":{"is_bug":{"type":"refusal"}},"model":"typesafe/jev-1.14"}"#)
         .create_async()
         .await;
     let server = DecideServer::boot(upstream.url().as_str()).await;

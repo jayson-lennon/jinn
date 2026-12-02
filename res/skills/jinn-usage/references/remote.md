@@ -246,8 +246,13 @@ curl -s -X POST http://127.0.0.1:$PORT/decide \
   }'
 # → {"answers":{"is_bug":{"type":"noul","noul":0.96,"confidence":0.9},
 #               "team":{"type":"choice","choice":"payments","probabilities":{"account":0.07,"payments":0.93}}},
-#    "model":"openrouter/typesafe/jev-1.14"}
+#    "model":"typesafe/jev-1.14"}
 ```
+
+The reply's `model` is the model as OpenRouter names it — the slug without
+jinn's `provider/` prefix. A `model` you send is in `provider/model` form
+(the picker's shape); the route looks it up and sends OpenRouter the slug.
+The chat model reaches the same wire through the `decide` tool.
 
 A question the provider declined comes back as `{"type":"refusal"}` under
 its key — never as a number, so never read a refusal as `0.0`. The same

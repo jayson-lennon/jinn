@@ -46,6 +46,11 @@ highlights:
 
 - **Model**: `<Tab>` multi-selects models into an **alloy**, `<c-a>` toggles
   alloy mode, `<c-r>` refreshes the model list from the provider.
+- **Decision model**: lists every decision model the cache knows, filtered
+  as you type. `<c-r>` refreshes the list from OpenRouter in place — the
+  rows fill in while the picker stays open, and a filter you typed is kept.
+  `<enter>` picks the model `jinn.llm.decide` and the `decide` tool use when
+  a call names none.
 - **Model market** (`<leader>so`): searchable table of OpenRouter's catalog
   with per-model performance columns — ECI (Epoch AI, bundled snapshot) and
   VALS (Vals Index, fetched live and cached). Sort with `l`/`h` (cycles
