@@ -22,7 +22,9 @@ pub mod fake;
 pub mod openrouter;
 pub mod wire;
 
-pub use jinn_core_types::{DecisionAnswer, DecisionQuestion, DecisionState};
+pub use jinn_core_types::{
+    DecisionAnswer, DecisionQuestion, DecisionState, DecisionUsage,
+};
 
 /// Why a decision call failed.
 ///
@@ -61,6 +63,9 @@ pub struct DecisionReply {
     pub answers: BTreeMap<String, DecisionAnswer>,
     /// The model that served the request, as the provider reports it.
     pub model: String,
+    /// What the call consumed, when the provider reported it. `None` means
+    /// the reply carried no `usage` block — unknown, never free.
+    pub usage: Option<DecisionUsage>,
 }
 
 /// A service that answers typed questions with calibrated probabilities.

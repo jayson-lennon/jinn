@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use error_stack::{Report, ResultExt as _};
-use jinn_core_types::{DecisionAnswer, DecisionQuestion, DecisionState};
+use jinn_core_types::{DecisionAnswer, DecisionQuestion, DecisionState, DecisionUsage};
 use serde::{Deserialize, Serialize};
 
 use super::{DecisionError, DecisionReply};
@@ -25,14 +25,48 @@ pub struct DecisionRequestBody {
     pub questions: BTreeMap<String, DecisionQuestion>,
 }
 
-/// The response envelope. Only `answers` and `model` are read; `id`,
-/// `provider`, and `usage` are present upstream but are not decoded here.
+/// The response envelope. `answers`, `model`, and `usage` are read; `id`
+/// and `provider` are present upstream but are not decoded here.
 #[derive(Debug, Deserialize)]
 pub struct DecisionResponseBody {
     /// One answer per question key the provider answered.
     pub answers: BTreeMap<String, DecisionAnswer>,
     /// The model that served the request.
     pub model: String,
+    /// What the call consumed. Absent upstream when the provider reports
+    /// no usage — `None`, never a zeroed block.
+    #[serde(default)]
+    pub usage: Option<UsageBody>,
+}
+
+/// The upstream `usage` block, in its own shape: the upstream cost sits
+/// under `cost_details`, which the flat [`DecisionUsage`] does not carry.
+#[derive(Debug, Deserialize)]
+struct UsageBody {
+    input_tokens: u32,
+    output_tokens: u32,
+    #[serde(default)]
+    cost: Option<f64>,
+    #[serde(default)]
+    cost_details: Option<CostDetailsBody>,
+}
+
+/// The upstream `cost_details` block.
+#[derive(Debug, Deserialize)]
+struct CostDetailsBody {
+    #[serde(default)]
+    upstream_inference_cost: Option<f64>,
+}
+
+impl From<UsageBody> for DecisionUsage {
+    fn from(body: UsageBody) -> Self {
+        DecisionUsage {
+            input_tokens: body.input_tokens,
+            output_tokens: body.output_tokens,
+            cost: body.cost,
+            upstream_cost: body.cost_details.and_then(|d| d.upstream_inference_cost),
+        }
+    }
 }
 
 /// Encodes a request into the JSON text OpenRouter expects.
@@ -90,6 +124,7 @@ pub fn decode_response(
     Ok(DecisionReply {
         answers,
         model: decoded.model,
+        usage: decoded.usage.map(DecisionUsage::from),
     })
 }
 
@@ -205,6 +240,84 @@ mod tests {
             DecisionAnswer::Score { score, .. } if (score - 1.99).abs() < 1e-9
         ));
         assert_eq!(reply.model, "typesafe/jev-1.13-20260917");
+        // And the usage block the fixture carries is decoded, not dropped.
+        assert_eq!(
+            reply.usage,
+            Some(DecisionUsage {
+                input_tokens: 476,
+                output_tokens: 70,
+                cost: Some(0.00002),
+                upstream_cost: None,
+            })
+        );
+    }
+
+    #[rstest::rstest]
+    fn a_response_usage_block_decodes_with_every_field() {
+        // Given a reply whose usage block carries the cost and an itemised
+        // upstream cost, as a live OpenRouter reply does.
+        let body = r#"{
+            "answers": {"is_bug": {"noul": 0.96, "type": "noul"}},
+            "model": "m",
+            "usage": {
+                "input_tokens": 42,
+                "output_tokens": 0,
+                "cost": 0.000001764,
+                "is_byok": false,
+                "cost_details": {
+                    "upstream_inference_cost": 0.000001764,
+                    "upstream_inference_prompt_cost": 0.000001764,
+                    "upstream_inference_completions_cost": 0
+                }
+            }
+        }"#;
+
+        // When decoding it.
+        let reply = decode_response(body, &questions()).expect("decode");
+
+        // Then the usage is carried with the tokens, the cost, and the
+        // upstream cost lifted out of cost_details.
+        assert_eq!(
+            reply.usage,
+            Some(DecisionUsage {
+                input_tokens: 42,
+                output_tokens: 0,
+                cost: Some(0.000001764),
+                upstream_cost: Some(0.000001764),
+            })
+        );
+    }
+
+    #[rstest::rstest]
+    fn a_response_without_a_usage_block_decodes_to_none() {
+        // Given a reply with no usage block at all.
+        let body = r#"{"answers": {"is_bug": {"noul": 0.96, "type": "noul"}}, "model": "m"}"#;
+
+        // When decoding it.
+        let reply = decode_response(body, &questions()).expect("decode");
+
+        // Then the usage is None — unknown, not a zeroed block.
+        assert_eq!(reply.usage, None);
+    }
+
+    #[rstest::rstest]
+    fn a_usage_block_without_a_cost_decodes_with_the_cost_absent() {
+        // Given a reply whose usage block reports tokens but no cost.
+        let body = r#"{
+            "answers": {"is_bug": {"noul": 0.96, "type": "noul"}},
+            "model": "m",
+            "usage": {"input_tokens": 10, "output_tokens": 5}
+        }"#;
+
+        // When decoding it.
+        let reply = decode_response(body, &questions()).expect("decode");
+
+        // Then the tokens are carried and the cost is None, not zero.
+        let usage = reply.usage.expect("a present usage block decodes");
+        assert_eq!(usage.input_tokens, 10);
+        assert_eq!(usage.output_tokens, 5);
+        assert_eq!(usage.cost, None);
+        assert_eq!(usage.upstream_cost, None);
     }
 
     #[rstest::rstest]

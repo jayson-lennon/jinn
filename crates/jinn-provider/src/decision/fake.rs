@@ -203,6 +203,7 @@ mod tests {
             .into_iter()
             .collect(),
             model: "typesafe/jev-1.13".to_owned(),
+            usage: None,
         }
     }
 

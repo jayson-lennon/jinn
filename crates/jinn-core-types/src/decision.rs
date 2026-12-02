@@ -125,6 +125,26 @@ pub enum DecisionAnswer {
     Refusal,
 }
 
+/// What one decision call consumed, as the provider reports it.
+///
+/// The values are OpenRouter's `usage` block, mapped by the wire (the
+/// upstream cost sits under `cost_details` there). `cost` and
+/// `upstream_cost` are optional because the provider may omit them. The
+/// struct is deliberately not `Default` and is never filled with zeros: a
+/// call whose usage is unknown carries `None` for the whole block, so "not
+/// reported" can never be read as "free".
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecisionUsage {
+    /// Tokens the request consumed.
+    pub input_tokens: u32,
+    /// Tokens the answer consumed.
+    pub output_tokens: u32,
+    /// The provider's charge for the call, in USD, when it reports one.
+    pub cost: Option<f64>,
+    /// The upstream inference cost, when the provider itemises it.
+    pub upstream_cost: Option<f64>,
+}
+
 impl DecisionAnswer {
     /// The wire word for this answer's kind: `noul`, `choice`, `score`, or
     /// `refusal` — the discriminator a client switches on.

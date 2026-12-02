@@ -90,6 +90,7 @@ impl DecisionHandle for ScriptedHandle {
                     .map(|(k, a)| ((*k).to_owned(), a.clone()))
                     .collect(),
                 model: "typesafe/jev-1.14".to_owned(),
+                usage: None,
             }),
             Script::Fail(error) => Err(Report::new(error.clone())),
         }
