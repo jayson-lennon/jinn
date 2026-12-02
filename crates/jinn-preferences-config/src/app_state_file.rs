@@ -61,6 +61,13 @@ pub struct AppStateFile {
     /// which names a TUI theme file the web never reads.
     #[serde(default)]
     pub web_theme: Option<String>,
+    /// The picked decision model, in `{provider}/{model}` form.
+    ///
+    /// The one decision-model setting: a `jinn.llm.decide` call names no
+    /// model and uses this one. `None` means nothing is picked, and a call
+    /// that names no model fails naming the `<leader>sd` picker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_model: Option<String>,
 }
 
 /// Loads app state from a specific path.
@@ -139,6 +146,7 @@ mod tests {
         assert!(state.persona_name.is_none());
         assert!(state.sidebar_width.is_none());
         assert!(state.reasoning_effort.is_none());
+        assert!(state.decision_model.is_none());
     }
 
     #[rstest::rstest]
@@ -151,6 +159,7 @@ mod tests {
             sidebar_width: Some(40),
             reasoning_effort: Some(jinn_core_types::ReasoningEffort::High),
             web_theme: Some("light".to_owned()),
+            decision_model: Some("openrouter/typesafe/jev-1.14".to_owned()),
         };
 
         // When serializing and deserializing.
@@ -182,6 +191,42 @@ mod tests {
 
         // Then all fields are still None.
         assert_eq!(reloaded, state);
+    }
+
+    #[rstest::rstest]
+    fn an_unpicked_decision_model_writes_no_key() {
+        // Given default state, which picks no decision model.
+        let state = AppStateFile::default();
+
+        // When serializing.
+        let content = toml::to_string_pretty(&state).expect("serialize");
+
+        // Then the file carries no `decision_model` key, so a user's
+        // state.toml does not grow an empty setting on every save.
+        assert!(!content.contains("decision_model"), "written: {content}");
+    }
+
+    #[rstest::rstest]
+    fn legacy_file_without_decision_model_deserializes_to_none() {
+        // Given a state file from an older version that lacks decision_model.
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("state.toml")
+            .expect("temp root joins a bare name");
+        std::fs::write(
+            &path,
+            r##"last_model = "ollama/llama3"
+theme_name = "gruvbox-dark"
+"##,
+        )
+        .expect("write");
+
+        // When loading.
+        let state = load_app_state_from(&path).expect("load");
+
+        // Then decision_model is None (nothing is picked).
+        assert!(state.decision_model.is_none());
     }
 
     #[rstest::rstest]
@@ -246,6 +291,7 @@ theme_name = "gruvbox-dark"
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
         assert_eq!(state, expected);
     }
