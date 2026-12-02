@@ -31,12 +31,16 @@
 //! (`src/remote_cli.rs`), not here: it needs no slice infrastructure,
 //! only the `-msg` contract and the registry file.
 
+pub mod decide;
 pub mod delivery;
 pub mod remote_actor;
 pub mod run;
 pub mod run_listener_actor;
 pub mod server;
 mod settle;
+
+#[cfg(test)]
+mod decide_tests;
 
 #[cfg(test)]
 mod remote_tests;

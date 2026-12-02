@@ -27,6 +27,7 @@ use jinn_remote_msg::SessionInfo;
 use jinn_remote_msg::SessionsResponse;
 use jinn_slices::bus::BusService;
 
+use crate::decide::{DecideRequest, DecideResponse};
 use crate::run::RunCtx;
 
 /// The state every handler shares.
@@ -84,6 +85,7 @@ pub fn router(shared: ServerShared) -> Router {
         .route("/endpoints", get(endpoints))
         .route("/send", post(send))
         .route("/run", post(run))
+        .route("/decide", post(decide))
         .with_state(shared)
 }
 
@@ -232,6 +234,39 @@ async fn run(
                 status,
                 Json(ErrorBody {
                     error: error.sentence(),
+                }),
+            ))
+        }
+    }
+}
+
+/// `POST /decide` — one decision-model call, answered when the provider does.
+///
+/// A refused request answers 400 with the refusal's sentence; a failed
+/// upstream answers 502 with the provider's. The body is `ErrorBody` either
+/// way, so a client reads one shape on every failure — the same one `/run`
+/// answers with.
+async fn decide(
+    AxumState(shared): AxumState<ServerShared>,
+    request: Result<Json<DecideRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<DecideResponse>), (StatusCode, Json<ErrorBody>)> {
+    let Json(request) = request.map_err(|rejection| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorBody {
+                error: format!("malformed request body: {rejection}"),
+            }),
+        )
+    })?;
+    match crate::decide::handle_decide(&shared.run, &shared.state, &request).await {
+        Ok(response) => Ok((StatusCode::OK, Json(response))),
+        Err(report) => {
+            let status = StatusCode::from_u16(report.current_context().status())
+                .unwrap_or(StatusCode::BAD_REQUEST);
+            Err((
+                status,
+                Json(ErrorBody {
+                    error: crate::decide::sentence(&report),
                 }),
             ))
         }
