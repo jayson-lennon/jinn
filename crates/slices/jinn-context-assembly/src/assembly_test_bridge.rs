@@ -37,6 +37,26 @@ pub(crate) struct TestAssemblyService {
     /// When set, every ask parks here until the test releases it — the
     /// lever a debounce test uses to land an event *during* a recalculation.
     hold: Option<Arc<tokio::sync::Semaphore>>,
+    /// When set, every ask sleeps this long before answering — a slow
+    /// consumer, the shape that exposes a publisher to backpressure.
+    park_for: Option<std::time::Duration>,
+}
+
+/// How a spawned stub answers: instantly, held until released, or after a
+/// fixed park. One variant per [`spawn`](spawn), [`spawn_held`], and
+/// [`spawn_slow`].
+struct StubPace {
+    hold: Option<Arc<tokio::sync::Semaphore>>,
+    park_for: Option<std::time::Duration>,
+}
+
+impl StubPace {
+    fn instant() -> Self {
+        Self {
+            hold: None,
+            park_for: None,
+        }
+    }
 }
 
 impl ServiceActor for TestAssemblyService {
@@ -55,6 +75,9 @@ impl ServiceActor for TestAssemblyService {
 impl MsgHandler<AssembleContext> for TestAssemblyService {
     async fn handle(&mut self, msg: &AssembleContext, ctx: &mut MsgCtx<'_>) {
         self.ask_count.fetch_add(1, Ordering::SeqCst);
+        if let Some(park_for) = self.park_for {
+            tokio::time::sleep(park_for).await;
+        }
         if let Some(hold) = &self.hold {
             hold.acquire()
                 .await
@@ -88,7 +111,7 @@ impl MsgHandler<AssembleContext> for TestAssemblyService {
 /// service relies on: a duplicate registration panics, which the caller may
 /// tolerate (`ensure` variants swallow it).
 pub(crate) fn spawn(system: &trouper::system::ActorSystem) -> (ActorPath, Arc<AtomicUsize>) {
-    spawn_inner(system, None)
+    spawn_inner(system, StubPace::instant())
 }
 
 /// Like [`spawn`], but every ask parks until the returned [`AssemblyHold`]
@@ -98,8 +121,31 @@ pub(crate) fn spawn_held(
     system: &trouper::system::ActorSystem,
 ) -> (ActorPath, Arc<AtomicUsize>, AssemblyHold) {
     let hold = AssemblyHold::new();
-    let (path, ask_count) = spawn_inner(system, Some(Arc::clone(&hold.semaphore)));
+    let (path, ask_count) = spawn_inner(
+        system,
+        StubPace {
+            hold: Some(Arc::clone(&hold.semaphore)),
+            park_for: None,
+        },
+    );
     (path, ask_count, hold)
+}
+
+/// Like [`spawn`], but every ask sleeps `park_for` before answering — a slow
+/// consumer. A publisher whose inbox blocks on this stub will park for that
+/// long per message once the stub falls behind; one with an unbounded inbox
+/// will not notice.
+pub(crate) fn spawn_slow(
+    system: &trouper::system::ActorSystem,
+    park_for: std::time::Duration,
+) -> (ActorPath, Arc<AtomicUsize>) {
+    spawn_inner(
+        system,
+        StubPace {
+            hold: None,
+            park_for: Some(park_for),
+        },
+    )
 }
 
 /// A test's handle on a held stub: lets parked asks through, one permit each.
@@ -125,15 +171,22 @@ impl AssemblyHold {
 
 fn spawn_inner(
     system: &trouper::system::ActorSystem,
-    hold: Option<Arc<tokio::sync::Semaphore>>,
+    pace: StubPace,
 ) -> (ActorPath, Arc<AtomicUsize>) {
+    let StubPace { hold, park_for } = pace;
     let ask_count = Arc::new(AtomicUsize::new(0));
     let injected = Arc::clone(&ask_count);
     let path = trouper::builder::spawn_service_builder::<TestAssemblyService>(system)
         .at(ActorPath::new(CONTEXT_ASSEMBLY_TEST_PATH))
         .init_with(move || {
             let ask_count = Arc::clone(&injected);
-            Box::pin(async move { Ok(TestAssemblyService { ask_count, hold }) })
+            Box::pin(async move {
+                Ok(TestAssemblyService {
+                    ask_count,
+                    hold,
+                    park_for,
+                })
+            })
         })
         .handles::<AssembleContext>()
         .emits::<AssembledResponse>()

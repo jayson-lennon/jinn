@@ -98,7 +98,10 @@ impl CitationsActor {
             .handles::<ToolCallReceived>()
             .handles::<ToolExecutionCompleted>()
             .handles::<StreamCompleted>()
-            .mailbox(64, trouper::inbox::OverloadPolicy::Block)
+            // Unbounded: the tool events are fanned out by the session
+            // actor, which awaits each publish — a Block inbox here would
+            // park the session actor once the queue filled.
+            .mailbox_unbounded()
             .start();
         path
     }

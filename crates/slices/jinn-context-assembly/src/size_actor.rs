@@ -31,6 +31,23 @@ use tracing::error;
 /// The context size actor's static trouper path.
 pub const CONTEXT_SIZE_PATH: &str = "context-size";
 
+/// How the context size actor's inbox behaves when it would be full.
+///
+/// Production always spawns [`SizeMailbox::Unbounded`]. The other variant
+/// exists only so a test can pin why: it spawns the trouper default and
+/// shows a slow recalculation parking the session actor that publishes into
+/// this inbox.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SizeMailbox {
+    /// Never refuse: the debounce bounds the work, and the inbox only ever
+    /// holds one in-flight fan-out.
+    Unbounded,
+    /// Trouper's default — a 64-slot inbox whose sender waits for room.
+    /// Built only by the test that pins why `Unbounded` is load-bearing.
+    #[cfg(test)]
+    BlockingDefault,
+}
+
 /// How long the first context-affecting event waits before one recalculation
 /// runs. Every event inside the window is absorbed into that one run.
 const RECALC_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(50);
@@ -88,16 +105,40 @@ impl ServiceActor for ContextSizeActor {
 }
 
 impl ContextSizeActor {
-    /// Spawns the actor at its static path. The caller subscribes the
-    /// returned path to the context-assembly topic (composition's
-    /// `SliceHost::subscribe_service`) — subscribe is the readiness
-    /// point, so it must follow this call before any publish.
+    /// Spawns the actor at its static path with an unbounded inbox. The
+    /// caller subscribes the returned path to the context-assembly topic
+    /// (composition's `SliceHost::subscribe_service`) — subscribe is the
+    /// readiness point, so it must follow this call before any publish.
+    ///
+    /// The inbox is unbounded on purpose. This actor is the one consumer of
+    /// `ContextOverrideChanged`, and the session actor publishes one per
+    /// changed entry while holding its own turn — each `publish` awaited in
+    /// order. A bounded, blocking inbox couples that publisher to this
+    /// actor's latency: the moment a recalculation parks here for a full
+    /// assembly, the inbox fills and the session actor itself parks on its
+    /// next publish, taking every session's input and cancel down with it.
+    /// The debounce is the real backpressure (one assembly per window); the
+    /// inbox only ever holds one in-flight fan-out, so it never refuses.
     pub fn spawn(
         system: &ActorSystem,
         state: State,
         services: jinn_kernel::common::services::Services,
     ) -> ActorPath {
-        trouper::builder::spawn_service_builder::<Self>(system)
+        Self::spawn_with_mailbox(system, state, services, SizeMailbox::Unbounded)
+    }
+
+    /// Spawns the actor with an explicit inbox policy.
+    ///
+    /// Production goes through [`Self::spawn`]. The only other caller is the
+    /// test that pins why the inbox must be unbounded: it spawns the trouper
+    /// default and shows a slow recalculation parking the publisher.
+    pub(crate) fn spawn_with_mailbox(
+        system: &ActorSystem,
+        state: State,
+        services: jinn_kernel::common::services::Services,
+        mailbox: SizeMailbox,
+    ) -> ActorPath {
+        let builder = trouper::builder::spawn_service_builder::<Self>(system)
             .at(ActorPath::new(CONTEXT_SIZE_PATH))
             .init_with({
                 move || {
@@ -120,8 +161,14 @@ impl ContextSizeActor {
             .handles::<SessionLoadCompleted>()
             // The debounce timer lands here; `schedule_self` drops silently
             // on a type the actor does not declare.
-            .handles::<ContextSizeRecalcTick>()
-            .start()
+            .handles::<ContextSizeRecalcTick>();
+        match mailbox {
+            SizeMailbox::Unbounded => builder.mailbox_unbounded().start(),
+            // Nothing to set: trouper's default is a 64-slot blocking inbox,
+            // which is the shape this actor had before the unbounded one.
+            #[cfg(test)]
+            SizeMailbox::BlockingDefault => builder.start(),
+        }
     }
 
     /// Records that context changed and arms the debounce window if none is open.
@@ -279,7 +326,10 @@ mod tests {
         let services = jinn_kernel::Services::new_fake().await;
         {
             // Spawn the service directly: this crate IS the slice under test.
+            // The service is a router over a worker pool, so the pool comes
+            // with it — a router without workers dead-letters every ask.
             let _ = crate::service::spawn(&services.trouper_system);
+            let _ = crate::service::spawn_workers(&services.trouper_system);
         }
         ContextSizeActor {
             state: State::new(AppState::default()),
@@ -568,6 +618,88 @@ mod tests {
         (services, state, ask_count)
     }
 
+    // ── Flood under a slow consumer ───────────────────────────────────
+    //
+    // A recalculation is often already in flight when a fan-out starts: a
+    // `HistoryAppended` from the tool result armed the window, the tick
+    // fired, and the size actor is parked inside a slow `recalculate()`
+    // while the session actor begins publishing overrides. With a blocking
+    // inbox that park reaches back and parks the publisher. These tests
+    // arrange exactly that and assert what the publisher sees.
+    //
+    // One park interval and one deadline are shared by the A/B pair so the
+    // only thing that varies between them is the inbox policy.
+
+    /// How long the slow stub parks every ask. Deliberately longer than
+    /// [`FLOOD_DEADLINE`]: a consumer parked this long must be fatal to a
+    /// publisher behind a blocking inbox, and invisible to one behind an
+    /// unbounded inbox. In the wild the assembly that caused the stall ran
+    /// ~16 s; this only needs to outlast the deadline to prove the point.
+    const SLOW_PARK: std::time::Duration = std::time::Duration::from_millis(3_000);
+
+    /// How long the publisher gets to push the whole flood. An unbounded
+    /// inbox finishes in well under a second; a 64-slot blocking one stalls
+    /// for every `SLOW_PARK` the actor is parked, many times over.
+    const FLOOD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// How many overrides one flood pushes — the order of a real prune batch
+    /// on a multi-thousand-entry session, and far past any bounded inbox.
+    const FLOOD_LEN: usize = 5_000;
+
+    /// Spawns the slow stub and a size actor with the given inbox policy,
+    /// on one fake `Services`, with one entry to override.
+    async fn spawned_flood_actor(
+        mailbox: SizeMailbox,
+    ) -> (
+        jinn_kernel::Services,
+        State,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let services = jinn_kernel::Services::new_fake().await;
+        let (_, ask_count) =
+            crate::assembly_test_bridge::spawn_slow(&services.trouper_system, SLOW_PARK);
+        let state = State::new(AppState::default());
+        ContextSizeActor::spawn_with_mailbox(
+            &services.trouper_system,
+            state.clone(),
+            services.clone(),
+            mailbox,
+        );
+        settle().await;
+        seed_one_entry(&state);
+        (services, state, ask_count)
+    }
+
+    /// Like [`spawned_flood_actor`], but spawns the size actor through the
+    /// production `ContextSizeActor::spawn` — so the inbox under test is the
+    /// one production actually gets.
+    async fn spawned_production_flood_actor() -> (
+        jinn_kernel::Services,
+        State,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let services = jinn_kernel::Services::new_fake().await;
+        let (_, ask_count) =
+            crate::assembly_test_bridge::spawn_slow(&services.trouper_system, SLOW_PARK);
+        let state = State::new(AppState::default());
+        ContextSizeActor::spawn(&services.trouper_system, state.clone(), services.clone());
+        settle().await;
+        seed_one_entry(&state);
+        (services, state, ask_count)
+    }
+
+    /// Pushes `FLOOD_LEN` overrides as fast as the bus takes them, off the
+    /// test task so the test can race the publisher against a deadline.
+    fn flood(services: &jinn_kernel::Services, state: &State) -> tokio::task::JoinHandle<()> {
+        let services = services.clone();
+        let state = state.clone();
+        tokio::spawn(async move {
+            for _ in 0..FLOOD_LEN {
+                services.bus.publish(override_changed(&state)).await;
+            }
+        })
+    }
+
     /// Lets every spawned task and scheduled timer run to its next park.
     async fn settle() {
         for _ in 0..50 {
@@ -628,21 +760,21 @@ mod tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn five_thousand_overrides_ask_a_bounded_number_of_assemblies() {
-        // Given a spawned size actor with one entry to override.
-        let (services, state, ask_count) = spawned_debounce_actor().await;
-        seed_one_entry(&state);
+        // Given the slow stub and an unbounded size actor with one entry.
+        let (services, state, ask_count) = spawned_flood_actor(SizeMailbox::Unbounded).await;
 
         // When five thousand overrides are published back-to-back, and the
         // last window closes.
         //
-        // The size actor's mailbox is a 64-slot blocking inbox (the trouper
-        // default), so the publisher and the actor run in lock-step rather
-        // than the flood stacking up: a window may close mid-flood on a slow
-        // runner. The claim is therefore a bound, not an exact count — the
-        // pre-fix actor asked once per event (5,000 assemblies).
-        for _ in 0..5_000 {
-            services.bus.publish(override_changed(&state)).await;
-        }
+        // One override opens the window and the slow stub parks the first
+        // recalculation; the flood then lands while it is in flight. The
+        // claim is a bound, not an exact count: the pre-debounce actor asked
+        // once per event (5,000).
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
+        flood(&services, &state)
+            .await
+            .expect("the flood task must not panic");
         pass_window().await;
 
         // Then the ask count stays in the tens, not the thousands: cost is
@@ -656,26 +788,76 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn a_slow_assembly_never_parks_the_flood_publisher() {
+        // Given the slow stub (every ask parks for `SLOW_PARK`), the size
+        // actor through the production `spawn` (the unbounded inbox is
+        // whatever production ships, not what the test picks), and a
+        // recalculation already in flight.
+        let (services, state, _ask_count) = spawned_production_flood_actor().await;
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
+
+        // When the fan-out pushes five thousand overrides while that
+        // recalculation is still parked, and the publisher is raced against
+        // a two-second deadline.
+        let publisher = flood(&services, &state);
+
+        // Then every publish completes inside the deadline: the actor is
+        // parked on the slow ask and draining nothing, and the publisher
+        // does not wait on it.
+        tokio::time::timeout(FLOOD_DEADLINE, publisher)
+            .await
+            .expect("an unbounded inbox must never park the fan-out publisher on a recalculation in flight")
+            .expect("the flood task must not panic");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_blocking_mailbox_parks_the_flood_publisher() {
+        // Given the slow stub (every ask parks for `SLOW_PARK`), the size actor
+        // spawned with trouper's default 64-slot blocking inbox, and a
+        // recalculation already in flight: one override landed, the window
+        // closed, and the actor is parked inside the slow ask. This is the
+        // real shape — the stall in the wild began 2 ms into a fan-out that
+        // started while a recalc was already running, not 50 ms in.
+        let (services, state, _ask_count) = spawned_flood_actor(SizeMailbox::BlockingDefault).await;
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
+
+        // When the fan-out now pushes five thousand overrides while that
+        // recalculation is still parked, under a two-second deadline.
+        let publisher = flood(&services, &state);
+        let abort = publisher.abort_handle();
+
+        // Then the publisher is parked: the actor is not draining, its 64
+        // slots fill, and the next publish waits on the actor — once per
+        // slow ask, for as long as the fan-out lasts.
+        let outcome = tokio::time::timeout(FLOOD_DEADLINE, publisher).await;
+        assert!(
+            outcome.is_err(),
+            "a blocking inbox must park the fan-out publisher behind a recalculation in flight"
+        );
+        // Dropping a timed-out `JoinHandle` does not cancel its task; stop
+        // the parked flood explicitly so it does not outlive the test.
+        abort.abort();
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn a_flood_does_not_wedge_the_publisher() {
-        // Given a spawned size actor with one entry to override.
-        let (services, state, _ask_count) = spawned_debounce_actor().await;
-        seed_one_entry(&state);
+        // Given the slow stub, the production size actor, and a
+        // recalculation already parked on the slow ask.
+        let (services, state, _ask_count) = spawned_flood_actor(SizeMailbox::Unbounded).await;
+        services.bus.publish(override_changed(&state)).await;
+        pass_window().await;
 
         // When five thousand overrides are published and the publish side
         // is raced against a generous deadline.
-        let flood = {
-            let services = services.clone();
-            let state = state.clone();
-            tokio::spawn(async move {
-                for _ in 0..5_000 {
-                    services.bus.publish(override_changed(&state)).await;
-                }
-            })
-        };
+        let publisher = flood(&services, &state);
 
-        // Then every publish completed: the actor kept draining its mailbox
-        // instead of parking on an assembly behind each event.
-        tokio::time::timeout(std::time::Duration::from_secs(30), flood)
+        // Then every publish completed: the actor is parked and draining
+        // nothing, and the publisher never waited on it.
+        tokio::time::timeout(std::time::Duration::from_secs(30), publisher)
             .await
             .expect("the publisher must never be wedged by the recalc flood")
             .expect("the flood task must not panic");

@@ -363,6 +363,8 @@ impl Services {
     )]
     pub async fn spawn_context_assembly_for_test(&mut self) {
         let _ = jinn_context_assembly::service::spawn(&self.trouper_system);
+        // The service is a router over a worker pool; the pool comes with it.
+        let _ = jinn_context_assembly::service::spawn_workers(&self.trouper_system);
     }
 }
 

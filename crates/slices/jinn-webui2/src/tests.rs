@@ -18,7 +18,7 @@ use std::sync::Arc;
 use jinn_chat_input_msg::EnqueueUserMessage;
 use jinn_context_assembly_msg::ContextOverrideChanged;
 use jinn_core_types::{
-    ChatEntry, ChatEntryId, ChatEntryKind, ContextOverride, ModelSelection, PinPosition,
+    ChatEntry, ChatEntryId, ChatEntryKind, ContextOverride, ModelSelection, PinPosition, SessionId,
 };
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::State;
@@ -59,6 +59,17 @@ struct Harness {
     /// so one flag serves every dispatch the test makes, as the reader
     /// would hand the real one to each of a connection's dispatches.
     jump_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Delivers an override change the way production does: the handler marks
+/// the session dirty, then the flush tick reconciles it once. Tests call
+/// this so they exercise the coalesced path rather than the free `reconcile`.
+fn override_change_reaches_page(handle: &OutboundHandle, msg: &ContextOverrideChanged) {
+    let mut dirty = std::collections::HashSet::new();
+    crate::outbound::context_override_changed(&mut dirty, handle, msg);
+    for session_id in &dirty {
+        crate::outbound::reconcile(handle, session_id);
+    }
 }
 
 fn harness() -> Harness {
@@ -104,8 +115,15 @@ struct Seed {
 
 /// A harness over a registry, a session store, and a pre-seeded set of
 /// cells.
-fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed) -> Harness {
-    let (bus, audit) = BusService::new_recording();
+/// Builds the outbound actor's dependencies over a caller-chosen bus: the
+/// catalog cells, the seeded config, and the state they read. Shared by
+/// the recording harness (a bus that captures) and the spawned fixtures (a
+/// real fabric) so both exercise one deps shape.
+fn outbound_deps(
+    bus: BusService,
+    services: jinn_kernel::Services,
+    seed: &Seed,
+) -> (crate::outbound::OutboundActorDeps, State) {
     // One `Slices`, registered with the catalog once, is both the registry
     // the cells are resolved from and the one the state carries: the
     // frontend and the session map each attach it, so `tool_registry()` on
@@ -165,9 +183,6 @@ fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed)
     // One services: the config the seed writes is the config the handle
     // reads. A second `TestServices` would hand the handle a different
     // layer and every MCP row would read as unconfigured.
-    let services = jinn_kernel::TestServices::builder()
-        .providers(providers)
-        .build();
     seed_mcp_servers(&services.config, &seed.mcp_servers);
     if !seed.projects.is_empty() {
         services
@@ -182,27 +197,40 @@ fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed)
             .expect("the test config accepts the lifecycle list");
     }
 
-    let handle = OutboundHandle::new(crate::outbound::OutboundActorDeps {
-        state: state.clone(),
-        bus,
-        connections: ConnectionRegistry::default(),
-        revisions: RevisionTracker::default(),
-        settles: crate::settle::SettleTracker::default(),
-        config: services.config.clone(),
-        services,
-        provider_cell,
-        work_time_cell,
-        personas_cell,
-        mcp_runtime_cell,
-        applets_catalog_cell,
-        applets_picker_cell,
-        market_cell,
-        push: crate::push::notify::PushSender {
-            store: crate::push::store::PushStore::in_memory(),
-            contact: "mailto:test@example.com".to_owned(),
+    (
+        crate::outbound::OutboundActorDeps {
+            state: state.clone(),
+            bus,
+            connections: ConnectionRegistry::default(),
+            revisions: RevisionTracker::default(),
+            settles: crate::settle::SettleTracker::default(),
+            config: services.config.clone(),
+            services,
+            provider_cell,
+            work_time_cell,
+            personas_cell,
+            mcp_runtime_cell,
+            applets_catalog_cell,
+            applets_picker_cell,
+            market_cell,
+            push: crate::push::notify::PushSender {
+                store: crate::push::store::PushStore::in_memory(),
+                contact: "mailto:test@example.com".to_owned(),
+            },
+            session_picker_cell,
         },
-        session_picker_cell,
-    });
+        state,
+    )
+}
+
+fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed) -> Harness {
+    let (bus, audit) = BusService::new_recording();
+    let services = jinn_kernel::TestServices::builder()
+        .providers(providers)
+        .build();
+    let (deps, state) = outbound_deps(bus, services, seed);
+    let handle = OutboundHandle::new(deps);
+
     Harness {
         handle,
         audit,
@@ -211,10 +239,6 @@ fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed)
     }
 }
 
-/// Seeds the applets catalog cell with the given entries, in the order
-/// given, and folds the serving phase into the picker cell — the two writes
-/// the applets slice's own actors perform, done here by hand because no
-/// applets slice runs under the harness.
 fn seed_applets(
     catalog_cell: &jinn_slices::TypedCell<jinn_applets_msg::AppletsCatalog>,
     picker_cell: &jinn_slices::TypedCell<jinn_applets_msg::AppletsPickerState>,
@@ -3163,7 +3187,7 @@ async fn a_context_override_changed_event_upserts_the_entry_the_page_holds_diffe
         .session
         .active_session_mut()
         .set_entry_context_override_by_id(&entry_id, ContextOverride::ForcedExclude);
-    crate::outbound::context_override_changed(
+    override_change_reaches_page(
         &h.handle,
         &ContextOverrideChanged {
             session_id: active_id(&h.state),
@@ -3196,7 +3220,7 @@ async fn a_context_override_changed_event_for_another_session_sends_nothing() {
     let _ = drain(&mut inbox);
 
     // When an override event names a session the page is not viewing.
-    crate::outbound::context_override_changed(
+    override_change_reaches_page(
         &h.handle,
         &ContextOverrideChanged {
             session_id: jinn_core_types::SessionId::new(),
@@ -3241,7 +3265,7 @@ async fn a_context_override_changed_event_upserts_every_member_of_the_tool_loop(
         .session
         .active_session_mut()
         .set_entry_context_override_by_id(&result_id, ContextOverride::ForcedExclude);
-    crate::outbound::context_override_changed(
+    override_change_reaches_page(
         &h.handle,
         &ContextOverrideChanged {
             session_id: active_id(&h.state),
@@ -9263,4 +9287,249 @@ async fn an_endpoints_load_pushes_the_detail_only_to_the_pinned_model() {
 
     // Then nothing is pushed: the page is still on its spinner.
     assert!(drain(&mut inbox).is_empty());
+}
+
+// ── Override-change coalescing and inbox decoupling ─────────────────
+//
+// The session actor fans out one `ContextOverrideChanged` per changed
+// entry and awaits each publish. Troupe's default `Block` inbox parks the
+// SENDER on a full queue, so a slow outbound actor — one whose reconcile
+// is parked on the state lock, as it is during a prune burst — froze
+// every session's input and cancel. These tests spawn the real actor on a
+// real fabric and assert what the publisher sees.
+
+/// Pace between publishes so the burst spans several flush ticks: the
+/// tick's reconcile is what parks on the held lock, so the flood must
+/// still be arriving when a tick fires.
+const PACE: std::time::Duration = std::time::Duration::from_millis(2);
+/// Publish this many events between paces.
+const PACE_EVERY: usize = 20;
+
+/// How long the publisher gets to push the whole burst. Generous over the
+/// ~700 ms a parked publisher needs, so CI load cannot turn a pass into a
+/// timeout; the park itself is proven by `RELEASE_AT`, not by this.
+const FLOOD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When the held lock is released — the line between the two cases. Measured
+/// on this machine: the unbounded publisher finishes the 2,000-event burst in
+/// ~330 ms; the parked one in ~700 ms, i.e. the 500 ms hold plus the resume.
+/// 500 ms sits ~170 ms clear of each.
+const RELEASE_AT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The burst size: a prune round on a long session fans out hundreds.
+const BURST: usize = 2_000;
+
+/// A spawned outbound actor on a real fabric, with the harness deps, and
+/// the session the burst targets.
+struct SpawnedOutbound {
+    fabric: jinn_testutil::bus_harness::TestHarness,
+    services: jinn_kernel::Services,
+    state: State,
+    session_id: SessionId,
+    _handle: OutboundHandle,
+}
+
+impl SpawnedOutbound {
+    /// Tears the fabric down. Mandatory at the end of every spawned test:
+    /// a `Block` actor left parked on a held lock, or a self-perpetuating
+    /// tick left running, keeps the test runtime from ever going idle.
+    fn shutdown(self) {
+        self.fabric.system().shutdown();
+    }
+}
+
+async fn spawned_outbound(mailbox: crate::outbound::OutboundMailbox) -> SpawnedOutbound {
+    use jinn_kernel::common::bus::HarnessServices as _;
+    let fabric = jinn_testutil::bus_harness::TestHarness::new().await;
+    let services = fabric.services().await;
+    let (deps, state) = outbound_deps(fabric.bus(), services.clone(), &Seed::default());
+    let session_id = active_id(&state);
+    let handle = crate::outbound::spawn_with_mailbox(fabric.system(), deps, mailbox);
+    SpawnedOutbound {
+        fabric,
+        services,
+        state,
+        session_id,
+        _handle: handle,
+    }
+}
+
+fn override_burst(session_id: &SessionId, count: usize) -> Vec<ContextOverrideChanged> {
+    std::iter::repeat_with(|| ContextOverrideChanged {
+        session_id: session_id.clone(),
+        entry_id: ChatEntryId::new(),
+    })
+    .take(count)
+    .collect()
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_override_burst_never_parks_the_publisher() {
+    // Given an unbounded outbound actor whose flush tick's reconcile is
+    // parked on a held state lock, and the burst published across it.
+    let (elapsed, _) = time_flood(crate::outbound::OutboundMailbox::Unbounded).await;
+
+    // Then the publisher finished well before the lock was ever released:
+    // an unbounded inbox never pushes back, parked consumer or not.
+    assert!(
+        elapsed < RELEASE_AT,
+        "the publisher waited on the outbound actor: {elapsed:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocking_outbound_inbox_parks_the_publisher() {
+    // Given trouper's default inbox. The handler is O(1); it is the flush
+    // TICK's reconcile that parks on the state read lock, and a parked
+    // actor with a 64-slot Block inbox fills it and then holds the sender.
+    let (elapsed, completed) = time_flood(crate::outbound::OutboundMailbox::BlockingDefault).await;
+
+    // Then the publisher could not finish until the lock was released: it
+    // was parked for the whole hold. Measured, not inferred from a hang —
+    // the flood always completes, so no parked task survives teardown.
+    assert!(
+        completed,
+        "the flood must complete once the lock is released: {elapsed:?}"
+    );
+    assert!(
+        elapsed >= RELEASE_AT,
+        "a blocking inbox must park the publisher: {elapsed:?}"
+    );
+}
+
+/// Runs the burst against a spawned outbound actor with the state lock
+/// held, releasing the lock from an independent timer task at
+/// `RELEASE_AT` so a parked publisher resumes and completes normally.
+/// Returns (elapsed, completed). Never cancels a publish mid-send: a
+/// cancelled kanal sender inside trouper's broadcast orphans the actor's
+/// wake and keeps the test runtime alive.
+async fn time_flood(mailbox: crate::outbound::OutboundMailbox) -> (std::time::Duration, bool) {
+    let spawned = spawned_outbound(mailbox).await;
+    // The hold is released on its own OS thread at RELEASE_AT. Nothing the
+    // test runtime owns can strand it: a tokio-owned releaser is dropped
+    // with the runtime, and the lock thread would then block the multi-
+    // thread runtime's own drop forever.
+    let release_thread = hold_state_lock(spawned.state.clone(), RELEASE_AT);
+    let burst = override_burst(&spawned.session_id, BURST);
+
+    let started = std::time::Instant::now();
+    let completed = tokio::time::timeout(FLOOD_DEADLINE, flood(&spawned, burst))
+        .await
+        .is_ok();
+    let elapsed = started.elapsed();
+
+    spawned.shutdown();
+    release_thread.join().expect("the lock thread exits");
+    (elapsed, completed)
+}
+
+/// Holds the state write lock on a dedicated OS thread for `hold`, then
+/// releases it and exits. The actor's reconcile takes the read lock, so
+/// this is what parks it. Returns the thread so the test can join it.
+fn hold_state_lock(state: State, hold: std::time::Duration) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let _guard = state.write();
+        std::thread::sleep(hold);
+    })
+}
+
+/// Publishes the burst paced so it spans at least one flush tick. Tokio's
+/// sleep granularity is ~1 ms, so pacing every event would make the flood
+/// itself exceed the deadline; pace every `PACE_EVERY` events instead.
+async fn flood(spawned: &SpawnedOutbound, burst: Vec<ContextOverrideChanged>) {
+    for (n, event) in burst.into_iter().enumerate() {
+        spawned.services.bus.publish(event).await;
+        if n % PACE_EVERY == 0 {
+            tokio::time::sleep(PACE).await;
+        }
+    }
+}
+
+#[rstest::rstest]
+#[test]
+fn an_override_burst_reconciles_once_per_tick() {
+    // Given a session with three entries, a connected page, and 50
+    // override events arriving inside one tick.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    push(&h.state, ChatEntry::user("one"));
+    push(&h.state, ChatEntry::user("two"));
+    push(&h.state, ChatEntry::user("three"));
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+    let _ = drain(&mut inbox);
+    let mut dirty = std::collections::HashSet::new();
+
+    // When 50 events mark the session dirty.
+    for event in override_burst(&active_id(&h.state), 50) {
+        crate::outbound::context_override_changed(&mut dirty, &h.handle, &event);
+    }
+
+    // Then exactly one session is queued for one reconcile — the set
+    // collapsed the burst.
+    assert_eq!(dirty.len(), 1);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_single_override_still_reconciles() {
+    // Given a page holding one entry.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    push(&h.state, ChatEntry::user("before"));
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+    let _ = drain(&mut inbox);
+    let entry_id = h.state.read().session.active_session().history()[0]
+        .id
+        .clone();
+
+    // When one override changes and the tick drains.
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_entry_context_override_by_id(&entry_id, ContextOverride::ForcedExclude);
+    override_change_reaches_page(
+        &h.handle,
+        &ContextOverrideChanged {
+            session_id: active_id(&h.state),
+            entry_id: entry_id.clone(),
+        },
+    );
+
+    // Then exactly one upsert reaches the page.
+    let frames = drain(&mut inbox);
+    assert!(matches!(frames.as_slice(), [ServerMsg::EntryUpsert(_)]));
+}
+
+#[rstest::rstest]
+#[test]
+fn an_override_after_the_tick_marks_dirty_again() {
+    // Given a tick has just drained the dirty set.
+    let h = harness();
+    let mut dirty = std::collections::HashSet::new();
+    crate::outbound::context_override_changed(
+        &mut dirty,
+        &h.handle,
+        &ContextOverrideChanged {
+            session_id: active_id(&h.state),
+            entry_id: ChatEntryId::new(),
+        },
+    );
+    let drained = std::mem::take(&mut dirty);
+    assert_eq!(drained.len(), 1);
+
+    // When a later event arrives for the same session.
+    crate::outbound::context_override_changed(
+        &mut dirty,
+        &h.handle,
+        &ContextOverrideChanged {
+            session_id: active_id(&h.state),
+            entry_id: ChatEntryId::new(),
+        },
+    );
+
+    // Then it is queued again — draining does not silence the session.
+    assert_eq!(dirty.len(), 1);
 }
