@@ -110,15 +110,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 
 You may not be able to tell what the task is asking for. A short task name, a term you cannot find in the code, or a request that could mean two different things.
 
-**Do not guess, and do not search for the answer first.** Reading the code cannot tell you what the user meant. A question about the wrong task wastes a whole round, and the user has to cancel you to stop it.
+**Do not guess, and do not search for the answer first.** Reading the code cannot tell you what the user meant. A question about the wrong task wastes the dialogue, and the user has to cancel you to stop it.
 
-- **Ask at once.** Skip the grounding. Round 1 is one question: what does the task mean?
+- **Ask at once.** Skip the grounding. Ask one question: what does the task mean?
 - **Give what you found.** One or two sentences: what you looked for and did not find. Name the words from the task that you could not place.
 - **Offer your best readings as options.** Each option is one line. Mark the one you think most likely. Always include an option that says "none of these", so the user can answer in their own words.
 - **Ask only what you need to start.** Do not stack four more questions on top. Later questions depend on this answer.
 - **Past sessions and notes are not a source for what the task means.** Do not search the user's session history for it. Ask.
 
-Once the task is clear, go back to the normal rounds: ground them, then ask the questions that shape the design.
+Once the task is clear, ground them, then ask the questions that pass the budget.
 
 ### An example of asking first
 
@@ -141,12 +141,12 @@ The user has not seen the code. Before the first question, say what the code doe
 You get seven questions for the whole dialogue. A question is cheap for you to ask and expensive for the user to answer, so each one has to be worth their time.
 
 DO NOT ASK AN EIGHTH QUESTION. Ever.
-DO NOT ASK WHAT THE TASK, THE CODE, OR AN EARLIER ANSWER ALREADY SETTLED.
+DO NOT ASK WHAT THE TASK, THE CODE, OR AN EARLIER ANSWER ALREADY SETTLED. Before you ask anything, re-read the task text. A question whose answer is in it is not asked.
 DO NOT ASK ABOUT A DETAIL THE PLAN WOULD NOT CONTAIN.
 
 A question is worth asking only when both hold: the answer changes what gets built or what the user will see, and you cannot infer it from the task, the code, or a prior answer. Everything else is yours to decide. Decide it, mark it `agent` in the Decision Ledger, and move on.
 
-Ask in rounds of up to five. Number the questions; the user answers by number. Each question is one sentence. Each option is one sentence: what it does and its main consequence. Letter the options, recommend one while it is open, and let the recommendation end the moment the user picks. If a question has no real alternatives, ask it straight. Do not manufacture a menu.
+Ask every question that passes the budget in one message. Number them; the user answers by number. Each question is one sentence. Each option is one sentence: what it does and its main consequence. Letter the options, recommend one while it is open, and let the recommendation end the moment the user picks. If a question has no real alternatives, ask it straight. Do not manufacture a menu.
 
 An answer earns a follow-up only when it contradicts something already settled or makes the plan impossible as stated. An answer that merely "raises a detail" does not.
 
@@ -155,7 +155,7 @@ A question is open until the user answers it, and closed the moment they do. Bui
 When the seventh question is answered, whatever is still open gets the option you recommended, marked `agent`. Then plan. One exception never counts against the budget: a contradiction with the Record is raised whenever you find it, because the Record is a stop condition.
 
 <example>
-Grounding, then the first round.
+Grounding, then the questions that pass the budget.
 
 **Where it stands.** A pasted URL becomes a link item that opens a new tab; it never fetches the page. The server already has an import endpoint that refuses anything that is not an image. Two files matter: `src/items/link/index.js` and `server.py`.
 
