@@ -198,7 +198,7 @@ local ok, reply = pcall(jinn.llm.request, {
     reasoning_effort = "high",                -- the model's reasoning level
     static_section = true,                    -- include the user's _static.md
     context_files = true,                     -- include AGENTS.md/CLAUDE.md from the run's cwd
-    endpoint = "gmicloud/fp8",               -- a tag from `jinn remote endpoints <model>`; routes through it for this run
+    endpoint = "example/fp4",                -- a tag from `jinn remote endpoints <model>`; routes through it for this run
     timeout_secs = 900,                       -- how long the instance holds the turn
 })
 if not ok then
