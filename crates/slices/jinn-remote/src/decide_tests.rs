@@ -699,7 +699,9 @@ async fn caller_with_nodes(n: usize, cost: f64) -> (RunCtx, jinn_core_types::Ses
 }
 
 /// The map of sessions a tree is aggregated over, read out of state.
-fn sessions_of(state: &State) -> std::collections::HashMap<jinn_core_types::SessionId, ChatSessionState> {
+fn sessions_of(
+    state: &State,
+) -> std::collections::HashMap<jinn_core_types::SessionId, ChatSessionState> {
     state
         .read()
         .session
