@@ -185,9 +185,7 @@ pub enum Commands {
     /// Serve a bundled MCP server.
     ///
     /// Each subcommand runs one bundled server as a child process over
-    /// stdio, driven by jinn's MCP subsystem (see `[mcp]` entries in
-    /// jinn.toml). Not a TUI command: the process stays on the terminal
-    /// until the client disconnects.
+    /// stdio, driven by jinn's MCP subsystem
     Mcp {
         /// The mcp subcommand to run.
         #[command(subcommand)]
@@ -198,8 +196,7 @@ pub enum Commands {
     ///
     /// Discovers instances through the registry file each running jinn
     /// maintains (pid, port, working directory) and delivers a message
-    /// into a live session. Not a TUI command: a short-lived HTTP
-    /// client that needs no config or session store.
+    /// into a live session.
     Remote {
         /// The remote subcommand to run.
         #[command(subcommand)]
@@ -358,9 +355,10 @@ pub enum RemoteCommands {
 
     /// List the running jinn instances a client can reach.
     Instances,
-    /// List the routing tags a model can be sent through, one per line,
-    /// with the pinned one marked `*`. Read from the instance, so it is
-    /// the same list `/run`'s `endpoint` knob validates against.
+    /// List the routing tags a model can be sent through.
+    ///
+    /// Those marked with `*` are configured to be used whenever the model is selected. This can be
+    /// changed in the TUI or by editing `providers.toml`
     Endpoints {
         /// The model, as `/run` names it.
         model: String,
