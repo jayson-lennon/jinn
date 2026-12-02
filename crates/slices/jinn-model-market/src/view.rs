@@ -430,11 +430,19 @@ fn render_mode_table(
             Some(rows) => {
                 let model = model_listing_row(data, ui);
                 let header = detail_header_row(ui, theme);
+                let pinned = data.detail.as_ref().and_then(|d| d.pinned_endpoint.clone());
                 let rendered: Vec<Row<'static>> = rows
                     .iter()
                     .enumerate()
                     .map(|(idx, row)| {
-                        detail_table_row(row, model, idx == ui.detail_selection, ui, theme)
+                        detail_table_row(
+                            row,
+                            model,
+                            pinned.as_deref(),
+                            idx == ui.detail_selection,
+                            ui,
+                            theme,
+                        )
                     })
                     .collect();
                 let table = Table::new(
@@ -625,16 +633,30 @@ fn table_row(row: &MarketRow, selected: bool, ui: &MarketUiState, theme: &Theme)
 
 /// One detail-mode row: the mode's columns for the sentinel or one
 /// endpoint, with the same selection styling as the table.
+///
+/// The ENDPOINT column leads with the two markers the endpoint picker uses
+/// — the star for the model's pin, the circle for the session's route — read
+/// off the detail's stamped pin and the opener's stamped session route. The
+/// session's route follows the dispatch precedence: its own override when it
+/// carries one, else the pin.
 fn detail_table_row(
     row: &DetailRow,
     model: Option<&MarketRow>,
+    pinned: Option<&str>,
     selected: bool,
     ui: &MarketUiState,
     theme: &Theme,
 ) -> Row<'static> {
     let cells: Vec<Cell<'static>> = DETAIL_COLUMNS
         .iter()
-        .map(|col| Cell::from((col.cell)(row, model, ui, theme)))
+        .map(|col| {
+            let line = (col.cell)(row, model, ui, theme);
+            if col.sort == DetailSort::Endpoint {
+                Cell::from(endpoint_markers_line(row, pinned, ui, theme, line))
+            } else {
+                Cell::from(line)
+            }
+        })
         .collect();
     let mut rendered = Row::new(cells);
     if selected {
@@ -645,6 +667,33 @@ fn detail_table_row(
         );
     }
     rendered
+}
+
+/// The ENDPOINT cell's line with the two markers prepended.
+///
+/// The row's own tag — `None` for the Default sentinel — is the pin when it
+/// equals the detail's stamped pin, and is the session's route when it equals
+/// the session's effective route. The two facts are independent, so one row
+/// can carry both.
+fn endpoint_markers_line(
+    row: &DetailRow,
+    pinned: Option<&str>,
+    ui: &MarketUiState,
+    theme: &Theme,
+    line: Line<'static>,
+) -> Line<'static> {
+    let tag = match row {
+        DetailRow::Default => None,
+        DetailRow::Endpoint(endpoint) => Some(endpoint.tag.as_str()),
+    };
+    let is_pinned = tag.is_some() && tag == pinned;
+    let effective = ui.session_endpoint.as_deref().or(pinned);
+    let is_session_route = tag == effective;
+    let (star, circle) =
+        jinn_provider_selection_msg::endpoint::endpoint_markers(is_pinned, is_session_route, theme);
+    let mut spans = vec![star, circle];
+    spans.extend(line.spans);
+    Line::from(spans)
 }
 
 /// The MODEL column as a line: `author/slug` in the row's base style,

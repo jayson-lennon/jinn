@@ -284,6 +284,7 @@ fn two_endpoints() -> MarketDetail {
             endpoint_row("slow", 1e-6, Some(900.0)),
             endpoint_row("fast", 3e-6, Some(100.0)),
         ],
+        pinned_endpoint: None,
     }
 }
 

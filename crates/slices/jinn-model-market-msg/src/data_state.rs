@@ -67,6 +67,14 @@ pub struct MarketDetail {
     pub model_id: String,
     /// One row per listing endpoint.
     pub endpoints: Vec<crate::row::MarketEndpointRow>,
+    /// The routing tag pinned for this model in `providers.toml`, stamped by
+    /// the actor that wrote the detail. `None` when the model auto-routes.
+    ///
+    /// A render-time fact the view cannot look up itself: the pin lives in
+    /// the registry, behind `Services`, and the render path has only the
+    /// cells. Carrying it on the detail is what lets the detail rows mark
+    /// the pinned endpoint with the same star the endpoint picker uses.
+    pub pinned_endpoint: Option<String>,
 }
 
 /// The data cell's slot key, registered by the cell catalog before any

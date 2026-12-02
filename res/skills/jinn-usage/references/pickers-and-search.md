@@ -16,7 +16,7 @@ also listed under the `<leader>s` group in the which-key popup (`?`).
 | `<leader>sM` | MCP server       | Enable/disable/restart MCP servers (inspector)        |
 | `<leader>sh` | Theme            | UI theme                                              |
 | `<leader>sr` | Reasoning effort | Model reasoning-effort level                          |
-| `<leader>sE` | Endpoint         | OpenRouter routing endpoint pin                       |
+| `<leader>sE` | Endpoint         | OpenRouter routing: the session's route and the model's pin |
 | `<leader>sp` | Project          | Curated project dirs for quick session creation       |
 | `<leader>sl` | Lifecycle        | Lifecycle recipes for new sessions                    |
 | `<leader>sb` | Bot              | Saved bots from `jinn.toml` (`[[bot.entry]]`)         |
@@ -65,8 +65,11 @@ highlights:
   to how the picker opened. `<c-r>` restarts, `<c-t>` flips the preview pane
   between live status/logs and the server's tool list (details in
   `mcp-servers.md`).
-- **Endpoint**: `<c-r>` re-fetches OpenRouter endpoint listings (see
-  `models-and-providers.md`).
+- **Endpoint**: `<enter>` routes this session through the highlighted
+  endpoint; `<c-enter>` also pins it as the model's default; either key on
+  "Default (auto-route)" clears what it sets. `<c-r>` re-fetches OpenRouter
+  endpoint listings. A `★` marks the pinned row and a `●` the row this
+  session routes through (see `models-and-providers.md`).
 - **Bot**: `<enter>` attaches the highlighted saved bot to the active
   session. `<c-a>` attaches and keeps the picker open. `<c-enter>` spawns it
   as a **standalone** bot (roots its own tree) in its own session and

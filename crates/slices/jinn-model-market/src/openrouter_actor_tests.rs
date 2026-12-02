@@ -403,6 +403,7 @@ async fn refresh_all_drops_every_cache() {
         let displayed = jinn_model_market_msg::MarketDetail {
             model_id: "openrouter/test/model".to_owned(),
             endpoints: Vec::new(),
+            pinned_endpoint: None,
         };
         world.data.update(|d| d.detail = Some(displayed));
         let recorder = world.models_recorder().await;

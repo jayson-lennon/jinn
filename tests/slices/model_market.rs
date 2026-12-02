@@ -840,6 +840,7 @@ fn enter_into_a_cached_detail_publishes_nothing() {
         d.detail = Some(jinn_model_market_msg::MarketDetail {
             model_id: "openrouter/a/small".to_owned(),
             endpoints: vec![],
+            pinned_endpoint: None,
         });
     });
 
@@ -888,6 +889,7 @@ fn detail_fixture(wired: &mut Wired) {
                     overrides: Vec::new(),
                 },
             ],
+            pinned_endpoint: None,
         });
     });
 }
@@ -910,54 +912,43 @@ fn drill_in(wired: &mut Wired) {
 }
 
 #[rstest::rstest]
-fn enter_on_the_default_row_publishes_the_model_only_triple() {
+fn enter_on_the_default_row_switches_the_model_and_clears_the_sessions_route() {
     // Given detail mode with the Default sentinel highlighted.
     let mut wired = Wired::new();
     drill_in(&mut wired);
     assert_eq!(wired.ui().read().detail_selection, 0);
 
     // When ENTER fires.
-    let mut result = wired.press("confirm-model-market", "switch/pin");
+    let mut result = wired.press(
+        "confirm-model-market",
+        "switch to the model and route the session",
+    );
 
-    // Then the quad publishes: the pinned model's ProviderSwitch, the
-    // SetLastModel update, the pin-clearing SetEndpointDefault (tag
-    // None), and the handler popped the scope. The write-back, save,
-    // and registry round-trip behind that command are
-    // `openrouter_actor.rs`'s existing `SetEndpointDefault` tests; the
-    // picker-side reflection of the pin is
-    // `endpoint_loader.rs::build_endpoint_entries_prepends_sentinel_and_marks_pinned_active`.
+    // Then the switch publishes and the route is cleared, with no pin
+    // written — `<enter>` touches this session only. The write-back
+    // behind the route command is `provider_actor.rs`'s
+    // `session_endpoint_tests`; the pin path is `<c-enter>`'s.
     assert_eq!(
         result.message_names,
-        vec!["ProviderSwitch", "UpdateAppState", "SetEndpointDefault"]
+        vec!["ProviderSwitch", "UpdateAppState", "SetSessionEndpoint"]
     );
-    // Both payload asserts decode from one drain — the closures are
-    // `FnOnce`, so a single pass reads every message, filtered per type.
     let drained = drain_payloads(&mut result);
-    let switch_payload = drained
+    let route_payload = drained
         .iter()
-        .find(|(name, _)| *name == "ProviderSwitch")
+        .find(|(name, _)| *name == "SetSessionEndpoint")
         .map(|(_, payload)| payload.clone())
-        .expect("ProviderSwitch publishes");
-    let switch_decodes: jinn_provider_selection_msg::ProviderSwitch =
-        serde_json::from_value(switch_payload).expect("ProviderSwitch decodes");
+        .expect("SetSessionEndpoint publishes");
+    let route: jinn_provider_selection_msg::SetSessionEndpoint =
+        serde_json::from_value(route_payload).expect("SetSessionEndpoint decodes");
     assert_eq!(
-        switch_decodes.provider_id,
-        jinn_core_types::model_selection::ModelSelection::Single("openrouter/a/small".to_owned())
+        route.tag, None,
+        "the Default row clears the session's route"
     );
-    let pin_payload = drained
-        .iter()
-        .find(|(name, _)| *name == "SetEndpointDefault")
-        .map(|(_, payload)| payload.clone())
-        .expect("SetEndpointDefault publishes");
-    let pinned: jinn_provider_selection_msg::SetEndpointDefault =
-        serde_json::from_value(pin_payload).expect("SetEndpointDefault decodes");
-    assert_eq!(pinned.model, "openrouter/a/small");
-    assert_eq!(pinned.tag, None, "the Default row clears any pin");
     assert_eq!(wired.state.frontend.scope(), jinn_slices::FocusScope::Input);
 }
 
 #[rstest::rstest]
-fn enter_on_a_provider_row_pins_that_endpoint() {
+fn enter_on_a_provider_row_switches_the_model_and_routes_the_session() {
     // Given detail mode with the highlight on the second displayed
     // provider row.
     let mut wired = Wired::new();
@@ -965,27 +956,29 @@ fn enter_on_a_provider_row_pins_that_endpoint() {
     wired.ui().update(|s| s.detail_selection = 2);
 
     // When ENTER fires.
-    let mut result = wired.press("confirm-model-market", "switch/pin");
+    let mut result = wired.press(
+        "confirm-model-market",
+        "switch to the model and route the session",
+    );
 
-    // Then the same triple publishes but the pin carries the
-    // endpoint's routing tag (empty string is still Some).
+    // Then the same three publish but the route carries the endpoint's
+    // routing tag (empty string is still Some), and no pin is written.
     assert_eq!(
         result.message_names,
-        vec!["ProviderSwitch", "UpdateAppState", "SetEndpointDefault"]
+        vec!["ProviderSwitch", "UpdateAppState", "SetSessionEndpoint"]
     );
-    let pins = drain_payloads(&mut result);
-    let pin_payload = pins
+    let drained = drain_payloads(&mut result);
+    let route_payload = drained
         .iter()
-        .find(|(name, _)| *name == "SetEndpointDefault")
+        .find(|(name, _)| *name == "SetSessionEndpoint")
         .map(|(_, payload)| payload.clone())
-        .expect("SetEndpointDefault publishes");
-    let pinned: jinn_provider_selection_msg::SetEndpointDefault =
-        serde_json::from_value(pin_payload).expect("SetEndpointDefault decodes");
-    assert_eq!(pinned.model, "openrouter/a/small");
+        .expect("SetSessionEndpoint publishes");
+    let route: jinn_provider_selection_msg::SetSessionEndpoint =
+        serde_json::from_value(route_payload).expect("SetSessionEndpoint decodes");
     assert_eq!(
-        pinned.tag,
+        route.tag,
         Some("azure/us-east".to_owned()),
-        "the pin follows the RENDERED row: the fixture's fetch order is [Azure, \
+        "the route follows the RENDERED row: the fixture's fetch order is [Azure, \
          Lambda] but the PROJ-ascending view renders [Default, Lambda, Azure], \
          so cursor index 2 is Azure"
     );
@@ -993,19 +986,31 @@ fn enter_on_a_provider_row_pins_that_endpoint() {
 }
 
 #[rstest::rstest]
-fn confirm_detail_pins_the_row_the_cursor_names_not_the_fetch_order() {
-    // Given detail mode over the detail_fixture — fetch order [Azure,
-    // Lambda], rendered PROJ-ascending order [Default, Lambda, Azure] —
-    // with the cursor on index 2. Fetch order names Lambda there; the
-    // rendered projection names Azure.
+fn ctrl_enter_on_a_provider_row_publishes_switch_pin_then_route() {
+    // Given detail mode with the cursor on index 2 — Azure in the
+    // rendered order.
     let mut wired = Wired::new();
     drill_in(&mut wired);
     wired.ui().update(|s| s.detail_selection = 2);
 
-    // When ENTER fires.
-    let mut result = wired.press("confirm-model-market", "switch/pin");
+    // When CTRL+ENTER fires.
+    let mut result = wired.press(
+        "confirm-model-market-pin",
+        "switch to the model, pin the endpoint, and route the session",
+    );
 
-    // Then the pin carries Azure's tag — the row the cursor sat on.
+    // Then the four publish in order: the switch, the remembered model,
+    // the pin, and the route — so the pin is in place before the
+    // session is persisted with its route.
+    assert_eq!(
+        result.message_names,
+        vec![
+            "ProviderSwitch",
+            "UpdateAppState",
+            "SetEndpointDefault",
+            "SetSessionEndpoint"
+        ]
+    );
     let drained = drain_payloads(&mut result);
     let pin_payload = drained
         .iter()
@@ -1022,15 +1027,81 @@ fn confirm_detail_pins_the_row_the_cursor_names_not_the_fetch_order() {
 }
 
 #[rstest::rstest]
-fn confirm_detail_at_the_fetch_order_twin_pins_the_untagged_row() {
-    // Given the same fixture with the cursor on index 1 — Lambda in the
+fn ctrl_enter_on_the_default_row_clears_the_pin_and_the_route() {
+    // Given detail mode with the Default sentinel highlighted.
+    let mut wired = Wired::new();
+    drill_in(&mut wired);
+
+    // When CTRL+ENTER fires.
+    let mut result = wired.press(
+        "confirm-model-market-pin",
+        "switch to the model, pin the endpoint, and route the session",
+    );
+
+    // Then the pin and the route are both cleared.
+    assert_eq!(
+        result.message_names,
+        vec![
+            "ProviderSwitch",
+            "UpdateAppState",
+            "SetEndpointDefault",
+            "SetSessionEndpoint"
+        ]
+    );
+    let drained = drain_payloads(&mut result);
+    let pin_payload = drained
+        .iter()
+        .find(|(name, _)| *name == "SetEndpointDefault")
+        .map(|(_, payload)| payload.clone())
+        .expect("SetEndpointDefault publishes");
+    let pinned: jinn_provider_selection_msg::SetEndpointDefault =
+        serde_json::from_value(pin_payload).expect("SetEndpointDefault decodes");
+    assert_eq!(pinned.tag, None, "the Default row clears the pin");
+    let route_payload = drained
+        .iter()
+        .find(|(name, _)| *name == "SetSessionEndpoint")
+        .map(|(_, payload)| payload.clone())
+        .expect("SetSessionEndpoint publishes");
+    let route: jinn_provider_selection_msg::SetSessionEndpoint =
+        serde_json::from_value(route_payload).expect("SetSessionEndpoint decodes");
+    assert_eq!(
+        route.tag, None,
+        "the Default row clears the session's route"
+    );
+}
+
+#[rstest::rstest]
+fn ctrl_enter_in_table_mode_publishes_nothing_and_stays_open() {
+    // Given the popup in table mode, before any drill-in.
+    let mut wired = Wired::new();
+    wired.press("open-model-market", "search openrouter models");
+    assert!(wired.ui().read().detail_model.is_none());
+
+    // When CTRL+ENTER fires.
+    let result = wired.press(
+        "confirm-model-market-pin",
+        "switch to the model, pin the endpoint, and route the session",
+    );
+
+    // Then nothing publishes, no detail is pinned, and the popup
+    // stays open — the drill-in stays `<enter>`'s job.
+    assert!(result.message_names.is_empty(), "nothing publishes");
+    assert!(wired.ui().read().detail_model.is_none());
+}
+
+#[rstest::rstest]
+fn ctrl_enter_at_the_fetch_order_twin_pins_the_untagged_row() {
+    // Given detail mode with the cursor on index 1 — Lambda in the
     // rendered order, Azure in fetch order.
     let mut wired = Wired::new();
     drill_in(&mut wired);
     wired.ui().update(|s| s.detail_selection = 1);
 
-    // When ENTER fires.
-    let mut result = wired.press("confirm-model-market", "switch/pin");
+    // When CTRL+ENTER fires.
+    let mut result = wired.press(
+        "confirm-model-market-pin",
+        "switch to the model, pin the endpoint, and route the session",
+    );
 
     // Then the pin carries Lambda's EMPTY tag — proving the projection
     // (not the fixture layout) decides which endpoint pins.
@@ -1657,13 +1728,17 @@ fn footer_renders_the_advertised_keys() {
     let buffer = render_to_buffer(&wired, 120, 40);
 
     // Then the popup's footer carries every advertised key and label
-    // across its two rows, in MARKET_BINDINGS order split 7/6.
+    // across its two rows, in MARKET_BINDINGS order split 7/7.
     let upper = row_text(&buffer, popup.y + popup.height - 3, popup.width);
     let lower = row_text(&buffer, popup.y + popup.height - 2, popup.width);
     let footer = format!("{upper}\n{lower}");
     assert!(
-        footer.contains("<enter>"),
-        "footer shows the confirm key, got: {footer:?}"
+        footer.contains("<enter> switch+route"),
+        "footer shows the session confirm, got: {footer:?}"
+    );
+    assert!(
+        footer.contains("<c-enter> switch+pin"),
+        "footer shows the pin confirm, got: {footer:?}"
     );
     assert!(
         footer.contains("<esc>"),
@@ -1674,7 +1749,7 @@ fn footer_renders_the_advertised_keys() {
         "footer shows the refresh key, got: {footer:?}"
     );
     assert!(
-        footer.contains("<pgdn>"),
+        footer.contains("<pgup>"),
         "footer shows the page key, got: {footer:?}"
     );
 }
@@ -2401,6 +2476,7 @@ fn detail_loading_renders_a_loading_line_and_no_header() {
         d.detail = Some(jinn_model_market_msg::MarketDetail {
             model_id: "openrouter/b/big".to_owned(),
             endpoints: vec![],
+            pinned_endpoint: None,
         });
     });
 
@@ -2520,7 +2596,7 @@ fn filter_glyph_renders_gt_with_and_without_the_cursor() {
 }
 
 #[rstest::rstest]
-fn footer_in_detail_mode_advertises_switch_pin() {
+fn footer_in_detail_mode_advertises_both_confirms() {
     // Given detail mode.
     let mut wired = Wired::new();
     drill_in(&mut wired);
@@ -2537,11 +2613,15 @@ fn footer_in_detail_mode_advertises_switch_pin() {
         row_text(&buffer, popup.y + popup.height - 2, popup.width)
     );
 
-    // Then the enter entry reads `switch/pin` — truthful in both modes
-    // — and no bare `switch` label stands alone.
+    // Then both confirms are advertised with their mode-truthful
+    // labels, and no bare `switch` label stands alone.
     assert!(
-        footer.contains("<enter> switch/pin"),
-        "the footer advertises switch/pin, got: {footer:?}"
+        footer.contains("<enter> switch+route"),
+        "the footer advertises switch+route, got: {footer:?}"
+    );
+    assert!(
+        footer.contains("<c-enter> switch+pin"),
+        "the footer advertises switch+pin, got: {footer:?}"
     );
     assert!(
         !footer.contains("switch "),
@@ -2584,6 +2664,7 @@ fn table_mode_uses_the_full_height_after_the_pane_gone() {
                     quantization: None,
                     overrides: Vec::new(),
                 }],
+                pinned_endpoint: None,
             });
         });
         wired
@@ -2673,11 +2754,15 @@ fn footer_renders_the_same_split_at_a_wide_width() {
     let upper = row_text(&buffer, popup.y + popup.height - 3, popup.width);
     let lower = row_text(&buffer, popup.y + popup.height - 2, popup.width);
 
-    // Then the same 7/6 split holds — width never moves an entry
-    // between rows. `<enter>` stays upper, `?` stays lower.
+    // Then the same 7/7 split holds — width never moves an entry
+    // between rows. Both confirms stay upper, `<c-r>` and `?` stay lower.
     assert!(
-        upper.contains("<enter>") && upper.contains("<c-r>"),
+        upper.contains("<enter>") && upper.contains("<c-enter>"),
         "the upper row keeps its entries at width, got: {upper:?}"
+    );
+    assert!(
+        lower.contains("<c-r>"),
+        "the lower row keeps the refresh entry at width, got: {lower:?}"
     );
     assert!(
         lower.contains("? help"),

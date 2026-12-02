@@ -8,13 +8,16 @@
 //! benchmark scores joined by name — the Epoch Capabilities Index and
 //! the Vals Index overall accuracy. The popup is
 //! two-state: ENTER drills into the highlighted model's *detail mode* —
-//! its provider endpoints as table rows, Default (auto-route) first —
-//! where ENTER on a row switches the session model through the same
-//! `ProviderSwitch` crossing the provider picker publishes and pins the
-//! chosen endpoint through the existing `SetEndpointDefault` persist
-//! path; ESC or backspace returns to the table with its state intact.
-//! In table mode, ENTER keeps its drill-in; only detail-mode ENTER
-//! switches.
+//! its provider endpoints as table rows, Default (auto-route) first, each
+//! row leading with the two markers the endpoint picker uses (a star for
+//! the model's pin, a circle for the session's route). In detail mode
+//! both confirms switch the session model through the same
+//! `ProviderSwitch` the provider picker publishes, and differ in the
+//! endpoint half: ENTER routes the session through the highlighted row
+//! (`SetSessionEndpoint`), Ctrl+Enter also pins it as the model's default
+//! (`SetEndpointDefault`) — the one rule the endpoint picker follows.
+//! ESC or backspace returns to the table with its state intact. In table
+//! mode, ENTER keeps its drill-in and Ctrl+Enter does nothing.
 //!
 //! Two cells, two owners. [`jinn_model_market_msg::MarketDataState`] is
 //! written only by the slice's actors (fetch, parse, cache — nothing

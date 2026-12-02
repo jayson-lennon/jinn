@@ -32,14 +32,14 @@ use jinn_provider_selection_msg::endpoint::EndpointEntry;
 use jinn_provider_selection_msg::{
     LoadEndpointPickerEntries, LoadProviderPickerEntries, ModelCacheLoaded, ModelCacheStored,
     ModelsRefreshed, ProviderCell, ProviderSwitch, ProviderSwitched, RefreshEndpointPickerEntries,
-    SetEndpointDefault,
+    SetEndpointDefault, SetSessionEndpoint,
 };
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
 
 use crate::endpoint_loader::{
-    build_endpoint_entries, fetch_endpoints, resolve_openrouter_target,
+    OwnedRouteMarkers, build_endpoint_entries, fetch_endpoints, resolve_openrouter_target,
     unavailable_endpoint_entries,
 };
 
@@ -177,6 +177,7 @@ impl ProviderActor {
             .handles::<ModelsRefreshed>()
             .handles::<ModelCacheLoaded>()
             .handles::<SetEndpointDefault>()
+            .handles::<SetSessionEndpoint>()
             .mailbox(64, trouper::inbox::OverloadPolicy::Block)
             .start();
         path
@@ -227,6 +228,12 @@ impl MsgHandler<ModelCacheLoaded> for ProviderActor {
 impl MsgHandler<SetEndpointDefault> for ProviderActor {
     async fn handle(&mut self, msg: &SetEndpointDefault, _ctx: &mut MsgCtx<'_>) {
         self.handle_set_endpoint_default(msg);
+    }
+}
+
+impl MsgHandler<SetSessionEndpoint> for ProviderActor {
+    async fn handle(&mut self, msg: &SetSessionEndpoint, _ctx: &mut MsgCtx<'_>) {
+        self.handle_set_session_endpoint(msg).await;
     }
 }
 
@@ -376,9 +383,10 @@ impl ProviderActor {
     /// open (serve from cache when present). The backend gate lives here (the
     /// actor owns `Services`); the picker-open validator only checks `Single`.
     ///
-    /// The active row is marked from the model's `[[endpoint_defaults]]` row,
-    /// so which row is active is known from the registry on the cache-hit path
-    /// as well as the fetch path — no network call is needed to know it.
+    /// Each row is marked from the model's `[[endpoint_defaults]]` row and
+    /// the active session's own override, so which rows carry which marker is
+    /// known from the registry and session state on the cache-hit path as
+    /// well as the fetch path — no network call is needed to know it.
     ///
     /// Every terminal branch writes back all three: items, fetched_at, and
     /// loading=false — so the spinner never sticks on success, error, or the
@@ -386,19 +394,29 @@ impl ProviderActor {
     async fn handle_load_endpoint_picker_entries(&mut self, force: bool) {
         // Snapshot what we need under the read lock, then release it before
         // the async network fetch.
-        let (model, pinned_tag, theme) = {
+        let (model, markers, theme) = {
             let s = self.state.read();
             let model = s.active_session().profile().model.clone();
             let theme = s.frontend.theme.clone();
             let pinned_tag = self.pinned_tag_for(&model);
-            (model, pinned_tag, theme)
+            let session_tag = s.active_session().endpoint_override().map(str::to_owned);
+            (
+                model,
+                OwnedRouteMarkers::new(pinned_tag, session_tag),
+                theme,
+            )
         };
+        // The pin hint lets the status line name the pin before the rows land;
+        // the open action cannot read the registry, so it is written here.
+        self.endpoint_picker_cell.update(|picker| {
+            picker.pinned_tag_hint.clone_from(&markers.pinned_tag);
+        });
 
         let Some(target) = resolve_openrouter_target(&self.deps.services, &model) else {
             // Not served via OpenRouter (or an alloy): render the placeholder,
             // clear loading, and leave both the cache and fetched_at untouched
             // (this path never fetched anything).
-            let entries = unavailable_endpoint_entries(theme, pinned_tag.as_deref());
+            let entries = unavailable_endpoint_entries(&theme, markers.as_ref());
             self.write_endpoint_items(entries);
             self.provider_cell.update(|cell| {
                 cell.endpoint_loading = false;
@@ -411,7 +429,7 @@ impl ProviderActor {
         // Cache hit on a non-forced open: rebuild entries from the cached
         // upstream list (theme/pin re-derived), no network call.
         if !force && let Some((endpoints, ts)) = self.endpoints_cache.get(&key).cloned() {
-            let entries = build_endpoint_entries(&endpoints, &theme, pinned_tag.as_deref());
+            let entries = build_endpoint_entries(&endpoints, &theme, markers.as_ref());
             self.write_endpoint_items(entries);
             self.provider_cell.update(|cell| {
                 cell.endpoint_fetched_at = Some(ts);
@@ -426,13 +444,17 @@ impl ProviderActor {
             Ok(endpoints) => {
                 self.endpoints_cache.insert(key, (endpoints.clone(), now));
                 (
-                    build_endpoint_entries(&endpoints, &theme, pinned_tag.as_deref()),
+                    build_endpoint_entries(&endpoints, &theme, markers.as_ref()),
                     Some(now),
                 )
             }
             // On error: sentinel only, cache untouched, keep prior fetched_at.
             Err(()) => (
-                vec![EndpointEntry::auto_route(pinned_tag.is_none(), theme)],
+                vec![EndpointEntry::auto_route(
+                    markers.is_unpinned(),
+                    markers.effective_tag().is_none(),
+                    theme,
+                )],
                 None,
             ),
         };
@@ -470,6 +492,27 @@ impl ProviderActor {
     fn write_endpoint_items(&self, entries: Vec<EndpointEntry>) {
         self.endpoint_picker_cell
             .update(|picker| crate::endpoint_picker_actions::reload(picker, entries));
+    }
+
+    /// SetSessionEndpoint: route the named session through one endpoint.
+    ///
+    /// Addressed by id rather than "the active session" because the market
+    /// publishes this right after a `ProviderSwitch` and the two must land
+    /// on the same mailbox in order — the session is whichever one the switch
+    /// named. The write is the session's own override; the
+    /// `MarkSessionInteracted` that follows is what makes the session actor
+    /// persist it. A session the map does not hold is a no-op: there is
+    /// nothing to route.
+    async fn handle_set_session_endpoint(&mut self, msg: &SetSessionEndpoint) {
+        self.state.with_session(|view| {
+            if let Some(session) = view.session.map().get_mut(&msg.session_id) {
+                session.set_endpoint_override(msg.tag.clone());
+            }
+        });
+        self.publish(jinn_session_msg::MarkSessionInteracted {
+            session_id: msg.session_id.clone(),
+        })
+        .await;
     }
 
     /// SetEndpointDefault: persist the picker's choice as a per-model default.
@@ -1791,6 +1834,34 @@ mod tests {
     }
 }
 
+/// Test-support shared by the provider actor's in-crate test modules.
+#[cfg(test)]
+mod test_support {
+    use jinn_provider_config::{ProviderEntry, ProvidersConfig};
+
+    /// A registry whose openrouter provider serves one model.
+    pub(crate) fn openrouter_config() -> ProvidersConfig {
+        ProvidersConfig {
+            providers: std::collections::BTreeMap::from([(
+                "openrouter".to_owned(),
+                ProviderEntry {
+                    model_info: Vec::new(),
+                    backend: "openrouter".to_owned(),
+                    models: vec!["anthropic/claude-sonnet-4".to_owned()],
+                    base_url: None,
+                    api_key_env: None,
+                    requires_key: false,
+                    extra_body: None,
+                    context_length: None,
+                },
+            )]),
+            aliases: vec![],
+            default_provider: None,
+            endpoint_defaults: vec![],
+        }
+    }
+}
+
 #[cfg(test)]
 mod endpoint_default_tests {
     #![allow(
@@ -1809,12 +1880,13 @@ mod endpoint_default_tests {
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_kernel::common::state::State;
     use jinn_provider_config::{
-        ConfigStorage, InMemoryConfigStorage, ProviderEntry, ProviderRegistry, ProvidersConfig,
+        ConfigStorage, InMemoryConfigStorage, ProviderRegistry, ProvidersConfig,
     };
     use jinn_provider_selection_msg::{ProviderCell, SetEndpointDefault, provider_state_slot};
     use jinn_testutil::bus_harness::TestHarness;
     use trouper::actor::ActorPath;
 
+    use super::test_support::openrouter_config;
     use super::{PROVIDER_ACTOR_PATH, ProviderActor, ProviderActorDeps};
 
     /// A `ConfigStorage` that counts saves and can be made to fail, so the
@@ -1867,28 +1939,6 @@ mod endpoint_default_tests {
                 );
             }
             InMemoryConfigStorage::with_config(config).save(config)
-        }
-    }
-
-    /// A registry whose openrouter provider serves one model.
-    fn openrouter_config() -> ProvidersConfig {
-        ProvidersConfig {
-            providers: std::collections::BTreeMap::from([(
-                "openrouter".to_owned(),
-                ProviderEntry {
-                    model_info: Vec::new(),
-                    backend: "openrouter".to_owned(),
-                    models: vec!["anthropic/claude-sonnet-4".to_owned()],
-                    base_url: None,
-                    api_key_env: None,
-                    requires_key: false,
-                    extra_body: None,
-                    context_length: None,
-                },
-            )]),
-            aliases: vec![],
-            default_provider: None,
-            endpoint_defaults: vec![],
         }
     }
 
@@ -2189,5 +2239,220 @@ mod endpoint_default_tests {
                 .is_none(),
             "a failed save must not update the in-memory config"
         );
+    }
+}
+
+#[cfg(test)]
+mod session_endpoint_tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::indexing_slicing,
+        reason = "test code"
+    )]
+
+    use std::sync::Arc;
+
+    use jinn_core_types::SessionId;
+    use jinn_kernel::AppState;
+    use jinn_kernel::common::bus::HarnessServices;
+    use jinn_kernel::common::state::State;
+    use jinn_provider_config::{InMemoryConfigStorage, ProviderRegistry};
+    use jinn_provider_selection_msg::{ProviderCell, SetSessionEndpoint, provider_state_slot};
+    use jinn_testutil::bus_harness::TestHarness;
+    use trouper::actor::ActorPath;
+
+    use super::test_support::openrouter_config;
+    use super::{PROVIDER_ACTOR_PATH, ProviderActor, ProviderActorDeps};
+
+    /// Harness + state + deps with the provider actor spawned, and the
+    /// session map holding exactly the ids given.
+    async fn ctx_with_sessions(
+        ids: &[SessionId],
+    ) -> (
+        TestHarness,
+        State,
+        jinn_kernel::common::actor_deps::ActorDeps,
+    ) {
+        let harness = TestHarness::new().await;
+        let mut deps = harness.actor_deps().await;
+        let slices = deps.services.slices.clone();
+        let _ = slices.register(provider_state_slot(), ProviderCell::default());
+        let _ = slices.register(
+            jinn_provider_selection_msg::endpoint::endpoint_picker_slot(),
+            jinn_provider_selection_msg::endpoint::EndpointPickerState::default(),
+        );
+        let _ = slices.register(
+            jinn_provider_selection_msg::provider_picker_slot(),
+            jinn_provider_selection_msg::ProviderPickerState::default(),
+        );
+        let app = AppState::default();
+        app.frontend.attach_slices(slices);
+        let state = jinn_kernel::common::state::State::new(app);
+        state.with_session(|view| {
+            for id in ids {
+                view.session.map().get_or_create(id);
+            }
+        });
+        deps.services
+            .provider_registry
+            .replace(ProviderRegistry::from_config(openrouter_config()).expect("registry"));
+        deps.services.config_storage =
+            jinn_provider_config::ConfigStorageService::new(Arc::new(InMemoryConfigStorage::new()));
+        ProviderActor::spawn(
+            &deps.services.trouper_system,
+            ProviderActorDeps {
+                deps: deps.clone(),
+                state: state.clone(),
+                provider_cell: deps
+                    .services
+                    .slices
+                    .reader(&provider_state_slot())
+                    .expect("provider cell"),
+                endpoint_picker_cell: deps
+                    .services
+                    .slices
+                    .reader(&jinn_provider_selection_msg::endpoint::endpoint_picker_slot())
+                    .expect("endpoint picker cell"),
+                provider_picker_cell: deps
+                    .services
+                    .slices
+                    .reader(&jinn_provider_selection_msg::provider_picker_slot())
+                    .expect("provider picker cell"),
+            },
+        );
+        (harness, state, deps)
+    }
+
+    /// Tells the actor to route a session and waits for it to drain.
+    async fn tell(deps: &jinn_kernel::common::actor_deps::ActorDeps, msg: SetSessionEndpoint) {
+        deps.services
+            .trouper_system
+            .tell(ActorPath::new(PROVIDER_ACTOR_PATH), msg)
+            .await
+            .expect("command delivers");
+        jinn_testutil::wait::await_inbox_drained(
+            &deps.services.trouper_system,
+            &ActorPath::new(PROVIDER_ACTOR_PATH),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+    }
+
+    /// The session's own routing override, read by id.
+    fn route_of(state: &State, id: &SessionId) -> Option<String> {
+        state.with_session(|view| {
+            view.session
+                .map()
+                .get(id)
+                .and_then(|session| session.endpoint_override().map(str::to_owned))
+        })
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn set_session_endpoint_writes_the_named_sessions_override() {
+        // Given a spawned actor and one session with no route.
+        let id = SessionId::new();
+        let (_harness, state, deps) = ctx_with_sessions(std::slice::from_ref(&id)).await;
+        assert_eq!(route_of(&state, &id), None);
+
+        // When told to route that session through a tag.
+        tell(
+            &deps,
+            SetSessionEndpoint {
+                session_id: id.clone(),
+                tag: Some("azure".to_owned()),
+            },
+        )
+        .await;
+
+        // Then the session carries that tag as its own route.
+        assert_eq!(route_of(&state, &id).as_deref(), Some("azure"));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn set_session_endpoint_leaves_other_sessions_untouched() {
+        // Given a spawned actor and two sessions, the first already routed.
+        let routed = SessionId::new();
+        let other = SessionId::new();
+        let (_harness, state, deps) = ctx_with_sessions(&[routed.clone(), other.clone()]).await;
+        state.with_session(|view| {
+            view.session
+                .map()
+                .get_mut(&other)
+                .expect("other")
+                .set_endpoint_override(Some("keep-me".to_owned()));
+        });
+
+        // When the first session is routed through a tag.
+        tell(
+            &deps,
+            SetSessionEndpoint {
+                session_id: routed.clone(),
+                tag: Some("azure".to_owned()),
+            },
+        )
+        .await;
+
+        // Then the other session still carries the route it had.
+        assert_eq!(route_of(&state, &other).as_deref(), Some("keep-me"));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn set_session_endpoint_with_no_tag_clears_the_sessions_route() {
+        // Given a spawned actor and a session a script routed through a tag.
+        let id = SessionId::new();
+        let (_harness, state, deps) = ctx_with_sessions(std::slice::from_ref(&id)).await;
+        state.with_session(|view| {
+            view.session
+                .map()
+                .get_mut(&id)
+                .expect("session")
+                .set_endpoint_override(Some("old".to_owned()));
+        });
+
+        // When told to route it through nothing.
+        tell(
+            &deps,
+            SetSessionEndpoint {
+                session_id: id.clone(),
+                tag: None,
+            },
+        )
+        .await;
+
+        // Then the session follows the model's pin again.
+        assert_eq!(route_of(&state, &id), None);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn set_session_endpoint_publishes_mark_session_interacted() {
+        // Given a spawned actor, one session, and a recorder for the persist
+        // command the session actor persists on.
+        let id = SessionId::new();
+        let (harness, _state, deps) = ctx_with_sessions(std::slice::from_ref(&id)).await;
+        let recorder = harness
+            .spawn_recorder::<jinn_session_msg::MarkSessionInteracted>()
+            .await;
+
+        // When told to route that session.
+        tell(
+            &deps,
+            SetSessionEndpoint {
+                session_id: id.clone(),
+                tag: Some("azure".to_owned()),
+            },
+        )
+        .await;
+
+        // Then exactly that session is marked interacted with.
+        let recorded = recorder.drain();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].session_id, id);
     }
 }
