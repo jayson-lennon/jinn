@@ -41,7 +41,7 @@ Entries you propose obey this floor:
 
 - **Factual, present tense.** An entry states how the application works _now_, written as it will read right after the implementation. An entry with "will", "should", "later", "future", "reserved", "roadmap", or a version milestone ("v1", "v0.2") is plan-speak. Rewrite it as a present-tense fact, or drop that half.
 - **Single tag.** Each entry is a markdown list line that begins with exactly one subsystem tag: `- (video) ...`. Tags are lowercase, short, and subsystem-shaped. If two tags seem necessary, split the entry or re-scope it. For a new project, invent tags freely.
-- **Single concept, one sentence.** If a semicolon would be needed to join two facts, write two entries.
+- **THE FACT IS AT MOST 15 WORDS AND THE BECAUSE IS AT MOST 15 WORDS.** A word is a whitespace-separated token. If a fact does not fit, it is more than one fact: write two entries. Never invent a because for a line that lacks one.
 - **Template-shaped.** `[Scope] currently [does X / is Y].` · `[Scope] persists [what] to [where].` · `[Input/event] is handled by [actor/subsystem], which [action].` · `[Scope] is bounded by [constraint].`
 - **Durable, not task-shaped.** Tasks, goals, TODOs, and version milestones are never entries. Apply the rename test: if renaming the thing tomorrow would make the entry false, it describes today's source tree and not the application. Drop it.
 - **On-disk form.** Plain markdown list lines. No surrounding quotes, no prose wrapper.
@@ -79,20 +79,25 @@ Read this file before you propose work on a task.
 - **Factual.** Say how things are _now_. Never future intent ("we will...", "should..."). Each line is the _current state_ of the application.
 - **Durable.** Every line must survive a routine change. Apply the **rename test**: if the codebase renamed this thing tomorrow (a config key, a crate, a type, an actor, an event, a schema version), would the line be false? If yes, it describes today's source tree, not the application. Delete it.
 - **Scoped.** Name what each line applies to: the repo, the app, the frontend, or a named subsystem. An unscoped fact ("uses Fossil") is ambiguous. Is that the repo, or the app's supported VCS list? Always disambiguate.
-- **High-level.** One or two sentences at most. Capture the decisions and facts a reader needs, not implementation details.
+- **High-level.** Capture the decision or fact a reader needs, not implementation details.
 - **Single tag.** Each line starts with exactly one subsystem tag: `- (tools) The bash tool runs...`. One line, one tag. This keeps the tag count meaningful: a tag that grows large is over-specified, or should be split. If you cannot decide between two tags, that is a signal to **re-evaluate the line**, not to assign both. Use `(tag)` rather than `[tag]` so the line does not read as a task checkbox.
 - **Tag subsystem scope.** The right tag is not always obvious. Pick from the existing tags, or from a related subsystem. When a tag grows large, decide from its content whether it should be a new subsystem. Subsystems often form after the fact, so re-tagging existing lines is fine.
-- **Singular concept.** One line, one sentence, one concept. Prefer more lines over one crowded line.
-- **Because.** Every line ends with `BECAUSE: <one sentence>`: why the fact holds, from the dialogue that established it. Not history. The because clause is exempt from the one-sentence budget. The fact before it is not.
+- **ONE LINE, ONE FACT.** An entry states one thing. A line that needs "and", "while", or "which" to carry a second fact is two entries. Write both.
+- **THE FACT IS AT MOST 15 WORDS.** The fact is the text between the tag and `BECAUSE:`. A word is a whitespace-separated token; a hyphenated or `snake_case` form is one word. If the fact does not fit in 15 words, it is more than one fact: split it.
+- **THE BECAUSE IS AT MOST 15 WORDS.** The because is the text after `BECAUSE:`, and it is one sentence. It states the reason the fact holds, settled in the dialogue that produced the entry. It is never history ("we originally used X") and never a restatement of the fact.
+- **NO PACKING TRICKS.** A semicolon, an em dash, a parenthetical, or a comma-separated list inside a fact is a second fact wearing a disguise. Each becomes its own line. A fact is read in one breath; a because is read in one breath.
+- **Every line carries its why.** The entry is `<fact>. BECAUSE: <why>.` A line written before this rule has no because and keeps none; never invent one for it.
 
 ## Templates
 
 | Pattern     | Form                                                                             | Example                                                                                                                                                                              |
 | ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| State       | `[Scope] currently [does X / is Y]. BECAUSE: <why>.`                             | "(TUI) The TUI's first screen at startup is the chat screen. BECAUSE: startup always resumes or creates a session, so no landing screen is needed."                                  |
-| Persistence | `[Scope] persists [what] to [where]. BECAUSE: <why>.`                            | "(sessions) Sessions persist to SQLite. BECAUSE: one embedded file, no server, transactional."                                                                                       |
-| Flow        | `[Input/event] is handled by [actor/subsystem], which [action]. BECAUSE: <why>.` | "(tools) File edits route through the `edit` tool, which requires a unique match or `replace_all`. BECAUSE: a non-unique match must fail loudly, not edit an arbitrary occurrence."  |
-| Boundary    | `[Scope] is bounded by [constraint]. BECAUSE: <why>.`                            | "(projects) Project discovery walks ancestors until a VCS root or `$HOME`, whichever comes first. BECAUSE: a repo under `$HOME` must not swallow the home directory as one project." |
+| State       | `[Scope] currently [does X / is Y]. BECAUSE: <why>.`                             | "(TUI) The TUI's first screen at startup is the chat screen, never a landing page. BECAUSE: startup always resumes or creates a session, so no landing screen is ever needed."         |
+| Persistence | `[Scope] persists [what] to [where]. BECAUSE: <why>.`                            | "(sessions) Sessions persist to SQLite, one embedded file under the data directory. BECAUSE: one embedded file needs no server and makes every save transactional for free."          |
+| Flow        | `[Input/event] is handled by [actor/subsystem], which [action]. BECAUSE: <why>.` | "(tools) File edits route through the `edit` tool, which requires a unique match or `replace_all`. BECAUSE: a non-unique match must fail loudly rather than edit an occurrence nobody chose." |
+| Boundary    | `[Scope] is bounded by [constraint]. BECAUSE: <why>.`                            | "(projects) Project discovery walks ancestors until a VCS root or `$HOME`, whichever comes first. BECAUSE: a repo under `$HOME` must not swallow the whole home directory as one project." |
+
+Every example fits the rule: fact at most 15 words, because at most 15 words. Read one aloud; that is the length.
 
 ## Absence
 
