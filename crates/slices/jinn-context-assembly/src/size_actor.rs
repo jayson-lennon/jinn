@@ -326,7 +326,10 @@ mod tests {
         let services = jinn_kernel::Services::new_fake().await;
         {
             // Spawn the service directly: this crate IS the slice under test.
+            // The service is a router over a worker pool, so the pool comes
+            // with it — a router without workers dead-letters every ask.
             let _ = crate::service::spawn(&services.trouper_system);
+            let _ = crate::service::spawn_workers(&services.trouper_system);
         }
         ContextSizeActor {
             state: State::new(AppState::default()),

@@ -21,5 +21,16 @@ use trouper::system::ActorSystem;
 /// Panics if the reducer path is already occupied or its subscriptions fail.
 /// Either condition is a composition error and must abort launch.
 pub fn activate(system: &ActorSystem, deps: SessionPersistenceActorDeps) {
+    // The cost worker is spawned from the session actor's own deps so the
+    // two share one tokenizer and one cache — a cost the worker writes is a
+    // hit the actor reads. Spawned first: the actor's first cold prune batch
+    // may publish to it immediately.
+    let cost_worker_deps = session_actor::token_cost_worker::TokenCostWorkerDeps {
+        bus: deps.deps.services.bus.clone(),
+        counter: deps.counter,
+        token_cache: deps.token_cache.clone(),
+    };
+    let _cost_worker =
+        session_actor::token_cost_worker::TokenCostWorker::spawn(system, &cost_worker_deps);
     let _session = SessionPersistenceActor::spawn(system, deps);
 }

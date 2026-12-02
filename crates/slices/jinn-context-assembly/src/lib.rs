@@ -66,5 +66,9 @@ pub fn install_actors(
     services: &jinn_kernel::Services,
 ) {
     let _ = service::spawn(system);
+    // The pool after the router: the router's schema-addressed send resolves
+    // its target at delivery time, so a job sent before any worker exists
+    // would dead-letter — and no ask can arrive during activation.
+    let _pool = service::spawn_workers(system);
     let _path = size_actor::ContextSizeActor::spawn(system, state, services.clone());
 }
