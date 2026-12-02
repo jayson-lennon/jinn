@@ -6850,6 +6850,106 @@ fn a_subagent_landing_on_idle_leaves_its_row_unstamped() {
 
 #[rstest::rstest]
 #[test]
+fn a_bot_landing_on_idle_leaves_its_row_unstamped() {
+    // Given a page, and a bot session in its working phase.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    let id = active_id(&h.state);
+    {
+        let mut guard = h.state.write();
+        let session = guard.session.active_session_mut();
+        session.set_origin(jinn_session_msg::SessionOrigin::Bot);
+        session.begin_streaming();
+    }
+
+    // When the bot lands on Idle.
+    crate::outbound::phase_changed(
+        &h.handle,
+        &phase_change(
+            &id,
+            jinn_slices::PhaseView::Streaming,
+            jinn_slices::PhaseView::Idle,
+            settled_at(),
+        ),
+    );
+
+    // Then its row carries no settle time.
+    let frames = drain(&mut inbox);
+    let [_, ServerMsg::Sessions(_)] = frames.as_slice() else {
+        panic!("a phase frame then a sessions frame expected, got {frames:?}");
+    };
+    assert_eq!(only_row(&frames[1]).last_settled_at, None);
+}
+
+#[rstest::rstest]
+#[test]
+fn an_automated_landing_on_idle_leaves_its_row_unstamped() {
+    // Given a page, and an automated session in its working phase.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    let id = active_id(&h.state);
+    {
+        let mut guard = h.state.write();
+        let session = guard.session.active_session_mut();
+        session.set_origin(jinn_session_msg::SessionOrigin::Automated);
+        session.begin_streaming();
+    }
+
+    // When the automated session lands on Idle.
+    crate::outbound::phase_changed(
+        &h.handle,
+        &phase_change(
+            &id,
+            jinn_slices::PhaseView::Streaming,
+            jinn_slices::PhaseView::Idle,
+            settled_at(),
+        ),
+    );
+
+    // Then its row carries no settle time.
+    let frames = drain(&mut inbox);
+    let [_, ServerMsg::Sessions(_)] = frames.as_slice() else {
+        panic!("a phase frame then a sessions frame expected, got {frames:?}");
+    };
+    assert_eq!(only_row(&frames[1]).last_settled_at, None);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_fork_landing_on_idle_stamps_the_settle_time_on_the_row() {
+    // Given a page, and a forked session in its working phase.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    let id = active_id(&h.state);
+    {
+        let mut guard = h.state.write();
+        let session = guard.session.active_session_mut();
+        session.set_origin(jinn_session_msg::SessionOrigin::Fork);
+        session.begin_streaming();
+    }
+
+    // When the fork lands on Idle.
+    crate::outbound::phase_changed(
+        &h.handle,
+        &phase_change(
+            &id,
+            jinn_slices::PhaseView::Streaming,
+            jinn_slices::PhaseView::Idle,
+            settled_at(),
+        ),
+    );
+
+    // Then its row carries the settle time — forking promoted it to a
+    // session the user opened, whatever it was forked from.
+    let frames = drain(&mut inbox);
+    let [_, ServerMsg::Sessions(_)] = frames.as_slice() else {
+        panic!("a phase frame then a sessions frame expected, got {frames:?}");
+    };
+    assert_eq!(only_row(&frames[1]).last_settled_at, Some(settled_at()));
+}
+
+#[rstest::rstest]
+#[test]
 fn a_session_that_never_settled_carries_no_settle_time() {
     // Given a page, and a session that has run no turn.
     let h = harness();
