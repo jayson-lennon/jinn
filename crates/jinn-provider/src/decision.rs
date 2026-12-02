@@ -22,9 +22,7 @@ pub mod fake;
 pub mod openrouter;
 pub mod wire;
 
-pub use jinn_core_types::{
-    DecisionAnswer, DecisionQuestion, DecisionState, DecisionUsage,
-};
+pub use jinn_core_types::{DecisionAnswer, DecisionQuestion, DecisionState, DecisionUsage};
 
 /// Why a decision call failed.
 ///

@@ -62,9 +62,7 @@ pub use chat_entry::{
 pub use chat_entry_id::ChatEntryId;
 pub use chat_history::ChatHistory;
 pub use context_override::ContextOverride;
-pub use decision::{
-    DecisionAnswer, DecisionQuestion, DecisionState, DecisionUsage, NoulCriteria,
-};
+pub use decision::{DecisionAnswer, DecisionQuestion, DecisionState, DecisionUsage, NoulCriteria};
 pub use endpoint::Endpoint;
 pub use entry_timing::EntryTiming;
 pub use filter::{FilterMode, NameFilter};
