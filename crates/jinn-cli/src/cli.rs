@@ -359,6 +359,16 @@ pub enum RemoteCommands {
 
     /// List the running jinn instances a client can reach.
     Instances,
+    /// List the routing tags a model can be sent through, one per line,
+    /// with the pinned one marked `*`. Read from the instance, so it is
+    /// the same list `/run`'s `endpoint` knob validates against.
+    Endpoints {
+        /// The model, as `/run` names it.
+        model: String,
+        /// The instance pid to ask; the newest when absent.
+        #[arg(long)]
+        instance: Option<u32>,
+    },
 
     /// Run one provider request in a fresh session and print the reply.
     ///
@@ -1165,6 +1175,48 @@ mod tests {
         }) = cli.command
         else {
             panic!("remote send should parse");
+        };
+        assert_eq!(instance, Some(4242));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_endpoints_parses_a_model() {
+        // Given an endpoints argv naming a model.
+        // When parsing.
+        let cli = Cli::parse_from(["jinn", "remote", "endpoints", "openrouter/foo/bar"]);
+
+        // Then the model lands in the variant with no instance selected.
+        let Some(Commands::Remote {
+            subcommand: RemoteCommands::Endpoints { model, instance },
+        }) = cli.command
+        else {
+            panic!("remote endpoints should parse");
+        };
+        assert_eq!(model, "openrouter/foo/bar");
+        assert_eq!(instance, None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_endpoints_parses_an_instance_pid() {
+        // Given an endpoints argv targeting an explicit instance.
+        // When parsing.
+        let cli = Cli::parse_from([
+            "jinn",
+            "remote",
+            "endpoints",
+            "--instance",
+            "4242",
+            "prov/model",
+        ]);
+
+        // Then the pid rides the variant.
+        let Some(Commands::Remote {
+            subcommand: RemoteCommands::Endpoints { instance, .. },
+        }) = cli.command
+        else {
+            panic!("remote endpoints should parse");
         };
         assert_eq!(instance, Some(4242));
     }

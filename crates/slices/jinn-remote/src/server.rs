@@ -16,6 +16,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::post;
 use jinn_kernel::State;
+use jinn_remote_msg::EndpointsResponse;
 use jinn_remote_msg::ErrorBody;
 use jinn_remote_msg::HealthResponse;
 use jinn_remote_msg::RunRequest;
@@ -80,6 +81,7 @@ pub fn router(shared: ServerShared) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/sessions", get(sessions))
+        .route("/endpoints", get(endpoints))
         .route("/send", post(send))
         .route("/run", post(run))
         .with_state(shared)
@@ -108,6 +110,55 @@ async fn sessions(AxumState(shared): AxumState<ServerShared>) -> Json<SessionsRe
         })
         .collect();
     Json(SessionsResponse { sessions })
+}
+
+/// The one error shape every refusal on this surface answers with.
+fn bad_request(sentence: impl Into<String>) -> (StatusCode, Json<ErrorBody>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ErrorBody {
+            error: sentence.into(),
+        }),
+    )
+}
+
+/// `GET /endpoints`'s query string.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct EndpointsQuery {
+    model: String,
+}
+
+/// `GET /endpoints?model=<id>` — the routing tags a model can be sent
+/// through, and the pinned one. An unknown model answers the JSON error
+/// body with a 400; a lookup failure answers 400 naming the source, so a
+/// client never mistakes an unreadable list for an empty one.
+async fn endpoints(
+    AxumState(shared): AxumState<ServerShared>,
+    axum::extract::Query(query): axum::extract::Query<EndpointsQuery>,
+) -> Result<Json<EndpointsResponse>, (StatusCode, Json<ErrorBody>)> {
+    let model = query.model.trim();
+    if model.is_empty() {
+        return Err(bad_request("model must be named"));
+    }
+    let resolved = jinn_kernel::common::provider_resolution::registry_model_name_resolver(
+        &shared.run.services.provider_registry,
+    )
+    .resolve(model)
+    .ok_or_else(|| bad_request(format!("unknown model `{model}`")))?;
+    let tags = shared
+        .run
+        .endpoint_tags(&resolved)
+        .await
+        .map_err(|why| bad_request(format!("could not list `{model}`'s endpoints: {why}")))?;
+    Ok(Json(EndpointsResponse {
+        model: resolved.clone(),
+        pinned: shared
+            .run
+            .services
+            .provider_registry
+            .pinned_endpoint_tag(&resolved),
+        endpoints: tags,
+    }))
 }
 
 /// `POST /send` — deliver text into a live session.

@@ -308,6 +308,12 @@ pub struct SessionStorageFields {
     /// session sets it.
     #[serde(default)]
     pub omit_env_chrome: bool,
+    /// The routing tag this session sends every turn through, when the
+    /// caller asked for one. `None` means the model's pinned default.
+    /// Persisted with the session, so a reloaded session routes the same
+    /// way it was built to.
+    #[serde(default)]
+    pub endpoint_override: Option<String>,
 }
 
 impl Default for SessionStorageFields {
@@ -317,6 +323,7 @@ impl Default for SessionStorageFields {
             in_library: false,
             persist: true,
             omit_env_chrome: false,
+            endpoint_override: None,
         }
     }
 }

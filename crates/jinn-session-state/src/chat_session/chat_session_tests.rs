@@ -2342,6 +2342,39 @@ fn omit_env_chrome_defaults_to_false_for_a_snapshot_written_before_it_existed() 
 }
 
 #[rstest::rstest]
+fn endpoint_override_survives_a_serialization_round_trip() {
+    // Given a session routed through a tag it asked for.
+    let mut session = ChatSessionState::new();
+    session.set_endpoint_override(Some("gmicloud/fp8".to_owned()));
+
+    // When serializing and deserializing.
+    let json = serde_json::to_string(&session).expect("serialize");
+    let back: ChatSessionState = serde_json::from_str(&json).expect("deserialize");
+
+    // Then the override is still set, so a reloaded session routes the
+    // way it was built to.
+    assert_eq!(back.endpoint_override(), Some("gmicloud/fp8"));
+}
+
+#[rstest::rstest]
+fn endpoint_override_defaults_to_none_for_a_snapshot_written_before_it_existed() {
+    // Given a session serialized without the field's key, as a snapshot
+    // persisted before this field existed would be.
+    let mut value = serde_json::to_value(ChatSessionState::new()).expect("serialize");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("endpoint_override");
+
+    // When deserializing.
+    let back: ChatSessionState = serde_json::from_value(value).expect("pre-field snapshot");
+
+    // Then the load succeeds with no override, so the model's pin decides
+    // as it always did.
+    assert_eq!(back.endpoint_override(), None);
+}
+
+#[rstest::rstest]
 fn serde_lifecycle_group_remains_flat() {
     // Given a session with lifecycle fields set.
     let mut session = ChatSessionState::new();

@@ -91,8 +91,19 @@ pub enum RunError {
     PersonaWithoutCompactionBlock(String),
     /// An `[mcp.<name>]` server of this name is not configured.
     UnknownMcp(String),
-    /// The model has no endpoint pin with this tag.
-    UnknownEndpoint { model: String, tag: String },
+    /// The `endpoint` knob names a tag that is not among the model's
+    /// routing tags. The sentence lists the known ones.
+    UnknownEndpoint {
+        tag: String,
+        model: String,
+        known: Vec<String>,
+    },
+    /// The model's provider has no endpoints to route through, so the
+    /// `endpoint` knob cannot be honored.
+    NoEndpoints { model: String },
+    /// The model's endpoint list could not be read. Never a silent fall
+    /// to the pin: the caller asked for a route.
+    EndpointLookup { model: String, why: String },
     /// `timeout_secs` exceeds the ceiling.
     BadTimeout(u64),
     /// The `cwd` knob is not usable: not absolute, or not an existing
@@ -122,9 +133,16 @@ impl RunError {
                 "persona `{persona}` carries no <compaction> block: a run refuses a persona that would fall back to the shipped handoff prompt"
             ),
             Self::UnknownMcp(name) => format!("no [mcp.{name}] server is configured"),
-            Self::UnknownEndpoint { model, tag } => format!(
-                "model `{model}` does not pin endpoint `{tag}`; an endpoint is a per-model default in providers.toml, not a run setting"
+            Self::UnknownEndpoint { tag, model, known } => format!(
+                "endpoint `{tag}` is not one of `{model}`'s endpoints; known: {}",
+                known.join(", ")
             ),
+            Self::NoEndpoints { model } => {
+                format!("`{model}`'s provider has no endpoints to route through")
+            }
+            Self::EndpointLookup { model, why } => {
+                format!("could not list `{model}`'s endpoints: {why}")
+            }
             Self::BadTimeout(secs) => format!(
                 "timeout_secs {secs} exceeds the ceiling of {}",
                 jinn_remote_msg::MAX_RUN_TIMEOUT_SECS
@@ -162,7 +180,18 @@ pub struct RunCtx {
     /// production value is [`SETTLE_BUDGET`]; a test shortens it because
     /// its fabric has no discovery workers to answer.
     pub settle_budget: Duration,
+    /// The HTTP client the `endpoint` knob's validation borrows. Built
+    /// once with the context; never constructed per request.
+    pub http: reqwest::Client,
+    /// Test seam: answers `list_endpoint_tags` without the network.
+    /// `None` in production, which reads the provider's live list.
+    pub endpoint_lister: Option<EndpointLister>,
 }
+
+/// A fixed answer to "which routing tags can `model` be sent through",
+/// injected by a test in place of the provider's live list. `Err` is the
+/// lookup-failure shape, so a test can exercise the 400 that names it.
+pub type EndpointLister = std::sync::Arc<dyn Fn(&str) -> Result<Vec<String>, String> + Send + Sync>;
 
 /// The run's built session and the facts dispatch needs from it.
 pub(crate) struct BuiltRun {
@@ -190,13 +219,13 @@ pub(crate) struct BuiltRun {
 ///
 /// Returns [`RunError`] for every refusal; the caller maps it to the
 /// HTTP error response.
-pub(crate) fn build_session(
+pub(crate) async fn build_session(
     ctx: &RunCtx,
     request: &RunRequest,
     caller: Option<jinn_core_types::SessionId>,
 ) -> Result<BuiltRun, RunError> {
     validate(request)?;
-    let profile = build_profile(ctx, request)?;
+    let profile = build_profile(ctx, request).await?;
     // Resolved before any session exists, so a bad knob costs nothing.
     let cwd = resolve_cwd(ctx, request, caller.as_ref())?;
     let session = {
@@ -210,6 +239,9 @@ pub(crate) fn build_session(
         // The run owns its prompt: date and cwd are harness chrome the
         // caller never asked for, and a bare run assembles an empty one.
         session.set_omit_env_chrome(true);
+        // The knob is a selector: `None` leaves the model's pin in charge,
+        // `Some(tag)` routes every turn of this run through that tag.
+        session.set_endpoint_override(request.endpoint.clone());
         session.set_origin(jinn_session_msg::SessionOrigin::Automated);
         if let Some(parent) = caller {
             session.set_parent_session(parent);
@@ -246,10 +278,10 @@ fn validate(request: &RunRequest) -> Result<(), RunError> {
 /// The session profile, every knob read from the request alone: the
 /// filters default to allow-nothing, the persona to the shipped empty
 /// one, the effort to none. Nothing is inherited.
-fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProfile, RunError> {
+async fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProfile, RunError> {
     let tool_filter = apply_withheld(request.tools.clone().unwrap_or_else(NameFilter::none));
     let skill_filter = Some(request.skills.clone().unwrap_or_else(NameFilter::none));
-    let model = resolve_model(ctx, request)?;
+    let model = resolve_model(ctx, request).await?;
     let persona_name = resolve_persona(ctx, request)?;
     Ok(SessionProfile::new(
         model,
@@ -262,36 +294,49 @@ fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProfile, R
 
 /// The run's model: the request's name through the registry resolver.
 /// There is no "no model" — the request has to name one.
-fn resolve_model(ctx: &RunCtx, request: &RunRequest) -> Result<ModelSelection, RunError> {
+async fn resolve_model(ctx: &RunCtx, request: &RunRequest) -> Result<ModelSelection, RunError> {
     let name = request.model.trim();
     let resolved = registry_model_name_resolver(&ctx.services.provider_registry)
         .resolve(name)
         .ok_or_else(|| RunError::UnknownModel(name.to_owned()))?;
-    validate_endpoint(ctx, &resolved, request.endpoint.as_deref())?;
+    validate_endpoint(ctx, &resolved, request.endpoint.as_deref()).await?;
     Ok(ModelSelection::Single(resolved))
 }
 
-/// `endpoint` can only confirm a pin the model already carries: a pin
-/// is a per-model default in `providers.toml`, never a run setting.
-fn validate_endpoint(ctx: &RunCtx, model: &str, endpoint: Option<&str>) -> Result<(), RunError> {
+/// The `endpoint` knob is a selector: absent means the model's pin, and
+/// present means that tag. A present tag must be one of the model's
+/// routing tags, read from the provider's live list — a routing tag is
+/// OpenRouter's vocabulary, so there is nothing in config to check it
+/// against. A lookup failure is a 400 naming the source, never a silent
+/// fall to the pin: the caller asked for a route.
+async fn validate_endpoint(
+    ctx: &RunCtx,
+    model: &str,
+    endpoint: Option<&str>,
+) -> Result<(), RunError> {
     let Some(tag) = endpoint else {
         return Ok(());
     };
-    let pinned = ctx
-        .services
-        .provider_registry
-        .config_snapshot()
-        .endpoint_defaults
-        .iter()
-        .any(|row| row.model == model && row.tag == tag);
-    if pinned {
-        Ok(())
-    } else {
-        Err(RunError::UnknownEndpoint {
+    let known = ctx
+        .endpoint_tags(model)
+        .await
+        .map_err(|why| RunError::EndpointLookup {
             model: model.to_owned(),
-            tag: tag.to_owned(),
-        })
+            why,
+        })?;
+    if known.is_empty() {
+        return Err(RunError::NoEndpoints {
+            model: model.to_owned(),
+        });
     }
+    if !known.iter().any(|known_tag| known_tag == tag) {
+        return Err(RunError::UnknownEndpoint {
+            tag: tag.to_owned(),
+            model: model.to_owned(),
+            known,
+        });
+    }
+    Ok(())
 }
 
 /// The run's persona: the request's name if it is in the catalog, else
@@ -581,7 +626,7 @@ pub(crate) async fn handle_run(
     request: &RunRequest,
     caller: Option<jinn_core_types::SessionId>,
 ) -> Result<RunReply, RunError> {
-    let run = build_session(ctx, request, caller)?;
+    let run = build_session(ctx, request, caller).await?;
     let (session_id, receiver) = dispatch(ctx, run).await;
     let awaited = await_turn(
         ctx,
@@ -630,7 +675,22 @@ impl RunCtx {
             personas,
             bus,
             settle_budget: SETTLE_BUDGET,
+            http: reqwest::Client::new(),
+            endpoint_lister: None,
         }
+    }
+
+    /// Answers `list_endpoint_tags` from the injected lister when a test
+    /// set one, else from the provider's live list.
+    pub(crate) async fn endpoint_tags(&self, model: &str) -> Result<Vec<String>, String> {
+        if let Some(lister) = &self.endpoint_lister {
+            return lister(model);
+        }
+        self.services
+            .provider_registry
+            .list_endpoint_tags(&self.http, &self.services.api_keys, model)
+            .await
+            .map_err(|report| format!("{report}"))
     }
 
     /// A context whose discovery gate closes after `budget` — the test

@@ -308,6 +308,20 @@ impl ChatSessionState {
         self.core.storage.omit_env_chrome = omit;
     }
 
+    /// The routing tag this session sends every turn through, when one
+    /// was asked for. `None` means the model's pinned default decides.
+    pub fn endpoint_override(&self) -> Option<&str> {
+        self.core.storage.endpoint_override.as_deref()
+    }
+
+    /// Routes every turn of this session through `tag` instead of the
+    /// model's pinned default. `None` returns to the pin. Persisted with
+    /// the session. The tag is not validated here: a `/run` validates it
+    /// against the model's endpoint list before the session exists.
+    pub fn set_endpoint_override(&mut self, tag: Option<String>) {
+        self.core.storage.endpoint_override = tag;
+    }
+
     /// Restore the token ledger from persisted data.
     pub fn restore_token_ledger(&mut self, records: Vec<TokenRecord>) {
         self.core.history_work.token_ledger = records;

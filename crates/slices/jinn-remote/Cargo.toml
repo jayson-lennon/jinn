@@ -24,6 +24,9 @@ jinn-config = { workspace = true }
 jinn-boot-msg = { workspace = true }
 jinn-kernel = { workspace = true }
 jinn-core-types = { workspace = true }
+# Pinned to jinn-provider's reqwest (0.12): `list_endpoint_tags` takes
+# that version's `Client`, and the workspace default is 0.13.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 jinn-session-state = { workspace = true }
 jinn-session-msg = { workspace = true }
 jinn-session-store-msg = { workspace = true }

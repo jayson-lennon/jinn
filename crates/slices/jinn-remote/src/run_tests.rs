@@ -268,7 +268,9 @@ async fn run_with_prompt_and_model_only_enables_nothing_from_the_config() {
     .await;
 
     // When building a session from a prompt-and-model-only request.
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // Then no tool and no skill is enabled and no MCP server is — not the
     // configured filter, not the auto-enabled set.
@@ -285,7 +287,9 @@ async fn run_with_prompt_and_model_only_carries_the_empty_persona() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // Then the session's persona is the shipped empty one.
     assert_eq!(
@@ -301,7 +305,9 @@ async fn run_with_prompt_and_model_only_skips_environment_discovery() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // Then the session opts out: no `_static.md`, no context files.
     assert!(run.session.skips_environment_discovery());
@@ -314,7 +320,9 @@ async fn run_with_prompt_and_model_only_omits_env_chrome() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // Then the session omits the harness tail lines, so a bare run
     // assembles an empty system prompt.
@@ -328,7 +336,9 @@ async fn run_is_automated_with_no_parent_when_no_session_called() {
     let fixture = Fixture::new("").await;
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // Then the kind names what made it, and there is no parent to point at.
     assert_eq!(
@@ -346,7 +356,9 @@ async fn run_parents_to_the_calling_session() {
     let caller = jinn_core_types::SessionId::new();
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request(), Some(caller.clone())).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), Some(caller.clone()))
+        .await
+        .expect("builds");
 
     // Then that session is the parent, and the kind is unchanged.
     assert_eq!(run.session.parent_session(), &Some(caller));
@@ -365,7 +377,9 @@ async fn run_with_either_discovery_knob_opts_back_in() {
     request.context_files = Some(true);
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request, None).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("builds");
 
     // Then the session discovers — one knob is enough, since the two
     // share a session flag and the prompt omits the other's content anyway.
@@ -389,7 +403,9 @@ async fn run_cwd_falls_back_to_the_process_cwd_with_no_caller() {
         .set_cwd(elsewhere.clone());
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // Then the run's cwd is the instance's own — not the active
     // session's, which is not its parent.
@@ -426,7 +442,9 @@ async fn run_cwd_knob_wins_over_the_parent() {
     request.cwd = Some(knob.as_path().to_string_lossy().into_owned());
 
     // When building the session with that parent.
-    let run = build_session(&fixture.ctx, &request, Some(parent)).expect("builds");
+    let run = build_session(&fixture.ctx, &request, Some(parent))
+        .await
+        .expect("builds");
 
     // Then the run is rooted where the knob says, not where the parent is.
     assert_eq!(run.session.cwd(), &knob);
@@ -447,7 +465,9 @@ async fn run_cwd_defaults_to_the_parent_session_when_no_knob() {
         .set_cwd(parent_cwd.clone());
 
     // When building the session for that parent with no cwd knob.
-    let run = build_session(&fixture.ctx, &base_request(), Some(parent)).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), Some(parent))
+        .await
+        .expect("builds");
 
     // Then the run is rooted in the parent's cwd.
     assert_eq!(run.session.cwd(), &parent_cwd);
@@ -462,7 +482,7 @@ async fn run_rejects_a_relative_cwd() {
     request.cwd = Some("relative/path".to_owned());
 
     // When building the session.
-    let error = build_session(&fixture.ctx, &request, None).err();
+    let error = build_session(&fixture.ctx, &request, None).await.err();
 
     // Then the 400 names the absolute-path rule.
     assert!(
@@ -483,7 +503,7 @@ async fn run_rejects_a_cwd_that_is_a_file() {
     request.cwd = Some(file.to_string_lossy().into_owned());
 
     // When building the session.
-    let error = build_session(&fixture.ctx, &request, None).err();
+    let error = build_session(&fixture.ctx, &request, None).await.err();
 
     // Then the 400 names the path as not a directory.
     assert!(
@@ -503,7 +523,7 @@ async fn run_rejects_a_missing_cwd() {
     request.cwd = Some(missing.to_string_lossy().into_owned());
 
     // When building the session.
-    let error = build_session(&fixture.ctx, &request, None).err();
+    let error = build_session(&fixture.ctx, &request, None).await.err();
 
     // Then the 400 names the path.
     assert!(
@@ -530,7 +550,9 @@ async fn run_uses_the_parents_cwd_as_is_when_its_directory_is_gone() {
     assert!(!raw.is_dir(), "precondition: the directory is gone");
 
     // When building the session for that parent with no cwd knob.
-    let run = build_session(&fixture.ctx, &base_request(), Some(parent)).expect("no error");
+    let run = build_session(&fixture.ctx, &base_request(), Some(parent))
+        .await
+        .expect("no error");
 
     // Then the run is rooted in the parent's cwd anyway — read at call
     // time, trusted as-is, never re-validated.
@@ -545,8 +567,9 @@ async fn run_treats_an_unknown_parent_as_no_parent() {
     let stranger = SessionId::new();
 
     // When building the session for it with no cwd knob.
-    let run =
-        build_session(&fixture.ctx, &base_request(), Some(stranger)).expect("no panic, no error");
+    let run = build_session(&fixture.ctx, &base_request(), Some(stranger))
+        .await
+        .expect("no panic, no error");
 
     // Then the run falls back to the instance's own cwd.
     assert_eq!(
@@ -564,7 +587,9 @@ async fn run_with_allow_filter_withholds_unlisted_tools() {
     request.tools = Some(allow(&["read", "grep"]));
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request, None).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("builds");
 
     // Then read and grep are permitted and bash is withheld.
     assert!(run.session.is_tool_enabled("read"));
@@ -587,7 +612,9 @@ async fn run_always_withholds_bot_and_spawn_tools() {
     ]));
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request, None).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("builds");
 
     // Then the four are withheld and read survives.
     assert!(!run.session.is_tool_enabled("conclude"));
@@ -609,7 +636,9 @@ async fn run_with_mcp_names_enables_those_servers() {
     request.mcp = ["beta".to_owned()].into_iter().collect();
 
     // When building the session.
-    let run = build_session(&fixture.ctx, &request, None).expect("builds");
+    let run = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("builds");
 
     // Then exactly the named server is enabled.
     assert_eq!(
@@ -627,7 +656,7 @@ async fn run_rejects_unknown_mcp_name() {
     request.mcp = ["nope".to_owned()].into_iter().collect();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
     // Then the refusal names the server.
     assert!(matches!(result, Err(RunError::UnknownMcp(name)) if name == "nope"));
@@ -642,7 +671,7 @@ async fn run_rejects_unknown_model() {
     request.model = "nope/nope".to_owned();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
     // Then the refusal names the model.
     assert!(matches!(result, Err(RunError::UnknownModel(m)) if m == "nope/nope"));
@@ -657,7 +686,7 @@ async fn run_rejects_unknown_persona() {
     request.persona = Some("ghost".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
     // Then the refusal names the persona.
     assert!(matches!(result, Err(RunError::UnknownPersona(p)) if p == "ghost"));
@@ -680,7 +709,7 @@ async fn run_rejects_a_persona_without_a_compaction_block() {
     request.persona = Some("reviewer".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
     // Then the refusal names the persona and maps to a client error.
     assert!(matches!(result, Err(RunError::PersonaWithoutCompactionBlock(p)) if p == "reviewer"));
@@ -699,44 +728,117 @@ async fn run_rejects_empty_prompt() {
     request.prompt = "   ".to_owned();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
     // Then the refusal is the empty-prompt one.
     assert!(matches!(result, Err(RunError::EmptyPrompt)));
 }
 
+/// A context whose endpoint lister answers `tags` for any model, in
+/// place of the provider's live list.
+async fn fixture_listing(tags: &'static [&'static str]) -> Fixture {
+    let mut fixture = Fixture::new("").await;
+    fixture.ctx.endpoint_lister = Some(std::sync::Arc::new(move |_| {
+        Ok(tags.iter().map(|tag| (*tag).to_owned()).collect::<Vec<_>>())
+    }));
+    fixture
+}
+
 #[rstest::rstest]
 #[tokio::test]
-async fn run_rejects_an_endpoint_the_model_does_not_pin() {
-    // Given a request naming a model and an endpoint tag it does not pin.
-    let fixture = Fixture::new("").await;
+async fn run_endpoint_knob_routes_through_the_named_tag() {
+    // Given a model whose endpoints include the tag the request names.
+    let fixture = fixture_listing(&["gmicloud/fp8", "pearl/flex"]).await;
     let mut request = base_request();
     request.model = MODEL.to_owned();
-    request.endpoint = Some("azure".to_owned());
+    request.endpoint = Some("pearl/flex".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let run = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("builds");
 
-    // Then the refusal names both.
+    // Then the session carries the tag as its route — not the pin.
+    assert_eq!(run.session.endpoint_override(), Some("pearl/flex"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_without_the_endpoint_knob_leaves_the_pin_in_charge() {
+    // Given a model with endpoints, and a request that names none.
+    let fixture = fixture_listing(&["gmicloud/fp8"]).await;
+    let mut request = base_request();
+    request.model = MODEL.to_owned();
+
+    // When building the session.
+    let run = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("builds");
+
+    // Then the session carries no override, so the model's pin decides.
+    assert_eq!(run.session.endpoint_override(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_rejects_a_tag_not_among_the_models_endpoints() {
+    // Given a model with two endpoints, and a request naming a third.
+    let fixture = fixture_listing(&["gmicloud/fp8", "pearl/flex"]).await;
+    let mut request = base_request();
+    request.model = MODEL.to_owned();
+    request.endpoint = Some("azure/flex".to_owned());
+
+    // When building the session.
+    let error = build_session(&fixture.ctx, &request, None).await.err();
+
+    // Then the 400 names the tag and lists the known ones.
     assert!(
-        matches!(result, Err(RunError::UnknownEndpoint { model, tag }) if model == MODEL && tag == "azure")
+        matches!(error, Some(RunError::UnknownEndpoint { ref tag, ref known, .. })
+            if tag == "azure/flex" && known.as_slice() == ["gmicloud/fp8", "pearl/flex"]),
+        "got: {error:?}"
     );
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn run_accepts_the_endpoint_the_model_pins() {
-    // Given a request naming the model and the tag it pins.
+async fn run_rejects_the_endpoint_knob_on_a_provider_without_endpoints() {
+    // Given the fixture's model — not OpenRouter, so no routing tags —
+    // and a request that names an endpoint anyway. No lister is injected:
+    // the real path answers an empty list for this provider.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
     request.model = MODEL.to_owned();
-    request.endpoint = Some("anthropic".to_owned());
+    request.endpoint = Some("anywhere".to_owned());
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
-    // Then it builds.
-    assert!(result.is_ok());
+    // Then the 400 says the provider has no endpoints, rather than
+    // ignoring the knob.
+    assert!(matches!(result, Err(RunError::NoEndpoints { ref model }) if model == MODEL));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_rejects_the_endpoint_knob_when_the_list_cannot_be_read() {
+    // Given a context whose endpoint lookup fails, and a request naming
+    // an endpoint. A failed lookup must never fall back to the pin.
+    let mut fixture = Fixture::new("").await;
+    fixture.ctx.endpoint_lister = Some(std::sync::Arc::new(|_| {
+        Err("openrouter: connection refused".to_owned())
+    }));
+    let mut request = base_request();
+    request.model = MODEL.to_owned();
+    request.endpoint = Some("gmicloud/fp8".to_owned());
+
+    // When building the session.
+    let error = build_session(&fixture.ctx, &request, None).await.err();
+
+    // Then the 400 names the source, and is not an unknown-endpoint 400.
+    assert!(
+        matches!(error, Some(RunError::EndpointLookup { ref why, .. }) if why.contains("connection refused")),
+        "got: {error:?}"
+    );
 }
 
 #[rstest::rstest]
@@ -750,7 +852,7 @@ async fn run_rejects_a_request_that_names_no_model() {
     request.model = String::new();
 
     // When building the session.
-    let result = build_session(&fixture.ctx, &request, None);
+    let result = build_session(&fixture.ctx, &request, None).await;
 
     // Then the refusal is the no-model one, not a silent inherit.
     assert!(matches!(result, Err(RunError::EmptyModel)));
@@ -766,7 +868,9 @@ async fn run_inserts_session_without_setting_active() {
     // Given an active session and a built run.
     let fixture = Fixture::new("").await;
     let active = seed_active_session(&fixture.state);
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
     let run_id = run.session.session_id().clone();
 
     // When dispatching.
@@ -782,7 +886,9 @@ async fn run_inserts_session_without_setting_active() {
 async fn run_publishes_session_created_before_dispatch() {
     // Given a built run over a recording bus.
     let fixture = RecordingFixture::new().await;
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
 
     // When dispatching.
     let _ = dispatch(&fixture.ctx, run).await;
@@ -810,7 +916,9 @@ async fn run_publishes_session_created_before_dispatch() {
 async fn run_answers_with_last_assistant_text_on_success() {
     // Given a dispatched run whose turn completes with an assistant entry.
     let fixture = Fixture::new("").await;
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
     let run_id = run.session.session_id().clone();
     let (_, receiver) = dispatch(&fixture.ctx, run).await;
     finish_turn(
@@ -837,7 +945,9 @@ async fn run_timeout_publishes_a_cancel() {
     // Given a dispatched run whose turn never completes, with a recorder on the cancel.
     let fixture = Fixture::new("").await;
     let cancels = fixture.recorder::<CancelTurn>().await;
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
     let (run_id, receiver) = dispatch(&fixture.ctx, run).await;
 
     // When awaiting past a short deadline.
@@ -941,7 +1051,9 @@ async fn handle_run_reports_an_error_entry_as_error_outcome() {
 async fn run_ignores_non_terminal_turn_completed() {
     // Given a dispatched run.
     let fixture = Fixture::new("").await;
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
     let run_id = run.session.session_id().clone();
     let (_, receiver) = dispatch(&fixture.ctx, run).await;
 
@@ -976,7 +1088,9 @@ async fn run_ignores_non_terminal_turn_completed() {
 async fn run_classifies_an_error_entry_on_timeout_as_error() {
     // Given a run whose last entry is an error and whose turn then stalls.
     let fixture = Fixture::new("").await;
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
     let run_id = run.session.session_id().clone();
     let (_, receiver) = dispatch(&fixture.ctx, run).await;
     fixture.state.with_session(|view| {
@@ -1015,7 +1129,9 @@ async fn run_publishes_session_created_naming_the_run() {
     // Given a built run and a recorder on SessionCreated.
     let fixture = Fixture::new("").await;
     let created = fixture.recorder::<SessionCreated>().await;
-    let run = build_session(&fixture.ctx, &base_request(), None).expect("builds");
+    let run = build_session(&fixture.ctx, &base_request(), None)
+        .await
+        .expect("builds");
     let run_id = run.session.session_id().clone();
 
     // When dispatching.

@@ -62,7 +62,9 @@ prefix-cache hits:
    that's what maximizes KV-cache hits. `<enter>` on the "Default
    (auto-route)" row clears the pin.
 
-A pin is a **per-model default**: confirming writes a `[[endpoint_defaults]]`
+A pin is a **per-model default**, and a `POST /run` can route through any of
+the model's endpoints for one request with its `endpoint` knob —
+`jinn remote endpoints <model>` lists them. Confirming writes a `[[endpoint_defaults]]`
 row into `providers.toml`, so the choice applies to that model in every
 session, including sessions you create later. The block is hand-editable; a
 model absent from it auto-routes. `providers.toml` edits apply when the next

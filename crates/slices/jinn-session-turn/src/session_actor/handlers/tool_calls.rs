@@ -250,11 +250,15 @@ impl SessionPersistenceActor {
                     // resolved from the member `resolve_model` just produced
                     // — but only for a `Single` selection. An alloy rotates,
                     // and a row keyed to one of its members would pin
-                    // whichever member this turn landed on.
+                    // whichever member this turn landed on. A session-level
+                    // override wins over the pin: the caller asked for that
+                    // route, and a config change underneath must not
+                    // re-route it.
                     let endpoint_tag = if is_single {
-                        model_used
+                        let pinned = model_used
                             .as_deref()
-                            .and_then(|resolved| registry.pinned_endpoint_tag(resolved))
+                            .and_then(|resolved| registry.pinned_endpoint_tag(resolved));
+                        resolve_endpoint_tag(session.endpoint_override(), pinned)
                     } else {
                         None
                     };
@@ -435,6 +439,14 @@ impl SessionPersistenceActor {
 
         self.assemble_and_send_continuation(session_id).await;
     }
+}
+
+/// The routing tag a turn goes through: the session's override when the
+/// caller asked for a route, else the model's pin. An override wins for
+/// every turn the session runs, so a config change underneath it — a
+/// re-pinned default — cannot re-route a session that named its route.
+fn resolve_endpoint_tag(override_tag: Option<&str>, pinned: Option<String>) -> Option<String> {
+    override_tag.map(str::to_owned).or(pinned)
 }
 
 #[cfg(test)]
@@ -2332,5 +2344,39 @@ mod tests {
                 "steering entry at {steer_idx} must come after tool_result at {tr_idx}"
             );
         }
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_endpoint_override_wins_over_the_pin() {
+        // Given a session routed through a tag it asked for, and a model
+        // pinned to a different one.
+        // When resolving the turn's routing tag.
+        let tag = super::resolve_endpoint_tag(Some("pearl/flex"), Some("gmicloud/fp8".to_owned()));
+
+        // Then the override is the route, not the pin.
+        assert_eq!(tag.as_deref(), Some("pearl/flex"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_without_an_override_uses_the_pin() {
+        // Given a session with no override, and a model pinned to a tag.
+        // When resolving the turn's routing tag.
+        let tag = super::resolve_endpoint_tag(None, Some("gmicloud/fp8".to_owned()));
+
+        // Then the pin decides, as it always did.
+        assert_eq!(tag.as_deref(), Some("gmicloud/fp8"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_with_neither_an_override_nor_a_pin_carries_no_tag() {
+        // Given a session with no override, and a model pinned to nothing.
+        // When resolving the turn's routing tag.
+        let tag = super::resolve_endpoint_tag(None, None);
+
+        // Then the turn carries no routing tag.
+        assert!(tag.is_none());
     }
 }
