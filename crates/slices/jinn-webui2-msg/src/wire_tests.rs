@@ -66,6 +66,7 @@ fn row(title: &str) -> SessionRowBody {
         parent_session: None,
         origin: SessionRowOrigin::User,
         depth: 0,
+        read_only: false,
     }
 }
 

@@ -225,6 +225,10 @@ export interface ViewState {
    *  startup. Set by every snapshot and every session-list frame, never by
    *  the page on its own. */
   hydrating: boolean;
+  /** Whether the viewed session is a record the user reads and never types
+   *  into — a decision call. The composer is disabled for it. Set by every
+   *  session-list frame from the viewed row, never by the page on its own. */
+  sessionReadOnly: boolean;
   /** When the page last saw each session (RFC 3339), for the unread mark.
    *  A row is unread when its settle time is newer than its entry here. */
   lastSeen: Record<string, string>;
@@ -309,6 +313,7 @@ const INITIAL_STATE: ViewState = {
   loadingSessionId: null,
   synced: false,
   hydrating: true,
+  sessionReadOnly: false,
   lastSeen: {},
   pushSupported: false,
   pushPublicKey: null,

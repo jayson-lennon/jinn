@@ -6687,6 +6687,68 @@ fn a_sessions_frame_carries_the_hydration_flag() {
     assert!(body.hydrating);
 }
 
+/// A decision node as the seed builds one: automated, its first entry a
+/// `decide` tool call, nested under `parent`.
+fn decision_node(parent: &jinn_core_types::SessionId) -> jinn_session_state::ChatSessionState {
+    let mut node = jinn_session_state::ChatSessionState::new();
+    node.set_origin(jinn_session_msg::SessionOrigin::Automated);
+    node.set_parent_session(parent.clone());
+    node.set_title("decide: is_bug · typesafe/jev-1.14".to_owned());
+    node.push_entry(jinn_core_types::chat_entry::ChatEntry::tool_call(
+        "tc_1", "decide", "{}",
+    ));
+    node
+}
+
+#[rstest::rstest]
+#[test]
+fn a_decision_nodes_row_is_read_only() {
+    // Given a page, and a decision node nested under the active session.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    let node = decision_node(&active_id(&h.state));
+    let node_id = node.session_id().clone();
+    h.state.write().session.insert(node);
+
+    // When a session-list push is sent.
+    crate::outbound::sessions_changed(&h.handle);
+
+    // Then the node's row says it is read-only.
+    let frames = drain(&mut inbox);
+    let [ServerMsg::Sessions(body)] = frames.as_slice() else {
+        unreachable!("one sessions frame expected, got {frames:?}");
+    };
+    let row = body
+        .rows
+        .iter()
+        .find(|r| r.session_id == node_id)
+        .expect("the node is listed");
+    assert!(row.read_only);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_chat_sessions_row_is_not_read_only() {
+    // Given a page, with the active chat session and nothing else.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+
+    // When a session-list push is sent.
+    crate::outbound::sessions_changed(&h.handle);
+
+    // Then the chat session's row is writable.
+    let frames = drain(&mut inbox);
+    let [ServerMsg::Sessions(body)] = frames.as_slice() else {
+        unreachable!("one sessions frame expected, got {frames:?}");
+    };
+    let row = body
+        .rows
+        .iter()
+        .find(|r| r.session_id == active_id(&h.state))
+        .expect("the active session is listed");
+    assert!(!row.read_only);
+}
+
 #[rstest::rstest]
 #[test]
 fn startup_hydration_finished_pushes_one_sessions_frame_that_is_not_hydrating() {

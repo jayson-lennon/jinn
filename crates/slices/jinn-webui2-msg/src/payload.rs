@@ -105,6 +105,12 @@ pub struct SessionRowBody {
     /// for a library row, whose list is flat.
     #[serde(default)]
     pub depth: u32,
+    /// Whether the session is a record a user opens to read and never
+    /// types into — today, the record of a decision call. The page
+    /// disables the composer for it. Defaults to false, so a frame from a
+    /// server built before decision records still reads.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// The viewed session's header: which session the page is now looking at,

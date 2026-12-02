@@ -11,7 +11,7 @@
 
 import type { ClientStore } from '../store/store';
 import { belongsToViewedSession } from '../store/store';
-import { saveLastSeen, viewedRowSettledAt } from './last_seen';
+import { saveLastSeen, viewedRowIsReadOnly, viewedRowSettledAt } from './last_seen';
 import { notifySettles, pageChannel } from '../notifications/notify';
 import type { ServerMsg, SessionRow } from '../protocol/protocol';
 
@@ -24,6 +24,7 @@ export function applySessions(store: ClientStore, msg: Extract<ServerMsg, { type
   // nothing, and the hot path then skips the storage write.
   const viewed = store.state.sessionId;
   const settled = viewed === null ? null : viewedRowSettledAt(viewed, msg.rows, msg.library);
+  const readOnly = viewed !== null && viewedRowIsReadOnly(viewed, msg.rows, msg.library);
   // Only a settle the map does not already hold is a change; the same
   // time arrives on every history append of the viewed session.
   const changed = settled !== null && store.state.lastSeen[viewed ?? ''] !== settled;
@@ -31,6 +32,7 @@ export function applySessions(store: ClientStore, msg: Extract<ServerMsg, { type
     s.sessions = msg.rows;
     s.library = msg.library;
     s.hydrating = msg.hydrating;
+    s.sessionReadOnly = readOnly;
     if (viewed !== null && settled !== null) {
       s.lastSeen[viewed] = settled;
     }
