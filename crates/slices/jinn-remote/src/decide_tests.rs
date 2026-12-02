@@ -673,3 +673,79 @@ async fn the_nodes_title_names_its_first_question_and_model() {
         Some("decide: is_bug · typesafe/jev-1.14")
     );
 }
+
+/// A caller session with `n` decision nodes under it, each seeded by a real
+/// request through the mock host, costing `cost` apiece. Returns the
+/// caller's id.
+async fn caller_with_nodes(n: usize, cost: f64) -> (RunCtx, jinn_core_types::SessionId) {
+    let reply = format!(
+        r#"{{"answers":{{"is_bug":{{"type":"noul","noul":0.96}}}},"model":"typesafe/jev-1.14","usage":{{"input_tokens":42,"output_tokens":7,"cost":{cost}}}}}"#
+    );
+    let server = answering_server(&reply).await;
+    let ctx = ctx_at(&server.url()).await;
+    let caller = seed_caller(&ctx);
+    let handle = handle(&ctx);
+    for _ in 0..n {
+        let _ = handle_decide(
+            handle.as_ref(),
+            &ctx.state,
+            &request(Some(MODEL)),
+            Some(caller.clone()),
+        )
+        .await
+        .expect("a reply");
+    }
+    (ctx, caller)
+}
+
+/// The map of sessions a tree is aggregated over, read out of state.
+fn sessions_of(state: &State) -> std::collections::HashMap<jinn_core_types::SessionId, ChatSessionState> {
+    state
+        .read()
+        .session
+        .iter()
+        .map(|(id, s)| (id.clone(), s.clone()))
+        .collect()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_nodes_cost_rolls_into_its_callers_tree_total() {
+    // Given a caller with one decision node costing 0.0000042.
+    let (ctx, caller) = caller_with_nodes(1, 0.000_004_2).await;
+
+    // When the caller's tree is aggregated.
+    let stats = jinn_session_state::aggregate_session_stats(&sessions_of(&ctx.state), &caller);
+
+    // Then the node's cost is the caller's children cost, and the caller
+    // has no cost of its own.
+    assert!((stats.children_cost - 0.000_004_2).abs() < 1e-12);
+    assert_eq!(stats.own_cost, 0.0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn two_hundred_nodes_roll_up_to_exactly_their_sum() {
+    // Given a caller with 200 decision nodes costing 0.0000042 apiece.
+    let (ctx, caller) = caller_with_nodes(200, 0.000_004_2).await;
+
+    // When the caller's tree is aggregated.
+    let sessions = sessions_of(&ctx.state);
+    let stats = jinn_session_state::aggregate_session_stats(&sessions, &caller);
+
+    // Then 200 children hang off the caller, each holding one ledger row,
+    // and the tree total is exactly 200 times the one cost.
+    let children = sessions
+        .iter()
+        .filter(|(_, s)| s.parent_session() == &Some(caller.clone()))
+        .count();
+    assert_eq!(children, 200);
+    let rows: usize = sessions
+        .iter()
+        .filter(|(_, s)| s.parent_session() == &Some(caller.clone()))
+        .map(|(_, s)| s.token_ledger().len())
+        .sum();
+    assert_eq!(rows, 200);
+    let expected = 200.0 * 0.000_004_2;
+    assert!((stats.total_cost() - expected).abs() < 1e-12);
+}
