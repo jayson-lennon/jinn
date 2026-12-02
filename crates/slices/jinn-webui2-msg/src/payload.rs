@@ -42,7 +42,7 @@ pub enum DeltaField {
 /// the wire.
 ///
 /// A local twin of the session crate's `SessionOrigin`, byte for byte
-/// (`snake_case`, the same four names): a message crate never depends on
+/// (`snake_case`, the same five names): a message crate never depends on
 /// another message crate, so the contract cannot name the original, and a
 /// twin that drifted from it would put one word in the store and another
 /// on the socket. The server converts at the row; the browser only reads.
@@ -58,6 +58,8 @@ pub enum SessionRowOrigin {
     Subagent,
     /// A peer session that runs against a parent.
     Bot,
+    /// Created by a scripted `POST /run`.
+    Automated,
 }
 
 /// One row of the session list the sidebar shows.
@@ -85,8 +87,9 @@ pub struct SessionRowBody {
     /// When the session last landed on Idle — the end of a turn.
     ///
     /// `None` when the session has not settled since the server started,
-    /// and always for a subagent session. The page compares it against
-    /// its own last-seen time to decide whether the row is unread.
+    /// and always for a subagent, bot, or automated session. The page
+    /// compares it against its own last-seen time to decide whether the row
+    /// is unread.
     pub last_settled_at: Option<Timestamp>,
     /// The session's persisted direct parent, when it was forked or
     /// spawned under one.

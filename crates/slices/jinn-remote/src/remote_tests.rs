@@ -20,8 +20,31 @@ use jinn_slices::bus::BusAudit;
 use jinn_slices::bus::BusService;
 use tower::ServiceExt as _;
 
+use crate::run::RunCtx;
 use crate::server::ServerShared;
 use crate::server::router;
+
+/// A run context over the given state and bus, for the route tests that
+/// do not exercise `/run` and only need the field populated.
+async fn test_run_ctx(state: &State, bus: BusService) -> RunCtx {
+    let services = jinn_kernel::Services::new_fake_with_bus(bus.clone()).await;
+    let personas = {
+        let slices = jinn_slices::Slices::new();
+        slices
+            .register::<jinn_persona_msg::Personas>(
+                jinn_persona_msg::personas_slot(),
+                jinn_persona_msg::Personas::default(),
+            )
+            .expect("slot is free")
+    };
+    RunCtx::new(
+        state.clone(),
+        jinn_config::testutil::config_layer(""),
+        services,
+        personas,
+        bus,
+    )
+}
 
 /// The default `[remote]` bind parses and refuses a non-loopback bind.
 mod activation {
@@ -52,8 +75,17 @@ mod activation {
 
     impl ActivationFixture {
         pub(crate) fn new() -> Self {
+            // The catalog registers every cell before any slice activates;
+            // the one this slice resolves is the persona slot.
+            let slices = jinn_slices::Slices::new();
+            slices
+                .register::<jinn_persona_msg::Personas>(
+                    jinn_persona_msg::personas_slot(),
+                    jinn_persona_msg::Personas::default(),
+                )
+                .expect("slot is free");
             Self {
-                slices: jinn_slices::Slices::new(),
+                slices,
                 viewport: jinn_slices::view::Viewport::new(),
                 overlay_views: jinn_slices::OverlayViews::<RenderFacts>::new(),
                 key_routes: jinn_slices::KeyRoutes::new(),
@@ -71,10 +103,13 @@ mod activation {
             config: &jinn_config::ConfigLayer,
             registry_path: marked_path::MarkedPathBuf<marked_path::Absolute>,
         ) -> Result<(), error_stack::Report<crate::RemoteActivationError>> {
+            let bus = BusService::new_recording().0;
+            let services = jinn_kernel::Services::new_fake_with_bus(bus.clone()).await;
             crate::activate(
                 &mut self.host(),
                 config,
-                BusService::new_recording().0,
+                &services,
+                bus,
                 State::new(AppState::default()),
                 registry_path,
             )
@@ -143,10 +178,11 @@ mod send {
 
     /// A fresh shared server over an empty app state and a recording
     /// bus. Returns the parts a test manipulates and asserts against.
-    fn harness() -> (State, BusAudit, axum::Router) {
+    async fn harness() -> (State, BusAudit, axum::Router) {
         let state = State::new(AppState::default());
         let (bus, audit) = BusService::new_recording();
-        let shared = ServerShared::new(state.clone(), bus, 4242, 8080, "test".to_owned());
+        let run = test_run_ctx(&state, bus.clone()).await;
+        let shared = ServerShared::new(state.clone(), bus, 4242, 8080, "test".to_owned(), run);
         (state, audit, router(shared))
     }
 
@@ -183,7 +219,7 @@ mod send {
     #[tokio::test]
     async fn queue_send_publishes_an_enqueued_user_entry_with_the_text_verbatim() {
         // Given a live session and the control surface over it.
-        let (state, audit, router) = harness();
+        let (state, audit, router) = harness().await;
         let id = seed_session(&state);
 
         // When posting a queue send.
@@ -217,7 +253,7 @@ mod send {
     #[tokio::test]
     async fn steer_on_a_busy_session_publishes_a_steering_fragment() {
         // Given a session seeded streaming.
-        let (state, audit, router) = harness();
+        let (state, audit, router) = harness().await;
         let id = seed_session(&state);
         state
             .write()
@@ -252,7 +288,7 @@ mod send {
     #[tokio::test]
     async fn steer_on_an_idle_session_falls_back_to_queue_delivery() {
         // Given a session sitting idle.
-        let (state, audit, router) = harness();
+        let (state, audit, router) = harness().await;
         let id = seed_session(&state);
 
         // When posting a steer send.
@@ -279,7 +315,7 @@ mod send {
     #[tokio::test]
     async fn a_send_marks_the_target_session_interacted() {
         // Given a fresh session that has never been touched.
-        let (state, _audit, router) = harness();
+        let (state, _audit, router) = harness().await;
         let id = seed_session(&state);
         assert!(
             !state
@@ -316,7 +352,7 @@ mod send {
     #[tokio::test]
     async fn an_unknown_session_is_a_named_404() {
         // Given no session with the requested id.
-        let (_state, _audit, router) = harness();
+        let (_state, _audit, router) = harness().await;
         let id = SessionId::new();
 
         // When posting a send.
@@ -337,7 +373,7 @@ mod send {
     #[tokio::test]
     async fn a_malformed_body_is_a_400_with_the_error_shape() {
         // Given the control surface.
-        let (_state, _audit, router) = harness();
+        let (_state, _audit, router) = harness().await;
 
         // When posting a body that is not the request schema.
         let (status, body) = post_send(&router, r#"{"nope": true}"#).await;
@@ -351,7 +387,7 @@ mod send {
     #[tokio::test]
     async fn an_unparseable_session_id_is_a_400() {
         // Given the control surface.
-        let (_state, _audit, router) = harness();
+        let (_state, _audit, router) = harness().await;
 
         // When posting a send whose id is not a UUID.
         let request = SendRequest {
@@ -371,7 +407,7 @@ mod send {
     #[tokio::test]
     async fn a_bot_session_target_is_refused() {
         // Given a live bot session.
-        let (state, audit, router) = harness();
+        let (state, audit, router) = harness().await;
         let parent = jinn_session_state::ChatSessionState::new();
         let bot = jinn_session_state::ChatSessionState::new_bot(&parent, false);
         let bot_id = bot.session_id().clone();
@@ -398,10 +434,12 @@ mod send {
 mod reads {
     use super::*;
 
-    fn harness_with_session(bot: bool) -> (State, BusAudit, axum::Router, SessionId) {
+    async fn harness_with_session(bot: bool) -> (State, BusAudit, axum::Router, SessionId) {
         let state = State::new(AppState::default());
         let (bus, audit) = BusService::new_recording();
-        let shared = ServerShared::new(state.clone(), bus, 4242, 8080, "9.9.9-test".to_owned());
+        let run = test_run_ctx(&state, bus.clone()).await;
+        let shared =
+            ServerShared::new(state.clone(), bus, 4242, 8080, "9.9.9-test".to_owned(), run);
         let id = {
             let mut guard = state.write();
             if bot {
@@ -424,7 +462,7 @@ mod reads {
     #[tokio::test]
     async fn health_reports_the_instance_identity() {
         // Given the control surface over a test instance.
-        let (_state, _audit, router, _id) = harness_with_session(false);
+        let (_state, _audit, router, _id) = harness_with_session(false).await;
 
         // When asking for health.
         let response = router
@@ -453,7 +491,7 @@ mod reads {
     #[tokio::test]
     async fn sessions_lists_the_live_session_with_its_phase() {
         // Given the control surface over one idle session.
-        let (state, _audit, router, id) = harness_with_session(false);
+        let (state, _audit, router, id) = harness_with_session(false).await;
 
         // When listing sessions.
         let response = router
@@ -507,7 +545,7 @@ mod reads {
     #[tokio::test]
     async fn sessions_marks_a_bot_session() {
         // Given the control surface over a bot session.
-        let (_state, _audit, router, id) = harness_with_session(true);
+        let (_state, _audit, router, id) = harness_with_session(true).await;
 
         // When listing sessions.
         let response = router
@@ -570,6 +608,7 @@ mod registry_integration {
 /// old listener, and a refused re-read keeps everything.
 mod reload {
     use super::activation::test_registry_path;
+    use super::test_run_ctx;
     use crate::remote_actor::RemoteListenerActorDeps;
     use jinn_app_state::AppState;
     use jinn_slices::ServiceStatusUpdate;
@@ -586,6 +625,7 @@ mod reload {
         Recorder<ServiceStatusUpdate>,
         jinn_testutil::bus_harness::TestHarness,
         jinn_kernel::State,
+        std::sync::Arc<std::sync::OnceLock<u16>>,
     ) {
         let harness = jinn_testutil::bus_harness::TestHarness::new().await;
         let notes = harness.spawn_recorder::<ServiceStatusUpdate>().await;
@@ -599,6 +639,8 @@ mod reload {
         std::fs::create_dir_all(registry_file.parent().expect("the temp root has a parent"))
             .expect("registry parent dir");
         std::fs::write(&registry_file, b"[]").expect("registry file seeds");
+        let run = test_run_ctx(&state, harness.bus()).await;
+        let remote_port = std::sync::Arc::new(std::sync::OnceLock::new());
         let path = crate::remote_actor::RemoteListenerActor::spawn(
             &system,
             &RemoteListenerActorDeps {
@@ -611,11 +653,45 @@ mod reload {
                 registry_path: registry,
                 pid: std::process::id(),
                 version: "test".to_owned(),
+                run,
+                remote_port: remote_port.clone(),
             },
         )
         .await
         .expect("the actor spawns");
-        (path, system, notes, harness, state)
+        (path, system, notes, harness, state, remote_port)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_bound_listener_publishes_its_port_for_the_tool_layer() {
+        // Given a serving listener actor spawned with the slot `Services`
+        // would hand it.
+        let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
+        let (_actor, _system, _notes, _harness, _state, remote_port) = actor_over(config).await;
+
+        // When the tool layer reads the slot.
+        let published = remote_port.get().copied();
+
+        // Then it holds the port the listener really bound — not the
+        // requested 0 — and that port answers a connection.
+        let port = published.expect("a bound listener publishes its port");
+        assert_ne!(
+            port, 0,
+            "the slot carries the resolved port, not the request"
+        );
+        let reachable = tokio::task::spawn_blocking(move || {
+            std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+                std::time::Duration::from_secs(2),
+            )
+        })
+        .await
+        .expect("blocking joins");
+        assert!(
+            reachable.is_ok(),
+            "the published port must be the serving one"
+        );
     }
 
     #[rstest::rstest]
@@ -624,7 +700,7 @@ mod reload {
         // Given a serving listener actor over a port-0 layer.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
         let layer = config.clone();
-        let (actor, system, notes, _harness, _state) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
 
         // When the bind changes to a concrete port and a reload lands.
         // The port is grabbed by this test's own squatter-listener
@@ -682,7 +758,7 @@ mod reload {
         // Given a serving listener actor on an ephemeral port.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
         let layer = config.clone();
-        let (actor, system, notes, _harness, _state) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
 
         // And a squatter holding the port the reload will name.
         let squatter = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -735,7 +811,7 @@ mod reload {
     async fn a_reload_with_an_unchanged_layer_rebinds_to_a_fresh_port_and_names_it() {
         // Given a serving listener actor whose layer still says :0.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
-        let (actor, system, notes, _harness, _state) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
 
         // When a reload lands with no bind change.
         system.publish(jinn_boot_msg::JinnTomlReloaded).await;
@@ -758,5 +834,185 @@ mod reload {
                 .is_some_and(|m| m.contains("rebound"))),
             "the row names the applied rebind; got {drained:?}"
         );
+    }
+}
+
+/// `POST /run` through the router: the refusals, the reply, and the
+/// deadline's 504.
+mod run_route {
+    use super::*;
+    use jinn_testutil::bus_harness::await_recorded;
+    use std::time::Duration;
+
+    /// A router over a real trouper bus so the run's completion listener
+    /// can fire, with a settle budget a test fabric can meet.
+    struct RunRouteFixture {
+        state: State,
+        router: axum::Router,
+        harness: jinn_testutil::bus_harness::TestHarness,
+    }
+
+    impl RunRouteFixture {
+        async fn new() -> Self {
+            let harness = jinn_testutil::bus_harness::TestHarness::new().await;
+            let state = State::new(AppState::default());
+            // The same registry (knows `testprov/testmodel`) and persona
+            // catalog (holds `reviewer` and `empty`) the unit tests use.
+            let services = crate::run_tests::services_over(&harness).await;
+            let personas = crate::run_tests::personas_cell();
+            let run = RunCtx::new(
+                state.clone(),
+                jinn_config::testutil::config_layer(""),
+                services,
+                personas,
+                harness.bus(),
+            )
+            .with_settle_budget(Duration::from_millis(20));
+            let shared = ServerShared::new(
+                state.clone(),
+                harness.bus(),
+                4242,
+                8080,
+                "test".to_owned(),
+                run,
+            );
+            Self {
+                state,
+                router: router(shared),
+                harness,
+            }
+        }
+
+        async fn recorder<M>(&self) -> jinn_testutil::bus_harness::Recorder<M>
+        where
+            M: jinn_slices::route::BusMessage
+                + trouper::schema::Schema
+                + serde::Serialize
+                + serde::de::DeserializeOwned
+                + Clone
+                + Send
+                + Sync
+                + trouper::envelope::PayloadValue,
+        {
+            self.harness.spawn_recorder::<M>().await
+        }
+    }
+
+    async fn post_run(router: &axum::Router, body: &str) -> (StatusCode, String) {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/run")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_owned()))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("response");
+        let status = response.status();
+        let text = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("body reads");
+        (status, String::from_utf8_lossy(&text).into_owned())
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn run_route_answers_400_on_an_empty_prompt() {
+        // Given the router and a whitespace prompt.
+        let fixture = RunRouteFixture::new().await;
+
+        // When posting the run.
+        let (status, body) = post_run(
+            &fixture.router,
+            r#"{"prompt":"  ","model":"testprov/testmodel"}"#,
+        )
+        .await;
+
+        // Then the refusal is 400 with the sentence.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("prompt must not be empty"), "{body}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn run_route_answers_400_on_an_unknown_model() {
+        // Given the router and a model the registry does not know.
+        let fixture = RunRouteFixture::new().await;
+
+        // When posting the run.
+        let (status, body) =
+            post_run(&fixture.router, r#"{"prompt":"hi","model":"nope/nope"}"#).await;
+
+        // Then the refusal is 400 naming the model.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("unknown model"), "{body}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn run_route_answers_200_with_the_reply_text() {
+        // Given the router and a fake turn that completes as soon as the prompt lands.
+        let fixture = RunRouteFixture::new().await;
+        let enqueued = fixture
+            .recorder::<jinn_chat_input_msg::EnqueueUserMessage>()
+            .await;
+        let bus = fixture.harness.bus();
+        let state = fixture.state.clone();
+        let fake_turn = tokio::spawn(async move {
+            let msgs = await_recorded(&enqueued, 1, Duration::from_secs(10)).await;
+            let id = msgs
+                .first()
+                .expect("the recorder holds the enqueued prompt")
+                .session_id
+                .clone();
+            state.with_session(|view| {
+                view.session
+                    .map()
+                    .get_mut(&id)
+                    .expect("run is in the map")
+                    .push_entry(jinn_kernel::ChatEntry::assistant("route reply"));
+            });
+            bus.publish(jinn_session_msg::TurnCompleted {
+                session_id: id,
+                outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            })
+            .await;
+        });
+
+        // When posting the run.
+        let (status, body) = post_run(
+            &fixture.router,
+            r#"{"prompt":"hi","model":"testprov/testmodel"}"#,
+        )
+        .await;
+        fake_turn.await.expect("fake turn ran");
+
+        // Then the reply is 200 carrying the assistant text and the outcome.
+        assert_eq!(status, StatusCode::OK);
+        let parsed: jinn_remote_msg::RunResponse = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed.text, "route reply");
+        assert_eq!(parsed.outcome, jinn_remote_msg::RunOutcome::Succeeded);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn run_route_answers_504_when_the_deadline_passes() {
+        // Given the router and no fake turn — the prompt lands and nothing completes.
+        let fixture = RunRouteFixture::new().await;
+
+        // When posting a run with a one-second deadline.
+        let (status, body) = post_run(
+            &fixture.router,
+            r#"{"prompt":"hi","model":"testprov/testmodel","timeout_secs":1}"#,
+        )
+        .await;
+
+        // Then the reply is 504 with the canceled outcome.
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+        let parsed: jinn_remote_msg::RunResponse = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed.outcome, jinn_remote_msg::RunOutcome::Canceled);
     }
 }

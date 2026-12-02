@@ -26,10 +26,10 @@ accident. Containing hostile code is outside their job.
 
 Flags (place them **before** the subcommand — `jinn luau --timeout 5 run s.luau`):
 
-| Flag               | Meaning                                                                                                               |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `--timeout <secs>` | Wall-clock budget; default 30. Under `serve` it is the **per-call** budget instead, default 60; `0` disables entirely |
-| `--eval <code>`    | Evaluate a code string instead of running a file                                                                      |
+| Flag               | Meaning                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--timeout <secs>` | Compute budget; default 30. Time spent waiting inside `http.request` and `llm.request` does not count (the deadline is extended by the wait). Under `serve` it is the **per-call** budget instead, default 60; `0` disables entirely |
+| `--eval <code>`    | Evaluate a code string instead of running a file                                                                                                                                                                                     |
 
 ## Exit codes
 
@@ -46,22 +46,41 @@ and an integer returned from the main chunk becomes the process exit code.
 
 ## The `jinn` table
 
-Everything is plain strings unless noted: argv comes in as strings and files
-come back as strings. JSON is a library the script chooses (`jinn.json`).
+**Read [`jinn.d.luau`](./jinn.d.luau) before writing a script.** It sits in
+this folder and is the authority for every `jinn.*` shape: each function's
+type, its contract, and a runnable example, on the same lines. Everything
+below is an index.
 
-| Family  | Calls                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| args    | `jinn.args` — 1-indexed array of the trailing argv after the script name                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| stdio   | `jinn.stdio.read()` (stdin to EOF), `jinn.stdio.eprint(s)` (stderr); `print` goes to stdout                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| fs      | `jinn.fs.read/write/exists/list_dir/remove(path)` — relative paths resolve against the process cwd                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| env     | `jinn.env.get(name)` (absent → nil), `jinn.env.set(name, value)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| http    | `jinn.http.request{url=…, method=…, headers={…}, body=…}` → `{status, headers, body}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| proc    | `jinn.proc.run{program=…, args={…}}` → `{status, stdout, stderr}` — no shell involved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| json    | `jinn.json.encode/decode` — sequential 1..n tables are arrays; an empty table is `{}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| toml    | `jinn.toml.encode/decode` — a table containing nil errors (TOML has no null)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| time    | `jinn.sleep(ms)`, `jinn.exit(code)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| tool    | `jinn.tool(spec, fn)` — register an MCP tool (serve mode only; under plain `run` it fails naming the serve subcommand)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| browser | `jinn.browser.open_tab{url}/list_tabs()/navigate{tab,url}/snapshot{tab}/click{tab,ref}/click_at{tab,x,y}/type{tab,ref,text}/press{tab,key}/evaluate{tab,script}/screenshot{tab}→{path}/wait{tab,condition}/close_tab{tab}` — drives the shared browser daemon (same twelve-tool surface as the `browser` MCP server); every tool except `open_tab`/`list_tabs` requires the `tab` id; `snapshot` is a DOM-selector walk, `evaluate` returns the script's last top-level expression value and passes IIFE-tailed scripts through unwrapped, and acting on consent banners prefers snapshot `click` refs over script-side `.click()` or screenshot-measured coordinates |
+| Family  | What it is                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------ |
+| args    | the trailing argv after the script name, 1-indexed                                                           |
+| stdio   | `read()` (stdin to EOF), `eprint(s)` (stderr); `print` goes to stdout                                        |
+| fs      | `read/write/exists/list_dir/remove(path)` — relative paths resolve against the process cwd                   |
+| env     | `get(name)` (absent → nil), `set(name, value)`                                                              |
+| http    | `request{url, method, headers, body, timeout}` → `{status, headers, body}`                                   |
+| llm     | `request{model, prompt, <knobs>}` → `{text, session_id}` — one provider request through the launching instance |
+| proc    | `run{program, args, current_dir}` → `{status, stdout, stderr}` — no shell involved                           |
+| json    | `encode/decode` — sequential 1..n tables are arrays; an empty table is `{}`                                  |
+| toml    | `encode/decode` — a table containing nil errors (TOML has no null)                                           |
+| time    | `sleep(ms)`, `exit(code)`                                                                                    |
+| tool    | `tool(spec, fn)` — register an MCP tool (serve mode only)                                                    |
+| browser | twelve functions driving the shared browser daemon — the same surface as the `browser` MCP server            |
+
+Four things the table used to leave unsaid, each stated on its function in
+the def file:
+
+- **`proc.run` takes `current_dir`.** Absent is the script's own cwd.
+- **Which calls raise.** `fs.*` and `stdio.*` raise on failure; `env.get`
+  is the one sentinel — it returns `nil` for an absent variable.
+- **`http` and `llm` have opposite failure models.** `http.request` returns
+  a non-200 as a status (only transport failure raises); `jinn.llm.request`
+  raises on every failure shape, so it is always wrapped in `pcall`.
+- **`endpoint` selects a route.** `jinn remote endpoints <model>` lists a
+  model's routing tags, the pinned one marked `*`; the knob accepts any of
+  them for one run.
+- **`names = {}` is `{}`, not `[]`.** An empty Lua table encodes as the
+  JSON object, and `/run` refuses it. A `NameFilter` needs at least one
+  name; to deny nothing, deny a name that does not exist.
 
 `require("./module")` loads a sibling file (the `./` prefix is mandatory);
 the module file returns its exports table. `require` resolves relative to
@@ -84,6 +103,195 @@ print(("{} stars").format(repo.stargazers_count))
 jinn luau run summarize.luau          # runs with the default 30s budget
 jinn luau check summarize.luau        # syntax-gate before running
 ```
+
+## Make a provider request (a model reply from a script)
+
+A **provider request** — a prompt plus a model, with tools, skills, and
+MCP servers behind it — is made by a **running jinn instance**, over its
+loopback control surface: the instance **holds the connection until the
+turn finishes** and answers with the reply. One call is one request and
+its reply, and the whole agent stack (tool loop, skills scan, prompt
+assembly) is the instance's job, not the script's. `jinn.llm.request`
+makes that call for you:
+
+```lua
+-- hello.luau — one prompt to one model, nothing else.
+-- Run from a jinn session: `jinn luau run hello.luau`
+local ok, reply = pcall(jinn.llm.request, {
+    model = "zai/glm-5.3-flash",
+    prompt = "hello world",
+})
+if not ok then
+    jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))  -- the message, not the traceback
+    return 1
+end
+print(reply.text)
+```
+
+That is the whole script. No url, no status check, no body to decode:
+`jinn.llm.request` posts to the launching instance's `POST /run`, stamps
+the calling session, decodes the reply, and hands back `{ text, session_id }`
+— the model's reply and the run's session, which is a real session in the
+archive afterwards.
+
+**One failure model.** A transport failure, a non-200, and a turn that
+ended in `error` or `canceled` all **raise**, with the cause in the
+message. So the call sits inside `pcall` once, and `ok == true` means a
+reply — there is no `outcome` to inspect and no status to check.
+`tostring(reply):match("^[^\n]*")` keeps the first line of a raised
+error: Lua's `pcall` appends a `stack traceback:` to every one, and the
+message before it is the part a user reads.
+
+**The knobs.** `model` and `prompt` are required (a missing one raises
+naming it, before any request is sent). Every `/run` knob passes through
+unchanged, 1:1 — the table below. A `jinn.llm` call **does not count
+against `--timeout`**: the wait is free, and only compute after the reply
+counts (see Gotchas).
+
+**Which instance.** A script that jinn itself ran — from a session, through
+the bash tool — needs no port: the bash tool exports the instance's own
+listener as `JINN_PORT`, and `jinn.llm.request` resolves the launching
+instance from it. That is always the right instance, with two running
+too: each instance exports _its_ port to _its_ scripts, so a run lands
+where the session that spawned it lives. The run is rooted in that
+session's cwd, too, unless a `cwd` knob says otherwise. A script run
+from a **bare terminal** has no `JINN_PORT`, and `jinn.llm.request` is
+an error naming the fix (see
+[From a bare terminal](#from-a-bare-terminal) below).
+
+(`remote.md` has the full `/run` request body, the error table, and the
+`jinn remote run` CLI for the same call without a script.)
+
+**The knobs, and what each one adds.** Every knob is optional; absent
+means _none of that thing_.
+
+| Knob               | Adds                                                                                                | Shape                                           |
+| ------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `model`            | **Required.** An expanded `provider/model` id or an alias                                           | `"zai/glm-5.3-flash"`                           |
+| `tools`            | The tools the run may use, as a `[tools.tool_filter]` filter                                        | `{"mode":"allow","names":["read","grep"]}`      |
+| `skills`           | The skills it may load, same shape                                                                  | `{"mode":"allow","names":["rust-programming"]}` |
+| `mcp`              | Configured `[mcp.<name>]` servers to enable                                                         | `["github"]`                                    |
+| `persona`          | A persona body in the system prompt; absent is `empty`                                              | `"reviewer"`                                    |
+| `cwd`              | The directory the run is rooted in; absolute. Absent: the parent session's cwd, else the instance's | `"/home/me/repo"`                               |
+| `reasoning_effort` | The model's reasoning level                                                                         | `"high"`                                        |
+| `static_section`   | The user's `_static.md` in the system prompt                                                        | `true`                                          |
+| `context_files`    | `AGENTS.md`/`CLAUDE.md` from the run's cwd                                                          | `true`                                          |
+| `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the pin | `"gmicloud/fp8"`                   |
+| `timeout_secs`     | How long the instance holds the turn (default 600)                                                  | `900`                                           |
+
+Every knob, on one call. In Lua the filter knobs are tables with `mode`
+and `names`, `mcp` is a plain array, and the rest are strings, booleans,
+or a number:
+
+```lua
+local ok, reply = pcall(jinn.llm.request, {
+    model = "zai/glm-5.3-flash",              -- required: an id or a configured alias
+    prompt = "Review src/main.rs for bugs.",  -- required: the one message the model answers
+
+    tools = { mode = "allow", names = { "read", "grep" } },
+                                              -- which tools the run may use; absent means none
+    skills = { mode = "allow", names = { "rust-programming" } },
+                                              -- which skills it may load, same filter shape
+    mcp = { "github" },                       -- configured [mcp.<name>] servers to enable
+    persona = "reviewer",                     -- a persona body in the system prompt; absent is `empty`
+    cwd = "/home/me/repo",                   -- the directory the run is rooted in; absent is the calling session's
+    reasoning_effort = "high",                -- the model's reasoning level
+    static_section = true,                    -- include the user's _static.md
+    context_files = true,                     -- include AGENTS.md/CLAUDE.md from the run's cwd
+    endpoint = "example/fp4",                -- a tag from `jinn remote endpoints <model>`; routes through it for this run
+    timeout_secs = 900,                       -- how long the instance holds the turn
+})
+if not ok then
+    jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))
+    return 1
+end
+print(reply.text)
+```
+
+`conclude`, `notify_parent`, `spawn_subagent`, and `load_bot` are
+withheld whatever `tools` says — they only mean something inside a
+session tree. The run's cwd is the directory `jinn` was launched in.
+
+**Set `--timeout 0` on the jinn side.** `jinn luau --timeout 0 run …`
+disables the script's thirty-second wall clock; a turn with tools takes
+longer than that, and the kill would land mid-request. The server-side
+deadline — the request's `timeout_secs`, or the instance's ten-minute
+default — is the one that bounds each run, and a timeout comes back as a
+`504` with `outcome: "canceled"` rather than a dropped connection.
+
+**A batch is a loop.** Read a file, send one `/run` per line, append each
+reply. The shape:
+
+```lua
+jinn luau --timeout 0 run batch.luau prompts.txt replies.txt 127.0.0.1:PORT
+```
+
+```lua
+-- batch.luau — the shape of a prompts-file loop
+local input, output, base = jinn.args[1], jinn.args[2], jinn.args[3]
+local template = { tools = { mode = "allow", names = { "read" } } }
+for line in (jinn.fs.read(input) .. "\n"):gmatch("(.-)\n") do
+    if line:match("^%s*$") == nil then            -- skip blank lines
+        template.prompt = line
+        local res = jinn.http.request{
+            url = "http://" .. base .. "/run", method = "POST",
+            headers = { ["content-type"] = "application/json" },
+            body = jinn.json.encode(template),
+        }
+        local reply = jinn.json.decode(res.body)
+        jinn.fs.write(output, (jinn.fs.exists(output) and jinn.fs.read(output) or "")
+            .. reply.text .. "\n")
+    end
+end
+return 0
+```
+
+`jinn.fs` has no append mode, so each write re-reads the file and writes
+it back whole; for long batches write one file per reply instead. The
+runs are serial and the script stops at the first failure — a refused
+request is a non-200 and `return 1` keeps the output file holding only
+the replies that landed.
+
+**`return N` over `jinn.exit(N)` in a loop.** A chunk's integer return is
+the exit code too, and `return` lets the caller — a shell, or a test
+running the script in-process — read the outcome. `jinn.exit` ends the
+process under the script, which is right for a one-shot and wrong for
+anything composed.
+
+### Under the hood: `jinn.http.request`
+
+`jinn.llm.request` is a thin wrapper over the `http` family, which stays
+available for anything that is not a provider request. `http.request`
+posts to `"/run"` the same way, resolving the bare path against
+`JINN_PORT`, and stamps the session header on every request. The HTTP
+ceremony it leaves to you — a status check, a body decode, an `outcome`
+check — is exactly what `jinn.llm` folds in, so reach for `http` only
+when you want to see the wire. A request carries a per-request
+`timeout` (seconds, default 120, `0` to disable), independent of the
+script deadline.
+
+### From a bare terminal
+
+No jinn session launched the script, so no `JINN_PORT`. A jinn still has
+to be **running**, and _which_ one is the user's call — do not read the
+registry and take "the newest row": with two instances that is a coin
+flip, and it silently mis-parents the run. Pass the port in and build an
+absolute url for `jinn.http.request`:
+
+```bash
+jinn remote instances        # PID  PORT  STARTED  CWD
+jinn luau run hello.luau <port>
+```
+
+`jinn.llm.request` has no port knob: it always targets the launching
+instance. From a bare terminal there is none, so a provider request is
+`jinn.http.request{ url = "http://127.0.0.1:" .. jinn.args[1] .. "/run",
+… }` with the ceremony above, or `jinn remote run` from the shell. When
+there is exactly one instance and a script must find it itself, the
+registry is `~/.local/state/jinn/remote-instances.json` — a JSON array of
+`{ pid, port, cwd, started_at }` rows — and a one-row file is
+`jinn.json.decode(jinn.fs.read(path))[1].port`. Read it with `jinn.fs`,
+not by shelling out to `jinn remote instances` and parsing its columns.
 
 ## Serving MCP tools from Lua
 
@@ -156,6 +364,14 @@ Serve-mode rules:
 
 - **Flag position matters.** `--timeout` must precede `run`. Everything
   after the script path is script argv.
+- **`--timeout` counts compute, not waiting.** A blocking `http.request`
+  or `jinn.llm.request` cannot be interrupted (the deadline is a VM
+  interrupt that fires between Lua instructions), so the deadline is
+  extended by however long the call took: a slow reply is never lost to
+  the clock, and a script with a 30s budget can make a two-minute `/run`
+  and keep going. Compute _after_ the reply still counts against the
+  original budget. Each `http.request` has its own `timeout` (default
+  120s) for the wait itself.
 - **`jinn.exit` is immediate.** It skips unwinding; a `pcall` around it
   still terminates the process.
 - **`jinn.stdio.read()` blocks to EOF.** Scripts are batch programs, and
@@ -168,3 +384,6 @@ Serve-mode rules:
   string; `jinn.proc.run` output is lossily converted to UTF-8.
 - **`jinn luau check` is a syntax gate.** It checks syntax alone. The
   Luau type checker is outside it.
+- **A `/run` script needs `--timeout 0`.** The default 30-second budget
+  kills a script holding an HTTP connection open for a turn. The server's
+  own deadline bounds the request; the script's budget must not fire first.

@@ -12,8 +12,7 @@
 use std::collections::BTreeMap;
 
 use jinn_context::env_context::{
-    context_files_section, cwd_section, date_section, handoff_resume_section, persona_section,
-    static_section,
+    context_files_section, cwd_section, date_section, persona_section, static_section,
 };
 use jinn_context_assembly_msg::AssemblyInputs;
 use jinn_core_types::LlmMessage;
@@ -61,7 +60,7 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         loaded_skills,
         context_files,
         static_section: static_section_content,
-        handoff_enabled,
+        bare_system_prompt,
     } = inputs;
 
     let persona = persona.as_ref();
@@ -122,7 +121,9 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
 
     // Compose the system prompt in fixed section order. Empty sections are
     // omitted entirely; the rest are joined with a blank line between them.
-    // Date and cwd are unconditional - their builders always render content.
+    // Date and cwd are the harness-authored tail lines: a session that omits
+    // env chrome drops both, and with no content sections either the prompt
+    // is literally empty.
     let system_prompt = {
         let mut system_parts: Vec<String> = Vec::new();
         system_parts.extend(env_sections);
@@ -132,15 +133,10 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         if !skills_block.is_empty() {
             system_parts.push(skills_block);
         }
-        // The handoff-resume section rides with the other tail sections;
-        // the builder returns empty (omitted) when handoff is disabled,
-        // so a disabled feature leaves the prompt byte-identical.
-        let handoff_section = handoff_resume_section(*handoff_enabled);
-        if !handoff_section.is_empty() {
-            system_parts.push(handoff_section);
+        if !*bare_system_prompt {
+            system_parts.push(date_section());
+            system_parts.push(cwd_section(cwd));
         }
-        system_parts.push(date_section());
-        system_parts.push(cwd_section(cwd));
         SystemPrompt::new(system_parts.join("\n\n"))
     };
 
@@ -344,11 +340,7 @@ mod tests {
         session_id: &SessionId,
         counter: &TiktokenCounter,
     ) -> jinn_slices::AssembledPrompt {
-        let inputs = crate::inputs::build_assembly_inputs(
-            state,
-            jinn_config::empty_config_layer(),
-            session_id,
-        );
+        let inputs = crate::inputs::build_assembly_inputs(state, session_id);
         assemble(&inputs, counter)
     }
 
@@ -2160,5 +2152,85 @@ mod tests {
             "assembled estimate {} must cover minimap in-context sum {minimap_sum}",
             result.estimated_tokens()
         );
+    }
+
+    /// A session with no persona, tools, skills, context files, or static
+    /// section — the shape of a bare `POST /run` — flagged to omit env chrome.
+    fn state_with_a_bare_session() -> (State, SessionId) {
+        state_with_history(vec![])
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn assemble_prompt_omits_date_and_cwd_when_the_session_is_bare_system_prompt() {
+        // Given a session with no content sections that omits env chrome.
+        let (state, session_id) = state_with_a_bare_session();
+        state
+            .write()
+            .active_session_mut()
+            .set_bare_system_prompt(true);
+
+        // When assembling the prompt.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the system prompt is literally empty.
+        assert_eq!(result.system_prompt.to_string(), "");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn assemble_prompt_keeps_date_and_cwd_without_the_flag() {
+        // Given a session with no content sections and the flag unset.
+        let (state, session_id) = state_with_a_bare_session();
+
+        // When assembling the prompt.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the harness tail lines are both present.
+        let system = result.system_prompt.to_string();
+        assert!(system.contains("Current date:"), "{system}");
+        assert!(system.contains("Current working directory:"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn assemble_prompt_is_bare_system_prompt_but_keeps_discovered_skills() {
+        // Given a session that omits env chrome and has discovered a skill.
+        let (state, session_id) = state_with_a_bare_session();
+        {
+            let mut guard = state.write();
+            let session = guard.active_session_mut();
+            session.set_bare_system_prompt(true);
+            session.set_discovered_skills(vec![make_skill("kept-skill")]);
+        }
+
+        // When assembling the prompt.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the skills block lands and the harness tail lines do not.
+        let system = result.system_prompt.to_string();
+        assert!(system.contains("<available_skills>"), "{system}");
+        assert!(system.contains("kept-skill"), "{system}");
+        assert!(!system.contains("Current date:"), "{system}");
+        assert!(!system.contains("Current working directory:"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn assemble_prompt_never_emits_a_handoff_section() {
+        // Given a session carrying every content section, flag unset.
+        let (state, session_id) = state_with_every_system_section();
+
+        // When assembling the prompt.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then no compaction instructions ride in the system prompt.
+        let system = result.system_prompt.to_string();
+        assert!(!system.contains("# Handoff Compaction"), "{system}");
+        assert!(!system.contains("handoff recap"), "{system}");
     }
 }

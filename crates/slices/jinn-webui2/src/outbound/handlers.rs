@@ -170,10 +170,12 @@ impl MsgHandler<jinn_session_msg::SessionPhaseChanged> for OutboundActor {
 /// Turns one `SessionPhaseChanged` into the frames a page needs.
 ///
 /// A landing on Idle is the end of a turn — the one moment that asks for
-/// the user's attention — so it is recorded first, and a subagent session
-/// is not: its rows are children of a session the user is already
-/// watching. The record runs before the session list is built so the
-/// frame that announces the settle carries the time it happened.
+/// the user's attention — so it is recorded first, and a background session
+/// is not: a subagent, a bot, or a scripted `/run` is automation the user
+/// did not type into, and a `parent-completed` bot would otherwise notify
+/// on every one of its parent's turns. The record runs before the session
+/// list is built so the frame that announces the settle carries the time it
+/// happened.
 ///
 /// A free function over the handle so a test drives the real push, with
 /// nothing spawned.
@@ -183,11 +185,11 @@ pub(crate) fn phase_changed(
 ) {
     handle.bump(&msg.session_id);
     if msg.new_phase == jinn_slices::PhaseView::Idle {
-        if !is_subagent(&handle.deps.state, &msg.session_id) {
+        if !is_background(&handle.deps.state, &msg.session_id) {
             handle.settles().record(&msg.session_id, msg.at);
-            // The push rides the same fact as the gold mark: every
-            // non-subagent settle, the viewed session included. Whether a
-            // banner is shown is the service worker's call, never a page's.
+            // The push rides the same fact as the gold mark: every user or
+            // fork settle, the viewed session included. Whether a banner is
+            // shown is the service worker's call, never a page's.
             let title = session_title(&handle.deps.state, &msg.session_id);
             handle
                 .push()
@@ -218,13 +220,19 @@ fn session_title(state: &jinn_kernel::State, session_id: &SessionId) -> Option<S
         .and_then(|session| session.title().map(str::to_owned))
 }
 
-/// Whether the session was spawned as a child by another session.
-fn is_subagent(state: &jinn_kernel::State, session_id: &SessionId) -> bool {
+/// Whether the session is automation the user did not type into: a
+/// subagent, a bot, or a scripted `/run`. Origin alone decides — a fork of
+/// any of them carries `Fork` and notifies like a user session.
+fn is_background(state: &jinn_kernel::State, session_id: &SessionId) -> bool {
     let guard = state.read();
-    guard
-        .session
-        .get(session_id)
-        .is_some_and(|session| session.origin() == jinn_session_msg::SessionOrigin::Subagent)
+    guard.session.get(session_id).is_some_and(|session| {
+        matches!(
+            session.origin(),
+            jinn_session_msg::SessionOrigin::Subagent
+                | jinn_session_msg::SessionOrigin::Bot
+                | jinn_session_msg::SessionOrigin::Automated
+        )
+    })
 }
 
 impl MsgHandler<jinn_tools_msg::ToolUseStarted> for OutboundActor {
@@ -409,7 +417,7 @@ impl MsgHandler<jinn_context_assembly_msg::ContextOverrideChanged> for OutboundA
         msg: &jinn_context_assembly_msg::ContextOverrideChanged,
         _ctx: &mut MsgCtx<'_>,
     ) {
-        context_override_changed(&self.handle, msg);
+        context_override_changed(&mut self.reconcile_dirty, &self.handle, msg);
     }
 }
 
@@ -424,11 +432,15 @@ impl MsgHandler<jinn_context_assembly_msg::ContextOverrideChanged> for OutboundA
 /// toggle made in the terminal would reach the page only at the next
 /// turn's settle.
 pub(crate) fn context_override_changed(
+    dirty: &mut std::collections::HashSet<SessionId>,
     handle: &super::OutboundHandle,
     msg: &jinn_context_assembly_msg::ContextOverrideChanged,
 ) {
+    // O(1): the reconcile itself runs once per tick per dirty session, not
+    // once per event. A prune burst of hundreds of events would otherwise
+    // each clone and re-serialize the whole history.
     handle.bump(&msg.session_id);
-    reconcile(handle, &msg.session_id);
+    dirty.insert(msg.session_id.clone());
 }
 
 impl MsgHandler<jinn_chat_input_msg::ChatEntrySubmitted> for OutboundActor {

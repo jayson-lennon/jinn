@@ -50,6 +50,7 @@ use jinn_preferences_config::protocol::app_state_command::AppStateUpdate;
 use jinn_preferences_config::protocol::app_state_command::UpdateAppState;
 use jinn_provider_selection_msg::ProviderSwitch;
 use jinn_provider_selection_msg::SetEndpointDefault;
+use jinn_provider_selection_msg::SetSessionEndpoint;
 use jinn_slices::KeyRoutes;
 use jinn_slices::RouteId;
 use jinn_slices::RouteResult as IntentResult;
@@ -128,7 +129,8 @@ fn open_page_result(ui: &MarketUiCell, model_id: Option<String>) -> IntentResult
 /// the advertised *behavior* is what the popup honors for each key,
 /// whichever mechanism binds it.
 pub const MARKET_BINDINGS: &[(&str, &str)] = &[
-    ("<enter>", "switch/pin"),
+    ("<enter>", "switch+route"),
+    ("<c-enter>", "switch+pin"),
     ("<esc>", "close/back"),
     ("k", "up"),
     ("j", "down"),
@@ -210,8 +212,15 @@ pub fn attach_market_rows(routes: &KeyRoutes, ui: &MarketUiCell, data: &MarketDa
         "confirm-model-market",
         "<enter>",
         "general",
-        "switch to the highlighted model",
+        "switch to the model and route the session",
         action(ui, data, confirm_market),
+    ));
+    routes.attach(row(
+        "confirm-model-market-pin",
+        "<c-enter>",
+        "general",
+        "switch to the model, pin the endpoint, and route the session",
+        action(ui, data, confirm_market_pin),
     ));
     routes.attach(row(
         "close-model-market",
@@ -548,6 +557,12 @@ fn open_market(ctx: &mut ActionCtx<'_>, ui: &MarketUiCell, _data: &MarketDataCel
         s.reset();
         if let Some(state) = app(ctx) {
             s.session_id = Some(state.active_session_id());
+            // The session's own route rides along for the same reason: the
+            // detail rows mark it, and the view has no `AppState`.
+            s.session_endpoint = state
+                .active_session()
+                .endpoint_override()
+                .map(str::to_owned);
         }
     });
     IntentResult::new_message(FetchModels).with_scope_signal(ScopeSignal::Push(market_ui_scope()))
@@ -580,24 +595,61 @@ fn escape_market(
 
 /// ENTER: a focused filter accepts — focus returns to the table with
 /// the typed filter still applied and the popup still open; nothing
-/// publishes. Detail mode confirms the highlighted detail row: the
-/// Default sentinel is the model-only switch (`SetEndpointDefault` with
-/// no tag — clearing any pin, OpenRouter auto-routes), a provider row is
-/// the model switch plus that endpoint's pin; both close the popup
-/// with the scope pop, exactly as table mode does. Table mode drills
-/// in — the popup pins the highlighted row's model, requests its
-/// endpoints once through the debounced fetch, and stays open.
+/// publishes. Detail mode confirms the highlighted detail row as a
+/// **session route**: the session switches to the detail's model and is
+/// routed through the highlighted endpoint — the Default sentinel clears
+/// the route, so the session follows the model's pin. Both close the popup
+/// with the scope pop, exactly as table mode does. Table mode drills in —
+/// the popup pins the highlighted row's model, requests its endpoints once
+/// through the debounced fetch, and stays open.
 fn confirm_market(
     ctx: &mut ActionCtx<'_>,
     ui: &MarketUiCell,
     data: &MarketDataCell,
+) -> IntentResult {
+    confirm_market_with(ctx, ui, data, MarketConfirm::Route)
+}
+
+/// Ctrl+Enter: the same switch, plus the model-wide pin. In detail mode the
+/// session switches to the detail's model, that endpoint becomes the model's
+/// pinned default, and the session is routed through it. Table mode has no
+/// detail row to confirm, so the key does nothing there.
+fn confirm_market_pin(
+    ctx: &mut ActionCtx<'_>,
+    ui: &MarketUiCell,
+    data: &MarketDataCell,
+) -> IntentResult {
+    confirm_market_with(ctx, ui, data, MarketConfirm::PinAndRoute)
+}
+
+/// Which of the two confirms a key pressed.
+#[derive(Debug, Clone, Copy)]
+enum MarketConfirm {
+    /// `<enter>` — switch the model and route the session.
+    Route,
+    /// `<c-enter>` — switch the model, pin the default, and route the session.
+    PinAndRoute,
+}
+
+/// The one dispatch both confirms share, so neither can drill in, defocus,
+/// or close differently from the other.
+fn confirm_market_with(
+    ctx: &mut ActionCtx<'_>,
+    ui: &MarketUiCell,
+    data: &MarketDataCell,
+    confirm: MarketConfirm,
 ) -> IntentResult {
     if ui.read().filter_focused {
         ui.update(|s| s.filter_focused = false);
         return IntentResult::empty();
     }
     if ui.read().detail_model.is_some() {
-        return confirm_detail(ctx, ui, data);
+        return confirm_detail(ctx, ui, data, confirm);
+    }
+    if matches!(confirm, MarketConfirm::PinAndRoute) {
+        // No detail row is highlighted in table mode, so there is no
+        // endpoint to pin; the drill-in stays `<enter>`'s job.
+        return IntentResult::empty();
     }
     let highlighted = highlighted(ui, data);
     let Some(row) = highlighted else {
@@ -614,23 +666,28 @@ fn confirm_market(
     result
 }
 
-/// Detail-mode ENTER: the confirm quad over the highlighted detail row
-/// — `ProviderSwitch` first, then `UpdateAppState::SetLastModel`, then
-/// `SetEndpointDefault` (`None` for the Default sentinel — clear any
-/// pin, auto-route; `Some(tag)` for a provider row) — and the scope
-/// pop. Model switch then pin land on the same actor mailbox in
-/// publish order.
+/// Detail-mode confirm: the session switches to the detail's model, then
+/// the endpoint half of `confirm` applies.
+///
+/// The route is published as a command *after* the `ProviderSwitch` rather
+/// than written onto the session here: the switch is asynchronous, and a
+/// route written synchronously would land on the previous model's profile.
+/// Both ride the provider actor's mailbox in publish order, so the route is
+/// applied to the already-switched session. `SetLastModel` rides between
+/// them, and `<c-enter>` adds `SetEndpointDefault` ahead of the route so the
+/// pin is in place before the session is persisted with its route.
 ///
 /// The row resolves through
 /// [`ui_state::highlighted_detail_row`] — the *rendered* (sorted)
 /// projection, the same function the view's row-by-index contract goes
-/// through — so the pin lands on exactly the row the cursor sat on.
+/// through — so the endpoint lands on exactly the row the cursor sat on.
 /// `detail_rows` (fetch order) would name a different endpoint whenever
 /// the sort reorders the endpoints, which is the wrong-pin bug.
 fn confirm_detail(
     ctx: &mut ActionCtx<'_>,
     ui: &MarketUiCell,
     data: &MarketDataCell,
+    confirm: MarketConfirm,
 ) -> IntentResult {
     let (pinned_model, tag) = {
         let (d, guard) = (data.read(), ui.read());
@@ -653,18 +710,27 @@ fn confirm_detail(
     let session_id = state.active_session_id();
     let model = Some(ModelSelection::Single(pinned_model.clone()));
 
-    IntentResult::new_message(ProviderSwitch {
-        session_id,
+    let switch = IntentResult::new_message(ProviderSwitch {
+        session_id: session_id.clone(),
         provider_id: ModelSelection::Single(pinned_model.clone()),
     })
     .with_message(UpdateAppState {
         updates: vec![AppStateUpdate::SetLastModel(model)],
-    })
-    .with_message(SetEndpointDefault {
-        model: pinned_model,
-        tag,
-    })
-    .with_scope_signal(ScopeSignal::PopIf(market_ui_scope()))
+    });
+    let result = match confirm {
+        MarketConfirm::Route => switch,
+        MarketConfirm::PinAndRoute => switch.with_message(SetEndpointDefault {
+            model: pinned_model,
+            tag: tag.clone(),
+        }),
+    };
+
+    result
+        .with_message(SetSessionEndpoint {
+            session_id,
+            tag: tag.clone(),
+        })
+        .with_scope_signal(ScopeSignal::PopIf(market_ui_scope()))
 }
 
 /// `<c-r>`: refresh everything. The publish is the whole action — the

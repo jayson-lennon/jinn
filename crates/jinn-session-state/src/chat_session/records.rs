@@ -274,6 +274,54 @@ impl ChatSessionState {
         self.core.ephemeral.discovered_workflows = workflows;
     }
 
+    /// Returns `true` when this session opted out of environment discovery
+    /// (`set_skip_environment_discovery`): its static section and project
+    /// context files are never written, so neither reaches the prompt.
+    #[must_use]
+    pub fn skips_environment_discovery(&self) -> bool {
+        self.core.ephemeral.skip_environment_discovery
+    }
+
+    /// Opts this session out of environment discovery: the session-init
+    /// supervisor's writes of the static section and the project context
+    /// files become no-ops for it. Set before the session's
+    /// `SessionCreated` is published — the supervisor runs its scans once,
+    /// on that event. Cleared writes are not restored; a session that opts
+    /// back in is re-scanned by the next `ResourcesChanged`.
+    pub fn set_skip_environment_discovery(&mut self, skip: bool) {
+        self.core.ephemeral.skip_environment_discovery = skip;
+    }
+
+    /// Returns `true` when this session's assembled system prompt omits
+    /// the harness-authored tail lines — current date and working
+    /// directory (`set_bare_system_prompt`).
+    #[must_use]
+    pub fn is_bare_system_prompt(&self) -> bool {
+        self.core.storage.bare_system_prompt
+    }
+
+    /// Omits the date and cwd tail lines from this session's assembled
+    /// system prompt. Persisted with the session, so the choice survives
+    /// a reload. The persona, tool, skill, and context-file sections are
+    /// untouched: each is already gated on its own presence.
+    pub fn set_bare_system_prompt(&mut self, bare: bool) {
+        self.core.storage.bare_system_prompt = bare;
+    }
+
+    /// The routing tag this session sends every turn through, when one
+    /// was asked for. `None` means the model's pinned default decides.
+    pub fn endpoint_override(&self) -> Option<&str> {
+        self.core.storage.endpoint_override.as_deref()
+    }
+
+    /// Routes every turn of this session through `tag` instead of the
+    /// model's pinned default. `None` returns to the pin. Persisted with
+    /// the session. The tag is not validated here: a `/run` validates it
+    /// against the model's endpoint list before the session exists.
+    pub fn set_endpoint_override(&mut self, tag: Option<String>) {
+        self.core.storage.endpoint_override = tag;
+    }
+
     /// Restore the token ledger from persisted data.
     pub fn restore_token_ledger(&mut self, records: Vec<TokenRecord>) {
         self.core.history_work.token_ledger = records;

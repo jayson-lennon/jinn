@@ -20,9 +20,15 @@ parking_lot = { workspace = true }
 tracing = { workspace = true }
 error-stack = { workspace = true }
 wherror = { workspace = true }
+# Pinned to jinn-provider's reqwest (0.12): `list_endpoints` takes that
+# version's `Client`, and the workspace default is 0.13. Borrowed by
+# `list_endpoint_tags`; this crate never builds one.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 [dev-dependencies]
 rstest = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+mockito = { workspace = true }
 tempfile = { workspace = true }
 jinn-testutil = { workspace = true }
 

@@ -25,7 +25,9 @@ pricing and performance columns. ECI (Epoch Capabilities Index, from Epoch
 AI — a snapshot bundled at build time) and VALS (Vals Index, from Vals AI —
 fetched live on open and cached on disk) are the performance columns. `l`/`h`
 cycle the sort column, `s` reverses it, `<enter>` switches the session to the
-highlighted model (and pins OpenRouter endpoint routing from detail mode), `m`
+highlighted model (in detail mode it also routes the session through the
+highlighted endpoint; `<c-enter>` pins that endpoint as the model's default as
+well), `m`
 toggles the pricing mix, `O` opens the highlighted model's openrouter.ai page
 in your OS default browser (in detail mode it opens the pinned model's page),
 `<c-r>` refetches everything, `?` shows the help card.
@@ -48,27 +50,44 @@ way the TUI's detail-mode `<enter>` does. See [Web UI](webui.md).
 Levels are none/minimal/low/medium/high/xhigh/max-style, depending on the
 model.
 
-## OpenRouter endpoint pinning
+## OpenRouter endpoint routing
 
 OpenRouter serves each model through multiple upstream **endpoints** (routing
-tags) with different pricing and uptime. Pinning one endpoint improves
-prefix-cache hits:
+tags) with different pricing and uptime. Routing through one endpoint improves
+prefix-cache hits, and you can set that at either of two scopes:
+
+- **The model's pin** — a per-model default that applies in every session.
+- **The session's route** — this conversation's choice, which wins over the
+  pin for this session only.
+
+Both pickers follow one rule: `<enter>` sets the session's route, `<c-enter>`
+sets the pin *and* routes the session through the same endpoint. On the
+"Default (auto-route)" row, `<enter>` clears the session's route so it follows
+the pin again, and `<c-enter>` clears both.
 
 1. Select an OpenRouter-served single model.
 2. `<leader>sE` opens the endpoint picker; `<c-r>` fetches/refreshes the
    endpoint list for that model (listings are cached in memory for the
    session's lifetime).
-3. `<enter>` pins an endpoint. Requests then go to that endpoint alone;
-   that's what maximizes KV-cache hits. `<enter>` on the "Default
-   (auto-route)" row clears the pin.
+3. Move to an endpoint and press `<enter>` or `<c-enter>`.
 
-A pin is a **per-model default**: confirming writes a `[[endpoint_defaults]]`
-row into `providers.toml`, so the choice applies to that model in every
-session, including sessions you create later. The block is hand-editable; a
-model absent from it auto-routes. `providers.toml` edits apply when the next
-stream opens, so a hand-edit of this row reaches every session using that
-model from its next request. A pin made in the picker takes effect on the
-session's next request too.
+Each row leads with two markers: a `★` on the model's pinned default and a `●`
+on the endpoint this session routes through — so a row can carry both at once.
+The picker's status line names both too (`Routing:` for the pin, `Session:` for
+the route). The same markers lead each endpoint row of the model market's
+detail mode, where both keys also switch the session to that model.
+
+A pin is a **per-model default**, and a session route is per-conversation: a
+`POST /run` can route through any of the model's endpoints for one request with
+its `endpoint` knob, and a Luau script can set a session's route —
+`jinn remote endpoints <model>` lists them. `<c-enter>` writes a
+`[[endpoint_defaults]]` row into `providers.toml`, so the pin applies to that
+model in every session, including sessions you create later; the block is
+hand-editable, and a model absent from it auto-routes. A session's route
+persists with the session. `providers.toml` edits apply when the next stream
+opens, so a hand-edit of this row reaches every session using that model from
+its next request. A pin or route set in a picker takes effect on the session's
+next request too.
 
 Scope rules: a pin applies only to a **single (non-alloy) model served via
 OpenRouter**; alloys and every other backend keep their usual auto-routing.

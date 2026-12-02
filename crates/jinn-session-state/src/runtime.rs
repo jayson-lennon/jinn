@@ -126,6 +126,13 @@ pub struct SessionCoreEphemeral {
     /// Workflows discovered for this session (launch-global, config dir).
     #[serde(skip)]
     pub discovered_workflows: Vec<Workflow>,
+    /// `true` when this session opts out of environment discovery: the
+    /// session-init supervisor leaves its static section (`_static.md`)
+    /// and project context files (`AGENTS.md`/`CLAUDE.md`) unwritten, so
+    /// neither reaches the prompt. Default `false` — every session
+    /// discovers; a `POST /run` session is the bare one.
+    #[serde(skip)]
+    pub skip_environment_discovery: bool,
 }
 
 /// Presentation-owned state that is discarded when a session closes.

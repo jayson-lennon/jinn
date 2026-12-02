@@ -56,7 +56,8 @@ pub struct RefreshEndpointPickerEntries;
 
 impl BusMessage for RefreshEndpointPickerEntries {}
 
-/// The user confirmed a choice in the OpenRouter endpoint picker.
+/// The user chose a model-wide default in the OpenRouter endpoint picker
+/// (or the model market's detail table): `<c-enter>`.
 ///
 /// The pin is a per-model default in `providers.toml`, not session state: the
 /// provider actor persists a `[[endpoint_defaults]]` row for `model` and then
@@ -65,7 +66,9 @@ impl BusMessage for RefreshEndpointPickerEntries {}
 ///
 /// The route action cannot do this itself — an `ActionCtx` carries only app
 /// state, slices, and the config layer, never `Services` — so confirming
-/// publishes this command and the actor performs the write.
+/// publishes this command and the actor performs the write. The same key
+/// also routes the session, which is [`SetSessionEndpoint`]'s half of the
+/// gesture.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
 #[schema(description = "Persist the chosen OpenRouter routing endpoint as a per-model default.")]
 pub struct SetEndpointDefault {
@@ -76,3 +79,27 @@ pub struct SetEndpointDefault {
 }
 
 impl BusMessage for SetEndpointDefault {}
+
+/// Route one session through a chosen OpenRouter endpoint.
+///
+/// This is the session's own route — the override dispatch prefers over the
+/// model's pin for every turn the session runs. `None` clears the override,
+/// so the session follows the model's pin again. The provider actor applies
+/// it to the named session by id and persists it.
+///
+/// The model market publishes this *after* the [`ProviderSwitch`] it sends
+/// for the same key: the switch is asynchronous, and a route written before
+/// it landed would attach to the previous model's profile. The endpoint
+/// picker has no switch in flight, so its `<enter>` writes the active
+/// session's override itself; the market's two confirms are this command's
+/// callers.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Route the named session through a chosen OpenRouter endpoint.")]
+pub struct SetSessionEndpoint {
+    /// The session to route.
+    pub session_id: SessionId,
+    /// The routing tag to route through, or `None` to follow the model's pin.
+    pub tag: Option<String>,
+}
+
+impl BusMessage for SetSessionEndpoint {}

@@ -77,8 +77,9 @@ see Popups below.
 The 1-row line between the chat log and the input box. Three breathing
 dots plus "Working..." while the active session is sending/streaming/compacting; idle
 rows are blank. Shows a queued-message count when messages are waiting.
-The right edge names the session kind (subagent / bot) in its own color at
-all times, busy or idle alike.
+The right edge names the session kind (subagent / bot / automated) in its
+own color at all times, busy or idle alike — `[automated]` in yellow marks
+a session a Luau script's `POST /run` created.
 
 ### Input box
 The message composer, above the status bar. Height grows with the message
@@ -158,6 +159,12 @@ stream rules. One popup each; keys and the full table live in
 `pickers-and-search.md`. Picker footers show a context-cost figure where it
 applies.
 
+The endpoint picker's rows — and each endpoint row of the model market's
+detail mode — lead with two markers: a `★` on the model's pinned default and
+a `●` on the endpoint the active session routes through. A row can carry both.
+The endpoint picker's status line names each by name: `Routing:` for the pin,
+`Session:` for the route.
+
 ## Web UI layout
 
 The browser page the instance serves beside the TUI (what it is and how
@@ -218,9 +225,10 @@ fixed column drawn here, and the `#` button goes away.
 | `[+]` | Attach an image. Opens the file picker. | `webui.md` |
 | `[Q]` / `[Cancel]` (while busy) | Queue the message until the turn settles / stop the turn. | `webui.md` |
 | `[Send]` (while idle) | Send the message. | `webui.md` |
-| `☰` | The menu button. Opens a full-height slide-in panel over a scrim. It holds **New session**, **Applets**, **Sessions**, the **Light | Dark | System** color mode group, and **Notifications**, and **Archive session**, **Reset context**, **Skills**, **Persona**, **Tools**, and **MCP servers** while a session is active — **Archive session** archives the session in view, **Reset context** force-excludes every non-pinned entry of it, and each picker opens its modal. A scrim click, `Esc`, or picking an item closes it. | `webui.md` |
+| `☰` | The menu button. Opens a full-height slide-in panel over a scrim. It holds **New session**, **Applets**, **Sessions**, the **Light | Dark | System** color mode group, and **Notifications**, and **Archive session**, **teardown + archive**, **Reset context**, **Copy session id**, **Skills**, **Persona**, **Tools**, **MCP servers**, and **Full screen transcript** while a session is active — **Archive session** archives the session in view, **teardown + archive** runs its teardown then archives it, **Reset context** force-excludes every non-pinned entry of it, and each picker opens its modal. A scrim click, `Esc`, or picking an item closes it. | `webui.md` |
 | **Notifications** (menu) | Asks notification permission on click, and its label names the state: **Enable notifications**, **Notifications: on**, **blocked by the browser**, **unavailable on http** (a non-loopback `http://` page), **unavailable on this server**, or **install the app to enable** (iOS in a Safari tab). Once on, a turn that ends while no page is visible raises a banner naming the session; tapping it activates that session. | `webui.md` |
 | **Archive session** (menu) | Archives the session in view. Its row leaves the rail and the page moves to another session; a session running a turn is refused with a toast. | `webui.md` |
+| **teardown + archive** (menu, or a row's `⋮`) | Runs the session's teardown lifecycle and then archives it — the terminal's `x`; a session with nothing to tear down is archived at once. Not confirmed on either door. The row leaves the rail and the page moves as for **Archive session**; a session running a turn is refused with the same toast. | `webui.md` |
 | **Reset context** (menu, or a row's `⋮`) | Force-excludes every non-pinned entry of the session, so the next request sees the pins alone. Nothing is dispatched; a session running a turn is refused with a toast. | `webui.md` |
 | **Applets** (menu) | A modal over the saved applets, newest first, each a new-tab link while the applets server is serving and a disabled line while it is offline; a status line names the serving bind, and a filter narrows by title. | `webui.md` |
 | `serving http://<bind>` / `<server offline>` | The applets modal's status line: where the applets server is reachable, or that it is down (rows disabled). | `webui.md` |
@@ -241,6 +249,7 @@ fixed column drawn here, and the `#` button goes away.
 | Model name / token count / turn count | Status bar, line 2 |
 | Session cwd | Status bar, line 1 |
 | "Working…" / queue count / session kind | Streaming indicator row |
+| Which OpenRouter endpoint a session uses / the model's pinned endpoint | The endpoint picker (`<leader>sE`): `★` is the pin, `●` is this session's route; its status line names both (`Routing:`, `Session:`) |
 | Yank / hint messages ("yanked …") | Status bar, line 2 right side |
 | Token-density strip / the `>` arrow | Minimap column |
 | The colored vertical line | Border column (focus accent) |

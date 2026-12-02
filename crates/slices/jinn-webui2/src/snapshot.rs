@@ -207,6 +207,7 @@ fn row_origin(origin: SessionOrigin) -> SessionRowOrigin {
         SessionOrigin::Fork => SessionRowOrigin::Fork,
         SessionOrigin::Subagent => SessionRowOrigin::Subagent,
         SessionOrigin::Bot => SessionRowOrigin::Bot,
+        SessionOrigin::Automated => SessionRowOrigin::Automated,
     }
 }
 
@@ -244,6 +245,7 @@ impl ListedRows {
             ancestor_continuations: Vec::new(),
             is_last_child: false,
             is_subagent: row.origin == SessionRowOrigin::Subagent,
+            is_automated: row.origin == SessionRowOrigin::Automated,
             is_bot: row.origin == SessionRowOrigin::Bot,
             is_bot_prepping: false,
             bot_fires_on_parent_completion: false,

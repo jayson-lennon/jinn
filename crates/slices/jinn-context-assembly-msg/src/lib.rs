@@ -45,17 +45,20 @@ pub struct AssemblyInputs {
     pub loaded_skills: HashSet<String>,
     /// Discovered context files (rendered into the env block).
     pub context_files: Vec<ContextFile>,
-    /// Whether handoff compaction is enabled for this session. `true`
-    /// appends the resume-instructions section to the system prompt —
-    /// the handoff resume instructions: how to continue from a
-    /// handoff recap and what a recap must carry.
-    #[serde(default)]
-    pub handoff_enabled: bool,
     /// The static system-prompt section (`_static.md`), discovered with
     /// the session's resources. `None` renders no section. The serde
     /// default keeps older serialized inputs deserializing.
     #[serde(default)]
     pub static_section: Option<String>,
+    /// `true` when the session omits the harness-authored tail lines —
+    /// the current date and the working directory — from the system
+    /// prompt. Every content section (persona, tools, skills, context
+    /// files) is unaffected; each is already gated on its own presence.
+    /// Persisted with the session, so a reloaded one assembles the same
+    /// prompt it was built with. The serde default keeps older
+    /// serialized inputs deserializing.
+    #[serde(default)]
+    pub bare_system_prompt: bool,
 }
 
 /// Ask message: assemble a prompt from these inputs.

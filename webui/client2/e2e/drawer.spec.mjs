@@ -154,14 +154,16 @@ test("the menu renders its rule between the session items and New session", asyn
   await page.setViewportSize(DESKTOP);
   await page.locator(sel.MENU_BUTTON).click();
 
-  // Then the panel's rows, top to bottom, are the session band, the rule,
-  // the every-time band, the color-mode group, and Notifications last.
+  // Then the panel's rows, top to bottom, are the session band — the
+  // teardown right under the archive — the rule, the every-time band, the
+  // color-mode group, and Notifications last.
   const ids = page
     .locator(sel.MENU_PANEL)
     .locator(":scope > *")
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-testid")));
   expect(await ids).toEqual([
     "menu-item-archive",
+    "menu-item-teardown",
     "menu-item-reset-context",
     "menu-item-copy-session-id",
     "menu-item-skills",

@@ -5,7 +5,9 @@
 //! routes). On each `HistoryAppended` it takes a brief read lock, clones
 //! the session history into an `Arc<[ChatEntry]>`, then evaluates each
 //! strategy outside any lock and publishes every non-empty mutation batch
-//! as `SubmitHistoryMutations`.
+//! as `SubmitHistoryMutations`. Each strategy's scan runs on the blocking
+//! pool ([`run_worker_off_runtime`]) so the regex passes over a long
+//! history never hold the async worker this actor shares.
 //!
 //! Per-strategy enablement is a construction-time decision: the wiring
 //! helper builds the worker list from user preferences, so a disabled
@@ -39,7 +41,9 @@ pub struct PruneActor {
     state: State,
     /// Application-wide runtime services (bus publish).
     services: Services,
-    workers: Vec<Box<dyn HistoryWorker>>,
+    /// The strategies, shared so each scan can run on the blocking pool
+    /// with its own `Arc` clone rather than a borrow of this actor.
+    workers: Vec<Arc<dyn HistoryWorker>>,
     /// Sessions currently being evaluated — skips a re-trigger while one
     /// snapshot's strategies are still running.
     in_flight: HashSet<SessionId>,
@@ -87,13 +91,19 @@ impl PruneActor {
                         Ok(Self {
                             state,
                             services,
-                            workers,
+                            workers: workers.into_iter().map(Arc::from).collect(),
                             in_flight: HashSet::new(),
                         })
                     })
                 }
             })
             .handles::<HistoryAppended>()
+            // Unbounded: `HistoryAppended` is fanned out by the session
+            // actor, which awaits each publish — a Block inbox here would
+            // park the session actor once the queue filled. The actor's
+            // own `in_flight` guard already collapses a backlog to one
+            // evaluation per session.
+            .mailbox_unbounded()
             .start()
     }
 
@@ -133,9 +143,12 @@ impl PruneActor {
                 entries = history.len(),
                 "evaluating history snapshot"
             );
-            let mutations = worker
-                .evaluate(&payload.session_id, Arc::clone(&history))
-                .await;
+            let mutations = run_worker_off_runtime(
+                Arc::clone(worker),
+                &payload.session_id,
+                Arc::clone(&history),
+            )
+            .await;
             if mutations.is_empty() {
                 continue;
             }
@@ -157,6 +170,34 @@ impl PruneActor {
         })
         .await;
     }
+}
+
+/// Runs one worker's `evaluate` on the blocking pool.
+///
+/// `evaluate` is `#[async_trait]`, but no shipped worker awaits anything —
+/// each is a live config read followed by a synchronous scan. The future is
+/// driven to completion on a private current-thread runtime inside
+/// `spawn_blocking`, so the scan occupies a blocking thread rather than the
+/// async worker the actor runs on. A runtime that fails to build, or a
+/// worker that panics, yields no mutations: the actor treats it as an empty
+/// pass, exactly as a strategy that found nothing.
+async fn run_worker_off_runtime(
+    worker: Arc<dyn HistoryWorker>,
+    session_id: &SessionId,
+    history: Arc<[ChatEntry]>,
+) -> Vec<HistoryMutation> {
+    let session_id = session_id.clone();
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_or_else(
+                |_| Vec::new(),
+                |runtime| runtime.block_on(worker.evaluate(&session_id, history)),
+            )
+    })
+    .await
+    .unwrap_or_default()
 }
 
 impl MsgHandler<HistoryAppended> for PruneActor {

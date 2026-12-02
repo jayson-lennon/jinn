@@ -126,6 +126,14 @@ pub struct Services {
     #[debug(skip)]
     pub interactive_term: Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_term_msg::TermHandle>>>,
 
+    /// The port this instance's remote control surface bound, published by
+    /// the remote actor at bind (and rebind). Unset until the listener is
+    /// up. The bash tool exports it to every command as `JINN_PORT`, so a
+    /// script a session runs reaches this instance without being told
+    /// where it is — and never a different one, however many are running.
+    #[debug(skip)]
+    pub remote_port: Arc<std::sync::OnceLock<u16>>,
+
     /// Request dump directory. `None` disables dumping (default).
     pub request_dump: RequestDumpService,
 
@@ -253,6 +261,7 @@ impl Services {
             mcp_coordinator: Arc::new(std::sync::OnceLock::new()),
             canvas_server: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
+            remote_port: Arc::new(std::sync::OnceLock::new()),
             request_dump: RequestDumpService::default(),
             task_spawns: jinn_tools_msg::TaskSpawnRegistry::default(),
             slices: seeded_slices(),
@@ -326,6 +335,7 @@ impl Services {
             mcp_coordinator: Arc::new(std::sync::OnceLock::new()),
             canvas_server: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
+            remote_port: Arc::new(std::sync::OnceLock::new()),
             request_dump: RequestDumpService::default(),
             task_spawns: jinn_tools_msg::TaskSpawnRegistry::default(),
             slices: seeded_slices(),
@@ -353,6 +363,8 @@ impl Services {
     )]
     pub async fn spawn_context_assembly_for_test(&mut self) {
         let _ = jinn_context_assembly::service::spawn(&self.trouper_system);
+        // The service is a router over a worker pool; the pool comes with it.
+        let _ = jinn_context_assembly::service::spawn_workers(&self.trouper_system);
     }
 }
 

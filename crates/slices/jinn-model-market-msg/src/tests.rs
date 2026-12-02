@@ -118,6 +118,7 @@ fn ui_state_reset_restores_the_opener_defaults() {
         mix_source: MixSource::Usage,
         active_mix: (1_000, 0.5, 2_000),
         session_id: Some(jinn_core_types::SessionId::new_v5_tag("s-reset")),
+        session_endpoint: Some("stale-route".to_owned()),
     };
 
     // When the opener resets it.

@@ -304,6 +304,11 @@ pub(crate) use handlers::{
 pub struct OutboundActor {
     handle: OutboundHandle,
     bus: BusService,
+    /// Sessions whose overrides changed since the last flush tick. A prune
+    /// burst fans out one event per changed entry and each one would
+    /// otherwise re-scan the whole history; the tick reconciles each dirty
+    /// session once instead.
+    reconcile_dirty: std::collections::HashSet<jinn_core_types::SessionId>,
 }
 
 impl ServiceActor for OutboundActor {
@@ -331,7 +336,20 @@ impl BusPublish for OutboundActor {
 impl MsgHandler<OutboundFlushTick> for OutboundActor {
     async fn handle(&mut self, _msg: &OutboundFlushTick, ctx: &mut MsgCtx<'_>) {
         self.flush_streaming();
+        self.reconcile_dirty_sessions();
         ctx.schedule_self(OutboundFlushTick, FLUSH_INTERVAL);
+    }
+}
+
+impl OutboundActor {
+    /// Reconciles every session an override change marked since the last
+    /// tick. Taken before iterating so a change landing during the pass
+    /// marks the session again rather than being lost.
+    fn reconcile_dirty_sessions(&mut self) {
+        let dirty = std::mem::take(&mut self.reconcile_dirty);
+        for session_id in &dirty {
+            handlers::reconcile(&self.handle, session_id);
+        }
     }
 }
 
@@ -549,19 +567,47 @@ impl OutboundHandle {
     }
 }
 
+/// How the outbound actor's inbox behaves when it would be full.
+#[derive(Clone, Copy)]
+pub(crate) enum OutboundMailbox {
+    /// Never refuse. The session actor fans out one event per changed
+    /// entry and awaits each publish; a `Block` inbox here parks the
+    /// session actor itself once the queue fills.
+    Unbounded,
+    /// Trouper's default — kept only so a test can pin why `Unbounded`
+    /// is load-bearing. Exists only in test builds.
+    #[cfg(test)]
+    BlockingDefault,
+}
+
 /// Spawns the outbound actor and arms its flush tick.
 #[must_use]
 pub fn spawn(system: &ActorSystem, deps: OutboundActorDeps) -> OutboundHandle {
+    spawn_with_mailbox(system, deps, OutboundMailbox::Unbounded)
+}
+
+/// Spawns the outbound actor with an explicit inbox policy.
+pub(crate) fn spawn_with_mailbox(
+    system: &ActorSystem,
+    deps: OutboundActorDeps,
+    mailbox: OutboundMailbox,
+) -> OutboundHandle {
     let bus = deps.bus.clone();
     let handle = OutboundHandle::new(deps);
     let returned = handle.clone();
 
-    trouper::builder::spawn_service_builder::<OutboundActor>(system)
+    let builder = trouper::builder::spawn_service_builder::<OutboundActor>(system)
         .at(ActorPath::new(OUTBOUND_ACTOR_NAME))
         .init_with(move || {
             let handle = handle.clone();
             let bus = bus.clone();
-            Box::pin(async move { Ok(OutboundActor { handle, bus }) })
+            Box::pin(async move {
+                Ok(OutboundActor {
+                    handle,
+                    bus,
+                    reconcile_dirty: std::collections::HashSet::new(),
+                })
+            })
         })
         .handles::<OutboundFlushTick>()
         .handles::<jinn_session_msg::SessionPhaseChanged>()
@@ -652,8 +698,14 @@ pub fn spawn(system: &ActorSystem, deps: OutboundActorDeps) -> OutboundHandle {
         // Arms the first flush; the chain self-perpetuates from there (the
         // tick's handler schedules the next one). Without this the tick
         // never starts and no delta ever leaves the actor.
-        .kickoff(OutboundFlushTick, Duration::ZERO)
-        .start();
+        .kickoff(OutboundFlushTick, Duration::ZERO);
+    match mailbox {
+        OutboundMailbox::Unbounded => builder.mailbox_unbounded().start(),
+        // Say nothing: trouper's default is 64/Block, the production shape
+        // this actor had before the unbounded inbox.
+        #[cfg(test)]
+        OutboundMailbox::BlockingDefault => builder.start(),
+    };
 
     returned
 }

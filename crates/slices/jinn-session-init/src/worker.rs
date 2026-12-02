@@ -736,19 +736,29 @@ fn write_prompts(state: &State, session_id: &SessionId, store: &PromptTemplateSt
 /// Writes the static system-prompt section into the session.
 ///
 /// Same write family as [`write_prompts`]; `None` clears the section (the
-/// file was deleted or emptied — omission, not an error).
+/// file was deleted or emptied — omission, not an error). A session that
+/// opted out of environment discovery keeps whatever it holds: the write
+/// is a no-op for it, so a `POST /run` session never carries `_static.md`.
 fn write_static_section(state: &State, session_id: &SessionId, section: Option<String>) {
     state.with_session(|view| {
-        if let Some(session) = view.session.map().get_mut(session_id) {
+        if let Some(session) = view.session.map().get_mut(session_id)
+            && !session.skips_environment_discovery()
+        {
             session.set_discovered_static_section(section);
         }
     });
 }
 
 /// Writes the discovered context files into the session.
+///
+/// Same opt-out as [`write_static_section`]: a session skipping environment
+/// discovery receives no project context files, so `AGENTS.md`/`CLAUDE.md`
+/// from its cwd never reach its prompt.
 fn write_context(state: &State, session_id: &SessionId, files: &[ContextFile]) {
     state.with_session(|view| {
-        if let Some(session) = view.session.map().get_mut(session_id) {
+        if let Some(session) = view.session.map().get_mut(session_id)
+            && !session.skips_environment_discovery()
+        {
             session.set_discovered_context_files(files.to_vec());
         }
     });

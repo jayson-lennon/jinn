@@ -178,6 +178,7 @@ fn detail_mode_renders_no_em_dash() {
                 quantization: None,
                 overrides: Vec::new(),
             }],
+            pinned_endpoint: None,
         });
         d.endpoints_fetched_at = Some(jiff::Timestamp::from_second(0).expect("timestamp"));
     });

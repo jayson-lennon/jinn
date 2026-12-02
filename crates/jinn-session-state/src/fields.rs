@@ -300,6 +300,20 @@ pub struct SessionStorageFields {
     /// Whether this session participates in durable persistence.
     #[serde(default = "default_persist")]
     pub persist: bool,
+    /// `true` when the assembled system prompt omits the harness-authored
+    /// tail lines — the current date and the working directory. Everything
+    /// the session chose (persona, tools, skills, context files) still
+    /// lands. Persisted with the session so a reloaded one assembles the
+    /// same prompt it was built with. Default `false`; a `POST /run`
+    /// session sets it.
+    #[serde(default)]
+    pub bare_system_prompt: bool,
+    /// The routing tag this session sends every turn through, when the
+    /// caller asked for one. `None` means the model's pinned default.
+    /// Persisted with the session, so a reloaded session routes the same
+    /// way it was built to.
+    #[serde(default)]
+    pub endpoint_override: Option<String>,
 }
 
 impl Default for SessionStorageFields {
@@ -308,6 +322,8 @@ impl Default for SessionStorageFields {
             session_state: SessionState::Loaded,
             in_library: false,
             persist: true,
+            bare_system_prompt: false,
+            endpoint_override: None,
         }
     }
 }

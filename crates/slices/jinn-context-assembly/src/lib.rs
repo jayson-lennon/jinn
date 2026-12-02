@@ -66,5 +66,60 @@ pub fn install_actors(
     services: &jinn_kernel::Services,
 ) {
     let _ = service::spawn(system);
+    // The pool after the router: the router's schema-addressed send resolves
+    // its target at delivery time, so a job sent before any worker exists
+    // would dead-letter — and no ask can arrive during activation.
+    let _pool = service::spawn_workers(system);
     let _path = size_actor::ContextSizeActor::spawn(system, state, services.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one test that exercises the production boot path. Every other
+    /// test in this crate installs a stub or the test pool seam; this one
+    /// calls `install_actors` — the only entry composition uses — and asks
+    /// the assembly service the way a dispatch does. If the router cannot
+    /// reach its pool through the real wiring, this is where it shows.
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_production_boot_answers_an_assembly_ask() {
+        // Given the slice installed the way composition installs it, and a
+        // session a dispatch could assemble.
+        let services = jinn_kernel::Services::new_fake().await;
+        let state = jinn_kernel::common::state::State::new(
+            jinn_kernel::common::app_state::AppState::default(),
+        );
+        install_actors(&services.trouper_system, state.clone(), &services);
+        let session_id = jinn_core_types::SessionId::new();
+        let inputs = {
+            state.with_session(|view| {
+                let _ = view.session.map().get_or_create(&session_id);
+            });
+            let guard = state.read();
+            crate::inputs_snapshot::build_assembly_inputs(&guard, &session_id)
+        };
+
+        // When a dispatch asks the assembly service for that session.
+        let started = std::time::Instant::now();
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            services.trouper_system.ask(
+                trouper::actor::ActorPath::new(service::CONTEXT_ASSEMBLY_PATH),
+                jinn_context_assembly_msg::AssembleContext { inputs },
+                std::time::Duration::from_secs(5),
+            ),
+        )
+        .await;
+
+        // Then an answer arrives promptly — through the router, off a worker.
+        let reply = reply.expect("the ask must not hang: the pool is unreachable");
+        let decoded: jinn_context_assembly_msg::AssembledResponse = reply
+            .expect("the ask resolves")
+            .decode()
+            .expect("reply decodes");
+        assert_eq!(decoded.prompt.session_id, session_id);
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    }
 }

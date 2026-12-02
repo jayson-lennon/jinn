@@ -594,16 +594,20 @@ fn compaction_entry_produces_user_message_with_summary() {
     // When converting to messages.
     let messages = entries_to_messages(&entries);
 
-    // Then a User message with the wrapped summary is produced.
+    // Then a User message with the frame and the wrapped summary is produced.
     assert_eq!(messages.len(), 1);
     let content = match &messages[0] {
         LlmMessage::User { content, .. } => content.clone(),
         other => panic!("expected User, got {other:?}"),
     };
-    assert!(content.contains("compacted into the following summary"));
-    assert!(content.contains("<summary>"));
+    assert!(
+        content.starts_with(
+            "Your context was just compacted and includes a summary and permanently pinned chat entries. Continue the session.\n\n<summary>\n"
+        ),
+        "{content}"
+    );
     assert!(content.contains("User asked to fix a bug. Work completed."));
-    assert!(content.contains("</summary>"));
+    assert!(content.ends_with("\n</summary>"), "{content}");
 }
 
 #[rstest::rstest]

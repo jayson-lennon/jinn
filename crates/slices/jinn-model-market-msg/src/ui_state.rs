@@ -256,6 +256,12 @@ pub struct MarketUiState {
     /// carries no `AppState`, so this cell field is the session's
     /// ride-along. `None` while the popup is closed.
     pub session_id: Option<jinn_core_types::SessionId>,
+    /// The session's own routing override, stamped by the opener action
+    /// beside `session_id` — for the same reason: the render path has no
+    /// `AppState`, and the detail rows mark the session's route with the
+    /// same circle the endpoint picker uses. `None` when the session
+    /// follows the model's pin.
+    pub session_endpoint: Option<String>,
 }
 
 /// Resolves the mix the frame projects and sorts under: the shipped
@@ -302,6 +308,7 @@ impl Default for MarketUiState {
             mix_source: MixSource::default(),
             active_mix: PROJECTION_MIX,
             session_id: None,
+            session_endpoint: None,
         }
     }
 }

@@ -583,8 +583,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (bot) Turn completion publishes `TurnCompleted`: outcome derives from session's last history entry, not provider's stop reason.
 - (bot) A turn completing after the user cancels resolves as cancelled and never fires a bot.
 - (bot) Bot rows in session tree use a dedicated theme token distinct from error colour.
-- (tools) Cancelling a session recursively stops subagents and bots under it but not a fork's descendants.
-- (tools) A recursive walk backs a manual bot re-run, but the automatic trigger deliberately avoids it.
+- (tools) Cancelling a session recursively stops all descendant subagents, bots, and automated sessions, but a fork boundary's descendants are never cancelled.
+- (tools) The recursive cancellation walk backs a manual bot re-run, but the automatic trigger deliberately does not use that walk.
 - (tools) One Escape cancels nothing but arms cancel confirmation, and the cascade uses confirmed second Escape.
 - (tools) Cancel confirmation arms on running work in active session or cancellable descendant, so finished-turn session offers cascade over running descendants.
 - (tools) Confirming an idle session's cancel stops its running descendants without sending an idle session cancel. BECAUSE: No live generation, so `CancelTurn` is refused at admission and reports a nonexistent-turn settle.
@@ -1457,7 +1457,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) A filled button keeps its fill on hover and only lightens it. BECAUSE: the generic hover rule wipes the fill and leaves dark ink on a dark surface.
 - (webui2) While a session is busy, Q takes the accent fill and Cancel the danger fill. BECAUSE: outline-only controls did not read as buttons.
 - (webui2) Spinner is three breathing dots, and its busy mark a ring with turning accent arc, both static under reduced motion. BECAUSE: A static dot does not signal busy, and the ring is the only all-scale shape.
-- (webui2) The web UI OS-notifies settled turns only when no origin page is visible. BECAUSE: A visible page shows the gold row and Safari revokes push permission after no-notification pushes.
+- (webui2) OS notifications fire only for settled user/fork session turns when no origin page is visible. BECAUSE: a visible page shows the gold row, and Safari revokes push permission after silent pushes.
 - (webui2) A notification tap activates the session it names, so the terminal switches to it too. BECAUSE: the user chose activation over view-only, so one tap takes every surface to the message.
 - (webui2) Web Push is self-hosted: jinn generates VAPID keypair at first need, stores it with subscriptions in one endpoint-keyed data-dir file. BECAUSE: no push service needs registration and endpoints are bearer secrets.
 - (webui2) The Notifications permission is requested only from the ☰ menu's Notifications item, which reports granted/blocked/unavailable-on-http. BECAUSE: browsers require a user gesture for the prompt, and http access remains supported.
@@ -1510,3 +1510,60 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) Every shipped command-word guard anchors its word to an envelope head or chain operator.
 - (stream-rules) Guard pipe anchors require a preceding non-backslash non-pipe character, so escaped `\|` in quoted grep/regex is never a command separator. BECAUSE: An earlier `[;&|][ \t]+` anchor matched `\| ` inside scripts, interrupting ordinary greps naming the guarded word.
 - (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
+
+- (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context, skills block.
+- (context) After the skills block, context assembly adds current date and working directory unless env chrome is omitted.
+- (context) Context assembly omits empty sections. BECAUSE: every section is content-driven except the two harness-authored tail lines.
+- (context) A session that omits env chrome with nothing else assembles an empty system prompt. BECAUSE: the flag is the one way to ask for a literally empty prompt.
+- (context) A session's `bare_system_prompt` flag persists with the session, so reloads assemble the same system prompt. BECAUSE: a prompt-affecting property held only in memory silently changes the prompt on reload.
+- (session) Sessions carry no automation flag.
+- (session) Session identity is a persisted origin enum with values user, fork, subagent, bot, and automated. BECAUSE: a script-spawned `/run` inside a session is neither user nor bot, needing its own kind.
+- (session) Session tree structure is linked via `parent_session`.
+- (session) `automated` sessions are provenance only: completion reports to the `/run` caller, not the parent session. BECAUSE: bots are the parent-interaction primitive and one-shot provider calls say nothing to sessions.
+- (prompts) `#plan` and `#goal` limit dialogue to seven one-sentence questions with one-sentence options, refusing an eighth. BECAUSE: Asking is cheap but answering is costly, while unbounded dialogues reach twenty derivable questions.
+- (prompts) `#plan` and `#goal` decide open questions at the cap, marking them `agent` in Decision Ledger. BECAUSE: the ledger separates user decisions from agent inferences, keeping cap decisions visible, not hidden assumptions.
+- (prompts) A record contradiction is raised in `#plan` and `#goal` regardless of the question budget. BECAUSE: the Record preamble makes a contradiction a stop condition, which outranks the budget.
+- (theme) The `[automated]` tag and its yellow are a theme key, `automated_fg`, beside `bot_fg` and `subagent_fg`. BECAUSE: A hard-coded yellow cannot be themed.
+- (theme) The TUI sidebar shows the color alone. BECAUSE: The TUI sidebar stays color-only by the rule that keeps bot and subagent rows clean.
+- (theme) The web UI list and both transcript surfaces show the tag in each kind's color. BECAUSE: The web UI list names every kind the same way.
+- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Luau `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag agents would forget.
+- (tools) Bash exports the launching instance's remote listener port as `JINN_PORT`, and Luau's `http` resolves bare paths like `"/run"` against `JINN_PORT`. BECAUSE: a script cannot learn its own instance otherwise.
+- (tools) With no port, bare paths are script errors naming the fix, not newest-instance guesses. BECAUSE: two instances make the newest registry row wrong, so default must be exact or refuse.
+- (tools) `jinn.llm.request` makes requests via instance's `/run`, raises on failures, returns reply text and session id, passes all `/run` knobs unchanged. BECAUSE: Host knows instance and session, so HTTP is redundant and one failure model yields replies.
+- (tools) `jinn.http.request` has a default 120-second per-request timeout, `0` disables it, `--timeout` is the outer watchdog. BECAUSE: network waits are not script compute, and slow requests must not hit a loop budget.
+- (tools) A Luau script's `--timeout` counts compute only, while blocking `http.request` or `jinn.llm.request` calls extend the deadline and later compute counts. BECAUSE: Watchdog VM instruction interrupt can't reach blocking calls, so scripts die next instruction after reply.
+- (persona) The shipped `empty` persona is frontmatter and a one-line `<compaction>` block. BECAUSE: The persona name is the authority, so a bodyless file asks for the bare model.
+- (persona) A session bound to `empty` lacks a `<persona>` block and uses generic summary instructions. BECAUSE: A non-empty block means no special case for an empty block.
+- (persona) "no persona" is a name you select, not a state to configure.
+- (session) A session opt-out of environment discovery makes session-init write neither `_static.md` nor context files like cwd's `AGENTS.md` into the session. BECAUSE: from-scratch provider call avoids project context, and session opt-out lets one worker decide both writes.
+- (remote) The remote slice's `/send` is strictly delivery into a live session and refuses bot targets. BECAUSE: `/send` must not bypass tell_session's bot composition.
+- (remote) Remote slice's `/run` is the only external path creating a session from the request profile, never active, archived on completion. BECAUSE: A full provider request needs the session as a primitive without disturbing the user's view.
+- (remote) A `POST /run` request requires `prompt` and `model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) Absent tools, skills, MCP servers, persona, `_static.md`, and context files each mean none. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) The run session omits env chrome, so date and cwd are left out. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) Run cwd resolves to its `cwd` knob, else named parent session's cwd, else instance's own. BECAUSE: a run needs the caller's cwd and cannot otherwise name it.
+- (remote) Run endpoint resolves to the `endpoint` knob, else the model's pin. BECAUSE: a run needs the route the model already takes and cannot otherwise name it.
+- (session) Session endpoint uses the model's pinned default unless a persisted session override wins each turn. BECAUSE: Per-model defaults must not re-route sessions that chose a route on reload or config change.
+- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: Routing tags are OpenRouter's vocabulary, so live-list validation avoids silent pin fallback.
+- (remote) A model whose provider has no endpoints refuses the `endpoint` knob outright. BECAUSE: Only live-list validation is honest, so refuse the knob when no list exists.
+- (remote) `jinn remote endpoints <model>` lists routing tags line-by-line from the same endpoint list `/run` validates against, marking the pinned one. BECAUSE: Tags come only from the live list, and scripts need commands, not visual pickers.
+- (remote) A `POST /run` session is automated with `parent_session` from the `X-Jinn-Session` header's session, or none. BECAUSE: the calling session is transport metadata only the host knows, so provenance rides the request.
+- (remote) `POST /run` by a persona with no `<compaction>` block returns 400 naming the persona. BECAUSE: a run has no user to catch fallback, so blockless personas are blockers not downgrades.
+- (remote) A `POST /run` applies `NameFilter` mode+globs to tools/skills and always withholds `conclude`, `notify_parent`, `spawn_subagent`, `load_bot`. BECAUSE: `POST /run` is a provider call, not an agent, so four tools need session trees.
+- (remote) At terminal `TurnCompleted`, a `/run` reply is the last history entry's text with the outcome. BECAUSE: the session actor is the one authority on how a turn ended.
+- (remote) A `/run` timeout cancels the turn and answers 504 with the partial text. BECAUSE: a script holding a connection needs a bounded wait.
+- (skills) The `jinn-usage` skill description names luau scripts, Lua, batch processing, automation, and `POST /run` as triggers. BECAUSE: skill surfacing shows only this description, so unmatched asks never load the skill.
+- (compaction) The system prompt carries no compaction instructions. BECAUSE: The fold-kept message's persona `<compaction>` block carries per-fold, persona-neutral guidance as the only recap source.
+- (compaction) Model recap rides back after compaction in a fixed frame including summary, permanently pinned chat entries, and a continue-session prompt.
+- (webui2) **Teardown + archive** are unconfirmed in the ☰ menu's current-session band and every row's `⋮`. BECAUSE: Parity with the row menu's unconfirmed twin prevents one gesture on two doors drifting.
+- (webui2) A Web UI market row detail page carries the model's endpoints and a popout link. BECAUSE: Detail-before-commit avoids accidental switches.
+- (webui2) A market row detail page's "Use this model" on an endpoint row pins that endpoint. BECAUSE: The endpoint pin is the TUI detail mode's reason to exist.
+- (webui2) Subagents, bots, or automated sessions on Idle record no settle time and push no banner, so rows never mark gold. BECAUSE: Those origins are automation not user-typed, and `parent-completed` bots would otherwise notify each parent turn.
+- (context) The context-size actor debounces context-affecting events 50 ms, recalculates once per burst, and schedules one extra recalculation per mid-recalculation event. BECAUSE: Prune batches publish per-entry `ContextOverrideChanged`. 131 tiktoken passes queue, wedging input and cancel until timeout.
+- (context) Context-assembly service and prune actor run `assemble()` and each worker's `evaluate`, respectively, on blocking threads. BECAUSE: Both are CPU-bound tiktoken and regex passes over full history, starving shared runtime workers inline.
+- (webui2) Only the TUI sets a session's endpoint route, while the web pins the model's default. BECAUSE: the user chose pin-only for the web.
+- (pickers) Endpoint picker and market's detail mode share one confirm rule: plain routes session, modified pins default and routes session. BECAUSE: pins are per-model, routes per-conversation, so one rule keeps gestures unambiguous.
+- (pickers) An endpoint row marks the model's pin and session's route with two separate markers. BECAUSE: a scripted route must show on open and similar filled glyphs blur at small sizes.
+- (session) The provider actor writes a session's endpoint route after each model switch gesture publishes. BECAUSE: the switch is asynchronous, so a synchronous write lands on the previous model.
+- (skills) The jinn-usage skill lists session endpoint routing as TUI-only. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
+- (skills) The jinn-usage skill names the two row markers in ui-map.md.

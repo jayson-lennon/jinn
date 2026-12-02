@@ -23,6 +23,7 @@ use jinn_core_types::Endpoint;
 use jinn_core_types::model_selection::ModelSelection;
 use jinn_picker::{PickerItemHooks, make_items_with_hooks};
 use jinn_provider_selection_msg::endpoint::picker_entry::EndpointEntry;
+use jinn_provider_selection_msg::endpoint::picker_entry::render_endpoint_row;
 use jinn_provider_selection_msg::endpoint::picker_state::EndpointPickerState;
 use jinn_theme::Theme;
 
@@ -77,26 +78,89 @@ pub fn highlighted_endpoint(state: &EndpointPickerState) -> Option<Endpoint> {
     entry_to_endpoint(item.entry())
 }
 
-/// The label for the status line's `Routing:` field.
+/// The label for the status line's `Routing:` field: the model's pin.
 ///
-/// Prefers the active row's fetched provider name, and falls back to the raw
-/// routing tag when no fetched row matches. The fallback is what makes a
-/// hand-edited pin visible before the list has been fetched, and what keeps a
-/// pinned tag legible when the upstream no longer advertises it.
+/// Reads the row marked `is_pinned`, preferring its fetched provider name and
+/// falling back to the raw routing tag when no fetched row carries a name.
+/// `None` when no row is pinned or the list has not been fetched yet — the
+/// caller falls back to the pin tag the picker was opened with.
 #[must_use]
-pub fn active_routing_label(state: &EndpointPickerState) -> Option<String> {
-    let tag = state
+pub fn pinned_label(state: &EndpointPickerState) -> Option<String> {
+    labelled_row(state, |entry| entry.is_pinned)
+}
+
+/// The label for the status line's `Session:` field: the route the session's
+/// next request takes, whether it chose it or inherited the pin.
+///
+/// Reads the row marked `is_session_route` with the same name-then-tag
+/// preference as [`pinned_label`]; `None` when no row is marked.
+#[must_use]
+pub fn session_route_label(state: &EndpointPickerState) -> Option<String> {
+    labelled_row(state, |entry| entry.is_session_route)
+}
+
+/// The first row satisfying `marked`, as a label: its provider name when the
+/// fetch supplied one, else its routing tag.
+fn labelled_row(
+    state: &EndpointPickerState,
+    marked: impl Fn(&EndpointEntry) -> bool,
+) -> Option<String> {
+    let entry = state
         .selection
         .items()
         .iter()
         .map(jinn_picker::PickerEntry::entry)
-        .find(|entry| entry.is_active)?;
+        .find(|entry| marked(entry))?;
 
-    if tag.provider_name.is_empty() {
-        Some(tag.tag.clone())
+    if entry.provider_name.is_empty() {
+        Some(entry.tag.clone())
     } else {
-        Some(tag.provider_name.clone())
+        Some(entry.provider_name.clone())
     }
+}
+
+/// Re-marks the rows' session-route markers after the active session's
+/// override became `tag`, keeping the filter and the highlight.
+///
+/// Called synchronously by the confirm actions so the markers are right the
+/// moment the key is pressed rather than at the next fetch. The pin markers
+/// already on the rows are trusted as they stand — the pin itself is written
+/// asynchronously by the provider actor and is beyond the action's reach —
+/// so the route is recomputed against them with the dispatch precedence: the
+/// new override when it is `Some`, else whichever row is pinned.
+pub fn apply_session_route(state: &mut EndpointPickerState, tag: Option<&str>) {
+    // The widget's item list is private and its wrapper is not `Clone`, so
+    // the rows are read out as domain entries, re-marked, and reloaded through
+    // the same path a fetch completion takes — which keeps the filter text and
+    // the highlight.
+    let pinned_tag = state
+        .selection
+        .items()
+        .iter()
+        .map(jinn_picker::PickerEntry::entry)
+        .find(|entry| entry.is_pinned)
+        .map(|entry| entry.tag.clone());
+    let effective = tag.or(pinned_tag.as_deref());
+    // The auto-route sentinel is always the first row. It is the route when
+    // the session has neither an override nor a pin; a real row, when the
+    // effective tag names it. An untagged upstream shares the sentinel's
+    // empty tag, so the sentinel is told apart by position, not by tag.
+    let entries = state
+        .selection
+        .items()
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let mut entry = item.entry().clone();
+            entry.is_session_route = if index == 0 {
+                effective.is_none()
+            } else {
+                effective == Some(entry.tag.as_str())
+            };
+            entry
+        })
+        .collect();
+    reload(state, entries);
 }
 
 /// The pinned value for one entry: the auto-route sentinel clears the pin.
@@ -155,7 +219,17 @@ fn wrap_entries(entries: Vec<EndpointEntry>) -> Vec<jinn_picker::PickerEntry<End
     make_items_with_hooks(
         entries,
         PickerItemHooks::new()
-            .row(crate::endpoint_picker_render::endpoint_row)
+            .row(|entry: &EndpointEntry, ctx| {
+                render_endpoint_row(
+                    &entry.provider_name,
+                    &entry.tag,
+                    entry.is_pinned,
+                    entry.is_session_route,
+                    ctx.is_selected,
+                    ctx.match_ranges,
+                    &entry.theme,
+                )
+            })
             .search(search_text)
             .preview(crate::endpoint_picker_render::endpoint_preview)
             // Metadata is static per entry, so cache the preview by tag: the
@@ -185,8 +259,13 @@ mod routing_label_tests {
         state
     }
 
-    /// A real upstream row, active or not.
-    fn row(tag: &str, provider_name: &str, is_active: bool) -> EndpointEntry {
+    /// A real upstream row carrying exactly the two marker facts given.
+    fn row(
+        tag: &str,
+        provider_name: &str,
+        is_pinned: bool,
+        is_session_route: bool,
+    ) -> EndpointEntry {
         EndpointEntry {
             tag: tag.to_owned(),
             provider_name: provider_name.to_owned(),
@@ -195,62 +274,162 @@ mod routing_label_tests {
             completion_price: None,
             quantization: None,
             max_completion_tokens: None,
-            is_active,
+            is_pinned,
+            is_session_route,
             theme: default_theme(),
         }
     }
 
     #[rstest::rstest]
-    fn the_label_prefers_the_active_rows_provider_name() {
-        // Given a picker whose active row came from a completed fetch.
+    fn the_pin_label_prefers_the_pinned_rows_provider_name() {
+        // Given a picker whose pinned row came from a completed fetch.
         let state = picker_with(vec![
-            EndpointEntry::auto_route(false, default_theme()),
-            row("anthropic", "Anthropic", true),
+            EndpointEntry::auto_route(false, false, default_theme()),
+            row("anthropic", "Anthropic", true, true),
         ]);
 
-        // When reading the routing label.
-        let label = active_routing_label(&state);
+        // When reading the pin label.
+        let label = pinned_label(&state);
 
         // Then the human-readable name is shown.
         assert_eq!(label.as_deref(), Some("Anthropic"));
     }
 
     #[rstest::rstest]
-    fn the_label_falls_back_to_the_tag_when_the_row_has_no_name() {
-        // Given a picker whose active row carries no fetched provider name.
+    fn the_pin_label_falls_back_to_the_tag_when_the_row_has_no_name() {
+        // Given a picker whose pinned row carries no fetched provider name.
         let state = picker_with(vec![
-            EndpointEntry::auto_route(false, default_theme()),
-            row("anthropic", "", true),
+            EndpointEntry::auto_route(false, false, default_theme()),
+            row("anthropic", "", true, true),
         ]);
 
-        // When reading the routing label.
-        let label = active_routing_label(&state);
+        // When reading the pin label.
+        let label = pinned_label(&state);
 
         // Then the raw routing tag is shown instead of an empty field.
         assert_eq!(label.as_deref(), Some("anthropic"));
     }
 
     #[rstest::rstest]
-    fn the_label_names_the_sentinel_when_the_model_auto_routes() {
-        // Given a picker on auto-route, where the sentinel is the active row.
-        let state = picker_with(vec![EndpointEntry::auto_route(true, default_theme())]);
+    fn the_pin_label_names_the_sentinel_when_the_model_auto_routes() {
+        // Given a picker on auto-route, where the sentinel is the pinned row.
+        let state = picker_with(vec![EndpointEntry::auto_route(true, true, default_theme())]);
 
-        // When reading the routing label.
-        let label = active_routing_label(&state);
+        // When reading the pin label.
+        let label = pinned_label(&state);
 
         // Then the sentinel's own name is reported, not the empty tag.
         assert_eq!(label.as_deref(), Some("Default"));
     }
 
     #[rstest::rstest]
-    fn the_label_is_absent_when_no_row_is_active() {
-        // Given a picker whose rows are all inactive.
-        let state = picker_with(vec![row("anthropic", "Anthropic", false)]);
+    fn the_pin_label_is_absent_when_no_row_is_pinned() {
+        // Given a picker whose rows are all unpinned.
+        let state = picker_with(vec![row("anthropic", "Anthropic", false, true)]);
 
-        // When reading the routing label.
-        let label = active_routing_label(&state);
+        // When reading the pin label.
+        let label = pinned_label(&state);
 
         // Then there is nothing to name — the status line shows auto-route.
         assert!(label.is_none());
+    }
+
+    #[rstest::rstest]
+    fn the_session_route_label_names_the_routed_row_not_the_pinned_one() {
+        // Given a pin on anthropic while the session routes through azure.
+        let state = picker_with(vec![
+            row("anthropic", "Anthropic", true, false),
+            row("azure", "Azure", false, true),
+        ]);
+
+        // When reading the session-route label.
+        let label = session_route_label(&state);
+
+        // Then it names azure alone.
+        assert_eq!(label.as_deref(), Some("Azure"));
+    }
+
+    #[rstest::rstest]
+    fn applying_a_session_route_moves_the_marker_to_that_row() {
+        // Given rows marked with the session inheriting the anthropic pin.
+        let mut state = picker_with(vec![
+            EndpointEntry::auto_route(false, false, default_theme()),
+            row("anthropic", "Anthropic", true, true),
+            row("azure", "Azure", false, false),
+        ]);
+
+        // When the session's override becomes azure.
+        apply_session_route(&mut state, Some("azure"));
+
+        // Then azure is the route and anthropic keeps only its pin.
+        let azure = state.selection.items().get(2).expect("azure row").entry();
+        let anthropic = state
+            .selection
+            .items()
+            .get(1)
+            .expect("anthropic row")
+            .entry();
+        assert!(azure.is_session_route && !azure.is_pinned);
+        assert!(anthropic.is_pinned && !anthropic.is_session_route);
+    }
+
+    #[rstest::rstest]
+    fn clearing_a_session_route_returns_the_marker_to_the_pin() {
+        // Given rows with the session routed through azure, away from the pin.
+        let mut state = picker_with(vec![
+            EndpointEntry::auto_route(false, false, default_theme()),
+            row("anthropic", "Anthropic", true, false),
+            row("azure", "Azure", false, true),
+        ]);
+
+        // When the session's override is cleared.
+        apply_session_route(&mut state, None);
+
+        // Then the session follows the pin again: anthropic is the route,
+        // and neither azure nor the sentinel is.
+        assert!(
+            state
+                .selection
+                .items()
+                .get(1)
+                .expect("pinned row")
+                .entry()
+                .is_session_route
+        );
+        assert!(
+            !state
+                .selection
+                .items()
+                .get(2)
+                .expect("azure row")
+                .entry()
+                .is_session_route
+        );
+        assert!(
+            !state
+                .selection
+                .items()
+                .first()
+                .expect("sentinel")
+                .entry()
+                .is_session_route
+        );
+    }
+
+    #[rstest::rstest]
+    fn applying_a_session_route_keeps_the_filter_and_the_highlight() {
+        // Given rows filtered to one upstream with it highlighted.
+        let mut state = picker_with(vec![
+            row("anthropic", "Anthropic", true, true),
+            row("azure", "Azure", false, false),
+        ]);
+        state.selection.insert_text("azu");
+
+        // When the session's override becomes a tag no row matches.
+        apply_session_route(&mut state, Some("anthropic"));
+
+        // Then the same row is still the one visible and highlighted.
+        assert_eq!(state.selection.filter(), "azu");
+        assert_eq!(state.selection.filtered_count(), 1);
     }
 }

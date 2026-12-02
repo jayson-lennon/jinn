@@ -9,7 +9,9 @@ use jinn_context_assembly_msg::ContextOverrideChanged;
 use jinn_core_types::PinPosition;
 use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
+use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_session_state::ChatSessionState;
 use jinn_token_count_msg::TokenRecord;
 use jinn_tools_msg::{
     ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
@@ -210,7 +212,7 @@ impl SessionPersistenceActor {
         let assembled = {
             let inputs = {
                 let guard = self.state.read();
-                build_assembly_inputs(&guard, &self.services.config, session_id)
+                build_assembly_inputs(&guard, session_id)
             };
             match assemble_via_service(&self.services, inputs).await {
                 Ok(prompt) => prompt,
@@ -250,14 +252,12 @@ impl SessionPersistenceActor {
                     // resolved from the member `resolve_model` just produced
                     // — but only for a `Single` selection. An alloy rotates,
                     // and a row keyed to one of its members would pin
-                    // whichever member this turn landed on.
-                    let endpoint_tag = if is_single {
-                        model_used
-                            .as_deref()
-                            .and_then(|resolved| registry.pinned_endpoint_tag(resolved))
-                    } else {
-                        None
-                    };
+                    // whichever member this turn landed on. A session-level
+                    // override wins over the pin: the caller asked for that
+                    // route, and a config change underneath must not
+                    // re-route it.
+                    let endpoint_tag =
+                        routing_tag_for_turn(session, &registry, model_used.as_deref(), is_single);
                     (provider_id, model_used, endpoint_tag)
                 };
 
@@ -435,6 +435,25 @@ impl SessionPersistenceActor {
 
         self.assemble_and_send_continuation(session_id).await;
     }
+}
+
+/// The routing tag this turn goes through: the session's override when it
+/// named a route, else the pin for the model the turn resolved to — but
+/// only for a `Single` selection. An alloy rotates, and a row keyed to one
+/// of its members would pin whichever member this turn landed on rather
+/// than expressing a choice.
+fn routing_tag_for_turn(
+    session: &ChatSessionState,
+    registry: &ProviderRegistryService,
+    model_used: Option<&str>,
+    is_single: bool,
+) -> Option<String> {
+    let pinned = if is_single {
+        model_used.and_then(|resolved| registry.pinned_endpoint_tag(resolved))
+    } else {
+        None
+    };
+    jinn_provider_selection::resolve_endpoint_tag(session.endpoint_override(), pinned)
 }
 
 #[cfg(test)]

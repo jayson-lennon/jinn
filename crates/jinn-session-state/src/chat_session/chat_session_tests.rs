@@ -2309,6 +2309,72 @@ fn serde_round_trips_lifecycle_fields() {
 }
 
 #[rstest::rstest]
+fn bare_system_prompt_survives_a_serialization_round_trip() {
+    // Given a session flagged to omit env chrome.
+    let mut session = ChatSessionState::new();
+    session.set_bare_system_prompt(true);
+
+    // When serializing and deserializing.
+    let json = serde_json::to_string(&session).expect("serialize");
+    let back: ChatSessionState = serde_json::from_str(&json).expect("deserialize");
+
+    // Then the flag is still set, so a reloaded session assembles the same
+    // prompt it was built with.
+    assert!(back.is_bare_system_prompt());
+}
+
+#[rstest::rstest]
+fn bare_system_prompt_defaults_to_false_for_a_snapshot_written_before_it_existed() {
+    // Given a session serialized without the flag's key, as a snapshot
+    // persisted before this field existed would be.
+    let mut value = serde_json::to_value(ChatSessionState::new()).expect("serialize");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("bare_system_prompt");
+
+    // When deserializing.
+    let back: ChatSessionState = serde_json::from_value(value).expect("pre-flag snapshot");
+
+    // Then the load succeeds with the flag unset, so the prompt keeps its
+    // date and cwd lines as it always did.
+    assert!(!back.is_bare_system_prompt());
+}
+
+#[rstest::rstest]
+fn endpoint_override_survives_a_serialization_round_trip() {
+    // Given a session routed through a tag it asked for.
+    let mut session = ChatSessionState::new();
+    session.set_endpoint_override(Some("gmicloud/fp8".to_owned()));
+
+    // When serializing and deserializing.
+    let json = serde_json::to_string(&session).expect("serialize");
+    let back: ChatSessionState = serde_json::from_str(&json).expect("deserialize");
+
+    // Then the override is still set, so a reloaded session routes the
+    // way it was built to.
+    assert_eq!(back.endpoint_override(), Some("gmicloud/fp8"));
+}
+
+#[rstest::rstest]
+fn endpoint_override_defaults_to_none_for_a_snapshot_written_before_it_existed() {
+    // Given a session serialized without the field's key, as a snapshot
+    // persisted before this field existed would be.
+    let mut value = serde_json::to_value(ChatSessionState::new()).expect("serialize");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("endpoint_override");
+
+    // When deserializing.
+    let back: ChatSessionState = serde_json::from_value(value).expect("pre-field snapshot");
+
+    // Then the load succeeds with no override, so the model's pin decides
+    // as it always did.
+    assert_eq!(back.endpoint_override(), None);
+}
+
+#[rstest::rstest]
 fn serde_lifecycle_group_remains_flat() {
     // Given a session with lifecycle fields set.
     let mut session = ChatSessionState::new();
@@ -8375,4 +8441,77 @@ fn reset_context_is_idempotent() {
 
     // Then nothing changes — already-excluded entries are no-ops.
     assert_eq!(changed, Vec::<ChatEntryId>::new());
+}
+
+// ── Batched apply: one layout per batch ───────────────────────────────
+
+/// Builds a session from user entries with the given texts, returning it
+/// with every entry id in order.
+fn session_from_texts(texts: &[&str]) -> (ChatSessionState, Vec<ChatEntryId>) {
+    let mut builder = super::ChatSessionState::builder();
+    for text in texts {
+        builder = builder.with_entry(ChatEntry::user(*text));
+    }
+    let session = builder.build();
+    let ids = session
+        .history()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    (session, ids)
+}
+
+#[rstest::rstest]
+#[test]
+fn apply_rebuilds_the_layout_after_an_insert() {
+    // Given three entries, and a batch that inserts a new entry after the
+    // first and then excludes the third by its original id.
+    let (mut session, ids) = session_from_texts(&["one", "two", "three"]);
+    let inserted = ChatEntry::user("inserted");
+
+    // When the batch applies.
+    let changed = session.apply_mutations(vec![
+        HistoryMutation::InsertEntry {
+            after_entry_id: Some(ids[0].clone()),
+            entry: inserted,
+        },
+        HistoryMutation::SetContextOverride {
+            entry_id: ids[2].clone(),
+            value: ContextOverride::ForcedExclude,
+            source: ChangeSource::Internal {
+                label: "test".into(),
+            },
+        },
+    ]);
+
+    // Then the exclusion landed on the entry with that id — which now sits
+    // one position later than it did when the batch began.
+    assert!(
+        changed.contains(&ids[2]),
+        "the id addressed after the insert must still resolve, got {changed:?}"
+    );
+    let excluded_ids: Vec<ChatEntryId> = session
+        .history()
+        .iter()
+        .filter(|entry| entry.context_override() == ContextOverride::ForcedExclude)
+        .map(|entry| entry.id.clone())
+        .collect();
+    assert_eq!(excluded_ids, vec![ids[2].clone()]);
+}
+
+#[rstest::rstest]
+#[test]
+fn single_entry_set_context_still_works() {
+    // Given three entries.
+    let (mut session, ids) = session_from_texts(&["one", "two", "three"]);
+
+    // When the one-at-a-time path excludes the middle entry directly.
+    let changed = session.edit_history().set_context(
+        &ids[1],
+        ContextOverride::ForcedExclude,
+        &ChangeSource::User,
+    );
+
+    // Then exactly that entry changed.
+    assert_eq!(changed, vec![ids[1].clone()]);
 }

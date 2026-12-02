@@ -20,12 +20,14 @@ pub mod env;
 pub mod fs;
 pub mod http;
 pub mod json;
+pub mod llm;
 pub mod proc;
 pub mod stdio;
 pub mod time;
 pub mod toml;
 pub mod tool;
 
+use std::cell::Cell;
 use std::io::Read as _;
 use std::path::Path;
 use std::rc::Rc;
@@ -33,6 +35,19 @@ use std::time::Instant;
 
 use marked_path::{Absolute, MarkedPathBuf};
 use mlua::Lua;
+
+/// The environment variable the bash tool exports to a script it runs
+/// from inside a session, naming that session.
+pub const SESSION_ID_ENV_VAR: &str = "JINN_SESSION_ID";
+
+/// The environment variable the bash tool exports to a script it runs
+/// from inside an instance whose remote listener has bound, naming that
+/// listener's port.
+pub const PORT_ENV_VAR: &str = "JINN_PORT";
+
+/// The header the `http` family stamps on every request when the script
+/// was launched from a session, so `/run` can parent the session it creates.
+pub const SESSION_HEADER: &str = "X-Jinn-Session";
 
 /// The byte source `jinn.stdio.read` slurps to EOF.
 ///
@@ -94,13 +109,30 @@ pub struct Caps {
     pub args: Vec<String>,
     /// The process cwd captured once; relative fs paths join against it.
     pub cwd: MarkedPathBuf<Absolute>,
-    /// The wall-clock deadline, when a timeout applies.
-    pub deadline: Option<Instant>,
+    /// The wall-clock deadline, when a timeout applies. Mirrored into the VM
+    /// interrupt by the runtime, which reads it on every instruction tick.
+    /// Behind a `Cell` because a blocking capability call cannot be
+    /// interrupted — the tick never fires inside one — and `http` extends
+    /// the deadline by the wait afterward so a slow reply is never lost to
+    /// the clock. The budget therefore counts compute, not network.
+    pub deadline: Cell<Option<Instant>>,
     /// The blocking HTTP client the `jinn.http` family shares.
     pub http: reqwest::blocking::Client,
     /// Where `jinn.stdio.read` slurps from: the process's stdin in
     /// production, a caller-supplied source in tests.
     pub stdin: StdinSource,
+    /// The jinn session that launched this script, when one did: the bash
+    /// tool exports it as `JINN_SESSION_ID`, read here once at capture so
+    /// the `http` family can stamp it on every request as `X-Jinn-Session`.
+    /// A script cannot learn its own session any other way, and `/run`
+    /// reads the header to parent the session it creates.
+    pub session_id: Option<String>,
+    /// The remote listener of the instance that launched this script, when
+    /// one did: the bash tool exports it as `JINN_PORT`, read here once at
+    /// capture so `jinn.http` can resolve a bare-path url (`"/run"`)
+    /// against it. A script cannot learn its own instance any other way,
+    /// and with two instances running "the newest one" would be a guess.
+    pub port: Option<u16>,
 }
 
 impl Caps {
@@ -114,9 +146,15 @@ impl Caps {
         Self {
             args,
             cwd,
-            deadline,
+            deadline: Cell::new(deadline),
             http: reqwest::blocking::Client::new(),
             stdin: StdinSource::process(),
+            session_id: std::env::var(SESSION_ID_ENV_VAR)
+                .ok()
+                .filter(|id| !id.is_empty()),
+            port: std::env::var(PORT_ENV_VAR)
+                .ok()
+                .and_then(|port| port.trim().parse::<u16>().ok()),
         }
     }
 
@@ -131,9 +169,11 @@ impl Caps {
         Self {
             args,
             cwd,
-            deadline,
+            deadline: Cell::new(deadline),
             http,
             stdin: StdinSource::process(),
+            session_id: None,
+            port: None,
         }
     }
 
@@ -152,9 +192,11 @@ impl Caps {
         Self {
             args,
             cwd,
-            deadline,
+            deadline: Cell::new(deadline),
             http,
             stdin,
+            session_id: None,
+            port: None,
         }
     }
 
@@ -234,6 +276,7 @@ pub fn inject_all_with_tool_registration(
     fs::inject(lua, &jinn, caps)?;
     env::inject(lua, &jinn)?;
     http::inject(lua, &jinn, caps)?;
+    llm::inject(lua, &jinn, caps)?;
     browser::inject(lua, &jinn, caps)?;
     proc::inject(lua, &jinn, caps)?;
     stdio::inject(lua, &jinn, caps)?;
@@ -248,6 +291,9 @@ pub fn inject_all_with_tool_registration(
 
 #[cfg(test)]
 mod browser_tests;
+
+#[cfg(test)]
+mod shape_drift_tests;
 
 #[cfg(test)]
 mod tests {

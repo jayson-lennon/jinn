@@ -202,16 +202,24 @@ export function App(): JSX.Element {
     setMarketOpen(true);
   };
 
-  // The panel has two bands. The first holds what edits the active session
-  // — the archive, the copy, the context reset, and the pickers — and is
-  // listed only while a session is active, with nothing to pick for
-  // otherwise; a rule closes it. The second holds what depends on no
-  // session: New session, the saved-app catalog (instance-wide), and the
-  // session list. Then the color-mode group, and Notifications last — the
-  // space under the theme group is where the app's configuration lives.
+  // The panel has two bands. The first holds what edits or disposes of the
+  // active session — the archive and the teardown, the copy, the context
+  // reset, and the pickers — and is listed only while a session is active,
+  // with nothing to pick for otherwise; a rule closes it. The second holds
+  // what depends on no session: New session, the saved-app catalog
+  // (instance-wide), and the session list. Then the color-mode group, and
+  // Notifications last — the space under the theme group is where the
+  // app's configuration lives.
   const archiveSession = (): void => {
     const id = store.state.sessionId;
     if (id !== null) send({ type: 'archive_session', session_id: id });
+  };
+  // The terminal's `x`, and the row `⋮`'s own item: the lifecycle actor runs
+  // the teardown and archives — or archives at once when nothing is due.
+  // Nothing is confirmed here, exactly as the row asks nothing.
+  const teardownSession = (): void => {
+    const id = store.state.sessionId;
+    if (id !== null) send({ type: 'teardown_session', session_id: id });
   };
   const resetContext = (): void => {
     const id = store.state.sessionId;
@@ -222,6 +230,7 @@ export function App(): JSX.Element {
       ? []
       : [
           { id: 'archive', label: 'Archive session', run: archiveSession },
+          { id: 'teardown', label: 'teardown + archive', run: teardownSession },
           { id: 'reset-context', label: 'Reset context', run: resetContext },
           // The terminal's `y`: the id is already on the page, so the copy
           // is the browser's own and the server is asked nothing.

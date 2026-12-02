@@ -117,14 +117,24 @@ fn column_section(theme: &Theme) -> Vec<Line<'static>> {
 }
 
 /// The Detail mode section: how to enter and leave, the eight detail
-/// columns and their units, Default-vs-provider ENTER semantics, and
+/// columns and their units, the two confirms and the row markers, and
 /// the auth-gated note.
 fn detail_section(theme: &Theme) -> Vec<Line<'static>> {
     let mut lines = section("Detail mode", theme);
     lines.extend([
         entry(
             "ENDPOINT",
-            "Provider hosting the model. DEFAULT (OpenRouter auto-picks) is always at the top.",
+            "Provider hosting the model. DEFAULT (OpenRouter auto-picks) is always at the top. A \u{2605} marks the model's pinned default and a \u{25cf} the endpoint this session routes through — the same markers as the endpoint picker.",
+            theme,
+        ),
+        entry(
+            "ENTER",
+            "Switch the session to this model and route it through the highlighted endpoint. DEFAULT clears the session's route so it follows the model's pin.",
+            theme,
+        ),
+        entry(
+            "CTRL+ENTER",
+            "The same switch, and also pin the highlighted endpoint as the model's default for every session. DEFAULT clears the pin and the session's route.",
             theme,
         ),
         entry(

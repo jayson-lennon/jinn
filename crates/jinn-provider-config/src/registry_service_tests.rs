@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::api_keys::ApiKeys;
+use crate::api_keys_service::ApiKeysService;
 use crate::config::ProviderEntry;
 use crate::config::ProvidersConfig;
 use crate::registry_service::ProviderRegistryService;
@@ -305,4 +307,71 @@ fn merge_cache_actually_adds_entries_to_registry() {
     let entry = service.get(&merged_id);
     assert!(entry.is_some(), "merge_cache should add the remote model");
     assert!(entry.unwrap().is_remote);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn list_endpoint_tags_reads_the_models_own_row_and_asks_the_provider() {
+    // Given a registry with one OpenRouter model, a key for it, and a
+    // test server standing in for the provider.
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("GET", "/models/gpt-4/endpoints")
+        .match_header("authorization", mockito::Matcher::Regex(r"(?i)^bearer sk-test$".to_owned()))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"data":{"endpoints":[{"provider_name":"A","tag":"gmicloud/fp8"},{"provider_name":"B","tag":"pearl/flex"}]}}"#,
+        )
+        .create_async()
+        .await;
+    let mut entry = openrouter_entry();
+    entry.base_url = Some(server.url());
+    let config = ProvidersConfig {
+        providers: BTreeMap::from([("openrouter".to_owned(), entry)]),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: vec![],
+    };
+    let service = ProviderRegistryService::new(
+        crate::registry::ProviderRegistry::from_config(config).expect("registry"),
+    );
+    let keys = ApiKeysService::new(ApiKeys::new());
+    keys.insert("OPENROUTER_API_KEY".to_owned(), "sk-test".to_owned());
+
+    // When listing the tags for the model as `/run` names it.
+    let tags = service
+        .list_endpoint_tags(&reqwest::Client::new(), &keys, "openrouter/gpt-4")
+        .await
+        .expect("the list reads");
+
+    // Then the provider was asked at the model's listing id with the
+    // configured key, and the tags are the endpoint names in order.
+    mock.assert_async().await;
+    assert_eq!(tags, vec!["gmicloud/fp8", "pearl/flex"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn list_endpoint_tags_is_empty_for_a_model_on_another_provider() {
+    // Given a registry whose one model is on a non-OpenRouter provider.
+    let config = ProvidersConfig {
+        providers: BTreeMap::from([("ollama".to_owned(), ollama_entry())]),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: vec![],
+    };
+    let service = ProviderRegistryService::new(
+        crate::registry::ProviderRegistry::from_config(config).expect("registry"),
+    );
+    let keys = ApiKeysService::new(ApiKeys::new());
+
+    // When listing its tags.
+    let tags = service
+        .list_endpoint_tags(&reqwest::Client::new(), &keys, "ollama/llama3")
+        .await
+        .expect("no request is made");
+
+    // Then the list is empty, and nothing was asked over the network.
+    assert_eq!(tags, Vec::<String>::new());
 }

@@ -143,12 +143,32 @@ impl Wired {
         };
     }
 
-    /// The `SetEndpointDefault` a result publishes, if it publishes one.
+    /// Every schema name a result publishes, in publish order.
+    fn message_names(result: jinn_slices::RouteResult) -> Vec<String> {
+        Wired::drain(result)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// The one message named `name` a result publishes, decoded as `M`.
+    fn published_message<M>(result: jinn_slices::RouteResult, name: &str) -> Option<M>
+    where
+        M: serde::de::DeserializeOwned,
+    {
+        let payload = Wired::drain(result)
+            .into_iter()
+            .find(|(schema, _)| schema.ends_with(name))
+            .map(|(_, payload)| payload)?;
+        serde_json::from_value(payload).ok()
+    }
+
+    /// Drains a result's publish closures through a recording sink.
     ///
-    /// Confirming no longer writes anything itself — an `ActionCtx` cannot
-    /// reach `ConfigStorage` — so the observable effect of the key is the
-    /// command it hands the provider actor.
-    fn published_pin(result: jinn_slices::RouteResult) -> Option<SetEndpointDefault> {
+    /// Confirming writes the session itself and hands the bus a persist
+    /// command, so the observable effect of a key is the list of messages it
+    /// publishes and the order it publishes them in.
+    fn drain(result: jinn_slices::RouteResult) -> Vec<(String, serde_json::Value)> {
         #[derive(Default)]
         struct RecordingSink {
             published: std::sync::Mutex<Vec<(String, serde_json::Value)>>,
@@ -172,14 +192,39 @@ impl Wired {
         for closure in result.messages {
             closure(&sink);
         }
-        let published = sink.published.lock().expect("sink lock");
-        let (_, payload) = published
+        sink.published.into_inner().expect("sink lock")
+    }
+
+    /// Puts the active session on a single model with an existing route, as a
+    /// script or an earlier `<enter>` would have left it.
+    fn set_single_model_routed_through(&self, tag: &str) {
+        self.set_single_model();
+        self.state
+            .borrow_mut()
+            .active_session_mut()
+            .set_endpoint_override(Some(tag.to_owned()));
+    }
+
+    /// The active session's own routing override.
+    fn session_route(&self) -> Option<String> {
+        self.state
+            .borrow()
+            .active_session()
+            .endpoint_override()
+            .map(str::to_owned)
+    }
+
+    /// The `is_session_route` flag of the row whose tag is `tag`.
+    fn row_is_session_route(&self, tag: &str) -> bool {
+        self.cell()
+            .read()
+            .selection
+            .items()
             .iter()
-            .find(|(id, _)| id.ends_with("SetEndpointDefault"))?;
-        Some(
-            serde_json::from_value(payload.clone())
-                .expect("the published payload is a SetEndpointDefault"),
-        )
+            .map(jinn_picker::PickerEntry::entry)
+            .find(|entry| entry.tag == tag)
+            .expect("a row for the tag")
+            .is_session_route
     }
 
     /// Fills the picker with `entries` through its own actions.
@@ -309,21 +354,31 @@ fn draw_frame(wired: &Wired, area: ratatui::layout::Rect) -> Vec<String> {
         .collect()
 }
 
-/// One endpoint row.
-fn entry(tag: &str, provider: &str, active: bool) -> EndpointEntry {
-    let mut entry = EndpointEntry::auto_route(false, jinn_theme::default_theme());
+/// One endpoint row carrying exactly the two marker facts given.
+fn entry(tag: &str, provider: &str, is_pinned: bool, is_session_route: bool) -> EndpointEntry {
+    let mut entry =
+        EndpointEntry::auto_route(is_pinned, is_session_route, jinn_theme::default_theme());
     entry.tag = tag.to_owned();
     entry.provider_name = provider.to_owned();
-    entry.is_active = active;
     entry
 }
 
-/// A representative three-row list: the auto-route sentinel, then two upstreams.
+/// A representative three-row list — the auto-route sentinel, then two
+/// upstreams — on an unpinned model whose session carries no route.
 fn sample_entries() -> Vec<EndpointEntry> {
     vec![
-        entry("", "auto-route", true),
-        entry("us-east", "Acme", false),
-        entry("eu-west", "Borealis", false),
+        entry("", "auto-route", true, true),
+        entry("us-east", "Acme", false, false),
+        entry("eu-west", "Borealis", false, false),
+    ]
+}
+
+/// The three rows with the model pinned to Acme and the session following it.
+fn pinned_to_acme_entries() -> Vec<EndpointEntry> {
+    vec![
+        entry("", "auto-route", false, false),
+        entry("us-east", "Acme", true, true),
+        entry("eu-west", "Borealis", false, false),
     ]
 }
 
@@ -636,7 +691,7 @@ async fn paging_down_moves_by_the_measured_window() {
     wired.set_single_model();
     wired.open();
     let many: Vec<EndpointEntry> = (0..40)
-        .map(|i| entry(&format!("tag{i}"), &format!("p{i}"), false))
+        .map(|i| entry(&format!("tag{i}"), &format!("p{i}"), false, false))
         .collect();
     wired.with_entries(many);
     wired.cell().update(|picker| picker.results_viewport = 5);
@@ -743,7 +798,7 @@ fn the_unmeasured_viewport_matches_the_msg_fallback() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn confirming_publishes_a_pin_for_the_highlighted_row() {
+async fn enter_routes_the_active_session_through_the_highlighted_row() {
     // Given the picker open with the second row highlighted.
     let wired = Wired::new().await;
     wired.set_single_model();
@@ -751,60 +806,230 @@ async fn confirming_publishes_a_pin_for_the_highlighted_row() {
     wired.with_entries(sample_entries());
     wired.fire("move-endpoint-picker-down");
 
-    // When confirming.
-    let result = wired.fire("confirm-endpoint-picker");
+    // When pressing Enter.
+    wired.fire("confirm-session-route");
 
-    // Then a pin is published for the active session's model.
-    let pin = Wired::published_pin(result).expect("confirming must publish a pin command");
-    assert_eq!(pin.model, "openrouter/anthropic/claude-sonnet-4.5");
-    assert_eq!(pin.tag.as_deref(), Some("us-east"));
+    // Then the active session carries that row as its own route.
+    assert_eq!(wired.session_route().as_deref(), Some("us-east"));
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn confirming_closes_the_picker() {
+async fn enter_publishes_the_persist_command() {
     // Given the picker open with rows.
     let wired = Wired::new().await;
     wired.set_single_model();
     wired.open();
     wired.with_entries(sample_entries());
 
-    // When confirming.
-    let result = wired.fire("confirm-endpoint-picker");
+    // When pressing Enter.
+    let result = wired.fire("confirm-session-route");
 
-    // Then the picker closes.
-    assert_eq!(
-        result.scope_signal,
-        Some(ScopeSignal::PopIf(endpoint_picker_scope())),
-        "confirming must close the picker"
+    // Then the session is marked interacted with, which is what persists it.
+    let names = Wired::message_names(result);
+    assert!(
+        names
+            .iter()
+            .any(|name| name.ends_with("MarkSessionInteracted")),
+        "Enter must publish the persist command; published: {names:?}"
     );
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn confirming_the_auto_route_sentinel_publishes_a_removal() {
-    // Given the picker open with the auto-route sentinel highlighted.
+async fn enter_leaves_the_models_pin_alone() {
+    // Given the picker open with rows.
     let wired = Wired::new().await;
     wired.set_single_model();
     wired.open();
     wired.with_entries(sample_entries());
 
-    // When confirming.
-    let result = wired.fire("confirm-endpoint-picker");
+    // When pressing Enter.
+    let result = wired.fire("confirm-session-route");
 
-    // Then the published command carries no tag, so the row is removed
-    // rather than a blank tag written.
-    let pin = Wired::published_pin(result).expect("confirming must publish a pin command");
+    // Then no pin command is published — Enter is this session's choice only.
+    let pin: Option<SetEndpointDefault> = Wired::published_message(result, "SetEndpointDefault");
+    assert!(pin.is_none(), "Enter must not touch the pin");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_pins_the_highlighted_row_for_the_model() {
+    // Given the picker open with the second row highlighted.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+    wired.fire("move-endpoint-picker-down");
+
+    // When pressing Ctrl+Enter.
+    let result = wired.fire("confirm-pin-and-session");
+
+    // Then a pin is published for the active session's model.
+    let pin = Wired::published_message::<SetEndpointDefault>(result, "SetEndpointDefault")
+        .expect("Ctrl+Enter must publish a pin command");
     assert_eq!(pin.model, "openrouter/anthropic/claude-sonnet-4.5");
+    assert_eq!(pin.tag.as_deref(), Some("us-east"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_also_routes_the_active_session_through_that_row() {
+    // Given the picker open with the second row highlighted.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+    wired.fire("move-endpoint-picker-down");
+
+    // When pressing Ctrl+Enter.
+    wired.fire("confirm-pin-and-session");
+
+    // Then the session's route is the pinned row too.
+    assert_eq!(wired.session_route().as_deref(), Some("us-east"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_publishes_the_pin_before_the_persist_command() {
+    // Given the picker open with rows.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+
+    // When pressing Ctrl+Enter.
+    let result = wired.fire("confirm-pin-and-session");
+
+    // Then both commands are published, the pin ahead of the persist.
+    let names = Wired::message_names(result);
+    let pin = names
+        .iter()
+        .position(|name| name.ends_with("SetEndpointDefault"));
+    let persist = names
+        .iter()
+        .position(|name| name.ends_with("MarkSessionInteracted"));
     assert!(
-        pin.tag.is_none(),
-        "the auto-route sentinel must remove the pin rather than pin a blank tag"
+        pin.zip(persist).is_some_and(|(pin, persist)| pin < persist),
+        "the pin must be published before the persist; published: {names:?}"
     );
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn cancelling_closes_without_pinning() {
+async fn confirming_remarks_the_rows_before_closing() {
+    // Given the picker open on a model pinned to Acme, with Borealis highlighted.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(pinned_to_acme_entries());
+    wired.fire("move-endpoint-picker-down");
+    wired.fire("move-endpoint-picker-down");
+
+    // When pressing Enter.
+    wired.fire("confirm-session-route");
+
+    // Then the session marker moves to Borealis at once, without a refetch.
+    assert!(wired.row_is_session_route("eu-west"));
+    assert!(!wired.row_is_session_route("us-east"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn enter_on_the_auto_route_sentinel_clears_the_sessions_route() {
+    // Given the picker open on a session a script routed through us-east,
+    // with the auto-route sentinel highlighted.
+    let wired = Wired::new().await;
+    wired.set_single_model_routed_through("us-east");
+    wired.open();
+    wired.with_entries(pinned_to_acme_entries());
+
+    // When pressing Enter.
+    wired.fire("confirm-session-route");
+
+    // Then the session's route is cleared, so it follows the pin again.
+    assert_eq!(wired.session_route(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_on_the_auto_route_sentinel_clears_the_pin_too() {
+    // Given the picker open with the auto-route sentinel highlighted.
+    let wired = Wired::new().await;
+    wired.set_single_model_routed_through("us-east");
+    wired.open();
+    wired.with_entries(pinned_to_acme_entries());
+
+    // When pressing Ctrl+Enter.
+    let result = wired.fire("confirm-pin-and-session");
+
+    // Then the published pin carries no tag, so the row is removed rather
+    // than a blank tag written.
+    let pin = Wired::published_message::<SetEndpointDefault>(result, "SetEndpointDefault")
+        .expect("Ctrl+Enter must publish a pin command");
+    assert_eq!(pin.model, "openrouter/anthropic/claude-sonnet-4.5");
+    assert!(pin.tag.is_none(), "the sentinel must remove the pin");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_on_the_auto_route_sentinel_clears_the_sessions_route() {
+    // Given the picker open on a routed session with the sentinel highlighted.
+    let wired = Wired::new().await;
+    wired.set_single_model_routed_through("us-east");
+    wired.open();
+    wired.with_entries(pinned_to_acme_entries());
+
+    // When pressing Ctrl+Enter.
+    wired.fire("confirm-pin-and-session");
+
+    // Then the session's route is cleared along with the pin.
+    assert_eq!(wired.session_route(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn enter_closes_the_picker() {
+    // Given the picker open with rows.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+
+    // When pressing Enter.
+    let result = wired.fire("confirm-session-route");
+
+    // Then the picker closes.
+    assert_eq!(
+        result.scope_signal,
+        Some(ScopeSignal::PopIf(endpoint_picker_scope())),
+        "Enter must close the picker"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_closes_the_picker() {
+    // Given the picker open with rows.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+
+    // When pressing Ctrl+Enter.
+    let result = wired.fire("confirm-pin-and-session");
+
+    // Then the picker closes.
+    assert_eq!(
+        result.scope_signal,
+        Some(ScopeSignal::PopIf(endpoint_picker_scope())),
+        "Ctrl+Enter must close the picker"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn cancelling_closes_without_touching_the_route_or_the_pin() {
     // Given the picker open over three rows.
     let wired = Wired::new().await;
     wired.set_single_model();
@@ -814,30 +1039,32 @@ async fn cancelling_closes_without_pinning() {
     // When cancelling.
     let result = wired.fire("cancel-endpoint-picker");
 
-    // Then the picker closes without publishing a pin.
+    // Then the picker closes without publishing either command.
     assert_eq!(
         result.scope_signal,
         Some(ScopeSignal::PopIf(endpoint_picker_scope()))
     );
     assert!(
-        Wired::published_pin(result).is_none(),
-        "cancelling must not change the pin"
+        Wired::message_names(result).is_empty(),
+        "cancelling must publish nothing"
     );
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn confirming_an_empty_menu_pins_nothing() {
+async fn confirming_an_empty_menu_changes_nothing() {
     // Given the picker open but with no rows loaded yet.
     let wired = Wired::new().await;
-    wired.set_single_model();
+    wired.set_single_model_routed_through("us-east");
     wired.open();
 
-    // When confirming.
-    let result = wired.fire("confirm-endpoint-picker");
+    // When pressing either confirm.
+    let result = wired.fire("confirm-session-route");
 
-    // Then no pin command is published, so a mistimed Enter cannot clear a pin.
-    assert!(Wired::published_pin(result).is_none());
+    // Then nothing is published and the session's route is untouched, so a
+    // mistimed Enter cannot clear a route.
+    assert!(Wired::message_names(result).is_empty(), "nothing publishes");
+    assert_eq!(wired.session_route().as_deref(), Some("us-east"));
 }
 
 // ── Refreshing ──────────────────────────────────────────────────────────
@@ -958,24 +1185,127 @@ async fn the_picker_draws_a_row_per_endpoint() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn the_status_line_shows_the_pinned_upstream() {
-    // Given a picker whose rows mark the first upstream as active.
+async fn the_status_line_names_the_pin_and_the_session_route() {
+    // Given a picker whose rows pin Acme while the session routes elsewhere.
     let wired = Wired::new().await;
     wired.set_single_model();
     wired.open();
     wired.with_entries(vec![
-        entry("", "auto-route", false),
-        entry("us-east", "Acme", true),
-        entry("eu-west", "Borealis", false),
+        entry("", "auto-route", false, false),
+        entry("us-east", "Acme", true, false),
+        entry("eu-west", "Borealis", false, true),
     ]);
 
     // When drawing a frame.
     let frame = wired.draw();
 
-    // Then the status line names the pinned upstream, not auto-route.
+    // Then the status line names both, each under its own field.
     assert!(
         frame.iter().any(|row| row.contains("Routing: Acme")),
-        "the status line must report the pinned upstream; frame: {frame:?}"
+        "the status line must report the pin; frame: {frame:?}"
+    );
+    assert!(
+        frame.iter().any(|row| row.contains("Session: Borealis")),
+        "the status line must report the session's route; frame: {frame:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_status_line_names_a_scripted_route_before_any_fetch() {
+    // Given the picker open on a session a script routed through us-east,
+    // with no rows loaded yet.
+    let wired = Wired::new().await;
+    wired.set_single_model_routed_through("us-east");
+    wired.open();
+
+    // When drawing a frame.
+    let frame = wired.draw();
+
+    // Then the session's route is named from the tag the open captured,
+    // with no fetched row to read a label from.
+    assert!(
+        frame.iter().any(|row| row.contains("Session: us-east")),
+        "a scripted route must be visible before the rows land; frame: {frame:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_row_that_is_both_pin_and_route_renders_both_glyphs_at_once() {
+    // Given the picker open with Acme both pinned and the session's route,
+    // and Borealis only the session's route.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(vec![
+        entry("", "auto-route", false, false),
+        entry("us-east", "Acme", true, true),
+        entry("eu-west", "Borealis", false, false),
+    ]);
+
+    // When drawing a frame.
+    let frame = wired.draw();
+
+    // Then Acme's row leads with both markers, side by side.
+    let acme = frame
+        .iter()
+        .find(|row| row.contains("Acme"))
+        .expect("Acme has a row");
+    // The two marker columns are each one glyph wide with a trailing
+    // space, so both markers on one row read `★ ●`.
+    assert!(
+        acme.contains("\u{2605} \u{25cf} Acme"),
+        "both glyphs must show side by side on one row; row: {acme:?}; frame: {frame:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_row_that_is_only_the_pin_renders_the_star_alone() {
+    // Given the picker open with Acme pinned while the session auto-routes.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(vec![
+        entry("", "auto-route", false, true),
+        entry("us-east", "Acme", true, false),
+    ]);
+
+    // When drawing a frame.
+    let frame = wired.draw();
+
+    // Then Acme's row carries the star and a blank in the route column, so
+    // the name stays in its column.
+    let acme = frame
+        .iter()
+        .find(|row| row.contains("Acme"))
+        .expect("Acme has a row");
+    assert!(
+        acme.contains("\u{2605}") && !acme.contains("\u{25cf}") && acme.contains("Acme"),
+        "a pin-only row must show the star and no circle; row: {acme:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_footer_advertises_both_confirm_keys() {
+    // Given the picker open with rows.
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+
+    // When drawing a frame.
+    let frame = wired.draw();
+
+    // Then the footer names Enter as the session key and Ctrl+Enter as the
+    // pin-and-session key.
+    assert!(
+        frame
+            .iter()
+            .any(|row| row.contains("session") && row.contains("pin+session")),
+        "the footer must advertise both keys; frame: {frame:?}"
     );
 }
 
@@ -1009,7 +1339,12 @@ async fn the_status_line_reports_a_fetch_in_flight() {
 async fn endpoint_picker_draws_the_detail_pane() {
     // Given an open picker with a highlighted endpoint carrying metadata.
     let wired = Wired::new().await;
-    wired.with_entries(vec![entry("anthropic/claude-sonnet-4", "Anthropic", true)]);
+    wired.with_entries(vec![entry(
+        "anthropic/claude-sonnet-4",
+        "Anthropic",
+        true,
+        true,
+    )]);
 
     // When the popup is drawn.
     let rows = wired.draw();
@@ -1034,7 +1369,12 @@ async fn endpoint_picker_draws_the_detail_pane() {
 async fn endpoint_picker_scrolls_the_detail_pane() {
     // Given an open picker.
     let wired = Wired::new().await;
-    wired.with_entries(vec![entry("anthropic/claude-sonnet-4", "Anthropic", true)]);
+    wired.with_entries(vec![entry(
+        "anthropic/claude-sonnet-4",
+        "Anthropic",
+        true,
+        true,
+    )]);
 
     // When the pane is scrolled down then back up past the top.
     wired.fire("endpoint-preview-down");
@@ -1052,7 +1392,12 @@ async fn endpoint_picker_scrolls_the_detail_pane() {
 async fn a_draw_clamps_an_oversized_preview_scroll_to_the_measured_bound() {
     // Given a picker whose stored scroll is far past any real content.
     let wired = Wired::new().await;
-    wired.with_entries(vec![entry("anthropic/claude-sonnet-4", "Anthropic", true)]);
+    wired.with_entries(vec![entry(
+        "anthropic/claude-sonnet-4",
+        "Anthropic",
+        true,
+        true,
+    )]);
     wired.cell().update(|picker| picker.preview_scroll = 5000);
 
     // When a frame is drawn through the real render fn.
@@ -1076,7 +1421,12 @@ async fn a_draw_clamps_an_oversized_preview_scroll_to_the_measured_bound() {
 async fn held_detail_scrolling_converges_at_the_measured_bound() {
     // Given a picker whose bound has been measured by one drawn frame.
     let wired = Wired::new().await;
-    wired.with_entries(vec![entry("anthropic/claude-sonnet-4", "Anthropic", true)]);
+    wired.with_entries(vec![entry(
+        "anthropic/claude-sonnet-4",
+        "Anthropic",
+        true,
+        true,
+    )]);
     wired.draw();
 
     // When the down key fires repeatedly past the bound.

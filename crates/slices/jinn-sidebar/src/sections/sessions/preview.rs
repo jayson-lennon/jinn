@@ -348,6 +348,7 @@ fn preview_border_fg(session: &ChatSessionState, theme: &Theme) -> ratatui::styl
     match session.origin() {
         SessionOrigin::Bot => theme.bot_fg,
         SessionOrigin::Subagent => theme.subagent_fg,
+        SessionOrigin::Automated => theme.automated_fg,
         SessionOrigin::User | SessionOrigin::Fork => theme.border_unfocused,
     }
 }
@@ -746,6 +747,22 @@ mod worker_tests {
             session.push_entry(ChatEntry::user(format!("message {i}")));
         }
         session
+    }
+
+    #[rstest::rstest]
+    fn preview_border_tints_an_automated_session_in_its_own_color() {
+        // Given an automated session and the default theme.
+        let mut session = session_with(1);
+        session.set_origin(SessionOrigin::Automated);
+        let theme = jinn_kernel::AppState::default_with_scope_focus()
+            .frontend
+            .theme;
+
+        // When asking for the preview's border color.
+        let fg = preview_border_fg(&session, &theme);
+
+        // Then it is the automated color, so the popup agrees with the row.
+        assert_eq!(fg, theme.automated_fg);
     }
 
     /// The preview of `session`, rendered the way the worker renders it.

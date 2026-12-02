@@ -641,11 +641,23 @@ impl OpenRouterMarketActor {
     }
 
     /// Writes an endpoint-detail load into the data cell.
+    ///
+    /// The model's pinned endpoint is stamped here rather than looked up at
+    /// render: the pin lives in the registry behind `Services`, which the
+    /// view cannot reach, and this is the one moment both the detail and the
+    /// registry are in hand. The detail rows then mark it with the same
+    /// star the endpoint picker uses.
     fn write_detail(&self, model_id: &str, endpoints: Vec<MarketEndpointRow>, at: jiff::Timestamp) {
+        let pinned_endpoint = self
+            .deps
+            .services
+            .provider_registry
+            .pinned_endpoint_tag(model_id);
         self.data.update(|d| {
             d.detail = Some(MarketDetail {
                 model_id: model_id.to_owned(),
                 endpoints,
+                pinned_endpoint,
             });
             d.endpoints_fetched_at = Some(at);
             d.endpoints_loading = false;

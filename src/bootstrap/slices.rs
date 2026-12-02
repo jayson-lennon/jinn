@@ -496,12 +496,14 @@ fn install_maintenance_actors(ctx: &mut Ctx<'_>) {
 /// Returns an error when the remote slice fails to activate.
 async fn activate_remote(ctx: &mut Ctx<'_>) -> Result<(), ActivateError> {
     let config_snapshot = ctx.services().config.clone();
+    let services_snapshot = ctx.services().clone();
     let bus_snapshot = ctx.services().bus.clone();
     let state_snapshot = ctx.state().clone();
     let registry_path = ctx.services().paths.remote_instances_path();
     jinn_remote::activate(
         &mut ctx.host(),
         &config_snapshot,
+        &services_snapshot,
         bus_snapshot,
         state_snapshot,
         registry_path,

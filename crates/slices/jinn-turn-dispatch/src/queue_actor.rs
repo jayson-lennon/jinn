@@ -196,7 +196,7 @@ impl QueueActor {
     async fn assemble(&self, session_id: &SessionId, label: &str) -> Option<AssembledPrompt> {
         let inputs = {
             let guard = self.state.read();
-            build_assembly_inputs(&guard, &self.services.config, session_id)
+            build_assembly_inputs(&guard, session_id)
         };
         match assemble_via_service(&self.services, inputs).await {
             Ok(prompt) => Some(prompt),
@@ -359,11 +359,18 @@ impl QueueActor {
                 // asked for rather than whichever member it rotated to.
                 let is_single = matches!(profile.model, ModelSelection::Single(_));
                 let resolved = profile.model.resolve_model();
-                let endpoint_tag = if is_single {
+                let pinned = if is_single {
                     registry.pinned_endpoint_tag(&resolved)
                 } else {
                     None
                 };
+                let endpoint_tag = jinn_provider_selection_msg::resolve_endpoint_tag(
+                    view.session
+                        .map()
+                        .get_unchecked(session_id)
+                        .endpoint_override(),
+                    pinned,
+                );
                 (
                     Some(resolved.clone()),
                     Some(resolved),
@@ -544,10 +551,14 @@ impl QueueActor {
                 // for a `Single` selection. An alloy rotates, and a row keyed
                 // to one of its members would pin whichever member this turn
                 // landed on rather than expressing a choice.
-                let endpoint_tag = match (&session.profile().model, &model_used) {
+                let pinned = match (&session.profile().model, &model_used) {
                     (ModelSelection::Single(_), Some(id)) => registry.pinned_endpoint_tag(id),
                     _ => None,
                 };
+                let endpoint_tag = jinn_provider_selection_msg::resolve_endpoint_tag(
+                    session.endpoint_override(),
+                    pinned,
+                );
                 session.push_token_record(TokenRecord {
                     model_used: model_used.clone(),
                     timestamp: stamp,

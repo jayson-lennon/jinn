@@ -17,10 +17,6 @@ use jinn_kernel::common::app_state::AppState;
 /// is cloned out of it. Cell-backed state (persona selection, tool
 /// registry) resolves through `state.frontend.slices()`; a missing cell
 /// degrades to empty inputs rather than failing dispatch.
-/// `handoff_enabled` is not resolved here: kernel-side callers pass the
-/// config layer to [`crate::inputs::build_assembly_inputs`]; this
-/// snapshot builder defaults the flag off and callers that need the
-/// live value set it on the returned inputs.
 #[must_use]
 pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> AssemblyInputs {
     let session = state.session(session_id);
@@ -48,7 +44,7 @@ pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> Assemb
         loaded_skills: session.loaded_skills(),
         context_files: session.discovered_context_files().to_vec(),
         static_section: session.discovered_static_section().map(str::to_owned),
-        handoff_enabled: false,
+        bare_system_prompt: session.is_bare_system_prompt(),
     }
 }
 
@@ -129,7 +125,7 @@ mod composition_ask_tests {
         // same path so the live-value ask crosses no compilation boundary (see
         // assembly_test_bridge docs).
         let services = jinn_kernel::Services::new_fake().await;
-        let _ = crate::assembly_test_bridge::spawn(&services.trouper_system);
+        let _ = crate::assembly_test_bridge::spawn(&services.trouper_system).0;
         let state = State::new(AppState::default_with_scope_focus());
         let session_id = state.read().session.active_session_id().clone();
         {

@@ -56,7 +56,8 @@ type EndpointPickerCell = TypedCell<EndpointPickerState>;
 /// picker actually binds — a footer advertising a dead key is a bug.
 pub const ENDPOINT_PICKER_BINDINGS: &[(&str, &str)] = &[
     ("<c-r>", "refresh"),
-    ("<enter>", "pin"),
+    ("<enter>", "session"),
+    ("<c-enter>", "pin+session"),
     ("<esc>", "cancel"),
 ];
 
@@ -124,11 +125,18 @@ pub fn attach_endpoint_picker_rows(routes: &KeyRoutes, cell: &EndpointPickerCell
     });
 
     routes.attach(row(
-        "confirm-endpoint-picker",
+        "confirm-session-route",
         "<enter>",
         "general",
-        "pin the highlighted endpoint on the session",
-        action(cell, confirm_endpoint_picker),
+        "route the session through the highlighted endpoint",
+        action(cell, confirm_session_route),
+    ));
+    routes.attach(row(
+        "confirm-pin-and-session",
+        "<c-enter>",
+        "general",
+        "pin the highlighted endpoint and route the session through it",
+        action(cell, confirm_pin_and_session),
     ));
     routes.attach(row(
         "cancel-endpoint-picker",
@@ -297,7 +305,16 @@ fn open_endpoint_picker(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> I
     }
 
     let theme = state.frontend.theme.clone();
-    cell.update(|picker| endpoint_picker_actions::open(picker, Vec::new(), &theme));
+    let session_tag = state
+        .active_session()
+        .endpoint_override()
+        .map(str::to_owned);
+    cell.update(|picker| {
+        endpoint_picker_actions::open(picker, Vec::new(), &theme);
+        // The status line cannot reach session state, so the session's route
+        // as it stands at open is the pre-fetch label it reads.
+        picker.session_tag_hint = session_tag;
+    });
 
     // Flag the fetch in-flight this frame so the status line shows activity
     // immediately rather than sitting on the previous fetch's age.
@@ -309,34 +326,41 @@ fn open_endpoint_picker(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> I
         .with_scope_signal(ScopeSignal::Push(endpoint_picker_scope()))
 }
 
-/// Enter: pin the highlighted endpoint as a per-model default.
+/// Enter: route the session through the highlighted endpoint.
 ///
-/// The pin is a `[[endpoint_defaults]]` row in `providers.toml`, not session
-/// state, so this action cannot apply it: an [`ActionCtx`] carries only app
-/// state, the slice cells, and the config layer — never `Services`, and
-/// `ConfigStorage` lives there. So the action publishes a command and the
-/// provider actor performs the write.
+/// The session's own route is session state, so this action writes it the
+/// way the reasoning picker writes its effort — straight onto the active
+/// session's profile — and the `MarkSessionInteracted` it publishes is what
+/// makes the session actor persist it. The pin is untouched: `<enter>` is
+/// this conversation's choice and nothing wider.
 ///
-/// The auto-route sentinel clears the pin rather than pinning a blank tag.
-fn confirm_endpoint_picker(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
+/// The highlighted auto-route sentinel clears the route rather than setting
+/// one, so the session follows the model's pin again.
+fn confirm_session_route(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
+    let Some((session_id, _)) = apply_confirm(ctx, cell) else {
+        return IntentResult::empty();
+    };
+    IntentResult::new_message(jinn_session_msg::MarkSessionInteracted { session_id })
+        .with_scope_signal(ScopeSignal::PopIf(endpoint_picker_scope()))
+}
+
+/// Ctrl+Enter: pin the highlighted endpoint as the model-wide default *and*
+/// route the session through it.
+///
+/// The session half is exactly [`confirm_session_route`]. The pin is a
+/// `[[endpoint_defaults]]` row in `providers.toml`, not session state, so this
+/// action cannot apply it: an [`ActionCtx`] carries only app state, the slice
+/// cells, and the config layer — never `Services`, and `ConfigStorage` lives
+/// there. So the action publishes a command and the provider actor performs
+/// the write. On the sentinel the pin is cleared, and the session's route is
+/// cleared with it.
+fn confirm_pin_and_session(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
+    let Some((session_id, tag)) = apply_confirm(ctx, cell) else {
+        return IntentResult::empty();
+    };
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
-    // Snapshot the highlight as an `Option<Option<Endpoint>>`: the outer
-    // option is "something is highlighted", the inner is the pin that
-    // highlight implies — `None` for the auto-route sentinel, which *clears*
-    // the pin rather than failing to set one. Collapsing the two would make
-    // the sentinel indistinguishable from an empty menu.
-    let mut selected = None;
-    cell.update(|picker| {
-        if picker.selection.selected_item().is_some() {
-            selected = Some(endpoint_picker_actions::highlighted_endpoint(picker));
-        }
-    });
-    let Some(endpoint) = selected else {
-        return IntentResult::empty();
-    };
-
     // The row is keyed by the model the choice applies to, not by the session
     // that made it: the pin outlives this session and covers every other one
     // using the same model. Only a `Single` selection can reach here — the
@@ -346,15 +370,59 @@ fn confirm_endpoint_picker(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -
     else {
         return IntentResult::empty();
     };
-    let model = model.clone();
 
-    // No `MarkSessionInteracted` here: the choice is no longer session state,
-    // so there is nothing on the session for a persist to carry.
+    // The pin leads and the persist follows: the two land on the same
+    // mailbox in this order, so the session is saved after the model's
+    // default is in place rather than before it.
     IntentResult::new_message(SetEndpointDefault {
-        model,
-        tag: endpoint.map(|e| e.tag),
+        model: model.clone(),
+        tag,
     })
+    .with_message(jinn_session_msg::MarkSessionInteracted { session_id })
     .with_scope_signal(ScopeSignal::PopIf(endpoint_picker_scope()))
+}
+
+/// The half both confirms share: read the highlight, write it onto the active
+/// session's route, and re-mark the rows.
+///
+/// Returns the id of the session that was routed — the one the persist
+/// command must name — and the tag the highlight implied, `None` for the
+/// auto-route sentinel, which *clears* the route rather than failing to set
+/// one. `None` overall when nothing is highlighted. Publishing is left to
+/// each confirm so it controls the order its commands land in.
+fn apply_confirm(
+    ctx: &mut ActionCtx<'_>,
+    cell: &EndpointPickerCell,
+) -> Option<(jinn_core_types::SessionId, Option<String>)> {
+    let state = app(ctx)?;
+
+    // Snapshot the highlight as an `Option<Option<Endpoint>>`: the outer
+    // option is "something is highlighted", the inner is the endpoint that
+    // highlight implies. Collapsing the two would make the sentinel
+    // indistinguishable from an empty menu.
+    let mut selected = None;
+    cell.update(|picker| {
+        if picker.selection.selected_item().is_some() {
+            selected = Some(endpoint_picker_actions::highlighted_endpoint(picker));
+        }
+    });
+    let endpoint = selected?;
+    let tag = endpoint.map(|e| e.tag);
+
+    let session_id = {
+        let session = state.active_session_mut();
+        session.set_endpoint_override(tag.clone());
+        state.session.active_session_id().clone()
+    };
+
+    // Re-mark the rows now rather than at the next fetch, so the markers are
+    // right the instant the key lands.
+    cell.update(|picker| {
+        endpoint_picker_actions::apply_session_route(picker, tag.as_deref());
+        picker.session_tag_hint = tag.as_deref().map(str::to_owned);
+    });
+
+    Some((session_id, tag))
 }
 
 /// Escape: close without pinning.

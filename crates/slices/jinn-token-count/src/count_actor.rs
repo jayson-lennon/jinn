@@ -92,6 +92,10 @@ impl TokenCountActor {
             })
             .handles::<HistoryAppended>()
             .handles::<SessionLoadCompleted>()
+            // Unbounded: `HistoryAppended` is fanned out by the session
+            // actor, which awaits each publish — a Block inbox here would
+            // park the session actor once the queue filled.
+            .mailbox_unbounded()
             .start()
     }
 

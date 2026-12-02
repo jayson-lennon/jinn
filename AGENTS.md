@@ -691,6 +691,8 @@ Skills refer to commands by **role**; the table below resolves each role to this
 
 ## 8. The Web UI
 
+**Where the client lives.** The Rust slice is `crates/slices/jinn-webui2`, but its client source is **not under the crate**: it is the workspace-root tree `webui/client2/` (`src/`, `e2e/`, `package.json`, `vitest.config.mjs`). Every `webui/client2/…` path below is relative to the **workspace root**, and `git ls-files webui/client2` lists it. Grepping inside `crates/slices/jinn-webui2/` for `.ts`/`.tsx` finds only static assets (`templates/`, `resources/`); the compiled bundle exists only in `target/`.
+
 The web UI (`crates/slices/jinn-webui2`, served at the root of its own listener and bound per `[webui]`) is a slice that mirrors the terminal in a browser: **the browser owns all view state**. The server renders no HTML fragments and reads no client state back; it answers `ClientMsg`s by reading `State` and cells and by publishing existing commands, and pushes `ServerMsg`s — data, never markup — as the facts change. One WebSocket carries the two tagged enums `ClientMsg`/`ServerMsg` (`jinn-webui2-msg`). Its whole discipline is one rule, and every change must keep it:
 
 > Nothing enters the page except through `apply()` in `webui/client2/src/store/store.ts`; nothing leaves it except through `send()` in `webui/client2/src/protocol/socket.ts`; and neither dispatch gets a fallback arm — a new message kind must be a compile error on both sides until its one handler exists.

@@ -41,6 +41,7 @@ pub use reasoning::ReasoningEffortEntry;
 pub use reasoning::reasoning_row;
 pub use reasoning::{
     ReasoningPickerState, reasoning_picker_scope, reasoning_picker_slot, resolve_effort,
+    resolve_endpoint_tag,
 };
 
 mod command;
