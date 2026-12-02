@@ -1,10 +1,12 @@
 //! `POST /decide` — one decision-model call, answered when the provider does.
 //!
 //! Where [`crate::run`] builds a session and waits for a turn, a decision
-//! call has no session to build: it resolves a model, asks a decision
-//! service the request's typed questions, and answers with the answers.
-//! Nothing is created, nothing is published, and the route holds no state
-//! of its own.
+//! call has no turn to run: it resolves a model, asks a decision service
+//! the request's typed questions, and answers with the answers. Each
+//! finished call is recorded as an `Automated` session node under its
+//! caller — see [`crate::decision_session`] — so the user can open it and
+//! see what was asked, what answered, and what it cost; the route itself
+//! holds no state of its own.
 //!
 //! **Model resolution** is the request's `model` when it names one, and
 //! otherwise the picked decision model in `state.toml`. With neither, the
@@ -29,13 +31,12 @@ use std::sync::Arc;
 
 use error_stack::{Report, ResultExt as _};
 use jinn_core_types::decision::{DecisionAnswer, DecisionQuestion, DecisionState};
+use jinn_core_types::{DecisionCall, SessionId, ToolCallId};
 use jinn_kernel::common::decision_resolution::{
-    DecisionHandle, DecisionResolveError, ResolvedDecision, resolve_decision_model,
+    DecisionHandle, DecisionOutcome, DecisionResolveError, ResolvedDecision, resolve_decision_model,
 };
 use jinn_kernel::common::state::State;
-use jinn_provider::{
-    DecisionReply, DecisionRequest, DecisionService, OpenRouterDecisionService, ProviderConfig,
-};
+use jinn_provider::{DecisionRequest, DecisionService, OpenRouterDecisionService, ProviderConfig};
 use jinn_provider_config::ProviderId;
 use serde::{Deserialize, Serialize};
 
@@ -100,13 +101,26 @@ pub fn no_model_sentence() -> &'static str {
 pub struct RemoteDecisionHandle {
     services: jinn_kernel::Services,
     http: reqwest::Client,
+    state: State,
+    bus: jinn_slices::bus::BusService,
 }
 
 impl RemoteDecisionHandle {
-    /// Builds the handle over `services` and the slice's HTTP client.
+    /// Builds the handle over `services`, the slice's HTTP client, and the
+    /// live state and bus a finished call is recorded against.
     #[must_use]
-    pub fn new(services: jinn_kernel::Services, http: reqwest::Client) -> Arc<Self> {
-        Arc::new(Self { services, http })
+    pub fn new(
+        services: jinn_kernel::Services,
+        http: reqwest::Client,
+        state: State,
+        bus: jinn_slices::bus::BusService,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            services,
+            http,
+            state,
+            bus,
+        })
     }
 
     /// Builds the one decision wire for a resolved model: OpenRouter's,
@@ -152,28 +166,53 @@ impl DecisionHandle for RemoteDecisionHandle {
         picked: Option<&str>,
         state: &DecisionState,
         questions: &BTreeMap<String, DecisionQuestion>,
-    ) -> Result<DecisionReply, Report<DecisionResolveError>> {
+    ) -> Result<DecisionOutcome, Report<DecisionResolveError>> {
         let resolved =
             resolve_decision_model(&self.services, requested, picked.map(str::to_owned))?;
         let service = self.build_service(&resolved)?;
-        service
+        let reply = service
             .decide(&DecisionRequest {
-                model: resolved.slug,
+                model: resolved.slug.clone(),
                 state: state.clone(),
                 questions: questions.clone(),
             })
             .await
-            .change_context(DecisionResolveError::Service)
+            .change_context(DecisionResolveError::Service)?;
+        Ok(DecisionOutcome { reply, resolved })
+    }
+
+    async fn record(
+        &self,
+        call: &DecisionCall,
+        caller: Option<SessionId>,
+        tool_call_id: Option<&ToolCallId>,
+    ) -> SessionId {
+        // The node inherits its caller's cwd; a top-level one lands in the
+        // launch directory, as any fresh session does.
+        let cwd = caller
+            .clone()
+            .and_then(|id| self.state.read().session.get(&id).map(|s| s.cwd().clone()))
+            .unwrap_or_else(jinn_session_state::default_cwd);
+        crate::decision_session::seed_decision_session(
+            &self.state,
+            &self.bus,
+            &cwd,
+            call,
+            caller,
+            tool_call_id,
+        )
+        .await
     }
 }
 
 /// `POST /decide`'s handler body, separate from the axum wrapper so the
 /// route tests drive it without a listener.
 ///
-/// `run` carries the services the call resolves against (registry, keys,
-/// HTTP client); `state` carries the live app state the picked model is
-/// read from. A refused request answers `Err`; a 200 carries one answer per
-/// question key.
+/// A finished call is recorded as a session node under `caller` — the
+/// session the request's `X-Jinn-Session` header names, or top-level when
+/// it names none — so the user can open the call and see what was asked,
+/// what answered, and what it cost. A refused request answers `Err` and
+/// records nothing; a 200 carries one answer per question key.
 ///
 /// # Errors
 ///
@@ -184,9 +223,11 @@ pub async fn handle_decide(
     handle: &dyn DecisionHandle,
     state: &State,
     request: &DecideRequest,
+    caller: Option<SessionId>,
 ) -> Result<DecideResponse, Report<DecideError>> {
     let picked = picked_decision_model(state);
-    let reply = handle
+    let started = std::time::Instant::now();
+    let outcome = handle
         .decide(
             request.model.as_deref(),
             picked.as_deref(),
@@ -194,9 +235,20 @@ pub async fn handle_decide(
             &request.questions,
         )
         .await?;
+    let call = DecisionCall {
+        state: request.state.clone(),
+        questions: request.questions.clone(),
+        answers: outcome.reply.answers.clone(),
+        served_model: outcome.reply.model.clone(),
+        resolved_model: Some(outcome.resolved.id),
+        usage: outcome.reply.usage,
+        source: jinn_core_types::DecisionCallSource::Route,
+        elapsed: started.elapsed(),
+    };
+    handle.record(&call, caller, None).await;
     Ok(DecideResponse {
-        answers: reply.answers,
-        model: reply.model,
+        answers: outcome.reply.answers,
+        model: outcome.reply.model,
     })
 }
 

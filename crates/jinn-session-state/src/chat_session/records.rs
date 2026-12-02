@@ -15,6 +15,32 @@ impl ChatSessionState {
         self.core.history_work.token_ledger.push(record);
     }
 
+    /// Records what one decision call consumed as a single ledger row, so
+    /// the node's cost rolls into its caller's and the tree's totals through
+    /// the existing summing.
+    ///
+    /// `None` records nothing: a call whose usage the provider did not
+    /// report has an unknown cost, and an unknown cost must never be summed
+    /// as a zero.
+    pub fn push_decision_cost(
+        &mut self,
+        usage: Option<jinn_core_types::DecisionUsage>,
+        served_model: &str,
+    ) {
+        let Some(usage) = usage else {
+            return;
+        };
+        self.core.history_work.token_ledger.push(TokenRecord {
+            timestamp: jiff::Timestamp::now(),
+            tokens_sent: usage.input_tokens,
+            tokens_received: usage.output_tokens,
+            cost: usage.cost,
+            model_used: Some(served_model.to_owned()),
+            prompt_tokens: Some(usage.input_tokens),
+            cached_tokens: None,
+        });
+    }
+
     /// Read-only access to this session's task list.
     pub fn task_list(&self) -> &jinn_tools_msg::TaskList {
         &self.core.history_work.task_list

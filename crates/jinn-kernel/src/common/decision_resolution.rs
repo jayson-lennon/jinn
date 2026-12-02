@@ -17,7 +17,8 @@
 use std::collections::BTreeMap;
 
 use error_stack::Report;
-use jinn_core_types::decision::{DecisionQuestion, DecisionState};
+use jinn_core_types::SessionId;
+use jinn_core_types::decision::{DecisionCall, DecisionQuestion, DecisionState};
 use jinn_provider::DecisionReply;
 use jinn_provider_config::ProviderId;
 use wherror::Error;
@@ -163,6 +164,17 @@ pub fn resolve_decision_model<S: AsRef<str>>(
     })
 }
 
+/// A decision call that was answered: the reply, and the registry model it
+/// resolved to. The resolved id rides along so the caller can record which
+/// configured model served the call without ever touching the registry.
+#[derive(Debug, Clone)]
+pub struct DecisionOutcome {
+    /// The provider's reply.
+    pub reply: DecisionReply,
+    /// The registry's `provider/model` id the call resolved to.
+    pub resolved: ResolvedDecision,
+}
+
 /// The one thing a caller can do with a decision model: ask it questions.
 ///
 /// The handle owns the registry lookup, the key, and the HTTP client. A
@@ -190,7 +202,22 @@ pub trait DecisionHandle: Send + Sync {
         picked: Option<&str>,
         state: &DecisionState,
         questions: &BTreeMap<String, DecisionQuestion>,
-    ) -> Result<DecisionReply, Report<DecisionResolveError>>;
+    ) -> Result<DecisionOutcome, Report<DecisionResolveError>>;
+
+    /// Records a finished call as a session node under `caller` — top-level
+    /// when `None` — and returns the node's id. The node holds the request,
+    /// the answers, the model, the latency, the tokens, and the cost, so a
+    /// user can open the call and see what happened.
+    ///
+    /// A `Tool`-sourced call is linked to the `ToolCall` entry the
+    /// orchestrator already recorded on the caller, by `tool_call_id`; it
+    /// never pushes a second pair.
+    async fn record(
+        &self,
+        call: &DecisionCall,
+        caller: Option<SessionId>,
+        tool_call_id: Option<&jinn_core_types::ToolCallId>,
+    ) -> SessionId;
 }
 
 #[cfg(test)]

@@ -145,6 +145,118 @@ pub struct DecisionUsage {
     pub upstream_cost: Option<f64>,
 }
 
+/// Which caller made a decision call — recorded on the node so a reader
+/// knows what asked the question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionCallSource {
+    /// A Luau script through `jinn.llm.decide`.
+    Script,
+    /// A bare `POST /decide` — a curl, or any HTTP client.
+    Route,
+    /// The chat model, through the `decide` tool.
+    Tool,
+}
+
+/// One decision call, finished: what was asked, what answered, and what it
+/// consumed. The value a node is seeded from, whichever caller made it.
+#[derive(Debug, Clone)]
+pub struct DecisionCall {
+    /// The state the questions were about.
+    pub state: DecisionState,
+    /// The questions, keyed as the caller wrote them.
+    pub questions: BTreeMap<String, DecisionQuestion>,
+    /// One answer per question key. A key the provider declined or omitted
+    /// is a [`DecisionAnswer::Refusal`].
+    pub answers: BTreeMap<String, DecisionAnswer>,
+    /// The model that served the call, as the provider reports it.
+    pub served_model: String,
+    /// The registry's `provider/model` id the call resolved to, when a
+    /// model was resolved at all.
+    pub resolved_model: Option<String>,
+    /// What the call consumed; `None` when the provider reported no usage.
+    pub usage: Option<DecisionUsage>,
+    /// Which caller made the call.
+    pub source: DecisionCallSource,
+    /// Wall-clock time from asking to answering.
+    pub elapsed: std::time::Duration,
+}
+
+/// Renders the answers as one line per question, in question-key order.
+///
+/// Every probability is two decimals. A `score` names the level it landed
+/// on from the legend when the provider sends one. A refusal reads
+/// `refused` and carries no digit.
+#[must_use]
+pub fn render_answers(answers: &BTreeMap<String, DecisionAnswer>) -> String {
+    answers
+        .iter()
+        .map(|(key, answer)| render_answer(key, answer))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One question's answer as one line.
+fn render_answer(key: &str, answer: &DecisionAnswer) -> String {
+    match answer {
+        DecisionAnswer::Noul { noul, .. } => {
+            format!("{key}: {noul:.2}")
+        }
+        DecisionAnswer::Choice {
+            choice,
+            probabilities,
+            ..
+        } => {
+            let spread = probabilities
+                .as_ref()
+                .map_or_else(String::new, render_spread);
+            format!("{key}: {choice}{spread}")
+        }
+        DecisionAnswer::Score { score, legend, .. } => {
+            let level = legend
+                .as_ref()
+                .and_then(|l| l.get(&score.round().to_string()))
+                .map_or_else(String::new, |name| format!(" ({name})"));
+            format!("{key}: {score:.2}{level}")
+        }
+        DecisionAnswer::Refusal => format!("{key}: refused"),
+    }
+}
+
+/// The per-option probabilities as ` (a 0.74, b 0.22)`, highest first.
+fn render_spread(probabilities: &BTreeMap<String, f64>) -> String {
+    let mut rows: Vec<(&String, &f64)> = probabilities.iter().collect();
+    rows.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    let body = rows
+        .iter()
+        .map(|(option, p)| format!("{option} {p:.2}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(" ({body})")
+}
+
+/// Renders the call as the footer a node's reply carries: the model, the
+/// latency, the tokens, and the cost — or `cost: unknown` when the
+/// provider reported none.
+#[must_use]
+pub fn render_call_footer(call: &DecisionCall) -> String {
+    let elapsed_ms = call.elapsed.as_millis();
+    match &call.usage {
+        Some(usage) => {
+            let cost = usage
+                .cost
+                .map_or_else(|| "unknown".to_owned(), |c| format!("${c:.6}"));
+            format!(
+                "model: {} · {elapsed_ms} ms · {}→{} tokens · {cost}",
+                call.served_model, usage.input_tokens, usage.output_tokens
+            )
+        }
+        None => format!(
+            "model: {} · {elapsed_ms} ms · usage not reported · cost: unknown",
+            call.served_model
+        ),
+    }
+}
+
 impl DecisionAnswer {
     /// The wire word for this answer's kind: `noul`, `choice`, `score`, or
     /// `refusal` — the discriminator a client switches on.

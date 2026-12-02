@@ -248,6 +248,7 @@ async fn run(
 /// answers with.
 async fn decide(
     AxumState(shared): AxumState<ServerShared>,
+    headers: axum::http::HeaderMap,
     request: Result<Json<DecideRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<DecideResponse>), (StatusCode, Json<ErrorBody>)> {
     let Json(request) = request.map_err(|rejection| {
@@ -268,7 +269,10 @@ async fn decide(
             }),
         )
     })?;
-    match crate::decide::handle_decide(handle.as_ref(), &shared.state, &request).await {
+    // The session a jinn session's script names, so the call's node nests
+    // under it — the same header `/run` parents its session to.
+    let caller = caller_session(&headers);
+    match crate::decide::handle_decide(handle.as_ref(), &shared.state, &request, caller).await {
         Ok(response) => Ok((StatusCode::OK, Json(response))),
         Err(report) => {
             let status = StatusCode::from_u16(crate::decide::status(report.current_context()))

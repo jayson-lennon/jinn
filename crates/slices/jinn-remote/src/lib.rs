@@ -32,6 +32,7 @@
 //! only the `-msg` contract and the registry file.
 
 pub mod decide;
+pub mod decision_session;
 pub mod delivery;
 pub mod remote_actor;
 pub mod run;
@@ -138,7 +139,12 @@ pub async fn activate(
     // `decide` tool both reach OpenRouter through it. Set before the
     // listener spawns so no request can arrive first.
     {
-        let handle = decide::RemoteDecisionHandle::new(services.clone(), run.http.clone());
+        let handle = decide::RemoteDecisionHandle::new(
+            services.clone(),
+            run.http.clone(),
+            state.clone(),
+            bus.clone(),
+        );
         let _ = services.decision.set(handle);
     }
 

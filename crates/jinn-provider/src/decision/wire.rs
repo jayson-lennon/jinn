@@ -36,7 +36,7 @@ pub struct DecisionResponseBody {
     /// What the call consumed. Absent upstream when the provider reports
     /// no usage — `None`, never a zeroed block.
     #[serde(default)]
-    pub usage: Option<UsageBody>,
+    usage: Option<UsageBody>,
 }
 
 /// The upstream `usage` block, in its own shape: the upstream cost sits
@@ -282,8 +282,8 @@ mod tests {
             Some(DecisionUsage {
                 input_tokens: 42,
                 output_tokens: 0,
-                cost: Some(0.000001764),
-                upstream_cost: Some(0.000001764),
+                cost: Some(0.000_001_764),
+                upstream_cost: Some(0.000_001_764),
             })
         );
     }

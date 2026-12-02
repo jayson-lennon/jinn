@@ -659,6 +659,8 @@ impl DecideServer {
             let handle = jinn_remote::decide::RemoteDecisionHandle::new(
                 services.clone(),
                 decision_http.clone(),
+                state.clone(),
+                harness.bus().clone(),
             );
             let _ = services.decision.set(handle);
         }

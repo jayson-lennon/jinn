@@ -14,13 +14,15 @@ use std::sync::Arc;
 
 use error_stack::Report;
 use jinn_common::app_paths::AppPaths;
+use jinn_core_types::DecisionCall;
 use jinn_core_types::decision::{DecisionAnswer, DecisionQuestion, DecisionState};
 use jinn_core_types::tool_types::ToolCall;
 use jinn_kernel::common::app_state::AppState;
-use jinn_kernel::common::decision_resolution::{DecisionHandle, DecisionResolveError};
+use jinn_kernel::common::decision_resolution::{
+    DecisionHandle, DecisionOutcome, DecisionResolveError, ResolvedDecision,
+};
 use jinn_kernel::common::state::State;
 use jinn_preferences_config::app_state_file::AppStateFile;
-use jinn_provider::DecisionReply;
 
 use crate::decide::{self, TOOL_NAME};
 use crate::tool_types::ToolContext;
@@ -41,10 +43,20 @@ enum Script {
     Fail(DecisionResolveError),
 }
 
-/// The scripted handle: one ask, recorded; one answer, scripted.
+/// What the scripted handle was asked to record, so a test can assert on it.
+#[derive(Debug, Clone)]
+struct Recorded {
+    call: DecisionCall,
+    caller: Option<jinn_core_types::SessionId>,
+    tool_call_id: Option<jinn_core_types::ToolCallId>,
+}
+
+/// The scripted handle: one ask, recorded; one answer, scripted; every
+/// record request captured.
 struct ScriptedHandle {
     script: Script,
     asked: std::sync::Mutex<Option<Asked>>,
+    recorded: std::sync::Mutex<Vec<Recorded>>,
 }
 
 impl ScriptedHandle {
@@ -52,6 +64,7 @@ impl ScriptedHandle {
         Arc::new(Self {
             script,
             asked: std::sync::Mutex::new(None),
+            recorded: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -62,6 +75,11 @@ impl ScriptedHandle {
             .expect("asked lock")
             .clone()
             .expect("the handle was asked once")
+    }
+
+    /// Everything this handle was asked to record.
+    fn recorded(&self) -> Vec<Recorded> {
+        self.recorded.lock().expect("recorded lock").clone()
     }
 }
 
@@ -77,23 +95,43 @@ impl DecisionHandle for ScriptedHandle {
         picked: Option<&str>,
         _state: &DecisionState,
         questions: &BTreeMap<String, DecisionQuestion>,
-    ) -> Result<DecisionReply, Report<DecisionResolveError>> {
+    ) -> Result<DecisionOutcome, Report<DecisionResolveError>> {
         *self.asked.lock().expect("asked lock") = Some(Asked {
             requested: requested.map(ToOwned::to_owned),
             picked: picked.map(ToOwned::to_owned),
             question_keys: questions.keys().cloned().collect(),
         });
         match &self.script {
-            Script::Reply(rows) => Ok(DecisionReply {
-                answers: rows
-                    .iter()
-                    .map(|(k, a)| ((*k).to_owned(), a.clone()))
-                    .collect(),
-                model: "typesafe/jev-1.14".to_owned(),
-                usage: None,
+            Script::Reply(rows) => Ok(DecisionOutcome {
+                reply: jinn_provider::DecisionReply {
+                    answers: rows
+                        .iter()
+                        .map(|(k, a)| ((*k).to_owned(), a.clone()))
+                        .collect(),
+                    model: "typesafe/jev-1.14".to_owned(),
+                    usage: None,
+                },
+                resolved: ResolvedDecision {
+                    id: "openrouter/typesafe/jev-1.14".to_owned(),
+                    slug: "typesafe/jev-1.14".to_owned(),
+                },
             }),
             Script::Fail(error) => Err(Report::new(error.clone())),
         }
+    }
+
+    async fn record(
+        &self,
+        call: &DecisionCall,
+        caller: Option<jinn_core_types::SessionId>,
+        tool_call_id: Option<&jinn_core_types::ToolCallId>,
+    ) -> jinn_core_types::SessionId {
+        self.recorded.lock().expect("recorded lock").push(Recorded {
+            call: call.clone(),
+            caller,
+            tool_call_id: tool_call_id.cloned(),
+        });
+        jinn_core_types::SessionId::new()
     }
 }
 
@@ -308,4 +346,85 @@ async fn malformed_arguments_fail_before_the_handle_is_asked() {
     assert!(!result.success);
     assert!(result.content.contains("failed to parse arguments"));
     assert!(handle.asked.lock().expect("asked lock").is_none());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_finished_call_is_recorded_under_the_session_as_a_tool_call() {
+    // Given a session the tool runs inside, and a handle that answers.
+    let handle = ScriptedHandle::with(noul_reply());
+    let session_id = jinn_core_types::SessionId::new();
+    let mut context = ctx(handle.clone(), None);
+    context.session_id = Some(session_id.clone());
+
+    // When the tool runs.
+    let _ = decide::execute(call(&noul_args(None)), context).await;
+
+    // Then one record was asked for: source Tool, under the session, keyed
+    // to this call's tool-call id.
+    let recorded = handle.recorded();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        recorded[0].call.source,
+        jinn_core_types::DecisionCallSource::Tool
+    );
+    assert_eq!(recorded[0].caller, Some(session_id));
+    assert_eq!(
+        recorded[0].tool_call_id.as_ref().map(ToString::to_string),
+        Some("tc_decide_1".to_owned())
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_recorded_call_carries_the_request_the_reply_and_the_resolved_model() {
+    // Given a handle that answers.
+    let handle = ScriptedHandle::with(noul_reply());
+
+    // When the tool runs.
+    let _ = decide::execute(call(&noul_args(None)), ctx(handle.clone(), None)).await;
+
+    // Then the record holds the state, the question under its key, the
+    // answer, the served model, and the registry id the call resolved to.
+    let recorded = handle.recorded();
+    let call = &recorded[0].call;
+    assert_eq!(
+        call.state,
+        serde_json::json!("checkout shows a blank screen")
+    );
+    assert!(call.questions.contains_key("is_bug"));
+    assert!(
+        matches!(call.answers.get("is_bug"), Some(DecisionAnswer::Noul { noul, .. }) if (noul - 0.92).abs() < 1e-9)
+    );
+    assert_eq!(call.served_model, "typesafe/jev-1.14");
+    assert_eq!(
+        call.resolved_model.as_deref(),
+        Some("openrouter/typesafe/jev-1.14")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_failed_call_records_nothing() {
+    // Given a handle that refuses with NoModel.
+    let handle = ScriptedHandle::with(Script::Fail(DecisionResolveError::NoModel));
+
+    // When the tool runs.
+    let _ = decide::execute(call(&noul_args(None)), ctx(handle.clone(), None)).await;
+
+    // Then nothing was recorded: there is no reply to record.
+    assert!(handle.recorded().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_context_with_no_session_records_under_no_caller() {
+    // Given a context whose tool runs outside any session.
+    let handle = ScriptedHandle::with(noul_reply());
+
+    // When the tool runs.
+    let _ = decide::execute(call(&noul_args(None)), ctx(handle.clone(), None)).await;
+
+    // Then the record's caller is None, so the node lands top-level.
+    assert_eq!(handle.recorded()[0].caller, None);
 }

@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 
-use jinn_core_types::decision::{DecisionAnswer, DecisionQuestion};
+use jinn_core_types::decision::DecisionQuestion;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 
 use super::BoxedToolFuture;
@@ -128,7 +128,7 @@ pub fn definition() -> ToolDefinition {
     }
 }
 
-/// Runs the tool: parse, resolve, ask, render.
+/// Runs the tool: parse, resolve, ask, record, render.
 pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     Box::pin(async move {
         let Some(args) = parse_arguments(&call) else {
@@ -142,7 +142,8 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
         };
         let picked = picked_decision_model(&ctx);
         let questions = args.questions;
-        match handle
+        let started = std::time::Instant::now();
+        let outcome = match handle
             .decide(
                 args.model.as_deref(),
                 picked.as_deref(),
@@ -151,20 +152,43 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             )
             .await
         {
-            Ok(reply) => ToolResult {
-                tool_call_id: call.id,
-                name: call.name,
-                content: render(&reply.answers),
-                success: true,
-                full_content: None,
-                truncation: None,
-                pin_position: None,
-                attachments: Vec::new(),
-            },
-            Err(report) => unprefixed_failure(
-                &call,
-                jinn_kernel::common::decision_resolution::sentence(&report),
-            ),
+            Ok(outcome) => outcome,
+            Err(report) => {
+                return unprefixed_failure(
+                    &call,
+                    jinn_kernel::common::decision_resolution::sentence(&report),
+                );
+            }
+        };
+        // A finished call leaves a node under the chat session, linked to
+        // the `ToolCall` entry the orchestrator recorded for this call — so
+        // the user can open it and see what was asked, answered, and cost.
+        // A failed call leaves none: there is no reply to record.
+        handle
+            .record(
+                &jinn_core_types::DecisionCall {
+                    state: args.state,
+                    questions,
+                    answers: outcome.reply.answers.clone(),
+                    served_model: outcome.reply.model.clone(),
+                    resolved_model: Some(outcome.resolved.id),
+                    usage: outcome.reply.usage,
+                    source: jinn_core_types::DecisionCallSource::Tool,
+                    elapsed: started.elapsed(),
+                },
+                ctx.session_id.clone(),
+                Some(&call.id),
+            )
+            .await;
+        ToolResult {
+            tool_call_id: call.id,
+            name: call.name,
+            content: jinn_core_types::decision::render_answers(&outcome.reply.answers),
+            success: true,
+            full_content: None,
+            truncation: None,
+            pin_position: None,
+            attachments: Vec::new(),
         }
     })
 }
@@ -182,57 +206,6 @@ fn picked_decision_model(ctx: &ToolContext) -> Option<String> {
     guard.frontend.app_state.decision_model.clone()
 }
 
-/// Renders the answers as one line per question, in question-key order.
-///
-/// Every probability is two decimals. A `score` names the level it landed
-/// on from the legend when the provider sends one. A refusal reads
-/// `refused` and carries no digit.
-#[must_use]
-pub fn render(answers: &BTreeMap<String, DecisionAnswer>) -> String {
-    answers
-        .iter()
-        .map(|(key, answer)| render_one(key, answer))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// One question's answer as one line.
-fn render_one(key: &str, answer: &DecisionAnswer) -> String {
-    match answer {
-        DecisionAnswer::Noul { noul, .. } => {
-            format!("{key}: {noul:.2}")
-        }
-        DecisionAnswer::Choice {
-            choice,
-            probabilities,
-            ..
-        } => {
-            let spread = probabilities.as_ref().map_or_default(render_spread);
-            format!("{key}: {choice}{spread}")
-        }
-        DecisionAnswer::Score { score, legend, .. } => {
-            let level = legend
-                .as_ref()
-                .and_then(|l| l.get(&score.round().to_string()))
-                .map_or_else(String::new, |name| format!(" ({name})"));
-            format!("{key}: {score:.2}{level}")
-        }
-        DecisionAnswer::Refusal => format!("{key}: refused"),
-    }
-}
-
-/// The per-option probabilities as ` (a 0.74, b 0.22)`, highest first.
-fn render_spread(probabilities: &BTreeMap<String, f64>) -> String {
-    let mut rows: Vec<(&String, &f64)> = probabilities.iter().collect();
-    rows.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)));
-    let body = rows
-        .iter()
-        .map(|(option, p)| format!("{option} {p:.2}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(" ({body})")
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -243,9 +216,7 @@ mod tests {
     )]
     use std::collections::BTreeMap;
 
-    use jinn_core_types::decision::DecisionAnswer;
-
-    use super::{render, render_one};
+    use jinn_core_types::decision::{DecisionAnswer, render_answers};
 
     fn one(key: &str, answer: DecisionAnswer) -> BTreeMap<String, DecisionAnswer> {
         BTreeMap::from([(key.to_owned(), answer)])
@@ -264,7 +235,7 @@ mod tests {
         );
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then the line carries the key and the rounded probability.
         assert_eq!(text, "is_bug: 0.92");
@@ -288,7 +259,7 @@ mod tests {
         );
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then the pick leads and the options follow highest first.
         assert_eq!(
@@ -311,7 +282,7 @@ mod tests {
         );
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then the line is the key and the pick.
         assert_eq!(text, "triage: billing");
@@ -337,7 +308,7 @@ mod tests {
         );
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then the line names the rounded level beside the score.
         assert_eq!(text, "severity: 2.20 (blocking)");
@@ -358,7 +329,7 @@ mod tests {
         );
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then the line is the key and the score.
         assert_eq!(text, "severity: 1.00");
@@ -371,7 +342,7 @@ mod tests {
         let answers = one("is_bug", DecisionAnswer::Refusal);
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then the line says refused.
         assert_eq!(text, "is_bug: refused");
@@ -401,7 +372,7 @@ mod tests {
         ]);
 
         // When rendering.
-        let text = render(&answers);
+        let text = render_answers(&answers);
 
         // Then there is one line per answer, sorted by key.
         assert_eq!(text, "alpha: 0.20\nzebra: 0.10");
@@ -412,19 +383,22 @@ mod tests {
     fn a_score_rounding_past_the_top_level_renders_without_a_level_name() {
         // Given a score of 2.6 over a three-level legend, whose top index
         // is 2 — 2.6 rounds to 3, which the legend does not have.
-        let answer = DecisionAnswer::Score {
-            score: 2.6,
-            probabilities: None,
-            legend: Some(BTreeMap::from([
-                ("0".to_owned(), "low".to_owned()),
-                ("1".to_owned(), "medium".to_owned()),
-                ("2".to_owned(), "high".to_owned()),
-            ])),
-            confidence: None,
-        };
+        let answers = one(
+            "urgency",
+            DecisionAnswer::Score {
+                score: 2.6,
+                probabilities: None,
+                legend: Some(BTreeMap::from([
+                    ("0".to_owned(), "low".to_owned()),
+                    ("1".to_owned(), "medium".to_owned()),
+                    ("2".to_owned(), "high".to_owned()),
+                ])),
+                confidence: None,
+            },
+        );
 
         // When rendering it.
-        let line = render_one("urgency", &answer);
+        let line = render_answers(&answers);
 
         // Then no level is named rather than a wrong one.
         assert_eq!(line, "urgency: 2.60");
@@ -434,20 +408,23 @@ mod tests {
     #[test]
     fn a_score_past_the_legend_renders_without_a_level_name() {
         // Given a score of 3.4 over a legend whose top index is 3.
-        let answer = DecisionAnswer::Score {
-            score: 3.4,
-            probabilities: None,
-            legend: Some(BTreeMap::from([
-                ("0".to_owned(), "low".to_owned()),
-                ("1".to_owned(), "medium".to_owned()),
-                ("2".to_owned(), "high".to_owned()),
-                ("3".to_owned(), "max".to_owned()),
-            ])),
-            confidence: None,
-        };
+        let answers = one(
+            "urgency",
+            DecisionAnswer::Score {
+                score: 3.4,
+                probabilities: None,
+                legend: Some(BTreeMap::from([
+                    ("0".to_owned(), "low".to_owned()),
+                    ("1".to_owned(), "medium".to_owned()),
+                    ("2".to_owned(), "high".to_owned()),
+                    ("3".to_owned(), "max".to_owned()),
+                ])),
+                confidence: None,
+            },
+        );
 
         // When rendering it.
-        let line = render_one("urgency", &answer);
+        let line = render_answers(&answers);
 
         // Then the rounded index 3 is found and named.
         assert_eq!(line, "urgency: 3.40 (max)");

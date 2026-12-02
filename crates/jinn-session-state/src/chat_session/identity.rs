@@ -166,6 +166,33 @@ impl ChatSessionState {
         self.core.identity.parent_session = Some(parent);
     }
 
+    /// Links the most recent `ToolCall` entry with `tool_call_id` to `child`,
+    /// so the UI can offer "open the session this call made" and a reader
+    /// can follow a decision or a subagent back to its node.
+    ///
+    /// Does nothing when no such entry exists.
+    pub fn link_child_to_tool_call(
+        &mut self,
+        tool_call_id: &jinn_core_types::ToolCallId,
+        child: &SessionId,
+    ) {
+        self.edit_history().with_last_matching_mut(
+            |entry| {
+                matches!(
+                    &entry.kind,
+                    jinn_core_types::ChatEntryKind::ToolCall { id, .. } if id == tool_call_id
+                )
+            },
+            |entry| {
+                if let jinn_core_types::ChatEntryKind::ToolCall { child_session, .. } =
+                    &mut entry.kind
+                {
+                    child_session.replace(child.clone());
+                }
+            },
+        );
+    }
+
     /// This session's unique identifier.
     pub fn session_id(&self) -> &SessionId {
         &self.core.identity.session_id

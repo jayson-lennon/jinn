@@ -20,6 +20,11 @@ use jinn_provider_config::ProviderRegistryService;
 use jinn_provider_config::ProvidersConfig;
 use jinn_slices::bus::BusService;
 
+use jinn_core_types::ChatEntryKind;
+use jinn_core_types::chat_entry::ChatEntry;
+use jinn_session_msg::SessionOrigin;
+use jinn_session_state::ChatSessionState;
+
 use crate::decide::{DecideError, DecideRequest, RemoteDecisionHandle, handle_decide, status};
 use crate::run::RunCtx;
 use crate::run_tests::personas_cell;
@@ -112,7 +117,12 @@ async fn ctx_at(base_url: &str) -> RunCtx {
 /// The production handle over a context's services and HTTP client — the
 /// one `activate` sets on `Services.decision`.
 fn handle(ctx: &RunCtx) -> std::sync::Arc<RemoteDecisionHandle> {
-    RemoteDecisionHandle::new(ctx.services.clone(), ctx.http.clone())
+    RemoteDecisionHandle::new(
+        ctx.services.clone(),
+        ctx.http.clone(),
+        ctx.state.clone(),
+        ctx.bus.clone(),
+    )
 }
 
 /// Picks `MODEL` in the context's live app state, the way the picker's
@@ -159,9 +169,14 @@ async fn a_request_naming_a_model_is_served_by_that_model() {
     pick_model(&ctx, "openrouter/something-else");
 
     // When handling a request that names MODEL.
-    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
-        .await
-        .expect("a reply");
+    let reply = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
 
     // Then the request named MODEL with the provider's key, and the answer
     // came back keyed by the question.
@@ -190,7 +205,7 @@ async fn a_request_naming_no_model_uses_the_picked_one() {
     pick_model(&ctx, MODEL);
 
     // When handling a request that names no model.
-    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None))
+    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None), None)
         .await
         .expect("a reply");
 
@@ -209,7 +224,7 @@ async fn a_request_naming_no_model_with_none_picked_is_refused_naming_the_picker
     let ctx = ctx_at("http://unused.invalid").await;
 
     // When handling a request that names no model.
-    let report = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None))
+    let report = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None), None)
         .await
         .expect_err("no model anywhere refuses");
 
@@ -229,6 +244,7 @@ async fn a_request_naming_an_unknown_model_is_refused() {
         handle(&ctx).as_ref(),
         &ctx.state,
         &request(Some("nowhere/nothing")),
+        None,
     )
     .await
     .expect_err("an unknown model refuses");
@@ -261,6 +277,7 @@ async fn a_request_naming_a_model_off_openrouter_is_refused() {
         handle(&ctx).as_ref(),
         &ctx.state,
         &request(Some("ollama/llama3")),
+        None,
     )
     .await
     .expect_err("an off-OpenRouter model refuses");
@@ -274,20 +291,27 @@ async fn a_request_naming_a_model_off_openrouter_is_refused() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_decide_creates_no_session() {
-    // Given a mock host and a context holding no sessions.
+async fn a_decide_leaves_a_node_under_no_caller() {
+    // Given a mock host, a context, and no caller.
     let server = answering_server(REPLY).await;
     let ctx = ctx_at(&server.url()).await;
     let before = ctx.state.read().session.iter().count();
 
     // When handling a request.
-    let _ = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
-        .await
-        .expect("a reply");
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
 
-    // Then the session count is unchanged.
-    let after = ctx.state.read().session.iter().count();
-    assert_eq!(before, after);
+    // Then exactly one session was added — the call's node — and it is
+    // top-level: no parent.
+    assert_eq!(ctx.state.read().session.iter().count(), before + 1);
+    let node = decision_node(&ctx.state);
+    assert_eq!(node.parent, None);
 }
 
 #[rstest::rstest]
@@ -304,9 +328,14 @@ async fn a_failed_upstream_maps_to_a_gateway_error() {
     let ctx = ctx_at(&server.url()).await;
 
     // When handling a request.
-    let report = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
-        .await
-        .expect_err("a 500 fails");
+    let report = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect_err("a 500 fails");
 
     // Then the failure maps to 502.
     assert!(matches!(report.current_context(), DecideError::Service));
@@ -324,9 +353,14 @@ async fn a_refused_question_comes_back_as_a_refusal_answer() {
     let ctx = ctx_at(&server.url()).await;
 
     // When handling a request.
-    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(Some(MODEL)))
-        .await
-        .expect("a reply");
+    let reply = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
 
     // Then the answer is a refusal, never a number.
     assert_eq!(reply.answers["is_bug"], DecisionAnswer::Refusal);
@@ -361,11 +395,281 @@ async fn the_registry_prefix_never_reaches_the_wire() {
 
     // When handling a request that names no model, so the picked —
     // prefixed — id is what gets resolved.
-    let _ = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None))
+    let _ = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None), None)
         .await
         .expect("a reply");
 
     // Then the wire saw the slug and never the prefix.
     bare.assert_async().await;
     prefixed.expect(0);
+}
+
+/// A caller session inserted into the context's state, as a script's
+/// session would be.
+fn seed_caller(ctx: &RunCtx) -> jinn_core_types::SessionId {
+    let session = ChatSessionState::new();
+    let id = session.session_id().clone();
+    ctx.state.with_session(|view| {
+        view.session.map().insert(session);
+    });
+    id
+}
+
+/// What the tests read off a decision node, copied out from under the
+/// read guard.
+#[derive(Debug, Clone)]
+struct NodeSnapshot {
+    id: jinn_core_types::SessionId,
+    parent: Option<jinn_core_types::SessionId>,
+    title: Option<String>,
+    entries: Vec<ChatEntry>,
+    /// `(tokens_sent, tokens_received, cost, model_used)` per ledger row.
+    ledger: Vec<(u32, u32, Option<f64>, Option<String>)>,
+}
+
+/// The one decision node under `state`: the session whose first entry is
+/// a `decide` tool call.
+fn decision_node(state: &State) -> NodeSnapshot {
+    let guard = state.read();
+    let (id, node) = guard
+        .session
+        .iter()
+        .find(|(_, s)| {
+            s.origin() == SessionOrigin::Automated
+                && matches!(
+                    s.history().first().map(|e| &e.kind),
+                    Some(ChatEntryKind::ToolCall { name, .. }) if name == "decide"
+                )
+        })
+        .expect("a decision node exists");
+    NodeSnapshot {
+        id: id.clone(),
+        parent: node.parent_session().clone(),
+        title: node.title().map(ToOwned::to_owned),
+        entries: node.history().to_vec(),
+        ledger: node
+            .token_ledger()
+            .iter()
+            .map(|r| {
+                (
+                    r.tokens_sent,
+                    r.tokens_received,
+                    r.cost,
+                    r.model_used.clone(),
+                )
+            })
+            .collect(),
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_decide_nests_its_node_under_the_caller() {
+    // Given a mock host, a context, and a caller session.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let caller = seed_caller(&ctx);
+
+    // When handling a request that names the caller.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        Some(caller.clone()),
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node's parent is the caller.
+    let node = decision_node(&ctx.state);
+    assert_eq!(node.parent, Some(caller));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_callers_transcript_links_to_the_node() {
+    // Given a context with a caller session.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let caller = seed_caller(&ctx);
+
+    // When handling a request that names the caller.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        Some(caller.clone()),
+    )
+    .await
+    .expect("a reply");
+
+    // Then the caller holds a `decide` tool call whose child is the node,
+    // followed by its result.
+    let node_id = decision_node(&ctx.state).id;
+    let guard = ctx.state.read();
+    let parent = guard.session.get(&caller).expect("the caller exists");
+    let entries: Vec<&ChatEntryKind> = parent.history().iter().map(|e| &e.kind).collect();
+    assert!(matches!(
+        entries.first(),
+        Some(ChatEntryKind::ToolCall { name, child_session, .. })
+            if name == "decide" && child_session == &Some(node_id.clone())
+    ));
+    assert!(matches!(
+        entries.get(1),
+        Some(ChatEntryKind::ToolResult { name, .. }) if name == "decide"
+    ));
+    assert_eq!(entries.len(), 2);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_node_holds_the_request_and_the_reply() {
+    // Given a context.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+
+    // When handling a request.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node's two entries are the request's state and questions,
+    // and the reply's answer.
+    let node = decision_node(&ctx.state);
+    let entries: Vec<&ChatEntryKind> = node.entries.iter().map(|e| &e.kind).collect();
+    let Some(ChatEntryKind::ToolCall { arguments, .. }) = entries.first() else {
+        panic!("the first entry is the request");
+    };
+    let request_json: serde_json::Value = serde_json::from_str(arguments).expect("json");
+    assert_eq!(
+        request_json["state"]["ticket"],
+        "checkout shows a blank screen"
+    );
+    assert!(request_json["questions"]["is_bug"]["instructions"].is_string());
+    let Some(ChatEntryKind::ToolResult { content, .. }) = entries.get(1) else {
+        panic!("the second entry is the reply");
+    };
+    assert!(content.starts_with("is_bug: 0.96"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_node_records_the_reported_cost() {
+    // Given a mock host whose reply carries a usage block.
+    let server = answering_server(
+        r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"typesafe/jev-1.14","usage":{"input_tokens":42,"output_tokens":7,"cost":0.0000042}}"#,
+    )
+    .await;
+    let ctx = ctx_at(&server.url()).await;
+
+    // When handling a request.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node's ledger holds exactly one row with that cost.
+    let node = decision_node(&ctx.state);
+    let [(sent, received, cost, model_used)] = &node.ledger[..] else {
+        panic!("exactly one ledger row");
+    };
+    assert_eq!((*sent, *received, *cost), (42, 7, Some(0.000_004_2)));
+    assert_eq!(model_used.as_deref(), Some("typesafe/jev-1.14"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_reply_with_no_usage_records_no_ledger_row() {
+    // Given a mock host whose reply carries no usage block.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+
+    // When handling a request.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node's ledger is empty — unknown, never a zero.
+    let node = decision_node(&ctx.state);
+    assert_eq!(node.ledger.len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_refused_request_leaves_no_node() {
+    // Given a context with nothing picked, and a request naming no model.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let before = ctx.state.read().session.iter().count();
+
+    // When the request is refused.
+    let _ = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None), None).await;
+
+    // Then the session count is unchanged: the refusal created no node.
+    assert_eq!(ctx.state.read().session.iter().count(), before);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_nodes_reply_names_the_route_as_its_source() {
+    // Given a context.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+
+    // When handling a request.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node's reply carries the route's source label.
+    let node = decision_node(&ctx.state);
+    let Some(ChatEntryKind::ToolResult { content, .. }) = node.entries.get(1).map(|e| &e.kind)
+    else {
+        panic!("the second entry is the reply");
+    };
+    assert!(content.contains("source: POST /decide"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_nodes_title_names_its_first_question_and_model() {
+    // Given a context.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+
+    // When handling a request.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the title is the first question key and the served model.
+    let node = decision_node(&ctx.state);
+    assert_eq!(
+        node.title.as_deref(),
+        Some("decide: is_bug · typesafe/jev-1.14")
+    );
 }
