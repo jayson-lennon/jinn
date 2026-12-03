@@ -77,12 +77,7 @@ pub fn build_tool_context_block(tools: &BTreeMap<String, ToolDefinition>) -> Opt
     let blocks: Vec<String> = tools
         .iter()
         .filter(|(_, td)| !td.prompt_guidelines.is_empty())
-        .map(|(name, td)| {
-            format!(
-                "<tool_guidance name=\"{name}\">\n{}\n</tool_guidance>",
-                td.prompt_guidelines.join("\n")
-            )
-        })
+        .map(|(name, td)| tool_guidance_block(name, &td.prompt_guidelines))
         .collect();
     if blocks.is_empty() {
         return None;
@@ -94,6 +89,19 @@ pub fn build_tool_context_block(tools: &BTreeMap<String, ToolDefinition>) -> Opt
         let _ = std::fmt::Write::write_fmt(&mut block, format_args!("- {line}\n"));
     }
     Some(block)
+}
+
+/// One tool's guidelines wrapped in their `<tool_guidance>` block.
+///
+/// The single definition of a tool block's shape, so a prompt that renders
+/// one tool's guidance in isolation emits exactly what the full tool context
+/// would have emitted for it.
+#[must_use]
+pub fn tool_guidance_block(name: &str, guidelines: &[String]) -> String {
+    format!(
+        "<tool_guidance name=\"{name}\">\n{}\n</tool_guidance>",
+        guidelines.join("\n")
+    )
 }
 
 /// The reserved-argument conventions, one bullet per argument.
@@ -163,6 +171,19 @@ mod tests {
                 test_tool("spawn_subagent", Some("Delegate a task"), vec![]),
             ),
         ])
+    }
+
+    #[rstest::rstest]
+    fn tool_guidance_block_wraps_each_guideline_on_its_own_line() {
+        // Given a tool name and two guidelines.
+        // When rendering the block.
+        let block = tool_guidance_block("bash", &["first".to_owned(), "second".to_owned()]);
+
+        // Then it is the wrapper with the guidelines joined by newlines.
+        assert_eq!(
+            block,
+            "<tool_guidance name=\"bash\">\nfirst\nsecond\n</tool_guidance>"
+        );
     }
 
     #[rstest::rstest]

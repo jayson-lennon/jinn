@@ -99,6 +99,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.
 - (freehand) A malformed or invalid transcript edit reverts history and surfaces an `Error` entry. BECAUSE: one bad edit must not end a long autonomous run.
 - (freehand) A Freehand system prompt is the descriptive runtime text plus only user-enabled skills and tools. BECAUSE: harness-injected context is the cage the paper removes, but a user-enabled skill is the user's decision.
+- (freehand) Freehand keeps the `skill` tool's guidance block and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
 - (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
 - (context) Context assembly builds the system prompt from ordered per-section builders, omitting empty sections.

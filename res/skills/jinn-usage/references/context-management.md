@@ -196,9 +196,10 @@ In Freehand mode jinn:
   output, in place of the pruning and compaction it otherwise runs (which
   you disable yourself; see "Tune pruning and compaction" above);
 - sends a system prompt that is only the shipped description of this loop
-  plus the skills and tools you have enabled — no persona, project context
-  files, tool guidelines, date, or working directory — and runs `bash` as a
-  login shell so the model finds your profile's `PATH`.
+  plus the `skill` tool's guidance (the list of skills you enabled) and the
+  tool schemas — no persona, project context files, other tools' guidance,
+  date, or working directory — and runs `bash` as a login shell so the model
+  finds your profile's `PATH`.
 
 Everything else about the session is untouched: skills, MCP servers, stream
 rules, and the tool filter stay exactly as you set them. Freehand mode

@@ -21,7 +21,7 @@ use jinn_kernel::protocol::{ChatEntry, PinPosition, entries_to_messages};
 use jinn_llm_support::token_estimator::{
     IMAGE_ATTACHMENT_TOKENS, TokenCounter, tool_schema_tokens,
 };
-use jinn_llm_support::tool_prompt::build_tool_context_block;
+use jinn_llm_support::tool_prompt::{build_tool_context_block, tool_guidance_block};
 use jinn_skills::format_skills_for_prompt;
 use jinn_slices::AssembledPrompt;
 use jinn_slices::SystemPrompt;
@@ -111,7 +111,8 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
     let tool_block = build_tool_context_block(&filtered_map);
 
     if *freehand {
-        return assemble_freehand(session_id, cwd, history, tool_defs, counter);
+        let skill_guidance = filtered_map.get(SKILL_TOOL_NAME);
+        return assemble_freehand(session_id, cwd, history, tool_defs, skill_guidance, counter);
     }
 
     // Compose environment sections. The static section comes first: harness
@@ -216,12 +217,14 @@ const FREEHAND_IMAGE_PART: &str = "image_url";
 const SKILL_TOOL_NAME: &str = "skill";
 
 /// Assembles a Freehand-mode prompt: the shipped descriptive text with its
-/// placeholders resolved, then the `<available_skills>` block only when the
-/// user has enabled some skill, and the tool definitions exactly as the
-/// session's filter and the provider gate left them. No static section,
-/// persona, context files, tool-context block, date, or cwd ride: those
-/// are the harness-authored sections a user cannot switch off, and the
-/// mode's whole claim is that none of them is decided for the model.
+/// placeholders resolved, then — only when the `skill` tool survived the
+/// filter — that tool's guidance block, which carries the skills list. The
+/// tool definitions ride exactly as the session's filter and the provider
+/// gate left them. No static section, persona, context files, other tools'
+/// guidance, date, or cwd ride: those are the harness-authored sections a
+/// user cannot switch off, and the mode's whole claim is that none of them
+/// is decided for the model. The `skill` tool's guidance is the one block
+/// kept, because the list it carries is content the user enabled.
 ///
 /// History is the whole in-context run — pins have no meaning when the
 /// model owns the array — converted the same way the behavioral path
@@ -231,6 +234,7 @@ fn assemble_freehand(
     cwd: &MarkedPathBuf<Absolute>,
     history: &[ChatEntry],
     tool_defs: Vec<ToolDefinition>,
+    skill_guidance: Option<&ToolDefinition>,
     counter: &dyn TokenCounter,
 ) -> AssembledPrompt {
     let transcript_path = cwd
@@ -240,7 +244,15 @@ fn assemble_freehand(
         let text = FREEHAND_PROMPT
             .replace("{transcript_path}", &transcript_path.to_string_lossy())
             .replace("{image_part}", FREEHAND_IMAGE_PART);
-        SystemPrompt::new(text.trim().to_owned())
+        let text = match skill_guidance {
+            Some(skill) if !skill.prompt_guidelines.is_empty() => format!(
+                "{}\n\n{}",
+                text.trim(),
+                tool_guidance_block(SKILL_TOOL_NAME, &skill.prompt_guidelines)
+            ),
+            _ => text.trim().to_owned(),
+        };
+        SystemPrompt::new(text)
     };
     // The whole in-context run, in order: a pinned entry is just an entry
     // the model may prune like any other once the array is its own.
@@ -1579,10 +1591,93 @@ mod tests {
         let guard = state.read();
         let result = assemble_prompt(&guard, &session_id, &counter());
 
-        // Then the Freehand prompt is still the shipped text alone — this
-        // task gives Freehand no skills block; the follow-up keeps the block.
+        // Then the prompt is the shipped text followed by the skill block,
+        // and it is the only guidance block.
         let system = result.system_prompt.to_string();
-        assert!(!system.contains("<available_skills>"), "{system}");
+        let block_at = system
+            .find("<tool_guidance name=\"skill\">")
+            .expect("skill block");
+        assert!(system.starts_with("You are a coding agent."), "{system}");
+        assert!(system.contains("<available_skills>"), "{system}");
+        assert!(system.contains("<name>demo</name>"), "{system}");
+        assert_eq!(system.matches("<tool_guidance").count(), 1, "{system}");
+        let (_, from_block) = system.split_at(block_at);
+        assert!(
+            from_block.starts_with(
+                "<tool_guidance name=\"skill\">\nThe following skills provide specialized instructions"
+            ),
+            "{system}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_drops_non_skill_tool_guidance() {
+        // Given a Freehand session with a `bash` that has guidelines and the `skill` tool.
+        let (state, session_id) = freehand_state_with_everything();
+        register_skill_tool(&state);
+        {
+            let cell = state.read().tool_registry().expect("tool cell attached");
+            cell.update(|r| {
+                r.global.insert(
+                    "bash".to_owned(),
+                    ToolDefinition {
+                        prompt_guidelines: vec!["BASH GUIDANCE MARKER".to_owned()],
+                        ..make_tool("bash")
+                    },
+                );
+            });
+        }
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then bash's guidance is dropped and only the skill block rides.
+        let system = result.system_prompt.to_string();
+        assert!(!system.contains("BASH GUIDANCE MARKER"), "{system}");
+        assert_eq!(system.matches("<tool_guidance").count(), 1, "{system}");
+        assert!(
+            system.contains("<tool_guidance name=\"skill\">"),
+            "{system}"
+        );
+        assert!(!system.contains("Reserved tool-call arguments"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_without_the_skill_tool_emits_no_guidance_at_all() {
+        // Given a Freehand session whose filter denies `skill`, with a `bash` that has guidelines.
+        let (state, session_id) = freehand_state_with_everything();
+        register_skill_tool(&state);
+        {
+            let cell = state.read().tool_registry().expect("tool cell attached");
+            cell.update(|r| {
+                r.global.insert(
+                    "bash".to_owned(),
+                    ToolDefinition {
+                        prompt_guidelines: vec!["BASH GUIDANCE MARKER".to_owned()],
+                        ..make_tool("bash")
+                    },
+                );
+            });
+            let mut guard = state.write();
+            guard
+                .session
+                .get_mut(&session_id)
+                .expect("session exists")
+                .set_tool_filter(Some(NameFilter::deny(["skill".to_owned()])));
+        }
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the prompt is the shipped text alone.
+        let system = result.system_prompt.to_string();
+        assert!(!system.contains("<tool_guidance"), "{system}");
+        assert!(!system.contains("BASH GUIDANCE MARKER"), "{system}");
+        assert!(system.starts_with("You are a coding agent."), "{system}");
     }
 
     #[rstest::rstest]
