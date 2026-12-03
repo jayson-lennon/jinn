@@ -313,6 +313,9 @@ fn usage_footer_mentions_the_snapshot_and_no_piping() {
 #[derive(Debug, Clone, Default)]
 struct FakeTermHandle {
     spawns: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// The settle cap each spawn was asked with, in ask order.
+    spawn_max_waits: std::sync::Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
+    sends: std::sync::Arc<std::sync::Mutex<Vec<SessionId>>>,
     kills: std::sync::Arc<std::sync::Mutex<Vec<SessionId>>>,
 }
 
@@ -324,9 +327,10 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
         command: String,
         _cwd: MarkedPathBuf<Absolute>,
         _size: (u16, u16),
-        _max_wait: std::time::Duration,
+        max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SpawnTermOutcome, jinn_term_msg::TermAskError> {
         self.spawns.lock().unwrap().push(command);
+        self.spawn_max_waits.lock().unwrap().push(max_wait);
         Ok(jinn_term_msg::SpawnTermOutcome::Started {
             screen: jinn_term_msg::TermScreen {
                 screen: "fake screen".to_owned(),
@@ -338,12 +342,13 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
 
     async fn send_input(
         &self,
-        _chat_session_id: SessionId,
+        chat_session_id: SessionId,
         _text: Option<String>,
         _keys: Vec<String>,
         _enter: bool,
         _max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SendTermOutcome, jinn_term_msg::TermAskError> {
+        self.sends.lock().unwrap().push(chat_session_id);
         Ok(jinn_term_msg::SendTermOutcome::UserHasControl)
     }
 
@@ -426,4 +431,268 @@ async fn tools_fail_gracefully_when_the_handle_is_unset() {
     // Then the tool fails with the unavailability notice — no panic.
     assert!(!result.success);
     assert!(result.content.contains("unavailable"));
+}
+
+// ---------------------------------------------------------------------------
+// `max_duration_secs` is refused before any interactive-terminal tool runs.
+// ---------------------------------------------------------------------------
+
+/// A call for `tool` whose arguments carry `max_duration_secs`.
+fn call_with_max_duration(tool: &str) -> ToolCall {
+    ToolCall {
+        id: "call-mds".into(),
+        name: tool.into(),
+        arguments: serde_json::json!({ "command": "htop", "max_duration_secs": 30 }).to_string(),
+    }
+}
+
+/// Runs one of the three interactive-terminal tools against a recording
+/// handle, returning the result and the handle so a test can assert on both.
+async fn run_tool(
+    tool: &str,
+    call: ToolCall,
+    ctx: ToolContext,
+) -> (jinn_core_types::tool_types::ToolResult, FakeTermHandle) {
+    let fake = FakeTermHandle::default();
+    let mut ctx = ctx;
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let result = match tool {
+        "interactive_term" => execute(call, ctx).await,
+        "interactive_term_send" => interactive_term_send::execute(call, ctx).await,
+        "interactive_term_kill" => interactive_term_kill::execute(call, ctx).await,
+        other => panic!("unknown interactive-terminal tool {other}"),
+    };
+    (result, fake)
+}
+
+#[rstest::rstest]
+#[case("interactive_term")]
+#[case("interactive_term_send")]
+#[case("interactive_term_kill")]
+#[tokio::test]
+async fn interactive_term_tool_with_max_duration_secs_fails_before_execution(#[case] tool: &str) {
+    // Given a call carrying max_duration_secs against a live handle.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+
+    // When the tool executes.
+    let (result, _fake) = run_tool(tool, call_with_max_duration(tool), ctx).await;
+
+    // Then the call fails with the not-applicable notice.
+    assert!(!result.success, "{tool} must refuse max_duration_secs");
+    assert_eq!(
+        result.content,
+        super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
+    );
+}
+
+#[rstest::rstest]
+#[case("interactive_term")]
+#[case("interactive_term_send")]
+#[case("interactive_term_kill")]
+#[tokio::test]
+async fn refused_interactive_term_call_reaches_no_coordinator(#[case] tool: &str) {
+    // Given a call carrying max_duration_secs against a recording handle.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+
+    // When the tool executes.
+    let (_result, fake) = run_tool(tool, call_with_max_duration(tool), ctx).await;
+
+    // Then the handle recorded no ask of any kind.
+    assert!(fake.spawns.lock().unwrap().is_empty(), "{tool} spawned");
+    assert!(fake.sends.lock().unwrap().is_empty(), "{tool} sent input");
+    assert!(fake.kills.lock().unwrap().is_empty(), "{tool} killed");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn refusal_message_is_the_approved_text() {
+    // Given a spawn call carrying max_duration_secs.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+
+    // When the tool executes.
+    let (result, _fake) = run_tool(
+        "interactive_term",
+        call_with_max_duration("interactive_term"),
+        ctx,
+    )
+    .await;
+
+    // Then the notice is the approved wording, verbatim.
+    assert_eq!(
+        result.content,
+        "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. If you want to wait for the interactive session, use a bash sleep in your next tool call"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn max_duration_secs_gate_precedes_session_check() {
+    // Given a call carrying max_duration_secs with no chat session active.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(None, &dir.path, &dir.path);
+
+    // When the spawn tool executes.
+    let (result, _fake) = run_tool(
+        "interactive_term",
+        call_with_max_duration("interactive_term"),
+        ctx,
+    )
+    .await;
+
+    // Then the refusal names the bad argument, not the missing session.
+    assert_eq!(
+        result.content,
+        super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn has_max_duration_secs_ignores_malformed_json() {
+    // Given a spawn call whose arguments are not JSON.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    let mut bad = call("htop");
+    bad.arguments = "not json".to_owned();
+    let fake = FakeTermHandle::default();
+
+    // When executing the tool.
+    let mut ctx = ctx;
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let result = execute(bad, ctx).await;
+
+    // Then the call is not refused as a max_duration_secs call; it runs and
+    // reaches the coordinator (the command was parsed as absent only for a
+    // missing field, and "htop" is present).
+    assert_ne!(
+        result.content,
+        super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
+    );
+}
+
+// ---------------------------------------------------------------------------
+// `settle_time_ms` — the per-call settle cap, the only time parameter.
+// ---------------------------------------------------------------------------
+
+fn schema_properties(def: &jinn_core_types::tool_types::ToolDefinition) -> serde_json::Value {
+    def.parameters
+        .get("properties")
+        .expect("properties object")
+        .clone()
+}
+
+#[rstest::rstest]
+fn interactive_term_schema_offers_settle_time_ms() {
+    // Given the interactive_term definition.
+    let def = crate::interactive_term::definition();
+
+    // When reading its schema properties.
+    let props = schema_properties(&def);
+
+    // Then settle_time_ms is offered as a number.
+    let prop = props.get("settle_time_ms").expect("settle_time_ms offered");
+    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
+}
+
+#[rstest::rstest]
+fn interactive_term_schema_omits_max_duration_secs() {
+    // Given the interactive_term definition.
+    let def = crate::interactive_term::definition();
+
+    // When reading its schema properties.
+    let props = schema_properties(&def);
+
+    // Then max_duration_secs is not advertised.
+    assert!(props.get("max_duration_secs").is_none());
+}
+
+#[rstest::rstest]
+fn interactive_term_send_schema_offers_settle_time_ms() {
+    // Given the interactive_term_send definition.
+    let def = interactive_term_send::definition();
+
+    // When reading its schema properties.
+    let props = schema_properties(&def);
+
+    // Then settle_time_ms is offered as a number.
+    let prop = props.get("settle_time_ms").expect("settle_time_ms offered");
+    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
+}
+
+#[rstest::rstest]
+fn interactive_term_send_schema_omits_max_duration_secs() {
+    // Given the interactive_term_send definition.
+    let def = interactive_term_send::definition();
+
+    // When reading its schema properties.
+    let props = schema_properties(&def);
+
+    // Then max_duration_secs is not advertised.
+    assert!(props.get("max_duration_secs").is_none());
+}
+
+#[rstest::rstest]
+#[case(r#"{"settle_time_ms": 1200}"#, Some(1200))]
+#[case(r#"{"settle_time_ms": 0}"#, None)]
+#[case(r#"{"command": "vim"}"#, None)]
+#[case(r#"{"max_duration_secs": 30}"#, None)]
+#[case(r#"{"timeout": 30}"#, None)]
+#[case(r#"{"settle_time_ms": 12.5}"#, None)]
+#[case("not json", None)]
+fn settle_time_ms_reads_only_a_positive_whole_number(
+    #[case] raw: &str,
+    #[case] expected: Option<u64>,
+) {
+    // Given tool-call arguments in each shape.
+    // When reading the settle cap.
+    let got = super::interactive_term::parse::settle_time_ms(raw);
+
+    // Then only a positive whole number under settle_time_ms is a cap.
+    assert_eq!(got, expected, "arguments: {raw}");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn settle_time_ms_value_reaches_the_handle_as_max_wait() {
+    // Given a spawn call asking for a 1200 ms settle.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    let mut call = call("htop");
+    call.arguments = serde_json::json!({ "command": "htop", "settle_time_ms": 1200 }).to_string();
+
+    // When the spawn tool executes against a recording handle.
+    let fake = FakeTermHandle::default();
+    let mut ctx = ctx;
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let _ = execute(call, ctx).await;
+
+    // Then the handle was asked with that cap.
+    assert_eq!(
+        fake.spawn_max_waits.lock().unwrap().as_slice(),
+        [std::time::Duration::from_millis(1200)]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn settle_time_ms_default_comes_from_config() {
+    // Given a context whose config sets a non-default [term] settle cap and a
+    // call with no settle_time_ms.
+    let dir = jinn_testutil::tempdir();
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.config = jinn_config::testutil::config_layer("[term]\nsettle_max_wait_ms = 7000\n");
+    let fake = FakeTermHandle::default();
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+
+    // When the spawn tool executes.
+    let _ = execute(call("htop"), ctx).await;
+
+    // Then the handle was asked with the configured default.
+    assert_eq!(
+        fake.spawn_max_waits.lock().unwrap().as_slice(),
+        [std::time::Duration::from_millis(7000)]
+    );
 }

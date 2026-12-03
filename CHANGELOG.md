@@ -2,6 +2,11 @@
 
 ## (development)
 
+- (tools) The `interactive_term` tools no longer accept `max_duration_secs`. Agents kept passing it to make the call wait, and a killed call orphans the program.
+  - A call carrying it fails before running: "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. If you want to wait for the interactive session, use a bash sleep in your next tool call".
+  - `interactive_term` and `interactive_term_send` take `settle_time_ms` instead: how long to wait for the screen to settle before returning it, in milliseconds. The call's value is honored with no ceiling; omitted or `0` uses `[term] settle_max_wait_ms`.
+  - `settle_max_wait_ms` is now the default settle cap, not a hard ceiling.
+  - The tools ignore `dump_to_path`. A rendered screen is small; write it to disk if needed.
 - (pickers) The model, persona, reasoning-effort, and decision-model pickers follow the endpoint picker's two-key rule: `<enter>` sets the session's value, `<c-enter>` seeds it for new sessions and sets the session.
   - Every picker's rows lead with the same two markers: `★` on the seed and `●` on the session's value. Status lines read `Seed:` and `Session:`.
   - New sessions take their persona from the seed instead of copying the previous session's.

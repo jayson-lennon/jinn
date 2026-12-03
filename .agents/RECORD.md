@@ -1213,7 +1213,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) `load_bot` and `spawn_subagent` descriptions teach the split: subagent blocks caller until done, bot runs in background and reports via `notify_parent`. BECAUSE: Training bias makes agents reach for subagents, and descriptions decide which shape work takes.
 - (tools) The caller orchestrates with `tell_session`, never waiting via bash sleep.
 - (tools) dump_to_path creates parents, writes successful text results to path, and gives the model a stub naming path and head preview. BECAUSE: agents opt in per call, and re-writing large results from context to disk wastes tokens.
-- (tools) dump_to_path intercept applies on builtin dispatch task and MCP actor paths before context, using full_content as original for already-truncated tools. BECAUSE: one shared helper beside the truncation utilities keeps the two paths agreeing.
+- (tools) dump_to_path intercept applies to dispatcher-timed builtins and MCP calls before context, using full_content as the original. BECAUSE: one shared helper beside the truncation utilities keeps the paths agreeing.
 - (tools) Tool schemas carry a one-line dump_to_path property and the tool-context block documents pass-a-path-or-omit contract once. BECAUSE: the model discovers the field where it looks without repeating full semantics in every schema.
 - (tools) dump_to_path set to true/false, /dev/null, /dev/zero, nul, null, none is rejected case-insensitively before execution with corrective result naming pass-a-path-or-omit contract. BECAUSE: Models treat dump_to_path as a flag or discard sink, so silent misfires destroy tool output.
 - (citations) Citation detection reads a tool result's full_content when present, falling back to content. BECAUSE: truncated and dumped results would otherwise contribute no citations.
@@ -1595,6 +1595,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) The provider actor writes a session's endpoint route after each model switch gesture publishes. BECAUSE: the switch is asynchronous, so a synchronous write lands on the previous model.
 - (skills) The jinn-usage skill lists session endpoint routing as TUI-only. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
 - (skills) The jinn-usage skill names the two row markers in ui-map.md.
+- (tools) The interactive-terminal tools are self-managed, so the dispatcher never times or kills their calls. BECAUSE: a program is meant to outlive its calls, and a killed call orphans the session silently.
+- (tools) A call to an interactive-terminal tool carrying `max_duration_secs` fails before execution with a notice that these sessions run until killed. BECAUSE: the name is advertised for every tool, so agents passed it to wait, and nothing else stops them.
+- (tools) The interactive-terminal tools ignore `dump_to_path`. BECAUSE: a rendered screen is small and the model can write it to disk itself.
 - (pickers) Model, persona, decision, reasoning, and endpoint pickers share one confirm rule: plain sets the session value, modified seeds and sets session. BECAUSE: one gesture meaning means a habit learned once transfers.
 - (pickers) Every picker row marks seed with a star and session with a circle in two fixed columns. BECAUSE: one glyph vocabulary lets a user read any picker without learning its markers.
 - (session) A new session's persona comes from the seed persona, not the active session's. BECAUSE: inheriting the active session made every per-session persona tweak the next session's start.

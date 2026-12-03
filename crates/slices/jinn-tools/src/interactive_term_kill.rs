@@ -55,6 +55,17 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     let tool_call_id = call.id;
     let tool_name = call.name;
 
+    // `max_duration_secs` cannot apply here: an interactive program outlives
+    // its calls and nothing is killed at any limit. Refused before anything
+    // else so a refused call never reaches the coordinator.
+    if super::interactive_term::parse::has_max_duration_secs(&call.arguments) {
+        return super::interactive_term::failure_future(
+            &tool_call_id,
+            &tool_name,
+            super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE,
+        );
+    }
+
     // Target: the calling chat session's own terminal. There is no
     // model-facing session argument — cross-session addressing cannot happen.
     let Some(chat_session_id) = ctx.session_id.clone() else {
