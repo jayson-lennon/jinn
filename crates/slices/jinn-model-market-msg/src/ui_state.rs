@@ -227,7 +227,7 @@ pub struct MarketUiState {
     /// endpoint actor can drop stale debounced fetches.
     pub fetch_seq: u64,
     /// The detail mode's pin: `None` = table mode; `Some(id)` = detail
-    /// mode, pinned to that model until ESC/backspace. The pin is the
+    /// mode, on that model's detail page until ESC/backspace. The page is the
     /// stale guard — render trusts `data.detail` only when its
     /// `model_id` equals this, so detail for another model never
     /// renders under this mode.
@@ -260,7 +260,7 @@ pub struct MarketUiState {
     /// beside `session_id` — for the same reason: the render path has no
     /// `AppState`, and the detail rows mark the session's route with the
     /// same circle the endpoint picker uses. `None` when the session
-    /// follows the model's pin.
+    /// follows the model's seed.
     pub session_endpoint: Option<String>,
 }
 
@@ -320,8 +320,8 @@ impl MarketUiState {
         *self = Self::default();
     }
 
-    /// Enters detail mode pinned to `model_id`: the highlight and the
-    /// detail sort land on their defaults, and the pin is the mode.
+    /// Enters detail mode on `model_id`'s page: the highlight and the
+    /// detail sort land on their defaults, and the page is the mode.
     /// Touches nothing table-side — the filter, focus, sort, and
     /// selection survive the round trip.
     pub fn enter_detail(&mut self, model_id: String) {

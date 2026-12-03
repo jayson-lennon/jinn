@@ -121,7 +121,7 @@ pub struct SessionSnapshotMetadata {
     #[serde(default)]
     pub bare_system_prompt: bool,
     /// The routing tag this session sends every turn through, when the
-    /// caller asked for one; `None` is the model's pin. A real key in the
+    /// caller asked for one; `None` is the model's seed. A real key in the
     /// blob, so a reloaded session routes the same way.
     #[serde(default)]
     pub endpoint_override: Option<String>,

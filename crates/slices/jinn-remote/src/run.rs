@@ -102,7 +102,7 @@ pub enum RunError {
     /// `endpoint` knob cannot be honored.
     NoEndpoints { model: String },
     /// The model's endpoint list could not be read. Never a silent fall
-    /// to the pin: the caller asked for a route.
+    /// to the seed: the caller asked for a route.
     EndpointLookup { model: String, why: String },
     /// `timeout_secs` exceeds the ceiling.
     BadTimeout(u64),
@@ -239,7 +239,7 @@ pub(crate) async fn build_session(
         // The run owns its prompt: date and cwd are harness chrome the
         // caller never asked for, and a bare run assembles an empty one.
         session.set_bare_system_prompt(true);
-        // The knob is a selector: `None` leaves the model's pin in charge,
+        // The knob is a selector: `None` leaves the model's seed in charge,
         // `Some(tag)` routes every turn of this run through that tag.
         session.set_endpoint_override(request.endpoint.clone());
         session.set_origin(jinn_session_msg::SessionOrigin::Automated);
@@ -303,12 +303,12 @@ async fn resolve_model(ctx: &RunCtx, request: &RunRequest) -> Result<ModelSelect
     Ok(ModelSelection::Single(resolved))
 }
 
-/// The `endpoint` knob is a selector: absent means the model's pin, and
+/// The `endpoint` knob is a selector: absent means the model's seed, and
 /// present means that tag. A present tag must be one of the model's
 /// routing tags, read from the provider's live list — a routing tag is
 /// OpenRouter's vocabulary, so there is nothing in config to check it
 /// against. A lookup failure is a 400 naming the source, never a silent
-/// fall to the pin: the caller asked for a route.
+/// fall to the seed: the caller asked for a route.
 async fn validate_endpoint(
     ctx: &RunCtx,
     model: &str,

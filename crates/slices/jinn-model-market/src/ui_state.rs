@@ -45,7 +45,7 @@ fn model_row<'a>(data: &'a MarketDataState, ui: &MarketUiState) -> Option<&'a Ma
 /// then the endpoints — or `None` when nothing renders.
 ///
 /// The pin is the stale guard: `data.detail` renders only when it
-/// belongs to the pinned model, so detail fetched for a previously
+/// belongs to the detail page's model, so detail fetched for a previously
 /// drilled-in model cannot appear under the current one. Absent or
 /// mismatched detail is the loading state, not an empty table.
 #[must_use]
@@ -209,7 +209,7 @@ mod detail_projection_tests {
         }
     }
 
-    /// Detail data + UI state pinned to a two-endpoint model: one
+    /// Detail data + UI state on a two-endpoint model's detail page: one
     /// endpoint publishes no cache price, the other carries a cheaper
     /// cache read.
     fn fixture() -> (MarketDataState, MarketUiState) {
@@ -232,7 +232,7 @@ mod detail_projection_tests {
 
     #[rstest::rstest]
     fn detail_rows_prepend_the_default_sentinel() {
-        // Given a pinned model whose detail has landed.
+        // Given a detail page's model whose detail has landed.
         let (data, ui) = fixture();
 
         // When the projection resolves.
@@ -272,7 +272,7 @@ mod detail_projection_tests {
 
     #[rstest::rstest]
     fn the_sentinel_prices_from_the_models_listing_row() {
-        // Given a pinned model whose detail has landed.
+        // Given a detail page's model whose detail has landed.
         let (data, ui) = fixture();
 
         // When the sentinel's projection is keyed.

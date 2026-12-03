@@ -748,7 +748,7 @@ pub(crate) struct PersistableCore {
     #[serde(default)]
     bare_system_prompt: bool,
     /// The routing tag this session sends every turn through, when the
-    /// caller asked for one; `None` is the model's pin. Absent in older blobs.
+    /// caller asked for one; `None` is the model's seed. Absent in older blobs.
     #[serde(default)]
     endpoint_override: Option<String>,
     /// The decision model this session's `decide` calls use when the call

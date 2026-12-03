@@ -726,10 +726,10 @@ pub struct MarketDetailBody {
     pub endpoints: Vec<MarketEndpointBody>,
     /// True while the endpoint fetch is in flight.
     pub loading: bool,
-    /// The routing tag this model is pinned to in `providers.toml`, or
+    /// The routing tag seeded for this model in `providers.toml`, or
     /// `None` when it auto-routes. The page needs it to tell a no-op
-    /// "use" (the Default row on the active, unpinned model) from an
-    /// un-pin (the Default row on the active, pinned model).
+    /// "use" (the Default row on the active, unseeded model) from an
+    /// un-seed (the Default row on the active, seeded model).
     pub pinned_tag: Option<String>,
 }
 

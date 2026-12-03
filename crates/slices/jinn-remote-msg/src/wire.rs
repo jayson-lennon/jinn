@@ -82,7 +82,7 @@ pub struct SessionsResponse {
 }
 
 /// `GET /endpoints?model=<id>` — the routing tags a model can be sent
-/// through, from the provider's live endpoint list, and the one pinned as
+/// through, from the provider's live endpoint list, and the one seeded as
 /// its default. The `endpoint` knob of `/run` accepts any tag in
 /// `endpoints`; an empty list means the model's provider has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +91,7 @@ pub struct EndpointsResponse {
     pub model: String,
     /// The routing tags, in the provider's order.
     pub endpoints: Vec<String>,
-    /// The tag pinned as this model's default, or `None` to auto-route.
+    /// The tag seeded as this model's endpoint, or `None` to auto-route.
     pub pinned: Option<String>,
 }
 
@@ -194,9 +194,9 @@ pub struct RunRequest {
     /// The model, as an expanded `provider/model` id or a configured
     /// alias. Required.
     pub model: String,
-    /// The routing endpoint tag the run's model must already pin. A pin
+    /// The routing endpoint tag the run's model must already seed. A seed
     /// is a per-model default in `providers.toml`, so this field can
-    /// only confirm the pin, never set one; a tag the model does not
+    /// only confirm the seed, never set one; a tag the model does not
     /// pin is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,

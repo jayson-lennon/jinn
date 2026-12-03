@@ -154,7 +154,7 @@ const MARKET_COLUMNS: &[MarketColumn] = &[
 ];
 
 /// One detail-mode column: the same shape as a [`MarketColumn`], over
-/// [`DetailRow`]s. A renderer receives the row, the pinned model's
+/// [`DetailRow`]s. A renderer receives the row, the detail page's model's
 /// listing row (the Default sentinel's price source — `None` when a
 /// refresh emptied the table mid-mode), and the theme.
 struct DetailColumn {
@@ -263,7 +263,7 @@ const DETAIL_COLUMNS: &[DetailColumn] = &[
 /// endpoint's own, or the sentinel's from the model's listing row.
 /// A sentinel with no listing row left prices at NaN, which both
 /// formatters render as `NaN` — an unreachable-in-practice fallback
-/// (the pin lives only while the table that listed the model still
+/// (the detail-page model lives only while the table that listed it still
 /// does), never a panic.
 fn detail_prices(row: &DetailRow, model: Option<&MarketRow>) -> (f64, f64, Option<f64>) {
     match row {
@@ -496,7 +496,7 @@ fn render_mode_table(
     frame.render_stateful_widget(table, table_area, &mut table_state);
 }
 
-/// The pinned model's listing row — the Default sentinel's price
+/// The detail page's model's listing row — the Default sentinel's price
 /// source — or `None` when the table no longer carries it.
 fn model_listing_row<'a>(data: &'a MarketDataState, ui: &MarketUiState) -> Option<&'a MarketRow> {
     let pinned = ui.detail_model.as_ref()?;
@@ -534,7 +534,7 @@ fn title_spans(ui: &MarketUiState, data: &MarketDataState, theme: &Theme) -> Vec
     ]
 }
 
-/// The pinned model's display name: `author/slug[:variant]`, the
+/// The detail page's model's display name: `author/slug[:variant]`, the
 /// `openrouter/` prefix stripped — from the listing row when the table
 /// still carries it, else from the pinned id itself.
 fn pinned_model_name(data: &MarketDataState, pinned: &str) -> String {
@@ -635,8 +635,8 @@ fn table_row(row: &MarketRow, selected: bool, ui: &MarketUiState, theme: &Theme)
 /// endpoint, with the same selection styling as the table.
 ///
 /// The ENDPOINT column leads with the two markers the endpoint picker uses
-/// — the star for the model's pin, the circle for the session's route — read
-/// off the detail's stamped pin and the opener's stamped session route. The
+/// — the star for the model's seed, the circle for the session's route — read
+/// off the detail's stamped seed and the opener's stamped session route. The
 /// session's route follows the dispatch precedence: its own override when it
 /// carries one, else the pin.
 fn detail_table_row(
@@ -672,7 +672,7 @@ fn detail_table_row(
 /// The ENDPOINT cell's line with the two markers prepended.
 ///
 /// The row's own tag — `None` for the Default sentinel — is the pin when it
-/// equals the detail's stamped pin, and is the session's route when it equals
+/// equals the detail's stamped seed, and is the session's route when it equals
 /// the session's effective route. The two facts are independent, so one row
 /// can carry both.
 fn endpoint_markers_line(

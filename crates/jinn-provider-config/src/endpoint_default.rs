@@ -1,6 +1,6 @@
 //! Effective OpenRouter routing endpoint for a model.
 //!
-//! The pin lives in `providers.toml` as a `[[endpoint_defaults]]` row keyed
+//! The seed lives in `providers.toml` as a `[[endpoint_defaults]]` row keyed
 //! by full model id, not in session state: a routing choice is a property of
 //! the model, so it applies to every session using that model — including
 //! sessions created after the pin was made — and survives a restart.
@@ -35,7 +35,7 @@ pub fn pinned_tag(config: &ProvidersConfig, model: &str) -> Option<String> {
     endpoint_default_for(config, model).map(|row| row.tag.clone())
 }
 
-/// Whether `config` pins an endpoint for `model`.
+/// Whether `config` seeds an endpoint for `model`.
 ///
 /// The shape the picker wants when marking the active row: it needs a yes/no
 /// about a row it already fetched, not the value of a row it may not have.

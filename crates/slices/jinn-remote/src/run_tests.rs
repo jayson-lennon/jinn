@@ -91,7 +91,7 @@ fn provider_entry() -> ProviderEntry {
 }
 
 /// A services container whose registry knows `testprov/testmodel` and
-/// pins it to endpoint `anthropic`, over the harness's bus and system.
+/// seeds it to endpoint `anthropic`, over the harness's bus and system.
 pub(crate) async fn services_over(harness: &TestHarness) -> Services {
     let mut services = Services::new_fake_with_bus(harness.bus()).await;
     // `new_fake_with_bus` keeps a private actor system of its own; the run
@@ -102,7 +102,7 @@ pub(crate) async fn services_over(harness: &TestHarness) -> Services {
 }
 
 /// Replaces the registry of a fake services container with one that
-/// knows `testprov/testmodel` and pins it to endpoint `anthropic`. The
+/// knows `testprov/testmodel` and seeds it to endpoint `anthropic`. The
 /// fake's own registry is empty, and every run now has to name a model.
 pub(crate) fn with_test_registry(mut services: Services) -> Services {
     let config = ProvidersConfig {
@@ -758,7 +758,7 @@ async fn run_endpoint_knob_routes_through_the_named_tag() {
         .await
         .expect("builds");
 
-    // Then the session carries the tag as its route — not the pin.
+    // Then the session carries the tag as its route — not the seed.
     assert_eq!(run.session.endpoint_override(), Some("pearl/flex"));
 }
 
@@ -775,7 +775,7 @@ async fn run_without_the_endpoint_knob_leaves_the_pin_in_charge() {
         .await
         .expect("builds");
 
-    // Then the session carries no override, so the model's pin decides.
+    // Then the session carries no override, so the model's seed decides.
     assert_eq!(run.session.endpoint_override(), None);
 }
 
@@ -822,7 +822,7 @@ async fn run_rejects_the_endpoint_knob_on_a_provider_without_endpoints() {
 #[tokio::test]
 async fn run_rejects_the_endpoint_knob_when_the_list_cannot_be_read() {
     // Given a context whose endpoint lookup fails, and a request naming
-    // an endpoint. A failed lookup must never fall back to the pin.
+    // an endpoint. A failed lookup must never fall back to the seed.
     let mut fixture = Fixture::new("").await;
     fixture.ctx.endpoint_lister = Some(std::sync::Arc::new(|_| {
         Err("openrouter: connection refused".to_owned())

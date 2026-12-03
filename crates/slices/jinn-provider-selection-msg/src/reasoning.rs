@@ -40,12 +40,12 @@ pub fn resolve_effort(session_effort: Option<ReasoningEffort>) -> Option<Reasoni
 }
 
 /// The routing tag a turn goes through: the session's override when the
-/// caller asked for a route, else the model's pin. An override wins for
+/// caller asked for a route, else the model's seed. An override wins for
 /// every turn the session runs, so a config change underneath it — a
-/// re-pinned default — cannot re-route a session that named its route.
+/// re-seeded default — cannot re-route a session that named its route.
 ///
 /// Every dispatch path calls this with the session's endpoint override and
-/// the registry's pinned tag; a path that reads the pin directly routes
+/// the registry's seeded tag; a path that reads the seed directly routes
 /// around the session's choice.
 #[must_use]
 pub fn resolve_endpoint_tag(override_tag: Option<&str>, pinned: Option<String>) -> Option<String> {
