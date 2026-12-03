@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-02 v1.37.0
+
 - Mess with plan and goal prompts again.
 - Fix session processing hang during pruner context mutation application when working with long sessions.
 - Routing endpoints can now be customized per-session.
@@ -13,6 +15,9 @@
   - `<leader>sd` picks the default decision model (`<c-r>` refreshes the list in place), `jinn.llm.decide` asks from a script, `POST /decide` asks over curl, and the `decide` tool lets the model ask mid-turn.
   - Decision model requests are made through `Automated` sessions for auditing purposes.
 - (pickers) Add decision model picker under `<leader>sd`
+- RECORD.md format changed.
+  - Limited to 20 words for a fact and 20 words for a BECAUSE
+  - Lots of positive and negative examples for what qualifies for a RECORD entry.
 
 ## 2026-12-01 v1.36.0
 
