@@ -293,7 +293,7 @@ pub(crate) use handlers::with_status_figure;
 #[cfg(test)]
 pub(crate) use handlers::{
     applets_rescanned, applets_serving_changed, archive_failed, context_override_changed,
-    elapsed_ms, flush, follow_active_session, library_membership_changed, mcp_runtime_stored,
+    elapsed_ms_since, flush, follow_active_session, library_membership_changed, mcp_runtime_stored,
     model_cache_stored, phase_changed, picker_entries_loaded, pin_changed, prompt_templates_loaded,
     provider_switched, reconcile, session_cwd_changed, sessions_changed, skills_loaded,
     startup_hydration_finished, teardown_finished, teardown_started,

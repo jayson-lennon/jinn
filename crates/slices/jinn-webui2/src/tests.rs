@@ -6552,17 +6552,34 @@ async fn a_refused_create_session_announces_nothing() {
 
 #[rstest::rstest]
 #[test]
-fn elapsed_ms_reports_the_whole_milliseconds_since_an_origin() {
-    // Given an origin exactly 1500 ms in the past.
-    let origin = jiff::Timestamp::now()
-        .checked_sub(jiff::Span::new().milliseconds(1500))
-        .expect("a timestamp 1500 ms ago");
+fn elapsed_ms_rounds_up_at_the_half_millisecond() {
+    // Given an origin, and a `now` 1500.6 ms after it.
+    let origin = jiff::Timestamp::UNIX_EPOCH;
+    let now = origin
+        .checked_add(jiff::Span::new().milliseconds(1500).microseconds(600))
+        .expect("1500.6 ms later");
 
     // When the elapsed whole milliseconds are computed.
-    let elapsed = crate::outbound::elapsed_ms(origin);
+    let elapsed = crate::outbound::elapsed_ms_since(origin, now);
 
-    // Then it is 1500, plus only the microseconds the call itself took.
-    assert!((1500..=1501).contains(&elapsed), "got {elapsed}");
+    // Then the fraction rounds up: 1501, not the truncated 1500.
+    assert_eq!(elapsed, 1501);
+}
+
+#[rstest::rstest]
+#[test]
+fn elapsed_ms_rounds_down_below_the_half_millisecond() {
+    // Given an origin, and a `now` 1500.4 ms after it.
+    let origin = jiff::Timestamp::UNIX_EPOCH;
+    let now = origin
+        .checked_add(jiff::Span::new().milliseconds(1500).microseconds(400))
+        .expect("1500.4 ms later");
+
+    // When the elapsed whole milliseconds are computed.
+    let elapsed = crate::outbound::elapsed_ms_since(origin, now);
+
+    // Then the fraction rounds down: 1500.
+    assert_eq!(elapsed, 1500);
 }
 
 // ---------------------------------------------------------------------------
