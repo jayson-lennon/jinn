@@ -54,13 +54,15 @@ pub struct ToolsConfig {
     pub default_timeout_secs: u64,
 
     /// Cap on the lines a tool's output contributes to the transcript.
-    /// `None` = no cap.
-    #[serde(default)]
+    /// `None` or `0` = no cap. A file that omits the key keeps the default
+    /// cap; a user who wants no cap writes `0`.
+    #[serde(default = "default_max_output_lines")]
     pub max_output_lines: Option<usize>,
 
     /// Cap on the bytes a tool's output contributes to the transcript.
-    /// `None` = no cap.
-    #[serde(default)]
+    /// `None` or `0` = no cap. A file that omits the key keeps the default
+    /// cap; a user who wants no cap writes `0`.
+    #[serde(default = "default_max_output_bytes")]
     pub max_output_bytes: Option<usize>,
 }
 
@@ -68,13 +70,37 @@ fn default_timeout_secs() -> u64 {
     300
 }
 
+/// The shipped line cap, mirroring `jinn_tools_msg::truncation::DEFAULT_MAX_LINES`;
+/// a test pins the two equal so they cannot drift.
+const DEFAULT_MAX_OUTPUT_LINES: usize = 2000;
+
+/// The shipped byte cap, mirroring `jinn_tools_msg::truncation::DEFAULT_MAX_BYTES`;
+/// a test pins the two equal so they cannot drift.
+const DEFAULT_MAX_OUTPUT_BYTES: usize = 50 * 1024;
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a serde default fn returns the field's declared Option shape"
+)]
+fn default_max_output_lines() -> Option<usize> {
+    Some(DEFAULT_MAX_OUTPUT_LINES)
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a serde default fn returns the field's declared Option shape"
+)]
+fn default_max_output_bytes() -> Option<usize> {
+    Some(DEFAULT_MAX_OUTPUT_BYTES)
+}
+
 impl Default for ToolsConfig {
     fn default() -> Self {
         Self {
             tool_filter: None,
             default_timeout_secs: default_timeout_secs(),
-            max_output_lines: None,
-            max_output_bytes: None,
+            max_output_lines: default_max_output_lines(),
+            max_output_bytes: default_max_output_bytes(),
         }
     }
 }
@@ -91,11 +117,50 @@ mod tests {
     use jinn_config::Configurable;
     use jinn_core_types::{FilterMode, NameFilter};
 
-    use super::ToolsConfig;
+    use super::{ToolsConfig, default_max_output_lines};
 
     /// The section's filter, which a test always expects to be present.
     fn filter(config: &ToolsConfig) -> &NameFilter {
         config.tool_filter.as_ref().expect("filter present")
+    }
+
+    #[rstest::rstest]
+    fn omitted_output_caps_deserialize_to_the_shipped_defaults() {
+        // Given a [tools] table that names neither output cap.
+        let table: toml::Table =
+            toml::from_str("default_timeout_secs = 300").expect("test TOML parses");
+
+        // When reading the section.
+        let config = ToolsConfig::from_table(&table).expect("section deserializes");
+
+        // Then both caps are the shipped values, so existing configs truncate as before.
+        assert_eq!(config.max_output_lines, Some(2000));
+        assert_eq!(config.max_output_bytes, Some(50 * 1024));
+    }
+
+    #[rstest::rstest]
+    fn zero_output_caps_survive_as_no_cap() {
+        // Given a [tools] table that sets both caps to 0.
+        let table: toml::Table =
+            toml::from_str("max_output_lines = 0\nmax_output_bytes = 0").expect("test TOML parses");
+
+        // When reading the section.
+        let config = ToolsConfig::from_table(&table).expect("section deserializes");
+
+        // Then both read back as 0, which the tools resolve to no cap.
+        assert_eq!(config.max_output_lines, Some(0));
+        assert_eq!(config.max_output_bytes, Some(0));
+    }
+
+    #[rstest::rstest]
+    fn shipped_caps_mirror_the_truncation_module() {
+        // Given the config's defaults and the truncation module's constants.
+        // When compared.
+        // Then they are the same figures, so a change to one is a change to both.
+        assert_eq!(
+            default_max_output_lines(),
+            Some(jinn_tools_msg::truncation::DEFAULT_MAX_LINES)
+        );
     }
 
     #[rstest::rstest]

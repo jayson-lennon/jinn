@@ -13,9 +13,7 @@ use crate::tool_types::failed;
 use jinn_core_types::ToolCallId;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 
-use jinn_tools_msg::truncation::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_tail,
-};
+use jinn_tools_msg::truncation::{format_size, resolve_limits, truncate_tail};
 
 use super::BoxedToolFuture;
 
@@ -201,8 +199,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             }
         };
 
-        let max_lines = ctx.max_output_lines.unwrap_or(DEFAULT_MAX_LINES);
-        let max_bytes = ctx.max_output_bytes.unwrap_or(DEFAULT_MAX_BYTES);
+        let (max_lines, max_bytes) = resolve_limits(ctx.max_output_lines, ctx.max_output_bytes);
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -227,6 +224,7 @@ mod tests {
         reason = "test code"
     )]
     use super::*;
+    use jinn_tools_msg::truncation::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
     use marked_path::{Absolute, MarkedPathBuf};
 
     /// A context whose cwd is a real, existing scratch directory owned by the

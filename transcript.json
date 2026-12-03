@@ -2,5 +2,32 @@
   {
     "content": "hi",
     "role": "user"
+  },
+  {
+    "content": "",
+    "role": "assistant",
+    "tool_calls": [
+      {
+        "function": {
+          "arguments": "{\"command\":\"pwd; ls -la\"}",
+          "name": "bash"
+        },
+        "id": "call_42061f6936c34895894cb96a",
+        "type": "function"
+      }
+    ]
+  },
+  {
+    "content": "/mnt/zed/repos/jinn/some-paper\ntotal 1520\ndrwxr-xr-x 15 jayson jayson   4096 Dec  3 14:41 .\ndrwxr-xr-x  6 jayson jayson   4096 Dec  3 12:53 ..\ndrwxr-xr-x  2 jayson jayson   4096 Dec  3 14:21 .agents\n-rw-r--r--  1 jayson jayson  43254 Dec  3 07:09 AGENTS.md\ndrwxr-xr-x  2 jayson jayson   4096 Dec  3 07:09 .cargo\n-rw-r--r--  1 jayson jayson 278360 Dec  3 14:41 Cargo.lock\n-rw-r--r--  1 jayson jayson  26541 Dec  3 07:09 Cargo.toml\n-rw-r--r--  1 jayson jayson  66224 Dec  3 14:21 CHANGELOG.md\n-rw-r--r--  1 jayson jayson   1679 Dec  3 07:09 clippy.toml\ndrwxr-xr-x 36 jayson jayson   4096 Dec  3 07:09 crates\n-rw-r--r--  1 jayson jayson    310 Dec  3 07:09 .debtmap.toml\ndrwxr-xr-x  3 jayson jayson   4096 Dec  3 07:09 doc\ndrwxr-xr-x  2 jayson jayson   4096 Dec  3 14:41 dump\n-rw-r--r--  1 jayson jayson     78 Dec  3 07:09 .git\n-rw-r--r--  1 jayson jayson   1367 Dec  3 07:09 .gitignore\n-rw-r--r--  1 jayson jayson  57179 Dec  3 11:12 jinn.toml\n-rw-r--r--  1 jayson jayson  43749 Dec  3 07:09 justfile\n-rw-r--r--  1 jayson jayson  34523 Dec  3 07:09 LICENSE\ndrwxr-xr-x  5 jayson jayson   4096 Dec  3 13:53 .plans\n-rw-r--r--  1 jayson jayson  37656 Dec  3 07:09 README.md\ndrwxr-xr-x  8 jayson jayson   4096 Dec  3 07:09 res\ndrwxr-xr-x  2 jayson jayson   4096 Dec  3 07:09 scripts\n-rw-r--r--  1 jayson jayson 634880 Dec  3 13:05 sessions.db\n-rw-r--r--  1 jayson jayson  32768 Dec  3 14:41 sessions.db-shm\n-rw-r--r--  1 jayson jayson 135992 Dec  3 14:41 sessions.db-wal\ndrwxr-xr-x  3 jayson jayson   4096 Dec  3 12:19 src\n-rw-r--r--  1 jayson jayson  54425 Dec  3 11:10 stream_rules.toml\ndrwxr-xr-x  6 jayson jayson   4096 Dec  3 09:42 target\ndrwxr-xr-x  3 jayson jayson   4096 Dec  3 07:09 tests\n-rw-r--r--  1 jayson jayson   5722 Dec  3 07:09 THIRD_PARTY_LICENSES\n-rw-r--r--  1 jayson jayson     51 Dec  3 14:41 transcript.json\ndrwxr-xr-x  5 jayson jayson   4096 Dec  3 07:09 vendor\ndrwxr-xr-x  3 jayson jayson   4096 Dec  3 07:09 webui\n",
+    "role": "tool",
+    "tool_call_id": "call_42061f6936c34895894cb96a"
+  },
+  {
+    "content": "Hi! I'm in `/mnt/zed/repos/jinn/some-paper` — a Rust workspace (`crates/`, `src/`, `tests/`, `webui/`, a `justfile`, `AGENTS.md`, and `CHANGELOG.md`). What would you like me to do?",
+    "role": "assistant"
+  },
+  {
+    "content": "hello",
+    "role": "user"
   }
 ]

@@ -13,9 +13,7 @@ use std::process::Stdio;
 use jinn_core_types::tool_types::{ToolCall, ToolResult};
 use jinn_kernel::common::process_kill::kill_process_tree;
 use jinn_tools_msg::ToolExecutionStarted;
-use jinn_tools_msg::truncation::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_tail,
-};
+use jinn_tools_msg::truncation::{format_size, resolve_limits, truncate_tail};
 use marked_path::{Absolute, MarkedPathAccess, MarkedPathBuf};
 use tokio::sync::mpsc;
 
@@ -279,8 +277,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             );
         };
 
-        let max_lines = ctx.max_output_lines.unwrap_or(DEFAULT_MAX_LINES);
-        let max_bytes = ctx.max_output_bytes.unwrap_or(DEFAULT_MAX_BYTES);
+        let (max_lines, max_bytes) = resolve_limits(ctx.max_output_lines, ctx.max_output_bytes);
 
         let mut accumulated = String::new();
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();

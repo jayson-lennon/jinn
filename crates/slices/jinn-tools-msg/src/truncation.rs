@@ -21,6 +21,20 @@ pub const DEFAULT_MAX_LINES: usize = 2000;
 /// Default maximum output size in bytes.
 pub const DEFAULT_MAX_BYTES: usize = 50 * 1024; // 50KB
 
+/// The limits a tool truncates against once configuration is applied.
+///
+/// A configured `None` or `0` means no cap: the output is kept whole. Any
+/// other number is the cap itself, respected end to end — the streaming
+/// buffer and the final pass cut against the same figure, so a limit is
+/// never bypassed by an earlier hardcoded one.
+#[must_use]
+pub fn resolve_limits(max_lines: Option<usize>, max_bytes: Option<usize>) -> (usize, usize) {
+    (
+        max_lines.filter(|n| *n > 0).unwrap_or(usize::MAX),
+        max_bytes.filter(|n| *n > 0).unwrap_or(usize::MAX),
+    )
+}
+
 /// Result of a truncation operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TruncationResult {
@@ -617,5 +631,28 @@ mod tests {
         // Then the last 2 lines are kept.
         assert!(result.truncated);
         assert_eq!(result.content, "line4\nline5");
+    }
+
+    #[rstest::rstest]
+    #[case::none(None, usize::MAX)]
+    #[case::zero(Some(0), usize::MAX)]
+    #[case::number(Some(7), 7)]
+    #[case::default(Some(DEFAULT_MAX_LINES), DEFAULT_MAX_LINES)]
+    fn resolve_limits_applies_one_limit(
+        #[case] configured: Option<usize>,
+        #[case] expected: usize,
+    ) {
+        // Given one configured limit.
+        // When resolving.
+        // Then none and zero mean no cap; any other number is itself.
+        assert_eq!(resolve_limits(configured, None).0, expected);
+    }
+
+    #[rstest::rstest]
+    fn resolve_limits_leaves_a_borrowed_value_untouched() {
+        // Given both limits as plain numbers.
+        // When resolving.
+        // Then both come back as themselves.
+        assert_eq!(resolve_limits(Some(3), Some(300)), (3, 300));
     }
 }

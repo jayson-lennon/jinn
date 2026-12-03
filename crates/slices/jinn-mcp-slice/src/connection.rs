@@ -47,7 +47,7 @@ use jinn_preferences_config::schemas::mcp::{McpServerConfig, TransportKind};
 use jinn_tools_msg::dump::{
     DUMP_CORRECTION, DUMP_PREVIEW_BYTES, DumpDecision, apply_dump, classify_dump_argument,
 };
-use jinn_tools_msg::truncation::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncate_tail};
+use jinn_tools_msg::truncation::{resolve_limits, truncate_tail};
 use jinn_tools_msg::{ExecuteTool, RegisterTools};
 use jinn_tools_msg::{ToolExecutionCompleted, ToolsUnregistered};
 
@@ -1252,8 +1252,7 @@ fn build_result(
     max_output_lines: Option<usize>,
     max_output_bytes: Option<usize>,
 ) -> ToolResult {
-    let max_lines = max_output_lines.unwrap_or(DEFAULT_MAX_LINES);
-    let max_bytes = max_output_bytes.unwrap_or(DEFAULT_MAX_BYTES);
+    let (max_lines, max_bytes) = resolve_limits(max_output_lines, max_output_bytes);
     let truncated = truncate_tail(content, max_lines, max_bytes);
     ToolResult {
         tool_call_id: tool_call.id.clone(),

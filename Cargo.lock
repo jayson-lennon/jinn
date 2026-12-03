@@ -4943,6 +4943,7 @@ dependencies = [
  "jinn-dictation-backend",
  "jinn-slices",
  "jinn-testutil",
+ "jinn-tools-msg",
  "marked-path",
  "parking_lot",
  "regex",
