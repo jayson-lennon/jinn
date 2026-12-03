@@ -77,8 +77,12 @@ const UNTITLED: &str = "remote run";
 pub enum RunError {
     /// The request carried no prompt text.
     EmptyPrompt,
-    /// The request named no model. A run has no "no model": nothing is
-    /// inherited, so the request has to say.
+    /// Nothing names the model: the request named none, the calling
+    /// session (when there is one) has no model of its own, and the
+    /// instance has no seed model.
+    NoModel,
+    /// The request named a model as an empty string. Distinct from naming
+    /// none: an explicit blank is a client bug, not a request to inherit.
     EmptyModel,
     /// The model is neither an expanded `provider/model` id nor a
     /// configured alias.
@@ -102,7 +106,7 @@ pub enum RunError {
     /// `endpoint` knob cannot be honored.
     NoEndpoints { model: String },
     /// The model's endpoint list could not be read. Never a silent fall
-    /// to the pin: the caller asked for a route.
+    /// to the seed: the caller asked for a route.
     EndpointLookup { model: String, why: String },
     /// `timeout_secs` exceeds the ceiling.
     BadTimeout(u64),
@@ -124,7 +128,8 @@ impl RunError {
     pub fn sentence(&self) -> String {
         match self {
             Self::EmptyPrompt => "prompt must not be empty".to_owned(),
-            Self::EmptyModel => "model must be named: a run inherits nothing".to_owned(),
+            Self::EmptyModel => "`model` is empty: name a model or omit the field".to_owned(),
+            Self::NoModel => "no model to run on: the request names none, the calling session has none, and no model is seeded".to_owned(),
             Self::UnknownModel(model) => format!(
                 "unknown model `{model}`: not an expanded provider/model id and not a configured alias"
             ),
@@ -225,7 +230,7 @@ pub(crate) async fn build_session(
     caller: Option<jinn_core_types::SessionId>,
 ) -> Result<BuiltRun, RunError> {
     validate(request)?;
-    let profile = build_profile(ctx, request).await?;
+    let profile = build_profile(ctx, request, caller.as_ref()).await?;
     // Resolved before any session exists, so a bad knob costs nothing.
     let cwd = resolve_cwd(ctx, request, caller.as_ref())?;
     let session = {
@@ -239,9 +244,15 @@ pub(crate) async fn build_session(
         // The run owns its prompt: date and cwd are harness chrome the
         // caller never asked for, and a bare run assembles an empty one.
         session.set_bare_system_prompt(true);
-        // The knob is a selector: `None` leaves the model's pin in charge,
-        // `Some(tag)` routes every turn of this run through that tag.
-        session.set_endpoint_override(request.endpoint.clone());
+        // The knob is a selector: `Some(tag)` routes every turn of this run
+        // through that tag; absent, the run takes the calling session's own
+        // route when it chose one, and otherwise follows the model's seed.
+        session.set_endpoint_override(
+            request
+                .endpoint
+                .clone()
+                .or_else(|| inherit_endpoint(ctx, caller.as_ref())),
+        );
         session.set_origin(jinn_session_msg::SessionOrigin::Automated);
         if let Some(parent) = caller {
             session.set_parent_session(parent);
@@ -264,7 +275,11 @@ fn validate(request: &RunRequest) -> Result<(), RunError> {
     if request.prompt.trim().is_empty() {
         return Err(RunError::EmptyPrompt);
     }
-    if request.model.trim().is_empty() {
+    if request
+        .model
+        .as_deref()
+        .is_some_and(|model| model.trim().is_empty())
+    {
         return Err(RunError::EmptyModel);
     }
     if let Some(secs) = request.timeout_secs
@@ -278,10 +293,14 @@ fn validate(request: &RunRequest) -> Result<(), RunError> {
 /// The session profile, every knob read from the request alone: the
 /// filters default to allow-nothing, the persona to the shipped empty
 /// one, the effort to none. Nothing is inherited.
-async fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProfile, RunError> {
+async fn build_profile(
+    ctx: &RunCtx,
+    request: &RunRequest,
+    caller: Option<&jinn_core_types::SessionId>,
+) -> Result<SessionProfile, RunError> {
     let tool_filter = apply_withheld(request.tools.clone().unwrap_or_else(NameFilter::none));
     let skill_filter = Some(request.skills.clone().unwrap_or_else(NameFilter::none));
-    let model = resolve_model(ctx, request).await?;
+    let model = resolve_model(ctx, request, caller).await?;
     let persona_name = resolve_persona(ctx, request)?;
     Ok(SessionProfile::new(
         model,
@@ -293,10 +312,27 @@ async fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProf
     ))
 }
 
-/// The run's model: the request's name through the registry resolver.
-/// There is no "no model" — the request has to name one.
-async fn resolve_model(ctx: &RunCtx, request: &RunRequest) -> Result<ModelSelection, RunError> {
-    let name = request.model.trim();
+/// The model a run uses, resolved in order: the request's `model`, the
+/// calling session's own model, the instance's seed model. The caller is
+/// read through its `X-Jinn-Session` id; an alloy caller resolves to the
+/// one member it would use next, since a one-shot run is one model. The
+/// resolved name then goes through the registry exactly as a named one
+/// would, so an inherited model is validated, not trusted. The `endpoint`
+/// knob follows the same ladder: the request's tag, else the caller's own
+/// route, else the model's seed. Only a request-named tag is validated
+/// against the model's endpoints: the caller's own route is one it is
+/// already running on.
+async fn resolve_model(
+    ctx: &RunCtx,
+    request: &RunRequest,
+    caller: Option<&jinn_core_types::SessionId>,
+) -> Result<ModelSelection, RunError> {
+    let name = request
+        .model
+        .clone()
+        .or_else(|| inherit_model(ctx, caller))
+        .ok_or(RunError::NoModel)?;
+    let name = name.trim();
     let resolved = registry_model_name_resolver(&ctx.services.provider_registry)
         .resolve(name)
         .ok_or_else(|| RunError::UnknownModel(name.to_owned()))?;
@@ -304,12 +340,38 @@ async fn resolve_model(ctx: &RunCtx, request: &RunRequest) -> Result<ModelSelect
     Ok(ModelSelection::Single(resolved))
 }
 
-/// The `endpoint` knob is a selector: absent means the model's pin, and
+/// The calling session's model, else the instance's seed model.
+fn inherit_model(ctx: &RunCtx, caller: Option<&jinn_core_types::SessionId>) -> Option<String> {
+    let guard = ctx.state.read();
+    caller
+        .and_then(|id| guard.session.get(id))
+        .and_then(|session| session.profile().model.last_model())
+        .or_else(|| {
+            guard
+                .frontend
+                .app_state
+                .last_model
+                .as_ref()
+                .and_then(ModelSelection::last_model)
+        })
+        .map(ToOwned::to_owned)
+}
+
+/// The calling session's own endpoint route, else none (the seed decides).
+fn inherit_endpoint(ctx: &RunCtx, caller: Option<&jinn_core_types::SessionId>) -> Option<String> {
+    let guard = ctx.state.read();
+    caller
+        .and_then(|id| guard.session.get(id))
+        .and_then(|session| session.endpoint_override())
+        .map(ToOwned::to_owned)
+}
+
+/// The `endpoint` knob is a selector: absent means the model's seed, and
 /// present means that tag. A present tag must be one of the model's
 /// routing tags, read from the provider's live list — a routing tag is
 /// OpenRouter's vocabulary, so there is nothing in config to check it
 /// against. A lookup failure is a 400 naming the source, never a silent
-/// fall to the pin: the caller asked for a route.
+/// fall to the seed: the caller asked for a route.
 async fn validate_endpoint(
     ctx: &RunCtx,
     model: &str,

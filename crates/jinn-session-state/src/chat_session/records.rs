@@ -353,17 +353,30 @@ impl ChatSessionState {
     }
 
     /// The routing tag this session sends every turn through, when one
-    /// was asked for. `None` means the model's pinned default decides.
+    /// was asked for. `None` means the model's seeded endpoint decides.
     pub fn endpoint_override(&self) -> Option<&str> {
         self.core.storage.endpoint_override.as_deref()
     }
 
     /// Routes every turn of this session through `tag` instead of the
-    /// model's pinned default. `None` returns to the pin. Persisted with
+    /// model's seeded endpoint. `None` returns to the seed. Persisted with
     /// the session. The tag is not validated here: a `/run` validates it
     /// against the model's endpoint list before the session exists.
     pub fn set_endpoint_override(&mut self, tag: Option<String>) {
         self.core.storage.endpoint_override = tag;
+    }
+
+    /// The decision model this session's `decide` calls use when the call
+    /// names none, when the session has one of its own. `None` means the
+    /// seed decides.
+    pub fn decision_model_override(&self) -> Option<&str> {
+        self.core.storage.decision_model_override.as_deref()
+    }
+
+    /// Makes every `decide` call in this session that names no model use
+    /// `model`. `None` returns to the seed. Persisted with the session.
+    pub fn set_decision_model_override(&mut self, model: Option<String>) {
+        self.core.storage.decision_model_override = model;
     }
 
     /// Restore the token ledger from persisted data.

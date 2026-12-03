@@ -355,7 +355,7 @@ impl ProviderRegistry {
             Some("dummy-key".to_owned())
         };
 
-        // When the backend is OpenRouter and a routing endpoint is pinned,
+        // When the backend is OpenRouter and a routing endpoint is seeded,
         // force that single upstream so every turn of the session lands on the
         // same prefix cache. `allow_fallbacks = false` is the whole point: it
         // is what keeps the cache warm. Other backends ignore `endpoint_tag`.
@@ -390,11 +390,11 @@ fn upsert_endpoint_default(rows: &mut Vec<EndpointDefault>, model: &str, tag: &s
     }
 }
 
-/// Merges a pinned OpenRouter routing endpoint into a provider's `extra_body`.
+/// Merges a seeded OpenRouter routing endpoint into a provider's `extra_body`.
 ///
 /// When `tag` is `Some`, injects `provider: { order: [tag], allow_fallbacks: false }`
 /// without clobbering other keys. A `provider` key already present in `extra_body` is
-/// overwritten in full (the pinned endpoint wins over any user-configured routing).
+/// overwritten in full (the seeded endpoint wins over any user-configured routing).
 /// When `tag` is `None`, returns the existing `extra_body` untouched (auto-route).
 fn merge_endpoint_override(
     existing: Option<&serde_json::Value>,
@@ -508,11 +508,11 @@ mod tests {
 
     #[rstest::rstest]
     fn endpoint_pin_injects_provider_order_and_disables_fallbacks() {
-        // Given a pinned OpenRouter endpoint tag and no existing extra_body.
+        // Given a seeded OpenRouter endpoint tag and no existing extra_body.
         // When merging the override.
         let merged = merge_endpoint_override(None, Some("anthropic"));
 
-        // Then the provider object pins a single upstream with no fallbacks.
+        // Then the provider object routes to a single upstream with no fallbacks.
         let merged = merged.expect("merged extra_body");
         let provider = merged.get("provider").expect("provider key present");
         assert_eq!(provider["order"], json!(["anthropic"]));
@@ -524,7 +524,7 @@ mod tests {
         // Given an existing extra_body with an unrelated vendor key.
         let existing = json!({ "enable_thinking": true });
 
-        // When merging a pinned endpoint.
+        // When merging a seeded endpoint.
         let merged = merge_endpoint_override(Some(&existing), Some("azure"));
 
         // Then the existing key survives untouched alongside the new provider key.
@@ -538,10 +538,10 @@ mod tests {
         // Given an existing provider key from config (auto-route / fallbacks on).
         let existing = json!({ "provider": { "order": ["openai"], "allow_fallbacks": true } });
 
-        // When merging a pinned endpoint that should win.
+        // When merging a seeded endpoint that should win.
         let merged = merge_endpoint_override(Some(&existing), Some("anthropic"));
 
-        // Then the pinned endpoint fully replaces the prior provider object.
+        // Then the seeded endpoint fully replaces the prior provider object.
         let provider = merged.expect("merged extra_body")["provider"].clone();
         assert_eq!(provider["order"], json!(["anthropic"]));
         assert_eq!(provider["allow_fallbacks"], json!(false));
@@ -549,7 +549,7 @@ mod tests {
 
     #[rstest::rstest]
     fn no_pin_returns_existing_extra_body_untouched() {
-        // Given an existing extra_body and no pinned tag (auto-route).
+        // Given an existing extra_body and no seeded tag (auto-route).
         let existing = json!({ "enable_thinking": true });
 
         // When merging with no tag.

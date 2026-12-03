@@ -59,7 +59,7 @@ impl BusMessage for RefreshEndpointPickerEntries {}
 /// The user chose a model-wide default in the OpenRouter endpoint picker
 /// (or the model market's detail table): `<c-enter>`.
 ///
-/// The pin is a per-model default in `providers.toml`, not session state: the
+/// The seed is a per-model value in `providers.toml`, not session state: the
 /// provider actor persists a `[[endpoint_defaults]]` row for `model` and then
 /// writes it back into the registry it holds. A `None` `tag` is the
 /// auto-route sentinel and removes the row.
@@ -74,7 +74,7 @@ impl BusMessage for RefreshEndpointPickerEntries {}
 pub struct SetEndpointDefault {
     /// Full model id the choice applies to (`{provider}/{model}`).
     pub model: String,
-    /// The routing tag to pin, or `None` to return the model to auto-route.
+    /// The routing tag to seed, or `None` to return the model to auto-route.
     pub tag: Option<String>,
 }
 
@@ -83,8 +83,8 @@ impl BusMessage for SetEndpointDefault {}
 /// Route one session through a chosen OpenRouter endpoint.
 ///
 /// This is the session's own route — the override dispatch prefers over the
-/// model's pin for every turn the session runs. `None` clears the override,
-/// so the session follows the model's pin again. The provider actor applies
+/// model's seed for every turn the session runs. `None` clears the override,
+/// so the session follows the model's seed again. The provider actor applies
 /// it to the named session by id and persists it.
 ///
 /// The model market publishes this *after* the [`ProviderSwitch`] it sends
@@ -98,7 +98,7 @@ impl BusMessage for SetEndpointDefault {}
 pub struct SetSessionEndpoint {
     /// The session to route.
     pub session_id: SessionId,
-    /// The routing tag to route through, or `None` to follow the model's pin.
+    /// The routing tag to route through, or `None` to follow the model's seed.
     pub tag: Option<String>,
 }
 

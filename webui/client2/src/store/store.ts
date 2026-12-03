@@ -173,7 +173,7 @@ export interface ViewState {
    * the mix fell back to the fixed constant. */
   marketMixDegraded: boolean;
   /** The model whose detail page is open, or null on the list. */
-  marketPinnedId: string | null;
+  marketDetailId: string | null;
   /** The detail page's sort — what the page last asked, so a frame for
    * a sort it moved past is dropped. Reset on every open. */
   marketDetailView: DetailView;
@@ -289,7 +289,7 @@ const INITIAL_STATE: ViewState = {
   marketUpdated: null,
   marketMixLabel: '',
   marketMixDegraded: false,
-  marketPinnedId: null,
+  marketDetailId: null,
   marketDetailView: DEFAULT_DETAIL_VIEW,
   marketModelFacts: null,
   marketEndpoints: [],

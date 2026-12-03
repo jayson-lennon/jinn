@@ -28,7 +28,7 @@ canvas server.
 | Command                 | What it does                                                              |
 | ----------------------- | ------------------------------------------------------------------------- |
 | `jinn remote instances` | One row per running instance: PID, PORT, STARTED, CWD                     |
-| `jinn remote endpoints <model>` | The model's routing tags, one per line; the pinned one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints |
+| `jinn remote endpoints <model>` | The model's routing tags, one per line; the seeded one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints |
 | `jinn remote send`      | Deliver a message (flags below)                                    |
 
 Each running instance registers `{pid, port, cwd, started_at}` in a registry
@@ -65,14 +65,20 @@ Errors are named sentences, exit 1: unknown `--session`, unknown
 `jinn remote run` sends a prompt and a model — plus whatever else you
 name: a tool set, a skill set, MCP servers, a persona — and **waits for
 the reply**. The instance builds a fresh session for it, runs the turn,
-and archives the session once the reply is out. **Nothing is
-inherited**: a run starts as the bare model, and every knob you omit
+and archives the session once the reply is out. **Only the
+model and the route are inherited**: omit `--model` and the run uses the
+calling session's model (found through `JINN_SESSION_ID`), else the
+instance's seed model; omit `--endpoint` and it takes the calling
+session's own route, else the model's seed. Every other knob you omit
 means *none of that thing*. The reply text goes to **stdout**; one
 outcome line goes to **stderr**. Exit is 0 on success, 1 on an error or a
 timeout, 2 on a bad flag.
 
 ```bash
-# The minimum: a prompt and a model — the bare model, nothing else.
+# The minimum: a prompt alone — the seed model, the bare model, nothing else.
+jinn remote run --prompt "hello world"
+
+# Or name the model for this one run.
 jinn remote run --prompt "hello world" --model zai/glm-5.3-flash
 
 # Add an allow-list of tools.
@@ -90,7 +96,7 @@ some-cmd | jinn remote run --prompt-file - \
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | `--prompt <text>`         | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error       |
 | `--prompt-file <path>`    | Read the prompt from this file; `-` reads stdin                                                 |
-| `--model <id>`            | **Required.** An expanded `provider/model` id or a configured alias                              |
+| `--model <id>`            | Optional. Absent = the calling session's model, else the seed model. An id or a configured alias |
 | `--tools <mode:names>`    | `allow:read,grep` or `deny:bash` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
 | `--skills <mode:names>`   | Same shape for the skill filter; absent = no skills                                             |
 | `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
@@ -98,7 +104,7 @@ some-cmd | jinn remote run --prompt-file - \
 | `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                 |
 | `--static-section`        | Discover the user's `_static.md` into the run's system prompt; off by default                    |
 | `--context-files`         | Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd; off by default                              |
-| `--endpoint <tag>`        | Must name the model's pinned endpoint (see below); absent = no check                            |
+| `--endpoint <tag>`        | Must name the model's seeded endpoint (see below); absent = no check                            |
 | `--timeout <secs>`        | How long the instance holds the turn; `0` (default) = the instance's ten-minute default        |
 | `--instance <pid>`        | Target a specific instance; the default target is the newest                                  |
 
@@ -111,10 +117,11 @@ the sidebar (and the web UI's rail) for the length of its turn, then moves
 to the Archive picker. Nothing in the TUI or the page moves to it: the
 active session and the viewed session stay where you left them.
 
-**`--endpoint` is a selector; the pin is the default.** An endpoint pin is
-a per-model default in `providers.toml`. Without the flag the run routes
-through it; with the flag it routes through the named tag for this one
-request, whatever the pin says. The tag must be one of the model's —
+**`--endpoint` is a selector.** An endpoint seed is a per-model value in
+`providers.toml`. Without the flag the run takes the calling session's
+own route when it chose one, else routes through the seed; with the flag
+it routes through the named tag for this one request, whatever either
+says. The tag must be one of the model's —
 `jinn remote endpoints <model>` lists them — and a model whose provider
 has no endpoints refuses the flag. The flag is optional and most runs
 omit it.
@@ -171,7 +178,12 @@ The send body is `{"session_id": …, "text": …, "mode": "queue"|"steer"}`;
 ```bash
 PORT=$(jinn remote instances | awk 'NR==2{print $2}')
 
-# The minimum: a prompt and a model.
+# The minimum: a prompt alone — the seed model.
+curl -s -X POST http://127.0.0.1:$PORT/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"hello world"}'
+
+# With a model named for this one run.
 curl -s -X POST http://127.0.0.1:$PORT/run \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"hello world","model":"zai/glm-5.3-flash"}'
@@ -183,13 +195,14 @@ curl -s -X POST http://127.0.0.1:$PORT/run \
   -d '{"prompt":"summarize this","model":"openrouter/anthropic/claude-sonnet-4","tools":{"mode":"allow","names":["read","grep"]},"persona":"reviewer"}'
 ```
 
-The body is the `RunRequest`. **`prompt` and `model` are required;
-every other field is a knob you add, and absent means none of it:**
+The body is the `RunRequest`. **`prompt` is required; `model` is
+optional** (absent: the caller's model, else the seed); every other
+field is a knob you add, and absent means none of it:
 
 | Field               | Shape                                             | Absent means         |
 | ------------------- | ------------------------------------------------- | -------------------- |
 | `prompt`            | string, required, non-blank                       | —                    |
-| `model`             | string: an expanded id or an alias. **Required**  | —                    |
+| `model`             | string: an expanded id or an alias. Optional       | the caller's model, else the seed |
 | `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
 | `mcp`               | `[name, …]`                                       | no server            |
 | `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |
@@ -197,7 +210,7 @@ every other field is a knob you add, and absent means none of it:**
 | `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
 | `static_section`    | `true`                                            | `_static.md` skipped |
 | `context_files`     | `true`                                            | context files skipped |
-| `endpoint`          | string: a routing tag from `jinn remote endpoints <model>` | the model's pin |
+| `endpoint`          | string: a routing tag from `jinn remote endpoints <model>` | the model's seed |
 | `timeout_secs`      | integer; `0` = the default                        | the ten-minute default |
 
 The reply is `{"text": …, "outcome": "succeeded"|"error"|"canceled", "session_id": …}`.
@@ -216,7 +229,7 @@ turn.
 | Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
 | `endpoint` not among the model's | 400 | `endpoint \`…\` is not one of \`…\`'s endpoints; known: …` |
 | `endpoint` on a provider with no endpoints | 400 | `\`…\`'s provider has no endpoints to route through` |
-| the endpoint list cannot be read | 400 | `could not list \`…\`'s endpoints: …` — never a silent fall to the pin |
+| the endpoint list cannot be read | 400 | `could not list \`…\`'s endpoints: …` — never a silent fall to the seed |
 | `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |
 | `cwd` not absolute, or not a directory | 400 | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory` |
 | The deadline passed           | 504    | (a `RunResponse` with `outcome: canceled`) |
@@ -312,7 +325,8 @@ dashboard row names the new port.
   the `cwd` knob when given, else the parent session's cwd when the
   request names a parent, else the instance's own — because a
   file-reading run needs a directory and cannot otherwise name one.
-  (`model` is the one required field, because there is no "no model".)
+  `model` and `endpoint` are the two it takes from the caller first: the
+  session's own model and route when the request names neither.
 - **A run's tool filter is always concrete.** Even with no `--tools`, the
   run carries an explicit allow-nothing filter holding the four withheld
   names, so the result is the same from every starting point.

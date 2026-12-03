@@ -612,7 +612,7 @@ async fn confirming_binds_the_highlighted_persona_to_the_active_session() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn confirm_binds_session_and_persists_last_persona() {
+async fn confirm_binds_the_session_without_seeding() {
     // Given an open picker whose highlight is on the second persona.
     let wired = Wired::new(vec![("coder", "a"), ("tutor", "b")]).await;
     wired.open();
@@ -621,9 +621,101 @@ async fn confirm_binds_session_and_persists_last_persona() {
     // When enter is pressed.
     let result = wired.fire("confirm-persona-picker");
 
-    // Then the persisted last-persona seed travels out as SetPersona.
-    let applied = persisted_persona_of(result).expect("confirm persists the persona");
-    assert_eq!(applied, Some("tutor".to_owned()));
+    // Then no app-state update is published: the seed is untouched.
+    assert!(
+        persisted_persona_of(result).is_none(),
+        "plain confirm must not seed"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_binds_the_session_and_seeds_the_highlighted_persona() {
+    // Given an open picker whose highlight is on the second persona.
+    let wired = Wired::new(vec![("coder", "a"), ("tutor", "b")]).await;
+    wired.open();
+    wired.fire("move-persona-picker-down");
+
+    // When ctrl-enter is pressed.
+    let result = wired.fire("seed-and-session-persona-picker");
+
+    // Then the seed travels out as SetPersona carrying that persona.
+    let seeded = persisted_persona_of(result).expect("the modified confirm seeds the persona");
+    assert_eq!(seeded, Some("tutor".to_owned()));
+    // And the session carries it too.
+    assert_eq!(
+        wired.state.borrow().active_session().persona_name(),
+        "tutor"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_publishes_the_seed_before_the_persist() {
+    // Given an open picker with a highlighted row.
+    let wired = Wired::new(vec![("coder", "a"), ("tutor", "b")]).await;
+    wired.open();
+
+    // When ctrl-enter is pressed.
+    let result = wired.fire("seed-and-session-persona-picker");
+
+    // Then the seed write lands first and the persist second.
+    assert!(matches!(
+        result.message_names.as_slice(),
+        [seed, persist] if seed.ends_with("UpdateAppState") && persist.ends_with("MarkSessionInteracted")
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_closes_the_picker() {
+    // Given an open picker.
+    let wired = Wired::new(vec![("coder", "a")]).await;
+    wired.open();
+
+    // When ctrl-enter is pressed.
+    let result = wired.fire("seed-and-session-persona-picker");
+
+    // Then the result pops the picker's own scope, closing the menu.
+    assert_eq!(
+        result.scope_signal,
+        Some(ScopeSignal::PopIf(persona_picker_scope()))
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_picker_marks_the_seeded_persona() {
+    // Given a slice whose seed persona is "coder" and whose session is on "tutor".
+    let wired = Wired::new(vec![("coder", "a"), ("tutor", "b")]).await;
+    {
+        let mut state = wired.state.borrow_mut();
+        state.frontend.app_state.persona_name = Some("coder".to_owned());
+        state
+            .active_session_mut()
+            .set_persona_name("tutor".to_owned());
+    }
+
+    // When the picker is opened.
+    wired.open();
+
+    // Then coder is marked the seed and tutor the session's persona.
+    let cell = wired.cell();
+    let guard = cell.read();
+    let seeds: Vec<bool> = guard
+        .selection
+        .items()
+        .iter()
+        .map(|item| item.entry().is_seed)
+        .collect();
+    let actives: Vec<bool> = guard
+        .selection
+        .items()
+        .iter()
+        .map(|item| item.entry().is_active)
+        .collect();
+    assert_eq!(seeds, vec![true, false]);
+    assert_eq!(actives, vec![false, true]);
 }
 
 /// Drains `result`'s publish closures into a sink and decodes the
@@ -888,8 +980,8 @@ async fn the_picker_declares_every_key_it_actually_binds_in_the_footer() {
         .map(|row| row.notation)
         .collect();
 
-    // Then the footer's two confirm/cancel keys are the picker's own.
-    assert_eq!(advertised, vec!["<enter>", "<esc>"]);
+    // Then the footer's three keys — session, seed+session, cancel — are the picker's own.
+    assert_eq!(advertised, vec!["<enter>", "<c-enter>", "<esc>"]);
     for key in &picker_rows {
         assert!(
             attached_key(&wired, key),

@@ -924,13 +924,13 @@ fn enter_on_the_default_row_switches_the_model_and_clears_the_sessions_route() {
         "switch to the model and route the session",
     );
 
-    // Then the switch publishes and the route is cleared, with no pin
+    // Then the switch publishes and the route is cleared, with no seed
     // written — `<enter>` touches this session only. The write-back
     // behind the route command is `provider_actor.rs`'s
-    // `session_endpoint_tests`; the pin path is `<c-enter>`'s.
+    // `session_endpoint_tests`; the seed path is `<c-enter>`'s.
     assert_eq!(
         result.message_names,
-        vec!["ProviderSwitch", "UpdateAppState", "SetSessionEndpoint"]
+        vec!["ProviderSwitch", "SetSessionEndpoint"]
     );
     let drained = drain_payloads(&mut result);
     let route_payload = drained
@@ -961,11 +961,11 @@ fn enter_on_a_provider_row_switches_the_model_and_routes_the_session() {
         "switch to the model and route the session",
     );
 
-    // Then the same three publish but the route carries the endpoint's
-    // routing tag (empty string is still Some), and no pin is written.
+    // Then the same two publish but the route carries the endpoint's
+    // routing tag (empty string is still Some), and no seed is written.
     assert_eq!(
         result.message_names,
-        vec!["ProviderSwitch", "UpdateAppState", "SetSessionEndpoint"]
+        vec!["ProviderSwitch", "SetSessionEndpoint"]
     );
     let drained = drain_payloads(&mut result);
     let route_payload = drained
@@ -995,7 +995,7 @@ fn ctrl_enter_on_a_provider_row_publishes_switch_pin_then_route() {
 
     // When CTRL+ENTER fires.
     let mut result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1034,7 +1034,7 @@ fn ctrl_enter_on_the_default_row_clears_the_pin_and_the_route() {
 
     // When CTRL+ENTER fires.
     let mut result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1071,21 +1071,29 @@ fn ctrl_enter_on_the_default_row_clears_the_pin_and_the_route() {
 }
 
 #[rstest::rstest]
-fn ctrl_enter_in_table_mode_publishes_nothing_and_stays_open() {
-    // Given the popup in table mode, before any drill-in.
+fn ctrl_enter_in_table_mode_switches_the_session_without_drilling_in() {
+    // Given the popup in table mode with a model highlighted.
     let mut wired = Wired::new();
     wired.press("open-model-market", "search openrouter models");
+    seeded(&mut wired);
     assert!(wired.ui().read().detail_model.is_none());
 
     // When CTRL+ENTER fires.
     let result = wired.press(
-        "confirm-model-market-pin",
-        "switch to the model, pin the endpoint, and route the session",
+        "confirm-model-market-seed",
+        "switch to the model, seed it, and route the session",
     );
 
-    // Then nothing publishes, no detail is pinned, and the popup
-    // stays open — the drill-in stays `<enter>`'s job.
-    assert!(result.message_names.is_empty(), "nothing publishes");
+    // Then the session switches and the model is seeded — no endpoint, as
+    // table mode names none — and no detail page is opened.
+    let names = &result.message_names;
+    let position = |suffix: &str| {
+        names
+            .iter()
+            .position(|n| n.ends_with(suffix))
+            .unwrap_or_else(|| panic!("{suffix} must publish; got {names:?}"))
+    };
+    assert!(position("ProviderSwitch") < position("UpdateAppState"));
     assert!(wired.ui().read().detail_model.is_none());
 }
 
@@ -1099,7 +1107,7 @@ fn ctrl_enter_at_the_fetch_order_twin_pins_the_untagged_row() {
 
     // When CTRL+ENTER fires.
     let mut result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1733,11 +1741,11 @@ fn footer_renders_the_advertised_keys() {
     let lower = row_text(&buffer, popup.y + popup.height - 2, popup.width);
     let footer = format!("{upper}\n{lower}");
     assert!(
-        footer.contains("<enter> switch+route"),
+        footer.contains("<enter> session"),
         "footer shows the session confirm, got: {footer:?}"
     );
     assert!(
-        footer.contains("<c-enter> switch+pin"),
+        footer.contains("<c-enter> seed+session"),
         "footer shows the pin confirm, got: {footer:?}"
     );
     assert!(
@@ -2516,8 +2524,11 @@ fn title_in_detail_mode_carries_the_model_in_focus_accent() {
 
     // Then the title reads the prefix and the model name, the
     // `openrouter/` prefix stripped.
+    // The two marker cells sit between the separator and the name.
     assert!(
-        title.contains(" OpenRouter Model Market ") && title.contains("\u{b7} a/small"),
+        title.contains(" OpenRouter Model Market ")
+            && title.contains("\u{b7}")
+            && title.contains("a/small"),
         "the title carries the model, got: {title:?}"
     );
 
@@ -2616,12 +2627,12 @@ fn footer_in_detail_mode_advertises_both_confirms() {
     // Then both confirms are advertised with their mode-truthful
     // labels, and no bare `switch` label stands alone.
     assert!(
-        footer.contains("<enter> switch+route"),
-        "the footer advertises switch+route, got: {footer:?}"
+        footer.contains("<enter> session"),
+        "the footer advertises session, got: {footer:?}"
     );
     assert!(
-        footer.contains("<c-enter> switch+pin"),
-        "the footer advertises switch+pin, got: {footer:?}"
+        footer.contains("<c-enter> seed+session"),
+        "the footer advertises seed+session, got: {footer:?}"
     );
     assert!(
         !footer.contains("switch "),

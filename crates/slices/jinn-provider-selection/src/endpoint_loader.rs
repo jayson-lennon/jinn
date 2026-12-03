@@ -89,15 +89,15 @@ pub(crate) async fn fetch_endpoints(
 
 /// The two routing facts every endpoint row is marked from.
 ///
-/// `pinned_tag` is the model's `[[endpoint_defaults]]` row in
+/// `seed_tag` is the model's `[[endpoint_defaults]]` row in
 /// `providers.toml`; `session_tag` is the active session's own override. The
 /// session's *effective* route is the override when it carries one, else the
-/// pin — exactly what dispatch resolves — so the row marked as the session's
+/// seed — exactly what dispatch resolves — so the row marked as the session's
 /// route is the one its next request goes through, whether the session chose
 /// it or inherited it.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct RouteMarkers<'a> {
-    pub pinned_tag: Option<&'a str>,
+    pub seed_tag: Option<&'a str>,
     pub session_tag: Option<&'a str>,
 }
 
@@ -106,16 +106,16 @@ pub(crate) struct RouteMarkers<'a> {
 /// lock and releases it before the network fetch.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnedRouteMarkers {
-    pub pinned_tag: Option<String>,
+    pub seed_tag: Option<String>,
     pub session_tag: Option<String>,
 }
 
 impl OwnedRouteMarkers {
     /// Snapshot the two tags as owned strings.
     #[must_use]
-    pub fn new(pinned_tag: Option<String>, session_tag: Option<String>) -> Self {
+    pub fn new(seed_tag: Option<String>, session_tag: Option<String>) -> Self {
         Self {
-            pinned_tag,
+            seed_tag,
             session_tag,
         }
     }
@@ -124,38 +124,38 @@ impl OwnedRouteMarkers {
     #[must_use]
     pub fn as_ref(&self) -> RouteMarkers<'_> {
         RouteMarkers {
-            pinned_tag: self.pinned_tag.as_deref(),
+            seed_tag: self.seed_tag.as_deref(),
             session_tag: self.session_tag.as_deref(),
         }
     }
 
-    /// Whether the model carries no pin — the sentinel's pin marker.
+    /// Whether the model carries no seed — the sentinel's seed marker.
     #[must_use]
-    pub fn is_unpinned(&self) -> bool {
-        self.pinned_tag.is_none()
+    pub fn is_unseeded(&self) -> bool {
+        self.seed_tag.is_none()
     }
 
     /// The tag the session's next request is routed through, borrowed.
     #[must_use]
     pub fn effective_tag(&self) -> Option<&str> {
-        self.session_tag.as_deref().or(self.pinned_tag.as_deref())
+        self.session_tag.as_deref().or(self.seed_tag.as_deref())
     }
 }
 
 impl<'a> RouteMarkers<'a> {
     /// The tag the session's next request is routed through: the override
-    /// when the session carries one, else the pin — the same precedence
+    /// when the session carries one, else the seed — the same precedence
     /// `resolve_endpoint_tag` applies on dispatch, read here without the
     /// owned copy that function takes.
     #[must_use]
     pub fn effective_tag(&self) -> Option<&'a str> {
-        self.session_tag.or(self.pinned_tag)
+        self.session_tag.or(self.seed_tag)
     }
 
-    /// Whether the row for `tag` is the model's pin.
+    /// Whether the row for `tag` is the model's seed.
     #[must_use]
-    pub fn pins(&self, tag: &str) -> bool {
-        self.pinned_tag == Some(tag)
+    pub fn seeds(&self, tag: &str) -> bool {
+        self.seed_tag == Some(tag)
     }
 
     /// Whether the real upstream row for `tag` is the session's route.
@@ -169,7 +169,7 @@ impl<'a> RouteMarkers<'a> {
     }
 
     /// Whether the auto-route sentinel is the session's route: it is when
-    /// the session carries neither an override nor a pin, so the next
+    /// the session carries neither an override nor a seed, so the next
     /// request goes wherever OpenRouter picks.
     #[must_use]
     pub fn routes_auto(&self) -> bool {
@@ -180,7 +180,7 @@ impl<'a> RouteMarkers<'a> {
 /// Builds the picker entries from a list of upstream endpoints.
 ///
 /// Always prepends the "Default (auto-route)" sentinel; real endpoints are
-/// mapped one-to-one. Each row is marked with the model's pin and the
+/// mapped one-to-one. Each row is marked with the model's seed and the
 /// session's effective route independently, so one row can carry both.
 ///
 /// This is pure: same inputs always produce the same entries, so both the
@@ -202,7 +202,7 @@ pub(crate) fn build_endpoint_entries(
 
 /// Builds the single-row list shown when the active model is not served via
 /// OpenRouter (or is an alloy). The row is an inert explanatory placeholder;
-/// its empty `tag` means confirming it clears any pin.
+/// its empty `tag` means confirming it clears any seed.
 pub(crate) fn unavailable_endpoint_entries(
     theme: &jinn_theme::Theme,
     markers: RouteMarkers<'_>,
@@ -211,11 +211,11 @@ pub(crate) fn unavailable_endpoint_entries(
 }
 
 /// The "Default (auto-route)" sentinel, marked from the same two facts as
-/// every real row: pinned when the model has no pin, the session's route
-/// when the session carries neither an override nor a pin.
+/// every real row: seeded when the model has no seed, the session's route
+/// when the session carries neither an override nor a seed.
 fn sentinel(theme: &jinn_theme::Theme, markers: RouteMarkers<'_>) -> EndpointEntry {
     EndpointEntry::auto_route(
-        markers.pinned_tag.is_none(),
+        markers.seed_tag.is_none(),
         markers.routes_auto(),
         theme.clone(),
     )
@@ -235,7 +235,7 @@ fn endpoint_entry(
         completion_price: ep.completion_price.clone(),
         quantization: ep.quantization.clone(),
         max_completion_tokens: ep.max_completion_tokens,
-        is_pinned: markers.pins(&ep.tag),
+        is_seed: markers.seeds(&ep.tag),
         is_session_route: markers.routes(&ep.tag),
         theme: theme.clone(),
     }
@@ -271,7 +271,7 @@ mod tests {
         }
     }
 
-    /// Two upstreams so a pin and a route can land on different rows.
+    /// Two upstreams so a seed and a route can land on different rows.
     fn upstreams() -> Vec<jinn_provider::EndpointInfo> {
         vec![
             upstream("azure", "Azure"),
@@ -289,30 +289,30 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn a_session_with_no_override_inherits_the_pin_as_its_route() {
-        // Given a pin on anthropic and a session carrying no override.
+    fn a_session_with_no_override_inherits_the_seed_as_its_route() {
+        // Given a seed on anthropic and a session carrying no override.
         let markers = RouteMarkers {
-            pinned_tag: Some("anthropic"),
+            seed_tag: Some("anthropic"),
             session_tag: None,
         };
 
         // When building entries.
         let entries = build_endpoint_entries(&upstreams(), &default_theme(), markers);
 
-        // Then the pinned row carries both markers, and the sentinel neither.
+        // Then the seeded row carries both markers, and the sentinel neither.
         let anthropic = row_for(&entries, "anthropic");
-        assert!(anthropic.is_pinned);
+        assert!(anthropic.is_seed);
         assert!(anthropic.is_session_route);
-        assert!(!entries[0].is_pinned);
+        assert!(!entries[0].is_seed);
         assert!(!entries[0].is_session_route);
     }
 
     #[rstest::rstest]
     #[test]
-    fn an_override_on_another_upstream_moves_the_session_marker_off_the_pin() {
-        // Given a pin on anthropic and a session override on azure.
+    fn an_override_on_another_upstream_moves_the_session_marker_off_the_seed() {
+        // Given a seed on anthropic and a session override on azure.
         let markers = RouteMarkers {
-            pinned_tag: Some("anthropic"),
+            seed_tag: Some("anthropic"),
             session_tag: Some("azure"),
         };
 
@@ -322,36 +322,36 @@ mod tests {
         // Then each upstream carries exactly one of the two markers.
         let anthropic = row_for(&entries, "anthropic");
         let azure = row_for(&entries, "azure");
-        assert!(anthropic.is_pinned && !anthropic.is_session_route);
-        assert!(azure.is_session_route && !azure.is_pinned);
+        assert!(anthropic.is_seed && !anthropic.is_session_route);
+        assert!(azure.is_session_route && !azure.is_seed);
     }
 
     #[rstest::rstest]
     #[test]
-    fn a_session_with_neither_a_pin_nor_an_override_routes_through_the_sentinel() {
-        // Given no pin and no override.
+    fn a_session_with_neither_a_seed_nor_an_override_routes_through_the_sentinel() {
+        // Given no seed and no override.
         let markers = RouteMarkers::default();
 
         // When building entries.
         let entries = build_endpoint_entries(&upstreams(), &default_theme(), markers);
 
-        // Then the sentinel carries both markers — the pin is auto-route
+        // Then the sentinel carries both markers — the seed is auto-route
         // and so is the session's route — and no real row is marked.
         assert!(entries[0].is_session_route);
-        assert!(entries[0].is_pinned);
+        assert!(entries[0].is_seed);
         assert!(
             entries[1..]
                 .iter()
-                .all(|e| !e.is_pinned && !e.is_session_route)
+                .all(|e| !e.is_seed && !e.is_session_route)
         );
     }
 
     #[rstest::rstest]
     #[test]
-    fn an_override_matching_the_pin_marks_that_row_with_both() {
-        // Given a pin and an override naming the same upstream.
+    fn an_override_matching_the_seed_marks_that_row_with_both() {
+        // Given a seed and an override naming the same upstream.
         let markers = RouteMarkers {
-            pinned_tag: Some("azure"),
+            seed_tag: Some("azure"),
             session_tag: Some("azure"),
         };
 
@@ -360,37 +360,37 @@ mod tests {
 
         // Then that row shows both markers at once, and nothing else is marked.
         let azure = row_for(&entries, "azure");
-        assert!(azure.is_pinned && azure.is_session_route);
-        assert!(!row_for(&entries, "anthropic").is_pinned);
+        assert!(azure.is_seed && azure.is_session_route);
+        assert!(!row_for(&entries, "anthropic").is_seed);
         assert!(!row_for(&entries, "anthropic").is_session_route);
-        assert!(!entries[0].is_pinned && !entries[0].is_session_route);
+        assert!(!entries[0].is_seed && !entries[0].is_session_route);
     }
 
     #[rstest::rstest]
     #[test]
-    fn the_sentinel_is_marked_pinned_when_the_model_has_no_pin() {
-        // Given no pin, but a session override on azure.
+    fn the_sentinel_is_marked_seeded_when_the_model_has_no_seed() {
+        // Given no seed, but a session override on azure.
         let markers = RouteMarkers {
-            pinned_tag: None,
+            seed_tag: None,
             session_tag: Some("azure"),
         };
 
         // When building entries.
         let entries = build_endpoint_entries(&upstreams(), &default_theme(), markers);
 
-        // Then the sentinel alone carries the pin marker.
-        assert!(entries[0].is_pinned);
-        assert!(entries[1..].iter().all(|e| !e.is_pinned));
+        // Then the sentinel alone carries the seed marker.
+        assert!(entries[0].is_seed);
+        assert!(entries[1..].iter().all(|e| !e.is_seed));
     }
 
     #[rstest::rstest]
     #[test]
     fn the_effective_route_agrees_with_the_dispatch_resolver() {
-        // Given every pairing of a pin and an override.
-        for pinned in [None, Some("anthropic")] {
+        // Given every pairing of a seed and an override.
+        for seed in [None, Some("anthropic")] {
             for session in [None, Some("azure")] {
                 let markers = RouteMarkers {
-                    pinned_tag: pinned,
+                    seed_tag: seed,
                     session_tag: session,
                 };
 
@@ -400,7 +400,7 @@ mod tests {
                     markers.effective_tag(),
                     jinn_provider_selection_msg::resolve_endpoint_tag(
                         session,
-                        pinned.map(str::to_owned)
+                        seed.map(str::to_owned)
                     )
                     .as_deref()
                 );
@@ -411,22 +411,22 @@ mod tests {
     #[rstest::rstest]
     #[test]
     fn unavailable_entries_carry_the_sentinel_with_its_markers() {
-        // Given a pin and no override, on a model with no OpenRouter routing.
+        // Given a seed and no override, on a model with no OpenRouter routing.
         let markers = RouteMarkers {
-            pinned_tag: Some("anthropic"),
+            seed_tag: Some("anthropic"),
             session_tag: None,
         };
 
         // When building the placeholder list.
         let entries = unavailable_endpoint_entries(&default_theme(), markers);
 
-        // Then it is the one sentinel, not pinned and not the route — the pin
+        // Then it is the one sentinel, not seeded and not the route — the seed
         // names an upstream the list cannot show.
         let [sentinel] = entries.as_slice() else {
             panic!("expected exactly one sentinel, got {}", entries.len());
         };
         assert_eq!(sentinel.tag, "", "the sentinel carries no routing tag");
-        assert!(!sentinel.is_pinned);
+        assert!(!sentinel.is_seed);
         assert!(!sentinel.is_session_route);
     }
 }

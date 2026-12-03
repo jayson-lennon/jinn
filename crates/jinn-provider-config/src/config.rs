@@ -51,14 +51,14 @@ pub struct ProvidersConfig {
     /// The last-selected default provider (persisted across sessions).
     #[serde(default)]
     pub default_provider: Option<String>,
-    /// Pinned OpenRouter routing endpoints, keyed by full model id.
+    /// Seeded OpenRouter routing endpoints, keyed by full model id.
     /// Written by the endpoint picker; a model with no row auto-routes.
     /// See [`EndpointDefault`].
     #[serde(default)]
     pub endpoint_defaults: Vec<EndpointDefault>,
 }
 
-/// A pinned OpenRouter routing endpoint for one model.
+/// A seeded OpenRouter routing endpoint for one model.
 ///
 /// Declared at the config root as `[[endpoint_defaults]]` tables. The
 /// `model` value is the full model id as shown in the picker (e.g.
@@ -1235,7 +1235,7 @@ strategy = "round_robin""#;
 
     #[rstest::rstest]
     fn load_config_without_endpoint_defaults_key_yields_empty_list() {
-        // Given a providers.toml written before endpoint pinning existed.
+        // Given a providers.toml written before endpoint seeds existed.
         let dir = jinn_testutil::tempdir();
         let path = dir
             .path
@@ -1381,7 +1381,7 @@ tag = "openai"
             .expect("temp root joins a bare name");
         std::fs::write(&path, original).expect("write");
 
-        // When loading, re-pinning only the first model, and saving.
+        // When loading, re-seeding only the first model, and saving.
         let mut config = load_config_from(&path).expect("load");
         config.endpoint_defaults[0].tag = "anthropic-us".to_owned();
         save_config_to(&config, &path).expect("save");
@@ -1436,7 +1436,7 @@ tag = "openai"
             .expect("temp root joins a bare name");
         std::fs::write(&path, DEFAULT_CONFIG).expect("write template");
 
-        // When loading, pinning an endpoint, and saving.
+        // When loading, seeding an endpoint, and saving.
         let mut config = load_config_from(&path).expect("load");
         config.endpoint_defaults.push(EndpointDefault {
             model: "openrouter/anthropic/claude-sonnet-4-20250514".to_owned(),

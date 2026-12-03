@@ -19,7 +19,6 @@ use jinn_picker::RowCtx;
 use jinn_picker::picker_style::dim_style;
 use jinn_selection_widget::highlight_text_with_bg;
 use jinn_theme::Theme;
-use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -35,8 +34,10 @@ pub struct DecisionModelEntry {
     pub name: String,
     /// Short human description (the provider the model is served by).
     pub description: String,
-    /// Whether this is the currently picked decision model.
+    /// Whether this is the session's own decision model.
     pub is_active: bool,
+    /// Whether this is the seed: the decision model every new session starts from.
+    pub is_seed: bool,
     /// Theme for rendering.
     pub theme: Theme,
 }
@@ -46,16 +47,10 @@ pub struct DecisionModelEntry {
 /// The single renderer both the picker and any future reader supply, so
 /// filtering, selection, and highlight rendering cannot drift.
 pub fn decision_row(entry: &DecisionModelEntry, ctx: &RowCtx<'_>) -> Line<'static> {
-    let active_marker = Span::styled(
-        if entry.is_active { "> " } else { "  " },
-        if entry.is_active {
-            Style::default()
-                .fg(entry.theme.picker_active_marker)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-        },
-    );
+    // The seed/session marker cells: `★` on the seed model, `●` on the one
+    // this session uses. Two fixed columns, blank when a fact does not hold.
+    let (seed_marker, active_marker) =
+        jinn_picker::picker_style::picker_markers(entry.is_seed, entry.is_active, &entry.theme);
 
     let name_style = if ctx.is_selected {
         Style::default()
@@ -80,7 +75,7 @@ pub fn decision_row(entry: &DecisionModelEntry, ctx: &RowCtx<'_>) -> Line<'stati
         spans
     };
 
-    let mut all_spans = vec![active_marker];
+    let mut all_spans = vec![seed_marker, active_marker];
     all_spans.extend(name_spans);
     all_spans.push(Span::styled(entry.description.clone(), desc_style));
     Line::from(all_spans)

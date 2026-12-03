@@ -377,22 +377,22 @@ fn the_card_documents_the_session_route_confirm() {
     let text = drawn_card_text();
 
     // When reading its detail-mode section.
-    // Then ENTER is described as routing the session, not pinning.
+    // Then ENTER is described as switching this session, not seeding.
     assert!(
-        text.contains("Switch the session to this model and route it"),
+        text.contains("Switch this session to the model and route it"),
         "card: {text:?}"
     );
 }
 
 #[rstest::rstest]
-fn the_card_documents_the_pin_and_route_confirm() {
+fn the_card_documents_the_seed_and_route_confirm() {
     // Given the drawn card.
     let text = drawn_card_text();
 
     // When reading its detail-mode section.
-    // Then CTRL+ENTER is described as the pin plus the route.
+    // Then CTRL+ENTER is described as the seed plus the route.
     assert!(
-        text.contains("CTRL+ENTER: The same switch, and also pin"),
+        text.contains("CTRL+ENTER: The same switch, and also seed"),
         "card: {text:?}"
     );
 }
@@ -405,7 +405,7 @@ fn the_card_documents_the_two_row_markers() {
     // When reading the ENDPOINT entry.
     // Then both glyphs are named with what each marks.
     assert!(
-        text.contains("\u{2605} marks the model's pinned default"),
+        text.contains("\u{2605} marks the model's seeded endpoint"),
         "card: {text:?}"
     );
     assert!(text.contains("\u{25cf} the endpoint"), "card: {text:?}");

@@ -56,7 +56,11 @@ type ReasoningPickerCell = TypedCell<ReasoningPickerState>;
 ///
 /// The footer renders from this, and a test asserts every entry is a key the
 /// picker actually binds — a footer advertising a dead key is a bug.
-pub const REASONING_PICKER_BINDINGS: &[(&str, &str)] = &[("<enter>", "apply"), ("<esc>", "cancel")];
+pub const REASONING_PICKER_BINDINGS: &[(&str, &str)] = &[
+    ("<enter>", "session"),
+    ("<c-enter>", "seed+session"),
+    ("<esc>", "cancel"),
+];
 
 /// The kernel's application state behind an [`ActionCtx`].
 ///
@@ -126,8 +130,15 @@ pub fn attach_reasoning_picker_rows(routes: &KeyRoutes, cell: &ReasoningPickerCe
         "confirm-reasoning-picker",
         "<enter>",
         "general",
-        "apply the highlighted reasoning effort and close",
-        action(cell, confirm_reasoning_picker),
+        "set this session's reasoning effort to the highlighted one and close",
+        action(cell, |ctx, cell| confirm_reasoning(ctx, cell, false)),
+    ));
+    routes.attach(row(
+        "seed-and-session-reasoning-picker",
+        "<c-enter>",
+        "general",
+        "set this session's reasoning effort to the highlighted one and seed it for new sessions",
+        action(cell, |ctx, cell| confirm_reasoning(ctx, cell, true)),
     ));
     routes.attach(row(
         "cancel-reasoning-picker",
@@ -260,10 +271,11 @@ fn open_reasoning_picker(ctx: &mut ActionCtx<'_>, cell: &ReasoningPickerCell) ->
     // The session owns its effort (seeded from the global at creation), so
     // the picker marks the session's own value — never the live global,
     // which would leak one session's choice into every override-free one.
-    let active = resolve_effort(state.active_session().profile().reasoning_effort);
+    let session = resolve_effort(state.active_session().profile().reasoning_effort);
+    let seed = state.frontend.app_state.reasoning_effort;
     let theme = state.frontend.theme.clone();
 
-    cell.update(|picker| reasoning_picker_actions::open(picker, active, &theme));
+    cell.update(|picker| reasoning_picker_actions::open(picker, session, seed, &theme));
 
     state
         .frontend
@@ -271,14 +283,19 @@ fn open_reasoning_picker(ctx: &mut ActionCtx<'_>, cell: &ReasoningPickerCell) ->
     IntentResult::empty()
 }
 
-/// Enter: write the session's reasoning override, seed the global default,
-/// and close.
+/// Enter and Ctrl+Enter: write the session's reasoning effort and close —
+/// and, under `seed`, also make it the effort every new session starts from.
 ///
 /// The session's own value is authoritative from here — the turn dispatcher
-/// reads it — so writing it is what makes the choice take effect. The global
-/// seed only matters for sessions created later. The session-interacted
-/// message is what persists the session immediately.
-fn confirm_reasoning_picker(ctx: &mut ActionCtx<'_>, cell: &ReasoningPickerCell) -> IntentResult {
+/// reads it — so writing it is the whole of `<enter>`: this conversation's
+/// choice and nothing wider. The seed only matters for sessions created
+/// later, so it is written only when the user asked to seed. The session-
+/// interacted message is what persists the session immediately.
+fn confirm_reasoning(
+    ctx: &mut ActionCtx<'_>,
+    cell: &ReasoningPickerCell,
+    seed: bool,
+) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
@@ -297,11 +314,15 @@ fn confirm_reasoning_picker(ctx: &mut ActionCtx<'_>, cell: &ReasoningPickerCell)
         state.session.active_session_id().clone()
     };
 
-    IntentResult::new_message(MarkSessionInteracted { session_id })
-        .with_message(UpdateAppState {
+    let result = if seed {
+        IntentResult::new_message(UpdateAppState {
             updates: vec![AppStateUpdate::SetReasoningEffort(Some(effort))],
         })
-        .with_scope_signal(ScopeSignal::PopIf(reasoning_picker_scope()))
+        .with_message(MarkSessionInteracted { session_id })
+    } else {
+        IntentResult::new_message(MarkSessionInteracted { session_id })
+    };
+    result.with_scope_signal(ScopeSignal::PopIf(reasoning_picker_scope()))
 }
 
 /// Escape: close without changing anything.

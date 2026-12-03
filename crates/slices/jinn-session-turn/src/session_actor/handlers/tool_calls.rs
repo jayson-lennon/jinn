@@ -532,7 +532,7 @@ impl SessionPersistenceActor {
 }
 
 /// The routing tag this turn goes through: the session's override when it
-/// named a route, else the pin for the model the turn resolved to — but
+/// named a route, else the seed for the model the turn resolved to — but
 /// only for a `Single` selection. An alloy rotates, and a row keyed to one
 /// of its members would pin whichever member this turn landed on rather
 /// than expressing a choice.

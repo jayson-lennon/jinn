@@ -53,6 +53,8 @@ pub struct ProviderPickerEntry {
     pub is_remote: bool,
     /// Whether this entry is the currently active provider.
     pub is_active: bool,
+    /// Whether this entry is the seed: the model every new session starts from.
+    pub is_seed: bool,
     /// Whether this entry has been selected (checked) for multi-select alloy building.
     pub selected: bool,
     /// Theme for rendering.
@@ -65,7 +67,7 @@ impl PickerItem for ProviderPickerEntry {
     }
 
     fn render_row(&self, is_selected: bool) -> Line<'static> {
-        render_provider_row(self, is_selected, &[])
+        provider_row(self, &jinn_picker::RowCtx::flat(is_selected, &[]))
     }
 
     fn render_row_with_highlight(
@@ -73,21 +75,25 @@ impl PickerItem for ProviderPickerEntry {
         is_selected: bool,
         match_indices: &[Range<usize>],
     ) -> Line<'static> {
-        render_provider_row(self, is_selected, match_indices)
+        provider_row(self, &jinn_picker::RowCtx::flat(is_selected, match_indices))
     }
 }
 
-/// Renders a provider picker row, optionally highlighting matched characters.
+/// Renders one model picker row: the ✓ marker (alloy members), the seed and
+/// session marker cells, a status prefix (✗ unavailable / → alias / *
+/// remote), the model name, and the provider name in parens.
 ///
-/// Match indices are byte offsets into `entry.search_text` (the `display_label`),
-/// which has the format `"{model} {provider_name}"`. Indices are split into model
-/// and provider-name portions so both can be independently highlighted in the
-/// rendered row.
-fn render_provider_row(
-    entry: &ProviderPickerEntry,
-    is_selected: bool,
-    match_indices: &[Range<usize>],
-) -> Line<'static> {
+/// This is the one renderer. The selection widget draws every row through
+/// the hook [`provider_row`] registered by the slice's `wrap_entries`; the
+/// `PickerItem`/`TreeItem` impls below delegate here too, so a row can never
+/// be drawn two different ways.
+///
+/// Match ranges are byte offsets into `entry.search_text` (the
+/// `display_label`), which has the format `"{model} {provider_name}"`. They
+/// are split into model and provider-name portions so both can be
+/// independently highlighted.
+pub fn provider_row(entry: &ProviderPickerEntry, ctx: &jinn_picker::RowCtx<'_>) -> Line<'static> {
+    let is_selected = ctx.is_selected;
     let selection_marker = if entry.selected {
         // ✓
         Span::styled(
@@ -118,9 +124,18 @@ fn render_provider_row(
 
     // search_text = "{model} {provider_name}"
     // Split match indices into model-portion and provider-portion.
-    let (model_indices, provider_indices) = split_match_indices(match_indices, entry.model.len());
+    let (model_indices, provider_indices) =
+        split_match_indices(ctx.match_ranges, entry.model.len());
 
     let mut spans = Vec::new();
+
+    // The seed/session marker cells: `★` on the seed model, `●` on the one
+    // this session uses. Two fixed columns, blank when a fact does not hold,
+    // so every row's text starts at the same place.
+    let (seed_cell, session_cell) =
+        jinn_picker::picker_style::picker_markers(entry.is_seed, entry.is_active, &entry.theme);
+    spans.push(seed_cell);
+    spans.push(session_cell);
 
     // Prefix (status + alias arrow if applicable).
     if entry.is_alias {
@@ -206,7 +221,7 @@ impl jinn_selection_widget::TreeItem for ProviderPickerEntry {
     }
 
     fn render_row(&self, is_selected: bool) -> Line<'static> {
-        render_provider_row(self, is_selected, &[])
+        provider_row(self, &jinn_picker::RowCtx::flat(is_selected, &[]))
     }
 
     fn render_row_with_highlight(
@@ -214,7 +229,7 @@ impl jinn_selection_widget::TreeItem for ProviderPickerEntry {
         is_selected: bool,
         match_indices: &[Range<usize>],
     ) -> Line<'static> {
-        render_provider_row(self, is_selected, match_indices)
+        provider_row(self, &jinn_picker::RowCtx::flat(is_selected, match_indices))
     }
 }
 

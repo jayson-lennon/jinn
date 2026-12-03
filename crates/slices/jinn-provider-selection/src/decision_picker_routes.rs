@@ -51,7 +51,8 @@ type DecisionPickerCell = TypedCell<DecisionPickerState>;
 /// picker actually binds — a footer advertising a dead key is a bug.
 pub const DECISION_PICKER_BINDINGS: &[(&str, &str)] = &[
     ("<c-r>", "refresh"),
-    ("<enter>", "apply"),
+    ("<enter>", "session"),
+    ("<c-enter>", "seed+session"),
     ("<esc>", "cancel"),
 ];
 
@@ -122,8 +123,15 @@ pub fn attach_decision_picker_rows(routes: &KeyRoutes, cell: &DecisionPickerCell
         "confirm-decision-picker",
         "<enter>",
         "general",
-        "apply the highlighted decision model and close",
-        action(cell, confirm_decision_picker),
+        "set this session's decision model to the highlighted one and close",
+        action(cell, |ctx, cell| confirm_decision(ctx, cell, false)),
+    ));
+    routes.attach(row(
+        "seed-and-session-decision-picker",
+        "<c-enter>",
+        "general",
+        "set this session's decision model to the highlighted one and seed it for new sessions",
+        action(cell, |ctx, cell| confirm_decision(ctx, cell, true)),
     ));
     routes.attach(row(
         "refresh-decision-picker",
@@ -258,11 +266,21 @@ fn open_decision_picker(ctx: &mut ActionCtx<'_>, cell: &DecisionPickerCell) -> I
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
-    let active = state.frontend.app_state.decision_model.clone();
+    let session = state
+        .active_session()
+        .decision_model_override()
+        .map(ToOwned::to_owned);
+    let seed = state.frontend.app_state.decision_model.clone();
     let theme = state.frontend.theme.clone();
 
     cell.update(|picker| {
-        decision_picker_actions::open(picker, cache.as_ref(), active.as_deref(), &theme);
+        decision_picker_actions::open(
+            picker,
+            cache.as_ref(),
+            session.as_deref(),
+            seed.as_deref(),
+            &theme,
+        );
     });
 
     state
@@ -291,12 +309,19 @@ fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &DecisionPickerCell) -> Intent
     IntentResult::new_message(RefreshModels)
 }
 
-/// Enter: write the picked decision model and close.
+/// Enter and Ctrl+Enter: write the session's decision model and close —
+/// and, under `seed`, also make it the model every new session starts from.
 ///
-/// The pick is global — one default for every session — so it is the
-/// persisted app state that changes, not a session's own setting. The
-/// session-interacted message is what persists the current session now.
-fn confirm_decision_picker(ctx: &mut ActionCtx<'_>, cell: &DecisionPickerCell) -> IntentResult {
+/// The session's own override is what `decide` reads when a call names no
+/// model, so writing it is the whole of `<enter>`: this conversation's
+/// choice and nothing wider. The seed only matters for sessions without an
+/// override and for sessions created later, so it is written only when the
+/// user asked to seed. The seed write leads and the persist follows.
+fn confirm_decision(
+    ctx: &mut ActionCtx<'_>,
+    cell: &DecisionPickerCell,
+    seed: bool,
+) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
@@ -309,13 +334,22 @@ fn confirm_decision_picker(ctx: &mut ActionCtx<'_>, cell: &DecisionPickerCell) -
     let Some(model) = model else {
         return IntentResult::empty();
     };
-    let session_id = state.session.active_session_id().clone();
+    let session_id = {
+        state
+            .active_session_mut()
+            .set_decision_model_override(Some(model.clone()));
+        state.session.active_session_id().clone()
+    };
 
-    IntentResult::new_message(MarkSessionInteracted { session_id })
-        .with_message(UpdateAppState {
+    let result = if seed {
+        IntentResult::new_message(UpdateAppState {
             updates: vec![AppStateUpdate::SetDecisionModel(Some(model))],
         })
-        .with_scope_signal(ScopeSignal::PopIf(decision_picker_scope()))
+        .with_message(MarkSessionInteracted { session_id })
+    } else {
+        IntentResult::new_message(MarkSessionInteracted { session_id })
+    };
+    result.with_scope_signal(ScopeSignal::PopIf(decision_picker_scope()))
 }
 
 /// Escape: close without changing anything.

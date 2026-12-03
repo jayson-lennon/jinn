@@ -50,10 +50,16 @@ pub fn handle_session_lifecycle_setup(
         .clone()
         .unwrap_or_default();
 
-    // Inherit the active session's persona — the same inheritance rule the
-    // session's CWD follows below. The read happens BEFORE insert/set_active
-    // so "the active session" here is the session being cloned from.
-    let persona_name = state.active_session().persona_name().to_owned();
+    // The persona comes from the seed, exactly as the model and the effort
+    // do: a per-session persona tweak is this conversation's choice, and the
+    // next session starts from the seed rather than from whichever session
+    // happened to be active. No seed means the shipped default.
+    let persona_name = state
+        .frontend
+        .app_state
+        .persona_name
+        .clone()
+        .unwrap_or_else(|| jinn_core_types::DEFAULT_PERSONA_NAME.to_owned());
 
     let reasoning_effort = state.frontend.app_state.reasoning_effort;
 
@@ -541,12 +547,13 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn new_session_inherits_active_sessions_persona() {
-        // Given a state whose active session carries a persona.
+    fn new_session_takes_its_persona_from_the_seed() {
+        // Given a seed persona and an active session on a different persona.
         let mut state = AppState::default_with_scope_focus();
+        state.frontend.app_state.persona_name = Some("learning-tutor".to_owned());
         state
             .active_session_mut()
-            .set_persona_name("learning-tutor".to_owned());
+            .set_persona_name("coding-assistant".to_owned());
 
         // When creating a new session.
         let _result = handle_session_lifecycle_setup(
@@ -557,9 +564,33 @@ mod tests {
             jinn_config::empty_config_layer(),
         );
 
-        // Then the new active session carries the old session's persona —
-        // the same inheritance rule its CWD follows.
+        // Then the new session starts from the seed, not the previous session.
         assert_eq!(state.active_session().persona_name(), "learning-tutor");
+    }
+
+    #[rstest::rstest]
+    fn new_session_without_a_seeded_persona_uses_the_default() {
+        // Given no seed persona and an active session on a named persona.
+        let mut state = AppState::default_with_scope_focus();
+        state.frontend.app_state.persona_name = None;
+        state
+            .active_session_mut()
+            .set_persona_name("coding-assistant".to_owned());
+
+        // When creating a new session.
+        let _result = handle_session_lifecycle_setup(
+            &mut state,
+            "",
+            &[],
+            None,
+            jinn_config::empty_config_layer(),
+        );
+
+        // Then the new session starts from the shipped default persona.
+        assert_eq!(
+            state.active_session().persona_name(),
+            jinn_core_types::DEFAULT_PERSONA_NAME
+        );
     }
 
     #[rstest::rstest]

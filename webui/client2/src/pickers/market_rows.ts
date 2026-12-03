@@ -1,5 +1,5 @@
 // The market's frames: a rows frame lands only in the view the page last
-// asked for, a detail frame only while the page is pinned to its model,
+// asked for, a detail frame only while the page is on that model's detail,
 // and a stale frame sets the note and raises a toast.
 //
 // Every helper writes the store, so a test awaits one microtask before it
@@ -38,9 +38,9 @@ export function applyMarketRows(store: ClientStore, msg: Msg<'market_rows'>): vo
   });
 }
 
-/** `market_detail`: one model's endpoints, while the page is pinned to it. */
+/** `market_detail`: one model's endpoints, while the page is on its detail. */
 export function applyMarketDetail(store: ClientStore, msg: Msg<'market_detail'>): void {
-  if (msg.model_id !== store.state.marketPinnedId) return;
+  if (msg.model_id !== store.state.marketDetailId) return;
   // The echo: a frame for a sort the page has moved past is dropped.
   if (msg.view.sort !== store.state.marketDetailView.sort || msg.view.dir !== store.state.marketDetailView.dir) return;
   store.set((s) => {
@@ -69,7 +69,7 @@ export function applyMarketStale(store: ClientStore, msg: Msg<'market_stale'>): 
  * session, but its pin is a request the next rows frame re-answers, so
  * the page goes back to the list rather than hold a stale table. */
 export function resetMarketDetail(s: ViewState): void {
-  s.marketPinnedId = null;
+  s.marketDetailId = null;
   s.marketDetailView = DEFAULT_DETAIL_VIEW;
   s.marketEndpoints = [];
   s.marketDetailSorting = null;

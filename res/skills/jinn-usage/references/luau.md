@@ -144,8 +144,10 @@ reply — there is no `outcome` to inspect and no status to check.
 error: Lua's `pcall` appends a `stack traceback:` to every one, and the
 message before it is the part a user reads.
 
-**The knobs.** `model` and `prompt` are required (a missing one raises
-naming it, before any request is sent). Every `/run` knob passes through
+**The knobs.** `prompt` is required (a missing one raises naming it,
+before any request is sent). `model` is optional: leave it out and the
+instance runs on the calling session's model, else its seed model, and
+refuses the call only when neither exists. Every `/run` knob passes through
 unchanged, 1:1 — the table below. A `jinn.llm` call **does not count
 against `--timeout`**: the wait is free, and only compute after the reply
 counts (see Gotchas).
@@ -169,7 +171,7 @@ means _none of that thing_.
 
 | Knob               | Adds                                                                                                | Shape                                           |
 | ------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `model`            | **Required.** An expanded `provider/model` id or an alias                                           | `"zai/glm-5.3-flash"`                           |
+| `model`            | This run's model: an expanded `provider/model` id or an alias. Absent = the calling session's model, else the seed | `"zai/glm-5.3-flash"`              |
 | `tools`            | The tools the run may use, as a `[tools.tool_filter]` filter                                        | `{"mode":"allow","names":["read","grep"]}`      |
 | `skills`           | The skills it may load, same shape                                                                  | `{"mode":"allow","names":["rust-programming"]}` |
 | `mcp`              | Configured `[mcp.<name>]` servers to enable                                                         | `["github"]`                                    |
@@ -178,7 +180,7 @@ means _none of that thing_.
 | `reasoning_effort` | The model's reasoning level                                                                         | `"high"`                                        |
 | `static_section`   | The user's `_static.md` in the system prompt                                                        | `true`                                          |
 | `context_files`    | `AGENTS.md`/`CLAUDE.md` from the run's cwd                                                          | `true`                                          |
-| `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the pin | `"gmicloud/fp8"`                   |
+| `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the seed | `"gmicloud/fp8"`                   |
 | `timeout_secs`     | How long the instance holds the turn (default 600)                                                  | `900`                                           |
 
 Every knob, on one call. In Lua the filter knobs are tables with `mode`
@@ -187,7 +189,7 @@ or a number:
 
 ```lua
 local ok, reply = pcall(jinn.llm.request, {
-    model = "zai/glm-5.3-flash",              -- required: an id or a configured alias
+    model = "zai/glm-5.3-flash",              -- optional: absent = this session's model, else the seed
     prompt = "Review src/main.rs for bugs.",  -- required: the one message the model answers
 
     tools = { mode = "allow", names = { "read", "grep" } },

@@ -4795,6 +4795,7 @@ dependencies = [
  "fuzzy-matcher",
  "jiff",
  "jinn-applets",
+ "jinn-cell-catalog",
  "jinn-common",
  "jinn-core-types",
  "jinn-kernel",

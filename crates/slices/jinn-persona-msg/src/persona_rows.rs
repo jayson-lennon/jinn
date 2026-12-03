@@ -28,21 +28,27 @@ pub struct PersonaRow {
     pub description: String,
     /// Whether this row is the session's current persona.
     pub is_active: bool,
+    /// Whether this row is the seed: the persona every new session starts from.
+    pub is_seed: bool,
 }
 
 impl PersonaRow {
-    /// Builds the rows from the scanned personas, marking the active one.
+    /// Builds the rows from the scanned personas, marking the session's
+    /// persona and the seed.
     ///
     /// Ordering is the personas cell's own order (name-sorted), so every
-    /// surface's list matches every other persona list in the app.
+    /// surface's list matches every other persona list in the app. `seed` is
+    /// `None` on a surface that has no seed concept (the web modal), so no
+    /// row is marked there.
     #[must_use]
-    pub fn rows(personas: &[Persona], active: Option<&str>) -> Vec<Self> {
+    pub fn rows(personas: &[Persona], active: Option<&str>, seed: Option<&str>) -> Vec<Self> {
         personas
             .iter()
             .map(|persona| Self {
                 name: persona.name.clone(),
                 description: persona.description.clone(),
                 is_active: active == Some(persona.name.as_str()),
+                is_seed: seed == Some(persona.name.as_str()),
             })
             .collect()
     }

@@ -777,7 +777,9 @@ pub(crate) fn model_row_bodies(out: &OutboundHandle, filter: &str) -> Vec<ModelR
             model_cache.as_ref(),
             &theme,
         );
-        jinn_provider_selection_msg::sorted_entries(&all, filter, &active)
+        // The web model chooser has no seed concept; the active model stands
+        // in so the row's `is_seed` is never read here.
+        jinn_provider_selection_msg::sorted_entries(&all, filter, &active, &active)
     };
     jinn_provider_selection_msg::provider_rows::filter_entries(&sorted, filter)
         .into_iter()
@@ -1403,12 +1405,12 @@ pub fn persona_rows(out: &OutboundHandle, filter: String) -> Reply {
 
 /// Switches the active session's persona.
 ///
-/// The terminal picker's confirm: the name is validated against the
-/// catalog the modal renders (the offered set is the accepted set), the
-/// session's persona is written synchronously before the publish, and the
-/// same two messages the terminal publishes are published in its order —
-/// `UpdateAppState(SetPersona)`, the startup-session seed, then
-/// `MarkSessionInteracted`.
+/// The terminal picker's plain confirm, and nothing wider: the name is
+/// validated against the catalog the modal renders (the offered set is the
+/// accepted set), the session's persona is written synchronously before the
+/// publish, and the session is persisted with `MarkSessionInteracted`. The
+/// page has no seed gesture for personas — a pick is this session's choice,
+/// and what new sessions start from is untouched.
 ///
 /// A persona with no `<compaction>` handoff block is a loud error, not a
 /// silent downgrade: the shared message is appended to the session before
@@ -1448,10 +1450,6 @@ pub async fn switch_persona(out: &OutboundHandle, persona: &str) -> Reply {
         }
     }
 
-    out.publish(UpdateAppState {
-        updates: vec![AppStateUpdate::SetPersona(Some(chosen.name.clone()))],
-    })
-    .await;
     out.publish(MarkSessionInteracted {
         session_id: session_id.clone(),
     })
@@ -1479,7 +1477,8 @@ fn persona_row_bodies(
         .map(|session| session.persona_name().to_owned());
     let rows = {
         let personas = out.personas_cell().read();
-        jinn_persona_msg::PersonaRow::rows(&personas.entries, active.as_deref())
+        // The web persona modal is session-only: it has no seed to mark.
+        jinn_persona_msg::PersonaRow::rows(&personas.entries, active.as_deref(), None)
     };
     jinn_persona_msg::filter_rows(&rows, filter)
         .into_iter()

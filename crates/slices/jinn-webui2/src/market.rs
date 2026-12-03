@@ -78,7 +78,7 @@ pub async fn detail(out: &OutboundHandle, model_id: String, view: DetailViewBody
     if !is_known_model(out, &model_id) {
         return refused(&Refusal::UnknownMarketModel(model_id.clone()));
     }
-    out.remember_market_pinned(&model_id);
+    out.remember_market_detail_model(&model_id);
     out.remember_market_detail_view(view);
     let mix = remembered_mix(out);
     let (endpoints, loading) = {
@@ -107,12 +107,13 @@ pub async fn detail(out: &OutboundHandle, model_id: String, view: DetailViewBody
     )))
 }
 
-/// Switches the active session's model to `model_id` and pins — or, with a
-/// `None` tag, clears — its routing endpoint.
+/// Switches the active session's model to `model_id` and seeds — or, with
+/// a `None` tag, clears — its routing endpoint for new sessions.
 ///
-/// The terminal's detail-mode confirm, message for message: the switch,
-/// the remembered last model, then the endpoint pin. The scope pop is
-/// the page's own (it closes the market on the send).
+/// The terminal's detail-mode `<c-enter>`, message for message: the switch,
+/// the remembered last model, then the endpoint seed. The page has no
+/// session-only gesture for endpoints; the scope pop is the page's own (it
+/// closes the market on the send).
 pub async fn use_model(out: &OutboundHandle, model_id: String, tag: Option<String>) -> Reply {
     if !is_known_model(out, &model_id) {
         return refused(&Refusal::UnknownMarketModel(model_id.clone()));
@@ -157,10 +158,10 @@ pub(crate) fn rows_changed(handle: &OutboundHandle) {
 }
 
 /// One model's endpoints landed: a detail page still showing that model
-/// gets them. A page pinned to another model — the cell holds one
+/// gets them. A page on another model's detail — the cell holds one
 /// model's detail at a time — is left on its spinner.
 pub(crate) fn detail_changed(handle: &OutboundHandle) {
-    let Some(pinned) = handle.market_pinned() else {
+    let Some(pinned) = handle.market_detail_model() else {
         return;
     };
     let Some((view, session_id)) = handle.market_view() else {

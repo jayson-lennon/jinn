@@ -43,7 +43,8 @@ fn model_name(id: &str, provider: &str) -> String {
 #[must_use]
 pub fn build_decision_entries(
     cache: Option<&ModelCache>,
-    active: Option<&str>,
+    session: Option<&str>,
+    seed: Option<&str>,
     theme: &Theme,
 ) -> Vec<DecisionModelEntry> {
     let Some(cache) = cache else {
@@ -60,7 +61,8 @@ pub fn build_decision_entries(
                     .then(|| DecisionModelEntry {
                         name: model_name(&id, provider),
                         description: provider.clone(),
-                        is_active: active == Some(id.as_str()),
+                        is_active: session == Some(id.as_str()),
+                        is_seed: seed == Some(id.as_str()),
                         id,
                         theme: theme.clone(),
                     })
@@ -91,15 +93,19 @@ fn wrap_entries(
 pub fn open(
     state: &mut jinn_provider_selection_msg::decision::DecisionPickerState,
     cache: Option<&ModelCache>,
-    active: Option<&str>,
+    session: Option<&str>,
+    seed: Option<&str>,
     theme: &Theme,
 ) {
     state.selection.reset();
     state.theme = theme.clone();
-    state.active_name = active.map(ToOwned::to_owned);
+    state.session_name = session.map(ToOwned::to_owned);
+    state.seed_name = seed.map(ToOwned::to_owned);
     state
         .selection
-        .set_items(wrap_entries(build_decision_entries(cache, active, theme)));
+        .set_items(wrap_entries(build_decision_entries(
+            cache, session, seed, theme,
+        )));
 }
 
 /// Re-seeds the rows from a cache that changed under an open picker.
@@ -110,13 +116,17 @@ pub fn open(
 pub fn refresh(
     state: &mut jinn_provider_selection_msg::decision::DecisionPickerState,
     cache: Option<&ModelCache>,
-    active: Option<&str>,
+    session: Option<&str>,
+    seed: Option<&str>,
     theme: &Theme,
 ) {
-    state.active_name = active.map(ToOwned::to_owned);
+    state.session_name = session.map(ToOwned::to_owned);
+    state.seed_name = seed.map(ToOwned::to_owned);
     state
         .selection
-        .set_items(wrap_entries(build_decision_entries(cache, active, theme)));
+        .set_items(wrap_entries(build_decision_entries(
+            cache, session, seed, theme,
+        )));
 }
 
 /// The model id the highlight currently selects, if any.
@@ -130,21 +140,38 @@ pub fn highlighted_model(
         .map(|item| item.entry().id.clone())
 }
 
-/// The status line: the picked decision model, or `Picked: none`.
+/// The status line: the seed decision model and the session's own.
+///
+/// `Seed:` names the model new sessions start from, or `none` when nothing
+/// is seeded; `Session:` names the active session's own model, or `none`
+/// when it follows the seed.
 #[must_use]
 pub fn decision_status(
     state: &jinn_provider_selection_msg::decision::DecisionPickerState,
     theme: &Theme,
 ) -> ratatui::text::Line<'static> {
-    let active = state.active_name.as_deref().unwrap_or("none");
-    ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(
-            "Picked: ".to_owned(),
-            ratatui::style::Style::default().fg(theme.muted_text),
-        ),
-        ratatui::text::Span::styled(
-            active.to_owned(),
-            ratatui::style::Style::default().fg(theme.primary_text),
-        ),
-    ])
+    let gray = ratatui::style::Style::default().fg(theme.muted_text);
+    let field = |label: &str, value: String| {
+        vec![
+            ratatui::text::Span::styled(format!("{label}: "), gray),
+            ratatui::text::Span::styled(
+                value,
+                ratatui::style::Style::default().fg(theme.primary_text),
+            ),
+            ratatui::text::Span::styled("  ".to_owned(), gray),
+        ]
+    };
+    let mut spans = Vec::new();
+    spans.extend(field(
+        "Seed",
+        state.seed_name.clone().unwrap_or_else(|| "none".to_owned()),
+    ));
+    spans.extend(field(
+        "Session",
+        state
+            .session_name
+            .clone()
+            .unwrap_or_else(|| "none".to_owned()),
+    ));
+    ratatui::text::Line::from(spans)
 }

@@ -2006,6 +2006,7 @@ fn metadata_blob_is_unchanged_by_group_composition() {
             r#""lifecycle_script_state":"setup_ran","task_list":{{"phases":[]}},"#,
             r#""enabled_mcp_servers":[],"persist":false,"#,
             r#""bare_system_prompt":false,"endpoint_override":null,"#,
+            r#""decision_model_override":null,"#,
             r#""behavior":"reset","prep_mode":true,"trigger":"manual","#,
             r#""seed_template":"The parent session's id is <parent_id>. The previous run of this bot reported: <prior_report>.","#,
             r#""reports":[]}}"#
@@ -4085,6 +4086,7 @@ async fn saved_session_with_storage_fields()
     session.mark_interacted();
     session.set_bare_system_prompt(true);
     session.set_endpoint_override(Some("anthropic".to_owned()));
+    session.set_decision_model_override(Some("jev".to_owned()));
     session.push_entry(ChatEntry::user("hi"));
     store.save(&session.capture_snapshot()).await.expect("save");
     (dir, session_id, store)
@@ -4159,7 +4161,7 @@ async fn a_row_without_the_storage_keys_loads_with_defaults() {
         let conn = rusqlite::Connection::open(dir.path.join("sessions.db").expect("db path"))
             .expect("open sessions.db");
         conn.execute(
-            "UPDATE sessions SET metadata = json_remove(metadata, '$.bare_system_prompt', '$.endpoint_override') WHERE id = ?1",
+            "UPDATE sessions SET metadata = json_remove(metadata, '$.bare_system_prompt', '$.endpoint_override', '$.decision_model_override') WHERE id = ?1",
             [session_id.to_string()],
         )
         .expect("strip the keys");
@@ -4172,8 +4174,34 @@ async fn a_row_without_the_storage_keys_loads_with_defaults() {
         .expect("load")
         .expect("session");
 
-    // Then it loads without error and both fields take their defaults —
+    // Then it loads without error and every field takes its default —
     // no migration is needed for rows written before the fields existed.
     assert!(!reloaded.metadata.bare_system_prompt);
     assert_eq!(reloaded.metadata.endpoint_override, None);
+    assert_eq!(reloaded.metadata.decision_model_override, None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn decision_model_override_survives_the_sqlite_column() {
+    // Given a session saved with a decision model override.
+    let (dir, session_id, store) = saved_session_with_storage_fields().await;
+
+    // When reading the raw metadata blob and reloading through the store.
+    let json = raw_metadata_json(&dir, &session_id);
+    let reloaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+
+    // Then the model is in the blob, and the reloaded session carries it.
+    assert_eq!(
+        json["decision_model_override"],
+        serde_json::Value::String("jev".to_owned())
+    );
+    assert_eq!(
+        reloaded.metadata.decision_model_override.as_deref(),
+        Some("jev")
+    );
 }

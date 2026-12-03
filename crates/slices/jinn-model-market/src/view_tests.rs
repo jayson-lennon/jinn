@@ -831,3 +831,76 @@ fn the_flags_cell_renders_the_free_listing_glyph() {
         "the free-listing glyph renders, got: {data_row:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Seed and session markers: the table's MODEL column and the detail title
+// ---------------------------------------------------------------------------
+
+/// Renders the table with one listing and both model facts stamped, and
+/// returns the highlighted data row's text.
+fn table_row_text_with(seed: Option<&str>, session: Option<&str>) -> String {
+    let harness = Harness::new();
+    harness.ui.update(|s| {
+        s.seed_model = seed.map(str::to_owned);
+        s.session_model = session.map(str::to_owned);
+    });
+    harness.data.update(|d| d.rows = vec![plain_row()]);
+    let popup = ratatui::layout::Rect::new(5, 2, 80, 10);
+    let buffer = harness.render(popup, 90, 100);
+    let y = (popup.y + 4..popup.y + popup.height)
+        .find(|y| row_text(&buffer, *y, popup.width).contains("a/plain"))
+        .expect("the listing row renders");
+    row_text(&buffer, y, popup.width)
+}
+
+#[rstest::rstest]
+#[test]
+fn the_seed_models_table_row_leads_with_the_star() {
+    // Given the seed model is the one listing, and no session model.
+    // When the table renders.
+    let text = table_row_text_with(Some("openrouter/a/plain"), None);
+
+    // Then its row carries the star and not the circle.
+    assert!(text.contains('\u{2605}'), "got {text:?}");
+    assert!(!text.contains('\u{25cf}'), "got {text:?}");
+}
+
+#[rstest::rstest]
+#[test]
+fn the_session_models_table_row_leads_with_the_circle() {
+    // Given the session model is the one listing, and no seed.
+    // When the table renders.
+    let text = table_row_text_with(None, Some("openrouter/a/plain"));
+
+    // Then its row carries the circle and not the star.
+    assert!(text.contains('\u{25cf}'), "got {text:?}");
+    assert!(!text.contains('\u{2605}'), "got {text:?}");
+}
+
+#[rstest::rstest]
+#[test]
+fn the_detail_title_marks_the_seed_model_with_the_star() {
+    // Given detail mode on a listing that is the seed model, with its
+    // detail already fetched so the page renders.
+    let harness = Harness::new();
+    harness.data.update(|d| {
+        d.rows = vec![plain_row()];
+        d.detail = Some(jinn_model_market_msg::MarketDetail {
+            model_id: "openrouter/z/mod".to_owned(),
+            endpoints: Vec::new(),
+            pinned_endpoint: Some("tag-a".to_owned()),
+        });
+    });
+    harness.ui.update(|s| {
+        s.seed_model = Some("openrouter/z/mod".to_owned());
+        s.enter_detail("openrouter/z/mod".to_owned());
+    });
+    let popup = ratatui::layout::Rect::new(5, 2, 80, 10);
+
+    // When the popup renders.
+    let buffer = harness.render(popup, 90, 100);
+    let title = row_text(&buffer, popup.y, popup.width);
+
+    // Then the title line carries the star beside the model's name.
+    assert!(title.contains('\u{2605}'), "got {title:?}");
+}

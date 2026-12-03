@@ -309,11 +309,17 @@ pub struct SessionStorageFields {
     #[serde(default)]
     pub bare_system_prompt: bool,
     /// The routing tag this session sends every turn through, when the
-    /// caller asked for one. `None` means the model's pinned default.
+    /// caller asked for one. `None` means the model's seeded endpoint.
     /// Persisted with the session, so a reloaded session routes the same
     /// way it was built to.
     #[serde(default)]
     pub endpoint_override: Option<String>,
+    /// The decision model this session's `decide` calls use when the call
+    /// names none, when the session has one of its own. `None` means the
+    /// seed decides. Persisted with the session, so a reloaded session
+    /// decides the same way it was built to.
+    #[serde(default)]
+    pub decision_model_override: Option<String>,
 }
 
 impl Default for SessionStorageFields {
@@ -324,6 +330,7 @@ impl Default for SessionStorageFields {
             persist: true,
             bare_system_prompt: false,
             endpoint_override: None,
+            decision_model_override: None,
         }
     }
 }

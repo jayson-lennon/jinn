@@ -253,12 +253,12 @@ pub enum ClientMsg {
         /// The sort the endpoint rows answer.
         view: DetailViewBody,
     },
-    /// Switch the active session's model to `model_id`, and pin — or
+    /// Switch the active session's model to `model_id`, and seed — or
     /// with a `None` tag, clear — its OpenRouter routing endpoint.
     MarketUse {
         /// The full listing id.
         model_id: String,
-        /// The routing tag to pin, or `None` for auto-route.
+        /// The routing tag to seed, or `None` for auto-route.
         tag: Option<String>,
     },
     /// Drop every market cache and refetch. The rows land as pushes.
