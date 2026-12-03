@@ -13,6 +13,7 @@ use std::time::Duration;
 use jinn_app_state::AppState;
 use jinn_chat_input_msg::EnqueueUserMessage;
 use jinn_config::testutil::config_layer;
+use jinn_core_types::AlloyStrategy;
 use jinn_core_types::ChatEntryKind;
 use jinn_core_types::FilterMode;
 use jinn_core_types::ModelSelection;
@@ -55,6 +56,7 @@ use crate::run::handle_run;
 
 /// The model the fixture registry knows, as an expanded id.
 const MODEL: &str = "testprov/testmodel";
+const MODEL2: &str = "testprov/testmodel2";
 
 /// A request with exactly a prompt and a model — the minimal request —
 /// for the tests that vary one field.
@@ -64,7 +66,7 @@ fn base_request() -> RunRequest {
         tools: None,
         skills: None,
         mcp: BTreeSet::new(),
-        model: MODEL.to_owned(),
+        model: Some(MODEL.to_owned()),
         endpoint: None,
         persona: None,
         reasoning_effort: None,
@@ -80,7 +82,7 @@ fn base_request() -> RunRequest {
 fn provider_entry() -> ProviderEntry {
     ProviderEntry {
         backend: "ollama".to_owned(),
-        models: vec!["testmodel".to_owned()],
+        models: vec!["testmodel".to_owned(), "testmodel2".to_owned()],
         base_url: None,
         api_key_env: None,
         requires_key: false,
@@ -216,14 +218,24 @@ impl RecordingFixture {
 /// Inserts a session on `MODEL` and makes it active, so inheritance
 /// tests have something a run must not pick up.
 fn seed_active_session(state: &State) -> SessionId {
+    seed_active_session_on(state, MODEL)
+}
+
+/// A session on `model`, made active; its id is returned.
+fn seed_active_session_on(state: &State, model: &str) -> SessionId {
     let mut session = ChatSessionState::new();
-    session.set_model(ModelSelection::Single(MODEL.to_owned()));
+    session.set_model(ModelSelection::Single(model.to_owned()));
     let id = session.session_id().clone();
     state.with_session(|view| {
         view.session.map().insert(session);
     });
     state.write().session.set_active(id.clone());
     id
+}
+
+/// The instance's seed model, set to `model`.
+fn seed_last_model(state: &State, model: &str) {
+    state.write().frontend.app_state.last_model = Some(ModelSelection::Single(model.to_owned()));
 }
 
 fn allow(names: &[&str]) -> NameFilter {
@@ -668,7 +680,7 @@ async fn run_rejects_unknown_model() {
     // Given a request naming a model the registry does not know.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
-    request.model = "nope/nope".to_owned();
+    request.model = Some("nope/nope".to_owned());
 
     // When building the session.
     let result = build_session(&fixture.ctx, &request, None).await;
@@ -750,7 +762,7 @@ async fn run_endpoint_knob_routes_through_the_named_tag() {
     // Given a model whose endpoints include the tag the request names.
     let fixture = fixture_listing(&["gmicloud/fp8", "pearl/flex"]).await;
     let mut request = base_request();
-    request.model = MODEL.to_owned();
+    request.model = Some(MODEL.to_owned());
     request.endpoint = Some("pearl/flex".to_owned());
 
     // When building the session.
@@ -768,7 +780,7 @@ async fn run_without_the_endpoint_knob_leaves_the_pin_in_charge() {
     // Given a model with endpoints, and a request that names none.
     let fixture = fixture_listing(&["gmicloud/fp8"]).await;
     let mut request = base_request();
-    request.model = MODEL.to_owned();
+    request.model = Some(MODEL.to_owned());
 
     // When building the session.
     let run = build_session(&fixture.ctx, &request, None)
@@ -785,7 +797,7 @@ async fn run_rejects_a_tag_not_among_the_models_endpoints() {
     // Given a model with two endpoints, and a request naming a third.
     let fixture = fixture_listing(&["gmicloud/fp8", "pearl/flex"]).await;
     let mut request = base_request();
-    request.model = MODEL.to_owned();
+    request.model = Some(MODEL.to_owned());
     request.endpoint = Some("azure/flex".to_owned());
 
     // When building the session.
@@ -807,7 +819,7 @@ async fn run_rejects_the_endpoint_knob_on_a_provider_without_endpoints() {
     // the real path answers an empty list for this provider.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
-    request.model = MODEL.to_owned();
+    request.model = Some(MODEL.to_owned());
     request.endpoint = Some("anywhere".to_owned());
 
     // When building the session.
@@ -828,7 +840,7 @@ async fn run_rejects_the_endpoint_knob_when_the_list_cannot_be_read() {
         Err("openrouter: connection refused".to_owned())
     }));
     let mut request = base_request();
-    request.model = MODEL.to_owned();
+    request.model = Some(MODEL.to_owned());
     request.endpoint = Some("gmicloud/fp8".to_owned());
 
     // When building the session.
@@ -843,19 +855,131 @@ async fn run_rejects_the_endpoint_knob_when_the_list_cannot_be_read() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn run_rejects_a_request_that_names_no_model() {
-    // Given an active session on MODEL — the one thing a run might have
-    // inherited — and a request naming no model.
+async fn run_rejects_a_request_whose_model_is_an_empty_string() {
+    // Given a request whose model is present but blank.
     let fixture = Fixture::new("").await;
-    seed_active_session(&fixture.state);
     let mut request = base_request();
-    request.model = String::new();
+    request.model = Some(String::new());
 
     // When building the session.
     let result = build_session(&fixture.ctx, &request, None).await;
 
-    // Then the refusal is the no-model one, not a silent inherit.
+    // Then the refusal names the blank, and nothing is inherited in its place.
     assert!(matches!(result, Err(RunError::EmptyModel)));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_without_a_model_uses_the_calling_sessions_model() {
+    // Given a caller session on MODEL2 and a request naming no model.
+    let fixture = Fixture::new("").await;
+    let caller = seed_active_session_on(&fixture.state, MODEL2);
+    let mut request = base_request();
+    request.model = None;
+
+    // When building the session for that caller.
+    let built = build_session(&fixture.ctx, &request, Some(caller))
+        .await
+        .expect("the caller's model resolves");
+
+    // Then the run's model is the caller's.
+    assert_eq!(
+        built.session.profile().model,
+        ModelSelection::Single(MODEL2.to_owned())
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_without_a_model_uses_one_member_of_the_calling_sessions_alloy() {
+    // Given a caller session running an alloy whose next model is MODEL.
+    let fixture = Fixture::new("").await;
+    let alloy = ModelSelection::Alloy {
+        models: vec![MODEL.to_owned(), MODEL2.to_owned()],
+        strategy: AlloyStrategy::RoundRobin { index: 0 },
+    };
+    let caller = seed_active_session_on(&fixture.state, MODEL);
+    fixture.state.with_session(|view| {
+        view.session
+            .map()
+            .get_mut(&caller)
+            .expect("the caller")
+            .set_model(alloy);
+    });
+    let mut request = base_request();
+    request.model = None;
+
+    // When building the session for that caller.
+    let built = build_session(&fixture.ctx, &request, Some(caller))
+        .await
+        .expect("the alloy's next member resolves");
+
+    // Then the run is a single model — the member the caller would use next.
+    assert_eq!(
+        built.session.profile().model,
+        ModelSelection::Single(MODEL.to_owned())
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_without_a_model_or_caller_uses_the_seed_model() {
+    // Given a seeded model, and a request with no model and no caller.
+    let fixture = Fixture::new("").await;
+    seed_last_model(&fixture.state, MODEL);
+    let mut request = base_request();
+    request.model = None;
+
+    // When building the session.
+    let built = build_session(&fixture.ctx, &request, None)
+        .await
+        .expect("the seed resolves");
+
+    // Then the run's model is the seed.
+    assert_eq!(
+        built.session.profile().model,
+        ModelSelection::Single(MODEL.to_owned())
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_with_no_model_anywhere_is_refused_naming_the_ladder() {
+    // Given no caller, no seed, and a request naming no model.
+    let fixture = Fixture::new("").await;
+    let mut request = base_request();
+    request.model = None;
+
+    // When building the session.
+    let result = build_session(&fixture.ctx, &request, None).await;
+
+    // Then the refusal is NoModel — never a silent run on something else.
+    assert!(matches!(result, Err(RunError::NoModel)));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn run_without_an_endpoint_takes_the_calling_sessions_route() {
+    // Given a caller routed through its own endpoint, and a request naming none.
+    let fixture = Fixture::new("").await;
+    let caller = seed_active_session_on(&fixture.state, MODEL);
+    fixture.state.with_session(|view| {
+        view.session
+            .map()
+            .get_mut(&caller)
+            .expect("the caller")
+            .set_endpoint_override(Some("anthropic".to_owned()));
+    });
+    let mut request = base_request();
+    request.endpoint = None;
+
+    // When building the session for that caller.
+    let built = build_session(&fixture.ctx, &request, Some(caller))
+        .await
+        .expect("the caller's route resolves");
+
+    // Then the run is routed through the caller's endpoint.
+    assert_eq!(built.session.endpoint_override(), Some("anthropic"));
 }
 
 // ---------------------------------------------------------------------------

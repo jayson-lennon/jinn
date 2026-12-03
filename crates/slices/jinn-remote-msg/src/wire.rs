@@ -192,8 +192,11 @@ pub struct RunRequest {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub mcp: BTreeSet<String>,
     /// The model, as an expanded `provider/model` id or a configured
-    /// alias. Required.
-    pub model: String,
+    /// alias. Optional: absent, the run uses the calling session's model
+    /// when `X-Jinn-Session` names one, else the instance's seed model, and
+    /// is refused only when neither exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The routing endpoint tag the run's model must already seed. A seed
     /// is a per-model default in `providers.toml`, so this field can
     /// only confirm the seed, never set one; a tag the model does not
@@ -296,7 +299,7 @@ mod tests {
                 names: ["rust-programming".to_owned()].into_iter().collect(),
             }),
             mcp: ["github".to_owned()].into_iter().collect(),
-            model: "openrouter/anthropic/claude-sonnet-4".to_owned(),
+            model: Some("openrouter/anthropic/claude-sonnet-4".to_owned()),
             endpoint: Some("anthropic".to_owned()),
             persona: Some("reviewer".to_owned()),
             reasoning_effort: Some(ReasoningEffort::High),
@@ -335,16 +338,15 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn a_run_request_without_a_model_is_refused_by_the_wire() {
+    fn a_run_request_without_a_model_parses_with_the_model_absent() {
         // Given a JSON body with a prompt and no model.
         let raw = r#"{"prompt":"hello"}"#;
 
         // When parsing.
-        let result: Result<RunRequest, _> = serde_json::from_str(raw);
+        let request: RunRequest = serde_json::from_str(raw).expect("a prompt alone parses");
 
-        // Then the wire refuses it: model is required, never inherited.
-        let error = result.expect_err("model is required on the wire");
-        assert!(error.to_string().contains("model"), "{error}");
+        // Then the model is absent, for the instance to resolve from the caller or the seed.
+        assert_eq!(request.model, None);
     }
 
     #[rstest::rstest]
@@ -353,7 +355,7 @@ mod tests {
         // Given a request with only the static-section knob on.
         let request = RunRequest {
             prompt: "hi".to_owned(),
-            model: "m".to_owned(),
+            model: Some("m".to_owned()),
             static_section: Some(true),
             context_files: None,
             tools: None,

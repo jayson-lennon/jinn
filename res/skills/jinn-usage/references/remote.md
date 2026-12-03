@@ -65,14 +65,20 @@ Errors are named sentences, exit 1: unknown `--session`, unknown
 `jinn remote run` sends a prompt and a model — plus whatever else you
 name: a tool set, a skill set, MCP servers, a persona — and **waits for
 the reply**. The instance builds a fresh session for it, runs the turn,
-and archives the session once the reply is out. **Nothing is
-inherited**: a run starts as the bare model, and every knob you omit
+and archives the session once the reply is out. **Only the
+model and the route are inherited**: omit `--model` and the run uses the
+calling session's model (found through `JINN_SESSION_ID`), else the
+instance's seed model; omit `--endpoint` and it takes the calling
+session's own route, else the model's seed. Every other knob you omit
 means *none of that thing*. The reply text goes to **stdout**; one
 outcome line goes to **stderr**. Exit is 0 on success, 1 on an error or a
 timeout, 2 on a bad flag.
 
 ```bash
-# The minimum: a prompt and a model — the bare model, nothing else.
+# The minimum: a prompt alone — the seed model, the bare model, nothing else.
+jinn remote run --prompt "hello world"
+
+# Or name the model for this one run.
 jinn remote run --prompt "hello world" --model zai/glm-5.3-flash
 
 # Add an allow-list of tools.
@@ -90,7 +96,7 @@ some-cmd | jinn remote run --prompt-file - \
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | `--prompt <text>`         | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error       |
 | `--prompt-file <path>`    | Read the prompt from this file; `-` reads stdin                                                 |
-| `--model <id>`            | **Required.** An expanded `provider/model` id or a configured alias                              |
+| `--model <id>`            | Optional. Absent = the calling session's model, else the seed model. An id or a configured alias |
 | `--tools <mode:names>`    | `allow:read,grep` or `deny:bash` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
 | `--skills <mode:names>`   | Same shape for the skill filter; absent = no skills                                             |
 | `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
@@ -111,10 +117,11 @@ the sidebar (and the web UI's rail) for the length of its turn, then moves
 to the Archive picker. Nothing in the TUI or the page moves to it: the
 active session and the viewed session stay where you left them.
 
-**`--endpoint` is a selector; the seed is the default.** An endpoint seed is
-a per-model value in `providers.toml`. Without the flag the run routes
-through it; with the flag it routes through the named tag for this one
-request, whatever the seed says. The tag must be one of the model's —
+**`--endpoint` is a selector.** An endpoint seed is a per-model value in
+`providers.toml`. Without the flag the run takes the calling session's
+own route when it chose one, else routes through the seed; with the flag
+it routes through the named tag for this one request, whatever either
+says. The tag must be one of the model's —
 `jinn remote endpoints <model>` lists them — and a model whose provider
 has no endpoints refuses the flag. The flag is optional and most runs
 omit it.
@@ -171,7 +178,12 @@ The send body is `{"session_id": …, "text": …, "mode": "queue"|"steer"}`;
 ```bash
 PORT=$(jinn remote instances | awk 'NR==2{print $2}')
 
-# The minimum: a prompt and a model.
+# The minimum: a prompt alone — the seed model.
+curl -s -X POST http://127.0.0.1:$PORT/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"hello world"}'
+
+# With a model named for this one run.
 curl -s -X POST http://127.0.0.1:$PORT/run \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"hello world","model":"zai/glm-5.3-flash"}'
@@ -183,13 +195,14 @@ curl -s -X POST http://127.0.0.1:$PORT/run \
   -d '{"prompt":"summarize this","model":"openrouter/anthropic/claude-sonnet-4","tools":{"mode":"allow","names":["read","grep"]},"persona":"reviewer"}'
 ```
 
-The body is the `RunRequest`. **`prompt` and `model` are required;
-every other field is a knob you add, and absent means none of it:**
+The body is the `RunRequest`. **`prompt` is required; `model` is
+optional** (absent: the caller's model, else the seed); every other
+field is a knob you add, and absent means none of it:
 
 | Field               | Shape                                             | Absent means         |
 | ------------------- | ------------------------------------------------- | -------------------- |
 | `prompt`            | string, required, non-blank                       | —                    |
-| `model`             | string: an expanded id or an alias. **Required**  | —                    |
+| `model`             | string: an expanded id or an alias. Optional       | the caller's model, else the seed |
 | `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
 | `mcp`               | `[name, …]`                                       | no server            |
 | `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |

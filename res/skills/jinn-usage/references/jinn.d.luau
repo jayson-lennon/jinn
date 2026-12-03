@@ -47,9 +47,10 @@ export type RunKnobs = {
 	--- Absent means none.
 	mcp: { string }?,
 
-	--- The routing tag to send this run through, instead of the model's
-	--- seeded endpoint. A selector: absent means the seed (the session sets
-	--- it, no work needed), present means that tag. Learn the names with
+	--- The routing tag to send this run through. A selector: absent means
+	--- the calling session's own route when it chose one, else the model's
+	--- seeded endpoint (the session sets it, no work needed); present means
+	--- that tag. Learn the names with
 	--- `jinn remote endpoints <model>`. A tag not among the model's is a
 	--- 400 listing the known ones; a model whose provider has no endpoints
 	--- (zai, subscriptions) refuses the knob outright.
@@ -77,9 +78,13 @@ export type RunKnobs = {
 	timeout_secs: number?,
 }
 
---- One provider request. `model` and `prompt` are required; a missing one
---- raises naming the field before any request is sent.
-export type LlmRequest = { model: string, prompt: string } & RunKnobs
+--- One provider request. `prompt` is required; a missing one raises
+--- naming the field before any request is sent. `model` is optional:
+--- absent, the body carries no model key and the instance runs on the
+--- calling session's model (found through `JINN_SESSION_ID`), else the
+--- instance's seed model, and refuses the call only when neither exists.
+--- An alloy caller resolves to the one member it would use next.
+export type LlmRequest = { prompt: string, model: string? } & RunKnobs
 
 --- What a successful request returns. `session_id` is the archived session
 --- the run created — real, parented to the launching session, fetchable
