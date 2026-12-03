@@ -198,6 +198,7 @@ print(reply.text)
 - Web interface
 - `AGENTS.md` and `~/.agents` skill discovery
 - Live configuration reload
+- Decision model support
 - Custom prompts inlined with `#prompt-name`
 - [System prompt](#system-prompt) configuration
 - MCP server support (`stdout`, local HTTP, and remote HTTP transports)
