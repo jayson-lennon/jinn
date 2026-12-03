@@ -35,6 +35,7 @@ fn make_picker_entry(
         is_available,
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: default_theme(),
     }
@@ -136,4 +137,66 @@ fn provider_name_match_appears_in_highlighted_row() {
         text.contains('o'),
         "highlighted row should contain 'o' from provider name"
     );
+}
+
+#[rstest::rstest]
+fn a_row_with_both_marks_leads_with_star_then_circle() {
+    // Given an entry that is both the seed and the session's model.
+    let mut entry = make_picker_entry("m1", "acme", true, false);
+    entry.is_seed = true;
+    entry.is_active = true;
+
+    // When rendering the row.
+    let line = entry.render_row(false);
+
+    // Then the cells after the alloy checkbox column are the seed and
+    // session markers, in that order.
+    let text: String = line
+        .spans
+        .iter()
+        .skip(1)
+        .take(2)
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(text, "\u{2605} \u{25cf} ");
+}
+
+#[rstest::rstest]
+fn a_row_with_no_marks_leads_with_two_blank_cells() {
+    // Given an entry that is neither the seed nor the session's model.
+    let entry = make_picker_entry("m1", "acme", true, false);
+
+    // When rendering the row.
+    let line = entry.render_row(false);
+
+    // Then the two cells after the checkbox column are blank, keeping the
+    // row's text in column.
+    let text: String = line
+        .spans
+        .iter()
+        .skip(1)
+        .take(2)
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(text, "    ");
+}
+
+#[rstest::rstest]
+fn a_seed_only_row_leads_with_star_then_blank() {
+    // Given an entry that is the seed but not the session's model.
+    let mut entry = make_picker_entry("m1", "acme", true, false);
+    entry.is_seed = true;
+
+    // When rendering the row.
+    let line = entry.render_row(false);
+
+    // Then only the first marker cell carries a glyph.
+    let text: String = line
+        .spans
+        .iter()
+        .skip(1)
+        .take(2)
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(text, "\u{2605}   ");
 }

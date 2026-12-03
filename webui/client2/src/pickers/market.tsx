@@ -1,6 +1,6 @@
 // The OpenRouter model market: compare prices and benchmark scores across
-// the catalog, then switch to a model — and pin one of its endpoints — from
-// its detail page.
+// the catalog, then switch to a model — and seed one of its endpoints for
+// new sessions — from its detail page.
 //
 // The purpose is comparison, so the rows are a table and every metric sits
 // at the same x-position in every row. A phone in portrait has half the
@@ -47,7 +47,7 @@ const DETAIL_COLUMNS: readonly { sort: DetailSort; label: string; cell: string }
 
 /** The market modal: the list page, or one model's detail page. */
 export function MarketModal(props: { store: ClientStore; send: Send; onClose: () => void }): JSX.Element {
-  const pinned = (): string | null => props.store.state.marketPinnedId;
+  const detailOpen = (): string | null => props.store.state.marketDetailId;
   let filterTimer: number | null = null;
 
   // Escape steps back on the detail page and closes on the list. The
@@ -56,7 +56,7 @@ export function MarketModal(props: { store: ClientStore; send: Send; onClose: ()
   const onKeydown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
-    if (pinned() !== null) back(); else props.onClose();
+    if (detailOpen() !== null) back(); else props.onClose();
   };
   document.addEventListener('keydown', onKeydown);
   onCleanup(() => document.removeEventListener('keydown', onKeydown));
@@ -107,7 +107,7 @@ export function MarketModal(props: { store: ClientStore; send: Send; onClose: ()
 
   const openDetail = (row: MarketRow): void => {
     props.store.set((s) => {
-      s.marketPinnedId = row.id;
+      s.marketDetailId = row.id;
       s.marketDetailView = DEFAULT_DETAIL_VIEW;
       s.marketEndpoints = [];
       // A first open waits on PROJ, the default sort's header.
@@ -119,7 +119,7 @@ export function MarketModal(props: { store: ClientStore; send: Send; onClose: ()
 
   const back = (): void => {
     props.store.set((s) => {
-      s.marketPinnedId = null;
+      s.marketDetailId = null;
       s.marketEndpoints = [];
       s.marketDetailSorting = null;
       s.marketModelFacts = null;
@@ -130,12 +130,12 @@ export function MarketModal(props: { store: ClientStore; send: Send; onClose: ()
   const sorting = (): MarketSort | null => props.store.state.marketSorting;
   const rows = () => props.store.state.marketRows;
   const detailRow = (): MarketRow | undefined =>
-    rows().find((row) => row.id === pinned());
+    rows().find((row) => row.id === detailOpen());
 
   return (
     <div class="market-modal" role="dialog" aria-label="OpenRouter Model Market" data-testid="market-modal">
       <Show
-        when={pinned() === null}
+        when={detailOpen() === null}
         fallback={
           <MarketDetail
             store={props.store}
@@ -309,7 +309,7 @@ function MarketDetail(props: {
     chosen() ?? endpoints().find((endpoint) => endpoint.is_default);
 
   const use = (): void => {
-    const modelId = props.store.state.marketPinnedId;
+    const modelId = props.store.state.marketDetailId;
     if (modelId === null) return;
     const endpoint = selected();
     props.send({ type: 'market_use', model_id: modelId, tag: endpoint?.tag ?? null });
@@ -323,7 +323,7 @@ function MarketDetail(props: {
   const detailView = (): DetailView => props.store.state.marketDetailView;
   const detailSorting = (): DetailSort | null => props.store.state.marketDetailSorting;
   const sortDetail = (sort: DetailSort): void => {
-    const modelId = props.store.state.marketPinnedId;
+    const modelId = props.store.state.marketDetailId;
     if (modelId === null) return;
     const view = nextDetailSort(detailView(), sort);
     props.store.set((s) => {
@@ -345,14 +345,14 @@ function MarketDetail(props: {
     return out;
   };
   // The Use button is a no-op when the model is already the session's
-  // and the pin would not change: the highlighted endpoint equals the
-  // model's pinned tag (a null highlight means auto-route). Highlighting
-  // any other endpoint still changes the pin, so it stays enabled there.
+  // and the seed would not change: the highlighted endpoint equals the
+  // model's seeded tag (a null highlight means auto-route). Highlighting
+  // any other endpoint still changes the seed, so it stays enabled there.
   const useIsNoop = (): boolean => {
     const current = row();
     if (current === undefined || !current.is_active) return false;
-    const pinned = props.store.state.marketModelFacts?.pinned_tag ?? null;
-    return (selected()?.tag ?? null) === pinned;
+    const seeded = props.store.state.marketModelFacts?.pinned_tag ?? null;
+    return (selected()?.tag ?? null) === seeded;
   };
   const popoutHref = (): string => {
     const current = row();

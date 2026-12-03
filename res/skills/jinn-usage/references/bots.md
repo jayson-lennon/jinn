@@ -286,7 +286,7 @@ Notes on the less obvious fields:
   pin, so every entry restores under the role it was saved with.
   Only `user` and `assistant` entries are saved; the save skips pinned
   tool results.
-- `endpoint` records the OpenRouter routing slug a run was pinned to.
+- `endpoint` records the OpenRouter routing slug a run was routed through.
   Routing itself is resolved per model from `[[endpoint_defaults]]` in
   `providers.toml` at dispatch time (see
   `models-and-providers.md`). Saves omit this field; it exists
@@ -415,4 +415,4 @@ itself untouched.
   `[[bot.entry]]` snippet
 - `context-management.md`: what pinning and forced-exclusion mean for a
   `reset` run
-- `models-and-providers.md`: endpoint pinning and reasoning effort
+- `models-and-providers.md`: endpoint seeds and reasoning effort

@@ -152,81 +152,8 @@ pub fn wrap_entries(entries: Vec<ProviderPickerEntry>) -> Vec<PickerEntry<Provid
     jinn_picker::make_items_with_hooks(
         entries,
         jinn_picker::PickerItemHooks::new()
-            .row(provider_row)
+            .row(jinn_provider_selection_msg::provider_row)
             .search(search_text),
-    )
-}
-
-/// Renders one row: the ✓ marker (alloy members), a status prefix
-/// (✗ unavailable / → alias / * remote), the model name, and the provider name
-/// in parens. Filter matches highlight the model and provider portions
-/// separately — byte offsets from the search text `"{model} {provider_name}"`
-/// split at the separator.
-fn provider_row(
-    entry: &ProviderPickerEntry,
-    ctx: &jinn_picker::RowCtx<'_>,
-) -> ratatui::text::Line<'static> {
-    use jinn_picker::picker_style::{selected_style, split_match_indices};
-    use ratatui::style::Style;
-    use ratatui::text::Span;
-
-    let selection_marker = if entry.selected {
-        Span::styled(
-            "\u{2713} ".to_owned(),
-            Style::default().fg(entry.theme.picker_active_marker),
-        )
-    } else {
-        Span::styled("  ".to_owned(), Style::default())
-    };
-
-    let status_prefix = if !entry.is_available {
-        "\u{2717} "
-    } else if entry.is_alias {
-        "\u{2192} "
-    } else if entry.is_remote {
-        "* "
-    } else {
-        "  "
-    };
-
-    let label_style = if entry.is_available {
-        selected_style(ctx.is_selected, &entry.theme)
-    } else {
-        Style::default().fg(entry.theme.muted_text)
-    };
-    let highlight_bg = entry.theme.picker_highlight_bg;
-
-    let (model_indices, provider_indices) =
-        split_match_indices(ctx.match_ranges, entry.model.len());
-
-    let mut spans = Vec::new();
-    if entry.is_alias {
-        spans.push(Span::styled(
-            format!("{}{} \u{2192} ", status_prefix, entry.name),
-            label_style,
-        ));
-    } else {
-        spans.push(Span::styled(status_prefix.to_owned(), label_style));
-    }
-    spans.extend(jinn_selection_widget::highlight_text_with_bg(
-        &entry.model,
-        label_style,
-        &model_indices,
-        highlight_bg,
-    ));
-    spans.push(Span::styled(" (".to_owned(), label_style));
-    spans.extend(jinn_selection_widget::highlight_text_with_bg(
-        &entry.provider_name,
-        label_style,
-        &provider_indices,
-        highlight_bg,
-    ));
-    spans.push(Span::styled(")".to_owned(), label_style));
-
-    ratatui::text::Line::from(
-        std::iter::once(selection_marker)
-            .chain(spans)
-            .collect::<Vec<_>>(),
     )
 }
 

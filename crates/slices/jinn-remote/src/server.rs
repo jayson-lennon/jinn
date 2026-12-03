@@ -131,7 +131,7 @@ struct EndpointsQuery {
 }
 
 /// `GET /endpoints?model=<id>` — the routing tags a model can be sent
-/// through, and the pinned one. An unknown model answers the JSON error
+/// through, and the seeded one. An unknown model answers the JSON error
 /// body with a 400; a lookup failure answers 400 naming the source, so a
 /// client never mistakes an unreadable list for an empty one.
 async fn endpoints(

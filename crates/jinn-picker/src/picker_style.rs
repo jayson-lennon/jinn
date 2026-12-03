@@ -19,6 +19,52 @@ pub fn active_marker(is_active: bool, theme: &Theme) -> Span<'static> {
     )
 }
 
+/// The seed marker: `★` on the row whose value new sessions start from.
+pub const SEED_MARKER: &str = "\u{2605}";
+/// The session marker: `●` on the row whose value this session uses.
+pub const SESSION_MARKER: &str = "\u{25cf}";
+
+/// The two marker cells every seed/session picker row leads with: `(seed, session)`.
+///
+/// A session uses its own **session** value when it has one, otherwise the
+/// **seed**. `★` marks the seed row, `●` the session row, and a row can carry
+/// both at once. Each cell is the glyph followed by a space, or two spaces
+/// when the fact does not hold, so every row's text starts at the same column.
+/// The glyphs differ by shape class so they stay tellable apart at small font
+/// sizes.
+#[must_use]
+pub fn picker_markers(seed: bool, session: bool, theme: &Theme) -> (Span<'static>, Span<'static>) {
+    let seed_span = Span::styled(
+        if seed {
+            format!("{SEED_MARKER} ")
+        } else {
+            "  ".to_owned()
+        },
+        if seed {
+            Style::default()
+                .fg(theme.picker_active_marker)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        },
+    );
+    let session_span = Span::styled(
+        if session {
+            format!("{SESSION_MARKER} ")
+        } else {
+            "  ".to_owned()
+        },
+        if session {
+            Style::default()
+                .fg(theme.accent_action)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        },
+    );
+    (seed_span, session_span)
+}
+
 /// Returns the style for selected items (primary text on selected background).
 pub fn selected_style(is_selected: bool, theme: &Theme) -> Style {
     if is_selected {

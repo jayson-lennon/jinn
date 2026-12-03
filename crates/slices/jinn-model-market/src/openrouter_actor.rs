@@ -642,7 +642,7 @@ impl OpenRouterMarketActor {
 
     /// Writes an endpoint-detail load into the data cell.
     ///
-    /// The model's pinned endpoint is stamped here rather than looked up at
+    /// The model's seeded endpoint is stamped here rather than looked up at
     /// render: the pin lives in the registry behind `Services`, which the
     /// view cannot reach, and this is the one moment both the detail and the
     /// registry are in hand. The detail rows then mark it with the same

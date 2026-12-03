@@ -1,7 +1,10 @@
 //! The `jinn.llm` capability: one provider request per call.
 //!
-//! `jinn.llm.request{ model = …, prompt = …, <knobs> }` posts to the
-//! launching instance's `POST /run` and hands back the reply. It rides
+//! `jinn.llm.request{ prompt = …, model = …?, <knobs> }` posts to the
+//! launching instance's `POST /run` and hands back the reply. `model` is
+//! optional: left out, the body carries no model key and the instance runs
+//! on the calling session's model, else its seed, refusing only when
+//! neither exists. It rides
 //! [`super::http::run_request`] so the `JINN_PORT` resolution and the
 //! `X-Jinn-Session` header come for free, and it folds the HTTP ceremony a
 //! script would otherwise repeat: no url, no status check, no `outcome`
@@ -137,12 +140,12 @@ fn run_llm_decide(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<T
 /// The one call: validate, build the `/run` body from the table's knobs,
 /// send, and unwrap.
 fn run_llm_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<Table> {
-    let model: String = required_string(request, "model")?;
+    let model = optional_string(request, "model")?;
     let prompt: String = required_string(request, "prompt")?;
     let turn_timeout =
         optional_number(request, "timeout_secs")?.unwrap_or(DEFAULT_TURN_TIMEOUT_SECS);
 
-    let body = build_body(lua, request, &model, &prompt)?;
+    let body = build_body(lua, request, model.as_deref(), &prompt)?;
     let body = super::json::to_json(&Value::Table(body)).map_err(|error| {
         mlua::Error::runtime(format!("cannot encode the request body: {error}"))
     })?;
@@ -226,6 +229,18 @@ fn required_string(table: &Table, field: &'static str) -> mlua::Result<String> {
     }
 }
 
+/// An optional string field: `None` when absent, named if present but not a
+/// string.
+fn optional_string(table: &Table, field: &'static str) -> mlua::Result<Option<String>> {
+    match table.get::<Value>(field)? {
+        Value::Nil => Ok(None),
+        Value::String(s) => Ok(Some(s.to_str()?.to_owned())),
+        _ => Err(mlua::Error::runtime(format!(
+            "`jinn.llm.request` needs `{field}` as a string"
+        ))),
+    }
+}
+
 /// An optional integer field, named if present but not a number.
 fn optional_number(table: &Table, field: &'static str) -> mlua::Result<Option<u64>> {
     match table.get::<Value>(field)? {
@@ -241,9 +256,18 @@ fn optional_number(table: &Table, field: &'static str) -> mlua::Result<Option<u6
 /// table verbatim. No translation: a Lua table for `tools` is encoded as
 /// the JSON `/run` expects, and a shape `/run` would refuse is refused by
 /// `/run`, not here.
-fn build_body(lua: &Lua, request: &Table, model: &str, prompt: &str) -> mlua::Result<Table> {
+fn build_body(
+    lua: &Lua,
+    request: &Table,
+    model: Option<&str>,
+    prompt: &str,
+) -> mlua::Result<Table> {
     let body = lua.create_table()?;
-    body.raw_set("model", model)?;
+    // An absent `model` is left out of the body, never sent as `null`: the
+    // instance resolves it from the calling session, then its seed.
+    if let Some(model) = model {
+        body.raw_set("model", model)?;
+    }
     body.raw_set("prompt", prompt)?;
     for knob in [
         "tools",
@@ -468,18 +492,51 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn llm_request_requires_model() {
-        // Given a table with no `model`, and a mock that must not be hit.
+    fn llm_request_without_a_model_sends_a_body_with_no_model_key() {
+        // Given a mock `/run` that answers any body, and a table with no `model`.
         install_crypto_provider();
         let mut server = mockito::Server::new();
-        let mock = server.mock("POST", "/run").expect(0).create();
+        let mock = server
+            .mock("POST", "/run")
+            // The body is matched whole: it carries the prompt and nothing
+            // else — no `model` key at all, not even `null`, which `/run`
+            // would refuse as a blank.
+            .match_body(mockito::Matcher::Json(
+                serde_json::json!({ "prompt": "hello" }),
+            ))
+            .with_status(200)
+            .with_body(r#"{"text":"ok","outcome":"succeeded","session_id":"s"}"#)
+            .create();
         let (caps, _dir) = caps_on(mock_port(&server));
         let (lua, request) = lua_with_llm(&caps);
         let table = lua.create_table().expect("table");
         table.raw_set("prompt", "hello").expect("prompt");
 
         // When calling `jinn.llm.request`.
-        let error = request.call::<Table>(table).expect_err("no model raises");
+        let reply = request.call::<Table>(table).expect("the call succeeds");
+
+        // Then the body sent carried no model, for the instance to resolve.
+        drop(reply);
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_request_refuses_a_model_that_is_not_a_string() {
+        // Given a table whose `model` is a number, and a mock that must not be hit.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server.mock("POST", "/run").expect(0).create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, request) = lua_with_llm(&caps);
+        let table = lua.create_table().expect("table");
+        table.raw_set("model", 7).expect("model");
+        table.raw_set("prompt", "hello").expect("prompt");
+
+        // When calling `jinn.llm.request`.
+        let error = request
+            .call::<Table>(table)
+            .expect_err("a non-string model raises");
 
         // Then the message names the field, and no request was sent.
         assert!(error.to_string().contains("`model`"), "got: {error}");

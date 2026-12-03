@@ -17,7 +17,7 @@ also listed under the `<leader>s` group in the which-key popup (`?`).
 | `<leader>sh` | Theme            | UI theme                                              |
 | `<leader>sr` | Reasoning effort | Model reasoning-effort level                          |
 | `<leader>sd` | Decision model   | The decision model `jinn.llm.decide` uses when a call names none |
-| `<leader>sE` | Endpoint         | OpenRouter routing: the session's route and the model's pin |
+| `<leader>sE` | Endpoint         | OpenRouter routing: the session's route and the model's seed |
 | `<leader>sp` | Project          | Curated project dirs for quick session creation       |
 | `<leader>sl` | Lifecycle        | Lifecycle recipes for new sessions                    |
 | `<leader>sb` | Bot              | Saved bots from `jinn.toml` (`[[bot.entry]]`)         |
@@ -45,20 +45,28 @@ Each picker shows its extra keys in its own which-key overlay. The
 highlights:
 
 - **Model**: `<Tab>` multi-selects models into an **alloy**, `<c-a>` toggles
-  alloy mode, `<c-r>` refreshes the model list from the provider.
+  alloy mode, `<c-r>` refreshes the model list from the provider. `<enter>`
+  switches this session; `<c-enter>` also seeds the model for new sessions.
+- **Persona**: `<enter>` sets this session's persona; `<c-enter>` also seeds
+  it for new sessions.
+- **Reasoning effort**: `<enter>` sets this session's effort; `<c-enter>`
+  also seeds it for new sessions.
 - **Decision model**: lists every decision model the cache knows, filtered
   as you type. `<c-r>` refreshes the list from OpenRouter in place — the
   rows fill in while the picker stays open, and a filter you typed is kept.
-  `<enter>` picks the model `jinn.llm.decide` and the `decide` tool use when
-  a call names none.
+  `<enter>` sets this session's decision model; `<c-enter>` also seeds it for
+  new sessions. `decide` uses the session's model when a call names none.
 - **Model market** (`<leader>so`): searchable table of OpenRouter's catalog
   with per-model performance columns — ECI (Epoch AI, bundled snapshot) and
   VALS (Vals Index, fetched live and cached). Sort with `l`/`h` (cycles
-  PROJ → IN → OUT → CACHE → ECI → VALS → MODEL), reverse with `s`, `<enter>`
-  switches/pins the model, `<enter>` again in detail mode shows pricing and
-  performance detail, `O` opens the highlighted model's openrouter.ai page
-  in your OS default browser. A row with no score for a column shows `#`
-  there.
+  PROJ → IN → OUT → CACHE → ECI → VALS → MODEL), reverse with `s`. On a table
+  row `<enter>` drills into the model and `<c-enter>` switches to it and seeds
+  it; in detail mode `<enter>` switches this session and routes it, and
+  `<c-enter>` also seeds the model and endpoint for new sessions. The MODEL
+  column leads with `★` on the seed model and `●` on this session's, and the
+  detail page's title carries the same markers. `O` opens the highlighted
+  model's openrouter.ai page in your OS default browser. A row with no score
+  for a column shows `#` there.
 - **Tool / Skill**: `<Tab>` toggles the highlighted entry on/off for this
   session. Toggles are per-session and persist for the session; the
   `tool_filter` / `skill_filter` defaults in `jinn.toml` stay as written.
@@ -72,10 +80,10 @@ highlights:
   between live status/logs and the server's tool list (details in
   `mcp-servers.md`).
 - **Endpoint**: `<enter>` routes this session through the highlighted
-  endpoint; `<c-enter>` also pins it as the model's default; either key on
-  "Default (auto-route)" clears what it sets. `<c-r>` re-fetches OpenRouter
-  endpoint listings. A `★` marks the pinned row and a `●` the row this
-  session routes through (see `models-and-providers.md`).
+  endpoint; `<c-enter>` also seeds it as the model's start for new sessions;
+  either key on "Default (auto-route)" clears what it sets. `<c-r>` re-fetches
+  OpenRouter endpoint listings. A `★` marks the seeded row and a `●` the row
+  this session routes through (see `models-and-providers.md`).
 - **Bot**: `<enter>` attaches the highlighted saved bot to the active
   session. `<c-a>` attaches and keeps the picker open. `<c-enter>` spawns it
   as a **standalone** bot (roots its own tree) in its own session and

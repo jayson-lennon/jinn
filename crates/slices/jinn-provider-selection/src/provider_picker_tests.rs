@@ -286,6 +286,8 @@ impl Wired {
         let guard = cell.read();
         let footers = vec![
             crate::provider_picker_render::provider_status(
+                guard.seed_name.as_deref(),
+                &guard.session_name,
                 crate::provider_picker_actions::selected_count(&guard),
                 false,
                 None,
@@ -355,6 +357,26 @@ fn switched_to(recorder: &Recording) -> Option<ModelSelection> {
     Some(switch.provider_id)
 }
 
+/// The model the single published `UpdateAppState` seeds, or `None`.
+fn seeded_model(recorder: &Recording) -> Option<ModelSelection> {
+    let index = recorder
+        .names
+        .borrow()
+        .iter()
+        .position(|n| n.ends_with("UpdateAppState"))?;
+    let payload = recorder.payloads.borrow().get(index)?.clone();
+    let update = serde_json::from_value::<
+        jinn_preferences_config::protocol::app_state_command::UpdateAppState,
+    >(payload)
+    .ok()?;
+    match update.updates.first()? {
+        jinn_preferences_config::protocol::app_state_command::AppStateUpdate::SetLastModel(
+            model,
+        ) => model.clone(),
+        _ => None,
+    }
+}
+
 /// Whether anything named `suffix` was published.
 fn published(result: &jinn_slices::RouteResult, suffix: &str) -> bool {
     result.message_names.iter().any(|n| n.ends_with(suffix))
@@ -374,6 +396,7 @@ fn entry(id: &str, available: bool) -> ProviderPickerEntry {
         is_available: available,
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: jinn_theme::default_theme(),
     }
@@ -741,6 +764,101 @@ async fn confirm_on_an_empty_list_does_nothing() {
     assert_eq!(result.scope_signal, None);
 }
 
+// ── Confirming: session vs seed ─────────────────────────────────────────
+
+#[rstest::rstest]
+#[tokio::test]
+async fn confirm_switches_the_session_without_seeding() {
+    // Given the model picker with the highlight on the first available row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the plain key.
+    let result = wired.fire("confirm-provider-picker");
+
+    // Then no app-state update is published: the seed is untouched.
+    assert!(
+        !published(&result, "UpdateAppState"),
+        "plain confirm must not seed; messages: {:?}",
+        result.message_names
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_switches_the_session_and_seeds() {
+    // Given the model picker with the highlight on the first available row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then both the switch and the app-state update are published.
+    assert!(
+        published(&result, "ProviderSwitch"),
+        "messages: {:?}",
+        result.message_names
+    );
+    assert!(
+        published(&result, "UpdateAppState"),
+        "messages: {:?}",
+        result.message_names
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_publishes_the_seed_before_the_switch() {
+    // Given the model picker with a highlighted row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then the seed write lands first, so a session created the instant the
+    // picker closes already reads the new seed.
+    assert!(matches!(
+        result.message_names.as_slice(),
+        [seed, switch] if seed.ends_with("UpdateAppState") && switch.ends_with("ProviderSwitch")
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_seeds_the_highlighted_model() {
+    // Given the model picker with the highlight on the first available row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then the app-state update seeds that model.
+    assert_eq!(
+        seeded_model(&publish(result)),
+        Some(ModelSelection::Single("m1".to_owned()))
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_closes_the_picker() {
+    // Given the model picker with a highlighted row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then the picker closes.
+    assert_eq!(
+        result.scope_signal,
+        Some(ScopeSignal::PopIf(provider_picker_scope()))
+    );
+}
+
 // ── Alloy ───────────────────────────────────────────────────────────────
 
 #[rstest::rstest]
@@ -1074,4 +1192,135 @@ async fn render_measures_the_viewport_from_the_actual_frame() {
         jinn_provider_selection_msg::provider_picker_state::RESULTS_VIEWPORT_FALLBACK,
         "a viewport equal to the fallback is not a measurement"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Row markers: the seed row and the session row
+// ---------------------------------------------------------------------------
+
+/// A registry with two keyless models under one provider, so the loader has
+/// rows to mark.
+async fn services_with_two_models() -> jinn_kernel::Services {
+    use jinn_provider_config::{
+        EndpointDefault, ProviderEntry, ProviderRegistry, ProviderRegistryService, ProvidersConfig,
+    };
+    let mut services = jinn_kernel::Services::new_fake().await;
+    let entry = || ProviderEntry {
+        backend: "ollama".to_owned(),
+        models: vec!["testmodel".to_owned(), "othermodel".to_owned()],
+        base_url: None,
+        api_key_env: None,
+        requires_key: false,
+        extra_body: None,
+        context_length: None,
+        model_info: Vec::new(),
+    };
+    let _ = &entry;
+    let config = ProvidersConfig {
+        providers: [("testprov".to_owned(), entry())].into_iter().collect(),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: vec![EndpointDefault {
+            model: "testprov/testmodel".to_owned(),
+            tag: "anthropic".to_owned(),
+        }],
+    };
+    services.provider_registry = ProviderRegistryService::new(
+        ProviderRegistry::from_config(config).expect("registry builds"),
+    );
+    services
+}
+
+/// Loads rows through the real loader for a session on `session_model` and
+/// a seed on `seed_model`, returning `(provider_id, is_seed, is_active)` per row.
+async fn loaded_marks(session_model: &str, seed_model: &str) -> Vec<(String, bool, bool)> {
+    let services = services_with_two_models().await;
+    let mut picker: jinn_selection_widget::SelectionState<
+        jinn_picker::PickerEntry<ProviderPickerEntry>,
+    > = jinn_selection_widget::SelectionState::default();
+    crate::loader::load_provider_picker_items(
+        &services,
+        &mut picker,
+        None,
+        &jinn_theme::default_theme(),
+        &ModelSelection::Single(session_model.to_owned()),
+        &ModelSelection::Single(seed_model.to_owned()),
+        false,
+    );
+    picker
+        .items()
+        .iter()
+        .map(|item| {
+            (
+                item.entry().provider_id.clone(),
+                item.entry().is_seed,
+                item.entry().is_active,
+            )
+        })
+        .collect()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_seed_row_and_the_session_row_carry_their_markers() {
+    // Given a session on one model and a seed on another.
+    // When the rows are loaded.
+    let marks = loaded_marks("testprov/testmodel", "testprov/othermodel").await;
+
+    // Then the seed row alone carries the seed marker.
+    assert_eq!(
+        marks
+            .iter()
+            .filter(|(_, seed, _)| *seed)
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["testprov/othermodel"]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_session_row_alone_carries_the_session_marker() {
+    // Given a session on one model and a seed on another.
+    // When the rows are loaded.
+    let marks = loaded_marks("testprov/testmodel", "testprov/othermodel").await;
+
+    // Then the session row alone carries the session marker.
+    assert_eq!(
+        marks
+            .iter()
+            .filter(|(_, _, active)| *active)
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["testprov/testmodel"]
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_seeded_row_renders_the_seed_glyph() {
+    // Given a row that is the seed.
+    let entry = ProviderPickerEntry {
+        provider_id: "testprov/testmodel".to_owned(),
+        name: "testmodel".to_owned(),
+        provider_name: "TestProv".to_owned(),
+        backend: "ollama".to_owned(),
+        model: "testmodel".to_owned(),
+        search_text: "testmodel TestProv".to_owned(),
+        is_alias: false,
+        alias_target: None,
+        is_available: true,
+        is_remote: false,
+        is_active: false,
+        is_seed: true,
+        selected: false,
+        theme: jinn_theme::default_theme(),
+    };
+
+    // When the row is rendered.
+    let line = jinn_selection_widget::PickerItem::render_row(&entry, false);
+
+    // Then the seed glyph leads the row.
+    let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
+    assert!(text.contains('\u{2605}'), "got {text:?}");
 }

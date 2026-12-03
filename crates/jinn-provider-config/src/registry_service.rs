@@ -144,7 +144,7 @@ impl ProviderRegistryService {
         self.inner.write().set_default_provider(name);
     }
 
-    /// Pins `tag` as the routing endpoint for `model`, replacing any pin.
+    /// Seeds `tag` as the routing endpoint for `model`, replacing any seed.
     ///
     /// Callers persist the same change through
     /// [`ConfigStorageService::save`](crate::ConfigStorageService::save) first,
@@ -154,12 +154,12 @@ impl ProviderRegistryService {
         self.inner.write().set_endpoint_default(model, tag);
     }
 
-    /// Clears the routing endpoint pin for `model`, if it has one.
+    /// Clears the routing endpoint seed for `model`, if it has one.
     pub fn clear_endpoint_default(&self, model: &str) {
         self.inner.write().clear_endpoint_default(model);
     }
 
-    /// Returns the routing tag pinned for `model`, or `None` to auto-route.
+    /// Returns the routing tag seeded for `model`, or `None` to auto-route.
     ///
     /// The read side of [`set_endpoint_default`](Self::set_endpoint_default),
     /// consulted by every dispatch path before building an LLM factory.

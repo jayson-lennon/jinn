@@ -322,8 +322,11 @@ fn title_in_detail_mode_carries_the_model_in_focus_accent() {
 
     // Then the title reads the prefix and the model name, the
     // `openrouter/` prefix stripped.
+    // The two marker cells sit between the separator and the name.
     assert!(
-        title.contains(" OpenRouter Model Market ") && title.contains("\u{b7} a/model"),
+        title.contains(" OpenRouter Model Market ")
+            && title.contains("\u{b7}")
+            && title.contains("a/model"),
         "the title carries the model, got: {title:?}"
     );
     // And the model-name cells wear the focus accent while the prefix

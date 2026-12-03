@@ -816,6 +816,77 @@ async fn spawn_subagent_model_expanded_id_spawns_child_on_that_id() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn spawn_subagent_child_carries_the_parents_endpoint_route() {
+    // Given a parent session routed through its own endpoint.
+    let harness = TestHarness::new().await;
+    let dir = jinn_testutil::tempdir();
+    let (state, parent_id) = parent_fixture(&dir.path);
+    {
+        let mut w = state.write();
+        let parent = w.session.get_mut(&parent_id).expect("parent seeded");
+        parent.set_endpoint_override(Some("azure/us-east".to_owned()));
+    }
+    let ctx =
+        spawn_subagent_ctx_with_resolver(&harness, &state, parent_id.clone(), &dir.path).await;
+    let created_rec = harness.spawn_recorder::<SessionCreated>().await;
+
+    // When executing a spawn_subagent call.
+    let pending = tokio::spawn(execute(
+        spawn_subagent_call(r#"{"prompt": "Explore."}"#),
+        ctx,
+    ));
+    let created = await_recorded(&created_rec, 1, AWAIT_TIMEOUT).await;
+    let child_id = created[0].session_id.clone();
+    settle_child_discovery(&harness.bus(), &child_id, &parent_servers()).await;
+    finish_child_like_session_actor(&harness.bus(), &state, &child_id, "Done.").await;
+    let result = pending.await.expect("task join");
+    assert!(result.success, "expected success; got: {}", result.content);
+
+    // Then the child is routed through the parent's endpoint.
+    let snapshot = state.read();
+    let child = snapshot.session.get(&child_id).expect("child present");
+    assert_eq!(child.endpoint_override(), Some("azure/us-east"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn spawn_subagent_child_carries_the_parents_decision_model() {
+    // Given a parent session with its own decision model override.
+    let harness = TestHarness::new().await;
+    let dir = jinn_testutil::tempdir();
+    let (state, parent_id) = parent_fixture(&dir.path);
+    {
+        let mut w = state.write();
+        let parent = w.session.get_mut(&parent_id).expect("parent seeded");
+        parent.set_decision_model_override(Some("openrouter/typesafe/jev-1.14".to_owned()));
+    }
+    let ctx =
+        spawn_subagent_ctx_with_resolver(&harness, &state, parent_id.clone(), &dir.path).await;
+    let created_rec = harness.spawn_recorder::<SessionCreated>().await;
+
+    // When executing a spawn_subagent call.
+    let pending = tokio::spawn(execute(
+        spawn_subagent_call(r#"{"prompt": "Explore."}"#),
+        ctx,
+    ));
+    let created = await_recorded(&created_rec, 1, AWAIT_TIMEOUT).await;
+    let child_id = created[0].session_id.clone();
+    settle_child_discovery(&harness.bus(), &child_id, &parent_servers()).await;
+    finish_child_like_session_actor(&harness.bus(), &state, &child_id, "Done.").await;
+    let result = pending.await.expect("task join");
+    assert!(result.success, "expected success; got: {}", result.content);
+
+    // Then the child decides with the parent's model.
+    let snapshot = state.read();
+    let child = snapshot.session.get(&child_id).expect("child present");
+    assert_eq!(
+        child.decision_model_override(),
+        Some("openrouter/typesafe/jev-1.14")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn spawn_subagent_without_model_inherits_parent_whole_model_selection() {
     // Given a parent session running an alloy.
     let harness = TestHarness::new().await;

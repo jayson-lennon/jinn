@@ -9,13 +9,14 @@
 //! the Vals Index overall accuracy. The popup is
 //! two-state: ENTER drills into the highlighted model's *detail mode* —
 //! its provider endpoints as table rows, Default (auto-route) first, each
-//! row leading with the two markers the endpoint picker uses (a star for
-//! the model's pin, a circle for the session's route). In detail mode
-//! both confirms switch the session model through the same
-//! `ProviderSwitch` the provider picker publishes, and differ in the
-//! endpoint half: ENTER routes the session through the highlighted row
-//! (`SetSessionEndpoint`), Ctrl+Enter also pins it as the model's default
-//! (`SetEndpointDefault`) — the one rule the endpoint picker follows.
+//! row leading with the two markers every picker uses (a star for the seed,
+//! a circle for the session's route). In detail mode both confirms switch
+//! the session model through the same `ProviderSwitch` the provider picker
+//! publishes, and differ in what they seed: ENTER routes the session through
+//! the highlighted row (`SetSessionEndpoint`) and nothing more; Ctrl+Enter
+//! also seeds the model (`SetLastModel`) and the endpoint
+//! (`SetEndpointDefault`) — the one rule every picker follows: plain sets
+//! the session, modified seeds and sets it.
 //! ESC or backspace returns to the table with its state intact. In table
 //! mode, ENTER keeps its drill-in and Ctrl+Enter does nothing.
 //!

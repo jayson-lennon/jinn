@@ -187,10 +187,16 @@ impl ChatSessionState {
     /// Create a bot session: a peer that references a parent without
     /// inheriting its conversation.
     ///
-    /// Copies the parent's environment — profile, cwd, project, home, and
-    /// enabled MCP servers — and links via `parent_session`. History starts
-    /// empty and in prep mode, so the user can compose its instructions
-    /// before anything dispatches.
+    /// Copies the parent's environment — profile, its per-session endpoint
+    /// route and decision model, cwd, project, home, and enabled MCP servers
+    /// — and links via `parent_session`. History starts empty and in prep
+    /// mode, so the user can compose its instructions before anything
+    /// dispatches.
+    ///
+    /// The two overrides are copied for the same reason the profile is: a
+    /// bot runs the parent's task, so it takes the parent's routing choices.
+    /// A `None` override stays `None` and follows the seed, as for the
+    /// parent.
     ///
     /// Does not reuse [`new_child`](Self::new_child): that constructor
     /// hard-codes the `Subagent` origin, and a bot is a different
@@ -214,6 +220,14 @@ impl ChatSessionState {
                 .project
                 .clone_from(&parent.core.identity.project);
             bot_core.storage.persist = persist;
+            bot_core
+                .storage
+                .endpoint_override
+                .clone_from(&parent.core.storage.endpoint_override);
+            bot_core
+                .storage
+                .decision_model_override
+                .clone_from(&parent.core.storage.decision_model_override);
             bot_core.integrations.profile = parent.core.integrations.profile.clone();
             bot_core
                 .lifecycle

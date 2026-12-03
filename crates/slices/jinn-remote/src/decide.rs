@@ -225,7 +225,7 @@ pub async fn handle_decide(
     request: &DecideRequest,
     caller: Option<SessionId>,
 ) -> Result<DecideResponse, Report<DecideError>> {
-    let picked = picked_decision_model(state);
+    let picked = picked_decision_model(state, caller.as_ref());
     let started = std::time::Instant::now();
     let outcome = handle
         .decide(
@@ -252,8 +252,17 @@ pub async fn handle_decide(
     })
 }
 
-/// The picked decision model, read from the live app state — the same
-/// `AppStateFile` the `UpdateAppState` command writes, never the file.
-fn picked_decision_model(state: &State) -> Option<String> {
-    state.read().frontend.app_state.decision_model.clone()
+/// The decision model a request that names none uses: the calling
+/// session's own override when it has one, otherwise the seed.
+///
+/// Read from the live app state — the same `AppStateFile` the
+/// `UpdateAppState` command writes, never the file. A request with no
+/// caller session, or one whose session is gone, resolves to the seed.
+fn picked_decision_model(state: &State, caller: Option<&SessionId>) -> Option<String> {
+    let guard = state.read();
+    caller
+        .and_then(|id| guard.session.get(id))
+        .and_then(|session| session.decision_model_override())
+        .map(ToOwned::to_owned)
+        .or_else(|| guard.frontend.app_state.decision_model.clone())
 }

@@ -4,10 +4,10 @@ use std::ops::Range;
 
 use jinn_selection_widget::{PickerItem, PreviewContent, highlight_text_with_bg};
 use jinn_theme::Theme;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-/// Sentinel provider id marking the "auto-route" (no pin) choice.
+/// Sentinel provider id marking the "auto-route" (no seed) choice.
 ///
 /// Stored as the `tag` of the special first row so the confirm handler can
 /// detect "user picked the default" uniformly by comparing `tag`.
@@ -35,11 +35,11 @@ pub struct EndpointEntry {
     pub quantization: Option<String>,
     /// Max completion tokens the upstream supports, if reported.
     pub max_completion_tokens: Option<u32>,
-    /// Whether this is the model's pinned default endpoint — the
+    /// Whether this is the model's seeded endpoint — the
     /// `[[endpoint_defaults]]` row in `providers.toml`.
-    pub is_pinned: bool,
+    pub is_seed: bool,
     /// Whether this is the endpoint the active session's next request goes
-    /// through: the session's own override when it carries one, else the pin.
+    /// through: the session's own override when it carries one, else the seed.
     pub is_session_route: bool,
     /// Theme for rendering.
     pub theme: Theme,
@@ -48,11 +48,11 @@ pub struct EndpointEntry {
 impl EndpointEntry {
     /// Builds the "Default (auto-route)" sentinel row.
     ///
-    /// The sentinel is pinned when the model has no `[[endpoint_defaults]]`
+    /// The sentinel is seeded when the model has no `[[endpoint_defaults]]`
     /// row, and is the session's route when the session carries neither an
-    /// override nor a pin to inherit.
+    /// override nor a seed to inherit.
     #[must_use]
-    pub fn auto_route(is_pinned: bool, is_session_route: bool, theme: Theme) -> Self {
+    pub fn auto_route(is_seed: bool, is_session_route: bool, theme: Theme) -> Self {
         Self {
             tag: AUTO_ROUTE_SENTINEL_TAG.to_owned(),
             provider_name: "Default".to_owned(),
@@ -61,7 +61,7 @@ impl EndpointEntry {
             completion_price: None,
             quantization: None,
             max_completion_tokens: None,
-            is_pinned,
+            is_seed,
             is_session_route,
             theme,
         }
@@ -91,7 +91,7 @@ impl PickerItem for EndpointEntry {
         render_endpoint_row(
             &self.provider_name,
             &self.tag,
-            self.is_pinned,
+            self.is_seed,
             self.is_session_route,
             is_selected,
             &[],
@@ -107,7 +107,7 @@ impl PickerItem for EndpointEntry {
         render_endpoint_row(
             &self.provider_name,
             &self.tag,
-            self.is_pinned,
+            self.is_seed,
             self.is_session_route,
             is_selected,
             match_indices,
@@ -171,60 +171,30 @@ impl PreviewContent for EndpointEntry {
     }
 }
 
-/// The two marker glyphs an endpoint row leads with.
-///
-/// `★` is the model's pinned default; `●` is the endpoint the active
-/// session's next request goes through. They differ by shape class rather
-/// than weight, so they stay tellable apart at small font sizes, and they
-/// occupy two fixed columns so one row can carry both at once.
-pub const PINNED_MARKER: &str = "\u{2605}";
-pub const SESSION_ROUTE_MARKER: &str = "\u{25cf}";
+/// The two marker glyphs an endpoint row leads with, in the shared vocabulary:
+/// `SEED_MARKER` is the model's seeded endpoint; `SESSION_MARKER` is the
+/// endpoint the active session's next request goes through.
+pub use jinn_picker::picker_style::SEED_MARKER;
+pub use jinn_picker::picker_style::SESSION_MARKER;
 
-/// The marker cells for one endpoint row: `(pinned, session_route)`.
+/// The marker cells for one endpoint row: `(seed, session_route)`.
 ///
-/// Each cell is the glyph followed by a space, or two spaces when the fact
-/// does not hold, so every row's name starts at the same column. Both pickers
-/// that draw endpoint rows — the endpoint picker and the model market's
-/// detail table — prepend these, so the two surfaces cannot disagree about
-/// what a marker means.
+/// The endpoint row's spelling of [`jinn_picker::picker_style::picker_markers`],
+/// kept so both pickers that draw endpoint rows — the endpoint picker and the
+/// model market's detail table — go through one function and cannot disagree
+/// about what a marker means. Each cell is the glyph followed by a space, or
+/// two spaces when the fact does not hold, so every row's name starts at the
+/// same column.
 #[must_use]
 pub fn endpoint_markers(
-    pinned: bool,
+    seed: bool,
     session_route: bool,
     theme: &Theme,
 ) -> (Span<'static>, Span<'static>) {
-    let pinned = Span::styled(
-        if pinned {
-            format!("{PINNED_MARKER} ")
-        } else {
-            "  ".to_owned()
-        },
-        if pinned {
-            Style::default()
-                .fg(theme.picker_active_marker)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-        },
-    );
-    let session_route = Span::styled(
-        if session_route {
-            format!("{SESSION_ROUTE_MARKER} ")
-        } else {
-            "  ".to_owned()
-        },
-        if session_route {
-            Style::default()
-                .fg(theme.accent_action)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-        },
-    );
-    (pinned, session_route)
+    jinn_picker::picker_style::picker_markers(seed, session_route, theme)
 }
 
-/// Renders a single endpoint picker row: `pin route name  (tag)`.
+/// Renders a single endpoint picker row: `seed session name  (tag)`.
 ///
 /// The one row renderer for endpoint rows, used by the selection widget's
 /// `PickerItem` impl and by the slice's row hook alike, so the widget-drawn
@@ -233,13 +203,13 @@ pub fn endpoint_markers(
 pub fn render_endpoint_row(
     name: &str,
     tag: &str,
-    is_pinned: bool,
+    is_seed: bool,
     is_session_route: bool,
     is_selected: bool,
     match_indices: &[Range<usize>],
     theme: &Theme,
 ) -> Line<'static> {
-    let (pinned_marker, route_marker) = endpoint_markers(is_pinned, is_session_route, theme);
+    let (seed_marker, route_marker) = endpoint_markers(is_seed, is_session_route, theme);
 
     let label_style = if is_selected {
         Style::default()
@@ -264,7 +234,7 @@ pub fn render_endpoint_row(
         spans
     };
 
-    let mut all_spans = vec![pinned_marker, route_marker];
+    let mut all_spans = vec![seed_marker, route_marker];
     all_spans.extend(name_spans);
     all_spans.push(Span::styled(suffix, label_style));
     Line::from(all_spans)
@@ -307,7 +277,7 @@ mod tests {
     use jinn_theme::default_theme;
 
     /// A real upstream row carrying exactly the two marker facts given.
-    fn row(is_pinned: bool, is_session_route: bool) -> EndpointEntry {
+    fn row(is_seed: bool, is_session_route: bool) -> EndpointEntry {
         EndpointEntry {
             tag: "anthropic".to_owned(),
             provider_name: "Anthropic".to_owned(),
@@ -316,7 +286,7 @@ mod tests {
             completion_price: None,
             quantization: None,
             max_completion_tokens: None,
-            is_pinned,
+            is_seed,
             is_session_route,
             theme: default_theme(),
         }
@@ -329,7 +299,7 @@ mod tests {
         // When constructing the entry.
         let entry = EndpointEntry::auto_route(true, true, default_theme());
 
-        // Then its tag is empty (the no-pin sentinel) and name is "Default".
+        // Then its tag is empty (the no-seed sentinel) and name is "Default".
         assert_eq!(entry.tag, "");
         assert_eq!(entry.provider_name, "Default");
     }
@@ -358,7 +328,7 @@ mod tests {
     #[rstest::rstest]
     #[test]
     fn a_row_with_both_markers_renders_star_then_circle() {
-        // Given a row that is both the pin and the session's route.
+        // Given a row that is both the seed and the session's route.
         let entry = row(true, true);
 
         // When rendering it.
@@ -372,7 +342,7 @@ mod tests {
     #[rstest::rstest]
     #[test]
     fn a_row_with_no_markers_renders_two_blank_cells() {
-        // Given a row that is neither the pin nor the session's route.
+        // Given a row that is neither the seed nor the session's route.
         let entry = row(false, false);
 
         // When rendering it.
@@ -385,8 +355,8 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn a_pinned_row_that_is_not_the_session_route_renders_only_the_star() {
-        // Given a row that is the pin while the session routes elsewhere.
+    fn a_seeded_row_that_is_not_the_session_route_renders_only_the_star() {
+        // Given a row that is the seed while the session routes elsewhere.
         let entry = row(true, false);
 
         // When rendering it.
@@ -399,8 +369,8 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn a_session_route_row_that_is_not_the_pin_renders_only_the_circle() {
-        // Given a row the session routes through while the pin is elsewhere.
+    fn a_session_route_row_that_is_not_the_seed_renders_only_the_circle() {
+        // Given a row the session routes through while the seed is elsewhere.
         let entry = row(false, true);
 
         // When rendering it.
@@ -415,12 +385,12 @@ mod tests {
     #[test]
     fn the_two_markers_are_colored_from_different_theme_keys() {
         // Given a row carrying both facts.
-        let (pinned, route) = endpoint_markers(true, true, &default_theme());
+        let (seed, route) = endpoint_markers(true, true, &default_theme());
 
         // When reading each marker's color.
         // Then the star takes the active-marker color and the circle the
         // action accent, so a theme can tell them apart by hue as well.
-        assert_eq!(pinned.style.fg, Some(default_theme().picker_active_marker));
+        assert_eq!(seed.style.fg, Some(default_theme().picker_active_marker));
         assert_eq!(route.style.fg, Some(default_theme().accent_action));
     }
 }

@@ -60,7 +60,11 @@ type PersonaPickerCell = TypedCell<PersonaPickerState>;
 ///
 /// The footer renders from this, and a test asserts every entry is a key the
 /// picker actually binds — a footer advertising a dead key is a bug.
-pub const PERSONA_PICKER_BINDINGS: &[(&str, &str)] = &[("<enter>", "apply"), ("<esc>", "cancel")];
+pub const PERSONA_PICKER_BINDINGS: &[(&str, &str)] = &[
+    ("<enter>", "session"),
+    ("<c-enter>", "seed+session"),
+    ("<esc>", "cancel"),
+];
 
 /// The kernel's application state behind an [`ActionCtx`].
 ///
@@ -130,8 +134,15 @@ pub fn attach_persona_picker_rows(routes: &KeyRoutes, cell: &PersonaPickerCell) 
         "confirm-persona-picker",
         "<enter>",
         "general",
-        "apply the highlighted persona and close",
-        action(cell, confirm_persona_picker),
+        "bind the highlighted persona to this session and close",
+        action(cell, |ctx, cell| confirm_persona(ctx, cell, false)),
+    ));
+    routes.attach(row(
+        "seed-and-session-persona-picker",
+        "<c-enter>",
+        "general",
+        "bind the highlighted persona to this session and seed it for new sessions",
+        action(cell, |ctx, cell| confirm_persona(ctx, cell, true)),
     ));
     routes.attach(row(
         "cancel-persona-picker",
@@ -250,12 +261,19 @@ pub fn register_persona_picker_enter_hook(routes: &KeyRoutes, cell: &PersonaPick
     let hook: ScopeEnterHook = Arc::new(move |mut ctx: ActionCtx<'_>| {
         // Only the theme falls back when the state is not the kernel's (a test
         // double); the rows must be seeded either way.
-        let (theme, active) = app(&mut ctx).map_or_else(
-            || (jinn_theme::default_theme(), DEFAULT_PERSONA_NAME.to_owned()),
+        let (theme, active, seed) = app(&mut ctx).map_or_else(
+            || {
+                (
+                    jinn_theme::default_theme(),
+                    DEFAULT_PERSONA_NAME.to_owned(),
+                    None,
+                )
+            },
             |state| {
                 (
                     state.frontend.theme.clone(),
                     state.active_session().persona_name().to_owned(),
+                    state.frontend.app_state.persona_name.clone(),
                 )
             },
         );
@@ -266,7 +284,7 @@ pub fn register_persona_picker_enter_hook(routes: &KeyRoutes, cell: &PersonaPick
             .reader::<jinn_persona_msg::Personas>(&personas_slot())
             .map_or_else(Vec::new, |personas| personas.read().entries.clone());
         owned.update(|picker| {
-            persona_picker_actions::open(picker, &entries, Some(&active), &theme);
+            persona_picker_actions::open(picker, &entries, Some(&active), seed.as_deref(), &theme);
         });
     });
     routes.register_scope_enter_hook(&persona_picker_scope(), hook);
@@ -283,18 +301,20 @@ fn open_persona_picker(_ctx: &mut ActionCtx<'_>, _cell: &PersonaPickerCell) -> I
     IntentResult::empty().with_scope_signal(ScopeSignal::Push(persona_picker_scope()))
 }
 
-/// Enter: bind the highlighted persona to the active session, persist it as
-/// the last-persona seed, and close.
+/// Enter and Ctrl+Enter: bind the highlighted persona to the active session
+/// and close — and, under `seed`, also persist it as the seed.
 ///
 /// The active session's profile persona is the only persona authority: the
-/// binding is the whole effect. The persisted `SetPersona` seeds the startup
-/// session on the next launch, exactly like `last_model`.
+/// binding is the whole of `<enter>`, this conversation's choice and nothing
+/// wider. Under `seed` the persisted `SetPersona` makes it the persona every
+/// new session starts from; the seed write leads and the persist follows, so
+/// a new session created the instant the picker closes reads the new seed.
 ///
 /// A chosen persona with no `<compaction>` handoff block additionally pushes
 /// an error entry into the active session: the shipped default handoff prompt
 /// will apply at handoff compaction instead of a persona-carried one, and the
 /// user must see that.
-fn confirm_persona_picker(ctx: &mut ActionCtx<'_>, cell: &PersonaPickerCell) -> IntentResult {
+fn confirm_persona(ctx: &mut ActionCtx<'_>, cell: &PersonaPickerCell, seed: bool) -> IntentResult {
     let Some(name) = cell
         .read()
         .selection
@@ -329,11 +349,15 @@ fn confirm_persona_picker(ctx: &mut ActionCtx<'_>, cell: &PersonaPickerCell) -> 
             .push_entry(ChatEntry::error(missing_compaction_block_message(&name)));
     }
 
-    IntentResult::new_message(UpdateAppState {
-        updates: vec![AppStateUpdate::SetPersona(Some(name))],
-    })
-    .with_message(MarkSessionInteracted { session_id })
-    .with_scope_signal(ScopeSignal::PopIf(persona_picker_scope()))
+    let result = if seed {
+        IntentResult::new_message(UpdateAppState {
+            updates: vec![AppStateUpdate::SetPersona(Some(name))],
+        })
+        .with_message(MarkSessionInteracted { session_id })
+    } else {
+        IntentResult::new_message(MarkSessionInteracted { session_id })
+    };
+    result.with_scope_signal(ScopeSignal::PopIf(persona_picker_scope()))
 }
 
 /// Escape: close without changing anything.

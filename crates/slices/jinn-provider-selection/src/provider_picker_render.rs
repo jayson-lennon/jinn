@@ -60,11 +60,16 @@ pub fn provider_picker_binds() -> Vec<jinn_picker::BindRow> {
         .collect()
 }
 
-/// The status line: the model cache's age plus the live alloy-mode state
-/// (`N selected` while alloy is on). The keybind row above it advertises the
-/// keys; this line carries the dynamic state.
+/// The status line: the seed model, the session's model, the model cache's
+/// age, and the live alloy-mode state (`N selected` while alloy is on).
+///
+/// `Seed:` names the model new sessions start from, or `none` when nothing is
+/// seeded; `Session:` names the active session's model. The keybind row above
+/// advertises the keys; this line carries the dynamic state.
 #[must_use]
 pub fn provider_status(
+    seed_name: Option<&str>,
+    session_name: &str,
     selected_count: usize,
     alloy_mode: bool,
     cache_age: Option<jiff::Timestamp>,
@@ -73,7 +78,17 @@ pub fn provider_status(
     let gray = Style::default().fg(theme.muted_text);
     let orange = Style::default().fg(theme.accent_action);
 
+    let field = |label: &str, value: String| {
+        vec![
+            Span::styled(format!("{label}: "), gray),
+            Span::styled(value, Style::default().fg(theme.primary_text)),
+            Span::styled("  ", gray),
+        ]
+    };
+
     let mut spans = Vec::new();
+    spans.extend(field("Seed", seed_name.unwrap_or("none").to_owned()));
+    spans.extend(field("Session", session_name.to_owned()));
     if let Some(ts) = cache_age {
         spans.push(Span::styled(
             format!(
@@ -137,7 +152,14 @@ pub fn render_provider_picker(frame: &mut Frame<'_>, area: Rect, facts: &RenderF
         let state: &ProviderPickerState = &guard;
         let selected_count = crate::provider_picker_actions::selected_count(state);
         vec![
-            provider_status(selected_count, alloy_mode, cache_age, theme),
+            provider_status(
+                state.seed_name.as_deref(),
+                &state.session_name,
+                selected_count,
+                alloy_mode,
+                cache_age,
+                theme,
+            ),
             Line::from(keybind.0),
         ]
     };

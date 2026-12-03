@@ -4737,7 +4737,7 @@ async fn switching_persona_writes_the_sessions_persona() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn switching_persona_publishes_the_terminals_two_messages_in_order() {
+async fn switching_persona_publishes_only_the_session_persist() {
     // Given a catalog holding one persona with a handoff block.
     let h = harness_with_personas(&[("reviewer", "Reviews code.", true)]);
 
@@ -4750,8 +4750,42 @@ async fn switching_persona_publishes_the_terminals_two_messages_in_order() {
     )
     .await;
 
-    // Then the two messages are published in the terminal's order.
-    assert_eq!(h.audit.names(), ["UpdateAppState", "MarkSessionInteracted"]);
+    // Then only the session persist is published: the page's persona pick
+    // is session-only, so no seed is written.
+    assert_eq!(h.audit.names(), ["MarkSessionInteracted"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn switching_persona_leaves_the_seed_persona_untouched() {
+    // Given a seeded persona and a catalog holding another.
+    let h = harness_with_personas(&[
+        ("brainstorm", "Explores the problem.", true),
+        ("reviewer", "Reviews code.", true),
+    ]);
+    h.state.with_frontend_app_state(|ops| {
+        ops.set(jinn_preferences_config::app_state_file::AppStateFile {
+            persona_name: Some("brainstorm".to_owned()),
+            ..jinn_preferences_config::app_state_file::AppStateFile::default()
+        });
+    });
+
+    // When the page switches to the other.
+    say(
+        &h,
+        ClientMsg::SwitchPersona {
+            persona: "reviewer".to_owned(),
+        },
+    )
+    .await;
+
+    // Then the session carries the pick, and the seed is still the first.
+    let guard = h.state.read();
+    assert_eq!(guard.session.active_session().persona_name(), "reviewer");
+    assert_eq!(
+        guard.frontend.app_state.persona_name.as_deref(),
+        Some("brainstorm")
+    );
 }
 
 #[rstest::rstest]
@@ -6518,17 +6552,34 @@ async fn a_refused_create_session_announces_nothing() {
 
 #[rstest::rstest]
 #[test]
-fn elapsed_ms_reports_the_whole_milliseconds_since_an_origin() {
-    // Given an origin exactly 1500 ms in the past.
-    let origin = jiff::Timestamp::now()
-        .checked_sub(jiff::Span::new().milliseconds(1500))
-        .expect("a timestamp 1500 ms ago");
+fn elapsed_ms_rounds_up_at_the_half_millisecond() {
+    // Given an origin, and a `now` 1500.6 ms after it.
+    let origin = jiff::Timestamp::UNIX_EPOCH;
+    let now = origin
+        .checked_add(jiff::Span::new().milliseconds(1500).microseconds(600))
+        .expect("1500.6 ms later");
 
     // When the elapsed whole milliseconds are computed.
-    let elapsed = crate::outbound::elapsed_ms(origin);
+    let elapsed = crate::outbound::elapsed_ms_since(origin, now);
 
-    // Then it is 1500, plus only the microseconds the call itself took.
-    assert!((1500..=1501).contains(&elapsed), "got {elapsed}");
+    // Then the fraction rounds up: 1501, not the truncated 1500.
+    assert_eq!(elapsed, 1501);
+}
+
+#[rstest::rstest]
+#[test]
+fn elapsed_ms_rounds_down_below_the_half_millisecond() {
+    // Given an origin, and a `now` 1500.4 ms after it.
+    let origin = jiff::Timestamp::UNIX_EPOCH;
+    let now = origin
+        .checked_add(jiff::Span::new().milliseconds(1500).microseconds(400))
+        .expect("1500.4 ms later");
+
+    // When the elapsed whole milliseconds are computed.
+    let elapsed = crate::outbound::elapsed_ms_since(origin, now);
+
+    // Then the fraction rounds down: 1500.
+    assert_eq!(elapsed, 1500);
 }
 
 // ---------------------------------------------------------------------------

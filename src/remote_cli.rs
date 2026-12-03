@@ -47,8 +47,6 @@ pub enum RemoteClientError {
     BadFlag(String),
     /// Neither `--prompt` nor `--prompt-file` was given.
     NoPrompt,
-    /// `--model` was not given. A run inherits nothing, so it has to.
-    NoModel,
     /// The `--prompt-file` path could not be read.
     PromptRead(String),
 }
@@ -78,7 +76,6 @@ impl RemoteClientError {
             Self::Http => "the request to the instance failed".to_owned(),
             Self::BadFlag(sentence) => sentence.clone(),
             Self::NoPrompt => "give a prompt: --prompt <text> or --prompt-file <path>".to_owned(),
-            Self::NoModel => "name a model: --model <provider/model>".to_owned(),
             Self::PromptRead(path) => format!("could not read the prompt file `{path}`"),
         }
     }
@@ -247,13 +244,14 @@ fn build_run_request(flags: &RunFlags, timeout: u64) -> Result<RunRequest, Remot
         .as_deref()
         .map(parse_effort)
         .transpose()?;
+    // `--model` is optional: absent, the instance runs on the calling
+    // session's model when `JINN_SESSION_ID` names one, else its seed.
     let model = flags
         .model
         .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty())
-        .ok_or(RemoteClientError::NoModel)?
-        .to_owned();
+        .map(ToOwned::to_owned);
     Ok(RunRequest {
         prompt,
         tools,
@@ -690,16 +688,16 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn build_run_request_refuses_when_no_model_is_given() {
+    fn build_run_request_leaves_the_model_absent_when_not_given() {
         // Given flags with no model.
         let mut flags = minimal_flags();
         flags.model = None;
 
         // When building the request.
-        let result = build_run_request(&flags, 0);
+        let request = build_run_request(&flags, 0).expect("a prompt alone builds");
 
-        // Then the refusal is the no-model one.
-        assert!(matches!(result, Err(RemoteClientError::NoModel)));
+        // Then the request carries no model, for the instance to resolve.
+        assert_eq!(request.model, None);
     }
 
     #[rstest::rstest]

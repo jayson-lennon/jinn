@@ -92,16 +92,16 @@ Misc:
 
 | Key          | Opens                            |
 | ------------ | -------------------------------- |
-| `<leader>sm` | Model/provider picker            |
+| `<leader>sm` | Model/provider picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>ss` | Session browser                  |
-| `<leader>se` | Persona picker                   |
+| `<leader>se` | Persona picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>st` | Tool toggle picker               |
 | `<leader>sk` | Skill picker                     |
 | `<leader>sM` | MCP server picker/inspector      |
 | `<leader>sh` | Theme picker                     |
-| `<leader>sr` | Reasoning-effort picker          |
-| `<leader>sd` | Decision-model picker (`<c-r>` refreshes the list in place) |
-| `<leader>sE` | OpenRouter endpoint picker       |
+| `<leader>sr` | Reasoning-effort picker (`<enter>` session, `<c-enter>` seed+session) |
+| `<leader>sd` | Decision-model picker (`<enter>` session, `<c-enter>` seed+session; `<c-r>` refreshes in place) |
+| `<leader>sE` | OpenRouter endpoint picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>sp` | Project picker                   |
 | `<leader>sl` | Session lifecycle recipe picker  |
 | `<leader>sb` | Saved-bots picker                |

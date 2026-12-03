@@ -198,12 +198,20 @@ fn parse_arguments(call: &ToolCall) -> Option<Arguments> {
     serde_json::from_str(&call.arguments).ok()
 }
 
-/// The picked decision model, read from the live app state when the
-/// context carries one.
+/// The decision model a call that names none uses: the calling session's
+/// own override when it has one, otherwise the seed.
+///
+/// Both live in the live app state, read under one guard. A context with no
+/// session id, or one whose session is gone, resolves to the seed.
 fn picked_decision_model(ctx: &ToolContext) -> Option<String> {
     let state = ctx.state.as_ref()?;
     let guard = state.read();
-    guard.frontend.app_state.decision_model.clone()
+    ctx.session_id
+        .as_ref()
+        .and_then(|id| guard.session.get(id))
+        .and_then(|session| session.decision_model_override())
+        .map(ToOwned::to_owned)
+        .or_else(|| guard.frontend.app_state.decision_model.clone())
 }
 
 #[cfg(test)]

@@ -57,7 +57,8 @@ pub const PROVIDER_PICKER_BINDINGS: &[(&str, &str)] = &[
     ("<tab>", "toggle"),
     ("<c-a>", "alloy"),
     ("<c-r>", "refresh"),
-    ("<enter>", "select"),
+    ("<enter>", "session"),
+    ("<c-enter>", "seed+session"),
     ("<esc>", "cancel"),
 ];
 
@@ -127,8 +128,15 @@ pub fn attach_provider_picker_rows(routes: &KeyRoutes, cell: &ProviderPickerCell
         "confirm-provider-picker",
         "<enter>",
         "general",
-        "select the highlighted model",
-        action(cell, confirm_provider_picker),
+        "switch this session to the highlighted model",
+        action(cell, |ctx, cell| confirm_model(ctx, cell, false)),
+    ));
+    routes.attach(row(
+        "seed-and-session-provider-picker",
+        "<c-enter>",
+        "general",
+        "switch this session to the highlighted model and seed it for new sessions",
+        action(cell, |ctx, cell| confirm_model(ctx, cell, true)),
     ));
     routes.attach(row(
         "toggle-provider-picker",
@@ -254,6 +262,28 @@ fn open_provider_picker(ctx: &mut ActionCtx<'_>, cell: &ProviderPickerCell) -> I
             ModelSelection::Alloy { .. }
         )
     });
+    // The status line names the seed and the session's model from what app
+    // state held at open: the render pass has no other way to read either.
+    let (seed_name, session_name) = app(ctx).map_or((None, String::new()), |state| {
+        (
+            state
+                .frontend
+                .app_state
+                .last_model
+                .as_ref()
+                .map(|model| model.display_str().to_owned()),
+            state
+                .active_session()
+                .profile()
+                .model
+                .display_str()
+                .to_owned(),
+        )
+    });
+    cell.update(|picker| {
+        picker.seed_name = seed_name;
+        picker.session_name = session_name;
+    });
     if let Some(cell_state) = app(ctx).and_then(|state| state.provider_state()) {
         cell_state.update(|c| c.set_alloy_mode(alloy));
     }
@@ -323,9 +353,17 @@ fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &ProviderPickerCell) -> Intent
     IntentResult::new_message(RefreshModels)
 }
 
-/// Enter: resolve single vs alloy from the checked set plus the highlight,
-/// then switch the session and seed the global last-model default.
-fn confirm_provider_picker(ctx: &mut ActionCtx<'_>, cell: &ProviderPickerCell) -> IntentResult {
+/// Enter and Ctrl+Enter: resolve single vs alloy from the checked set plus
+/// the highlight, then switch the session — and, under `seed`, also make the
+/// choice the model every new session starts from.
+///
+/// The session's own model is session state, so the switch is the whole of
+/// `<enter>`: this conversation's choice and nothing wider. The seed is
+/// `last_model` in the persisted app state, written through `UpdateAppState`
+/// only when the user asked to seed. The seed write leads and the switch
+/// follows, so a new session created the instant the picker closes reads the
+/// new seed.
+fn confirm_model(ctx: &mut ActionCtx<'_>, cell: &ProviderPickerCell, seed: bool) -> IntentResult {
     let Some(alloy) = alloy_mode_of(ctx) else {
         return IntentResult::empty();
     };
@@ -344,17 +382,23 @@ fn confirm_provider_picker(ctx: &mut ActionCtx<'_>, cell: &ProviderPickerCell) -
         let guard = cell.read();
         provider_picker_actions::resolve_selection(&guard, alloy, highlighted)
     };
-    let last_model = Some(model_selection.clone());
     let session_id = state.session.active_session_id().clone();
 
-    IntentResult::new_message(ProviderSwitch {
-        session_id,
-        provider_id: model_selection,
-    })
-    .with_message(UpdateAppState {
-        updates: vec![AppStateUpdate::SetLastModel(last_model)],
-    })
-    .with_scope_signal(ScopeSignal::PopIf(
+    let result = if seed {
+        IntentResult::new_message(UpdateAppState {
+            updates: vec![AppStateUpdate::SetLastModel(Some(model_selection.clone()))],
+        })
+        .with_message(ProviderSwitch {
+            session_id,
+            provider_id: model_selection,
+        })
+    } else {
+        IntentResult::new_message(ProviderSwitch {
+            session_id,
+            provider_id: model_selection,
+        })
+    };
+    result.with_scope_signal(ScopeSignal::PopIf(
         jinn_provider_selection_msg::provider_picker_scope(),
     ))
 }
