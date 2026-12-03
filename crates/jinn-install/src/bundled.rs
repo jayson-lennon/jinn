@@ -359,6 +359,45 @@ mod tests {
         assert!(result.is_err(), "{path} should not resolve to a kind");
     }
 
+    /// The text from the `RECORD-PREAMBLE-BEGIN` marker through the
+    /// `RECORD-PREAMBLE-END` marker in an embedded resource, inclusive.
+    fn record_preamble(path: &str) -> String {
+        let text = RESOURCES
+            .get_file(path)
+            .unwrap_or_else(|| panic!("{path} must ship in the catalogue"))
+            .contents_utf8()
+            .expect("preamble sources are UTF-8");
+        let (_, from_begin) = text
+            .split_once("<!-- RECORD-PREAMBLE-BEGIN -->")
+            .unwrap_or_else(|| panic!("{path} has no RECORD-PREAMBLE-BEGIN marker"));
+        let (body, _) = from_begin
+            .split_once("<!-- RECORD-PREAMBLE-END -->")
+            .unwrap_or_else(|| panic!("{path} has no RECORD-PREAMBLE-END marker"));
+        format!(
+            "{BEGIN}{body}{END}",
+            BEGIN = "<!-- RECORD-PREAMBLE-BEGIN -->",
+            END = "<!-- RECORD-PREAMBLE-END -->"
+        )
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn record_preamble_is_identical_across_all_sources() {
+        // Given the three shipped sources that carry the Record preamble.
+        let plan = record_preamble("prompts/plan.md");
+
+        // When each other source's marked block is compared to plan.md's.
+        let goal = record_preamble("prompts/goal.md");
+        let workflow = record_preamble("workflows/autodev/workflow.md");
+
+        // Then all three carry the same bytes, so no copy can drift.
+        assert_eq!(goal, plan, "prompts/goal.md preamble differs from plan.md");
+        assert_eq!(
+            workflow, plan,
+            "workflows/autodev/workflow.md preamble differs from plan.md"
+        );
+    }
+
     /// Pins the singleton-flag documentation: the claim that `singleton`
     /// applies only to `local_http` servers was verified wrong (a stdio
     /// singleton shares one child across sessions), and the shipped
