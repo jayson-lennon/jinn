@@ -81,13 +81,6 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
             && def.available_for_provider(provider_name)
     });
 
-    let filtered_map: BTreeMap<String, ToolDefinition> = tool_defs
-        .iter()
-        .cloned()
-        .map(|def| (def.name.clone(), def))
-        .collect();
-    let tool_block = build_tool_context_block(&filtered_map);
-
     let filtered: Vec<_> = skills
         .iter()
         .filter(|s| {
@@ -99,8 +92,26 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         .collect();
     let skills_block = format_skills_for_prompt(&filtered, loaded_skills);
 
+    // The skills list is the `skill` tool's guidance. It rides inside that
+    // tool's block, so it exists only when the tool survived the filter —
+    // a list the model cannot act on is noise.
+    let filtered_map: BTreeMap<String, ToolDefinition> = {
+        let mut map: BTreeMap<String, ToolDefinition> = tool_defs
+            .iter()
+            .cloned()
+            .map(|def| (def.name.clone(), def))
+            .collect();
+        if let Some(skill_def) = map.get_mut(SKILL_TOOL_NAME)
+            && !skills_block.is_empty()
+        {
+            skill_def.prompt_guidelines.push(skills_block);
+        }
+        map
+    };
+    let tool_block = build_tool_context_block(&filtered_map);
+
     if *freehand {
-        return assemble_freehand(session_id, cwd, history, tool_defs, &skills_block, counter);
+        return assemble_freehand(session_id, cwd, history, tool_defs, counter);
     }
 
     // Compose environment sections. The static section comes first: harness
@@ -135,9 +146,6 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         system_parts.extend(env_sections);
         if let Some(block) = tool_block {
             system_parts.push(block);
-        }
-        if !skills_block.is_empty() {
-            system_parts.push(skills_block);
         }
         if !*bare_system_prompt {
             system_parts.push(date_section());
@@ -203,6 +211,10 @@ static FREEHAND_PROMPT: &str = include_str!(concat!(
 /// The wire content-part type the prompt names for inserting an image.
 const FREEHAND_IMAGE_PART: &str = "image_url";
 
+/// The built-in tool whose guidance carries the skills list. Spelled here
+/// rather than imported: the assembly crate sits below the tools crate.
+const SKILL_TOOL_NAME: &str = "skill";
+
 /// Assembles a Freehand-mode prompt: the shipped descriptive text with its
 /// placeholders resolved, then the `<available_skills>` block only when the
 /// user has enabled some skill, and the tool definitions exactly as the
@@ -219,7 +231,6 @@ fn assemble_freehand(
     cwd: &MarkedPathBuf<Absolute>,
     history: &[ChatEntry],
     tool_defs: Vec<ToolDefinition>,
-    skills_block: &str,
     counter: &dyn TokenCounter,
 ) -> AssembledPrompt {
     let transcript_path = cwd
@@ -229,11 +240,7 @@ fn assemble_freehand(
         let text = FREEHAND_PROMPT
             .replace("{transcript_path}", &transcript_path.to_string_lossy())
             .replace("{image_part}", FREEHAND_IMAGE_PART);
-        let parts: Vec<String> = [text.trim().to_owned(), skills_block.trim().to_owned()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect();
-        SystemPrompt::new(parts.join("\n\n"))
+        SystemPrompt::new(text.trim().to_owned())
     };
     // The whole in-context run, in order: a pinned entry is just an entry
     // the model may prune like any other once the array is its own.
@@ -395,6 +402,7 @@ mod tests {
     use jinn_kernel::common::app_state::AppState;
     use jinn_kernel::common::state::State;
     use jinn_kernel::protocol::ChatEntry;
+    use jinn_kernel::protocol::PinPosition;
     use jinn_kernel::protocol::ToolResultStatus;
     use jinn_llm_support::token_estimator::TiktokenCounter;
     use jinn_skills_msg::Skill;
@@ -441,6 +449,32 @@ mod tests {
             prompt_guidelines: vec![],
             server_tool_type: None,
         }
+    }
+
+    /// A `skill` tool whose guidelines are the four intro lines, as the real
+    /// definition carries them — the shape the skills list is appended to.
+    pub(crate) fn make_skill_tool() -> ToolDefinition {
+        ToolDefinition {
+            prompt_guidelines: vec![
+                "The following skills provide specialized instructions for specific tasks."
+                    .to_owned(),
+                "Use the skill tool to load a skill's file when the task matches its description."
+                    .to_owned(),
+                "Skills marked loaded='true' are already in context as a pinned tool result — do not call the skill tool for them."
+                    .to_owned(),
+                "Skills bundle reference materials in spec-standard scripts/, references/, and assets/ directories beside SKILL.md."
+                    .to_owned(),
+            ],
+            ..make_tool("skill")
+        }
+    }
+
+    /// Registers the `skill` tool on the fixture's global registry.
+    fn register_skill_tool(state: &State) {
+        let cell = state.read().tool_registry().expect("tool cell attached");
+        cell.update(|r| {
+            r.global.insert("skill".to_owned(), make_skill_tool());
+        });
     }
 
     /// Counts tokens of `messages` alone (no system prompt, no tools) so
@@ -746,6 +780,7 @@ mod tests {
     fn assemble_prompt_with_empty_history_produces_only_system() {
         // Given a state with skills but no history.
         let (state, session_id) = state_with_history(vec![]);
+        register_skill_tool(&state);
         {
             let mut guard = state.write();
             guard
@@ -1079,13 +1114,14 @@ mod tests {
         let guard = state.read();
         let result = assemble_prompt(&guard, &session_id, &counter());
 
-        // Then web search is in the tool definitions AND the system prompt block.
+        // Then web search rides in the tool definitions and, having no
+        // guidelines, contributes nothing to the system prompt.
         assert_eq!(result.tool_definitions.len(), 1);
         assert_eq!(result.tool_definitions[0].name, "openrouter:web_search");
         let system = result.system_prompt.to_string();
         assert!(
-            system.contains("Web search (OpenRouter)"),
-            "system prompt should contain web search snippet, got: {system}"
+            !system.contains("web_search"),
+            "a guideline-less tool has no prompt block, got: {system}"
         );
     }
 
@@ -1338,6 +1374,179 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn skills_absent_when_the_skill_tool_is_not_registered() {
+        // Given a behavioral session with three discovered skills and no `skill` tool.
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("use skills")]);
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_skills(vec![make_skill("a"), make_skill("b"), make_skill("c")]);
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then no skills text rides anywhere in the prompt.
+        let system = result.system_prompt.to_string();
+        assert!(!system.contains("available_skills"), "{system}");
+        assert!(!system.contains("skill tool"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn skills_absent_when_the_tool_filter_withholds_the_skill_tool() {
+        // Given the `skill` tool registered, but a tool filter that denies it.
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("use skills")]);
+        register_skill_tool(&state);
+        {
+            let mut guard = state.write();
+            guard
+                .active_session_mut()
+                .set_discovered_skills(vec![make_skill("a")]);
+            guard
+                .session
+                .get_mut(&session_id)
+                .expect("session exists")
+                .set_tool_filter(Some(NameFilter::deny(["skill".to_owned()])));
+        }
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the list is gone with the tool.
+        let system = result.system_prompt.to_string();
+        assert!(!system.contains("available_skills"), "{system}");
+        assert!(
+            !system.contains("<tool_guidance name=\"skill\">"),
+            "{system}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn skills_render_inside_the_skill_tools_guidance_block() {
+        // Given the `skill` tool and two skills.
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("use skills")]);
+        register_skill_tool(&state);
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_skills(vec![make_skill("a"), make_skill("b")]);
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the block opens with the intro and holds the list, once.
+        let system = result.system_prompt.to_string();
+        let block_at = system
+            .find("<tool_guidance name=\"skill\">")
+            .expect("skill block");
+        let list_at = system.find("<available_skills>").expect("list");
+        let (_, from_block) = system.split_at(block_at);
+        let close_at = from_block.find("</tool_guidance>").expect("close") + block_at;
+        assert!(block_at < list_at && list_at < close_at, "{system}");
+        assert!(
+            from_block.starts_with(
+                "<tool_guidance name=\"skill\">\nThe following skills provide specialized instructions"
+            ),
+            "{system}"
+        );
+        assert_eq!(system.matches("<available_skills>").count(), 1, "{system}");
+        assert_eq!(system.matches("<name>a</name>").count(), 1, "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn skill_block_leads_with_intro_even_when_every_skill_is_filtered_out() {
+        // Given the `skill` tool and a filter that admits no skill.
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("use skills")]);
+        register_skill_tool(&state);
+        {
+            let mut guard = state.write();
+            guard
+                .active_session_mut()
+                .set_discovered_skills(vec![make_skill("a")]);
+            guard
+                .session
+                .get_mut(&session_id)
+                .expect("session exists")
+                .set_skill_filter(Some(NameFilter::deny(["a".to_owned()])));
+        }
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the block exists with its intro, and carries no empty list.
+        let system = result.system_prompt.to_string();
+        assert!(
+            system.contains("<tool_guidance name=\"skill\">"),
+            "{system}"
+        );
+        assert!(!system.contains("<available_skills>"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn loaded_attribute_reflects_pinned_history() {
+        // Given the `skill` tool, two skills, and `a` loaded as a pinned skill result.
+        let loaded = ChatEntry::tool_result(
+            "call-1",
+            "skill",
+            "<skill name=\"a\">body</skill>",
+            ToolResultStatus::Success,
+        )
+        .with_pin(PinPosition::Bottom);
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("load it"), loaded]);
+        register_skill_tool(&state);
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_skills(vec![make_skill("a"), make_skill("b")]);
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then only `a` carries the attribute.
+        let system = result.system_prompt.to_string();
+        assert!(
+            system.contains("<skill loaded=\"true\">\n    <name>a</name>"),
+            "{system}"
+        );
+        assert!(system.contains("<skill>\n    <name>b</name>"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn no_separate_skills_section_follows_the_tool_block() {
+        // Given the `skill` tool and one skill.
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("use skills")]);
+        register_skill_tool(&state);
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_skills(vec![make_skill("a")]);
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then nothing skills-shaped appears after the reserved-arguments section.
+        let system = result.system_prompt.to_string();
+        let (_, after) = system.split_at(
+            system
+                .find("Reserved tool-call arguments:")
+                .expect("reserved"),
+        );
+        assert!(!after.contains("available_skills"), "{after}");
+        assert!(!after.contains("The following skills"), "{after}");
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn freehand_with_no_skills_emits_no_skills_block() {
         // Given a Freehand session with no skills discovered.
         let (state, session_id) = freehand_state_with_everything();
@@ -1357,9 +1566,10 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn freehand_with_an_enabled_skill_emits_the_skills_block() {
-        // Given a Freehand session with one discovered skill the filter permits.
+    fn freehand_with_a_skill_tool_and_a_skill_emits_the_list_inside_its_block() {
+        // Given a Freehand session with one discovered skill and the `skill` tool registered.
         let (state, session_id) = freehand_state_with_everything();
+        register_skill_tool(&state);
         state
             .write()
             .active_session_mut()
@@ -1369,13 +1579,10 @@ mod tests {
         let guard = state.read();
         let result = assemble_prompt(&guard, &session_id, &counter());
 
-        // Then the skills block rides after the shipped text.
+        // Then the Freehand prompt is still the shipped text alone — this
+        // task gives Freehand no skills block; the follow-up keeps the block.
         let system = result.system_prompt.to_string();
-        let text_at = system
-            .find("You are a coding agent.")
-            .expect("shipped text");
-        let skills_at = system.find("<available_skills>").expect("skills block");
-        assert!(text_at < skills_at);
+        assert!(!system.contains("<available_skills>"), "{system}");
     }
 
     #[rstest::rstest]
@@ -1464,8 +1671,43 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn assemble_prompt_includes_skills_and_global_tools() {
-        // Given a state with skills and tools.
+    fn assemble_prompt_includes_skills_when_the_skill_tool_is_enabled() {
+        // Given a state with the `skill` tool, a plain tool, and one skill.
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("hello")]);
+        {
+            let cell = {
+                state
+                    .read()
+                    .tool_registry()
+                    .expect("registry cell attached")
+            };
+            cell.update(|r| {
+                r.global.insert("bash".to_owned(), make_tool("bash"));
+                r.global.insert("skill".to_owned(), make_skill_tool());
+            });
+            let mut guard = state.write();
+            guard
+                .active_session_mut()
+                .set_discovered_skills(vec![make_skill("test-skill")]);
+        }
+
+        // When assembling the prompt.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the system prompt contains the skill, inside the skill tool's block.
+        let system = result.system_prompt.to_string();
+        assert!(
+            system.contains("<tool_guidance name=\"skill\">"),
+            "{system}"
+        );
+        assert!(system.contains("<name>test-skill</name>"), "{system}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn assemble_prompt_passes_global_tools_through_as_tool_definitions() {
+        // Given a state with one global tool and one skill (which needs no tool to be discovered).
         let (state, session_id) = state_with_history(vec![ChatEntry::user("hello")]);
         {
             let cell = {
@@ -1487,10 +1729,7 @@ mod tests {
         let guard = state.read();
         let result = assemble_prompt(&guard, &session_id, &counter());
 
-        // Then the system prompt contains the skill.
-        let system = result.system_prompt.to_string();
-        assert!(system.contains("test-skill"));
-        // And the global tool is the only tool definition.
+        // Then the global tool is the only tool definition.
         assert_eq!(result.tool_definitions.len(), 1);
         assert_eq!(result.tool_definitions[0].name, "bash");
     }
@@ -1610,7 +1849,13 @@ mod tests {
             };
             cell.update(|r| {
                 r.global.insert("bash".to_owned(), make_tool("bash"));
-                r.global.insert("read".to_owned(), make_tool("read"));
+                r.global.insert(
+                    "read".to_owned(),
+                    ToolDefinition {
+                        prompt_guidelines: vec!["read before editing".to_owned()],
+                        ..make_tool("read")
+                    },
+                );
             });
             // Withhold bash.
             let mut guard = state.write();
@@ -1628,20 +1873,21 @@ mod tests {
         // Then the system prompt tool block excludes the filtered tool.
         let system = result.system_prompt.to_string();
         assert!(
-            system.contains("read does things"),
+            system.contains("<tool_guidance name=\"read\">"),
             "enabled tool should be in tool context block, got: {system}"
         );
         assert!(
-            !system.contains("bash does things"),
+            !system.contains("bash"),
             "disabled tool should be excluded from tool context block, got: {system}"
         );
     }
 
     #[rstest::rstest]
     #[test]
-    fn assemble_prompt_excludes_filtered_skills_from_skills_block() {
-        // Given a session with skills and some disabled.
+    fn assemble_prompt_excludes_filtered_skills_from_the_skills_list() {
+        // Given a session with the `skill` tool, three skills, one withheld.
         let (state, session_id) = state_with_history(vec![ChatEntry::user("use skills")]);
+        register_skill_tool(&state);
         {
             let mut guard = state.write();
             guard.active_session_mut().set_discovered_skills(vec![
@@ -1649,7 +1895,6 @@ mod tests {
                 make_skill("web-coder"),
                 make_skill("scream"),
             ]);
-            // Withhold web-coder.
             guard
                 .session
                 .get_mut(&session_id)
@@ -1661,19 +1906,15 @@ mod tests {
         let guard = state.read();
         let result = assemble_prompt(&guard, &session_id, &counter());
 
-        // Then the system prompt skills block excludes the filtered skill.
+        // Then the list holds the two permitted skills and not the withheld one.
         let system = result.system_prompt.to_string();
         assert!(
             system.contains("<name>phased-task-loop</name>"),
-            "enabled skill should be in skills block, got: {system}"
-        );
-        assert!(
-            system.contains("<name>scream</name>"),
-            "enabled skill should be in skills block, got: {system}"
+            "enabled skill should be in the list, got: {system}"
         );
         assert!(
             !system.contains("<name>web-coder</name>"),
-            "filtered skill should be excluded from skills block, got: {system}"
+            "withheld skill should be excluded, got: {system}"
         );
     }
 
@@ -1987,8 +2228,14 @@ mod tests {
             .tool_registry()
             .expect("registry cell attached");
         cell.update(|r| {
-            r.global
-                .insert("ordermark".to_owned(), make_tool("ordermark"));
+            r.global.insert(
+                "ordermark".to_owned(),
+                ToolDefinition {
+                    prompt_guidelines: vec!["ordermark guidance".to_owned()],
+                    ..make_tool("ordermark")
+                },
+            );
+            r.global.insert("skill".to_owned(), make_skill_tool());
         });
         (state, session_id)
     }
@@ -2008,7 +2255,7 @@ mod tests {
         let positions = [
             system.find("ORDER-MARK-PERSONA"),
             system.find("ORDER-MARK-FILES"),
-            system.find("ordermark does things"),
+            system.find("<tool_guidance name=\"ordermark\">"),
             system.find("<name>ordermark-skill</name>"),
             system.find("Current date:"),
             system.find("Current working directory:"),
@@ -2433,6 +2680,7 @@ mod tests {
     fn assemble_prompt_is_bare_system_prompt_but_keeps_discovered_skills() {
         // Given a session that omits env chrome and has discovered a skill.
         let (state, session_id) = state_with_a_bare_session();
+        register_skill_tool(&state);
         {
             let mut guard = state.write();
             let session = guard.active_session_mut();

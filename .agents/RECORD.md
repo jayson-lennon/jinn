@@ -257,7 +257,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) Re-scanning the cwd clears previously discovered skills first.
 - (skills) Skill scanning is triggered by session lifecycle events: created, cwd-changed, setup-completed, and manual `ScanSkills` commands.
 - (skills) Skill supplementals live in spec-standard scripts/, references/, and assets/ directories beside SKILL.md.
-- (skills) The `<available_skills>` block and skill tool result surface each skill's absolute base_dir, so relative links resolve without derivation.
+- (skills) The `<available_skills>` block is the `skill` tool's guidance, rendered only when that tool is enabled, each entry carrying its absolute base_dir. BECAUSE: a list the model cannot act on is noise, and the tool toggle already decides whether it can.
+- (skills) A skill description is capped at 1,000 characters in the prompt, truncated at a sentence boundary. BECAUSE: a per-description cap is a format rule, while a shared budget would let one skill hide another.
 - (skills) The `skill` tool loads skill bodies by name from the discovered set, returning them or "already loaded" rather than reloading.
 - (skills) Session skill filter and tool filter share one mode-plus-glob filter type.
 - (skills) `skill` tool loads project-local skills from discovered file paths and refuses disabled or nonexistent skills.
@@ -1546,8 +1547,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) Guard pipe anchors require a preceding non-backslash non-pipe character, so escaped `\|` in quoted grep/regex is never a command separator. BECAUSE: An earlier `[;&|][ \t]+` anchor matched `\| ` inside scripts, interrupting ordinary greps naming the guarded word.
 - (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
 
-- (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context, skills block.
-- (context) After the skills block, context assembly adds current date and working directory unless env chrome is omitted.
+- (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context. BECAUSE: the skills list is the `skill` tool's guidance and rides inside the tool context, not as its own section.
+- (context) After the tool context, context assembly adds current date and working directory unless env chrome is omitted. BECAUSE: the skills list moved into the tool context, so the env tail follows it directly.
+- (tools) Each tool's guidelines render in their own `<tool_guidance name>` block; `description` carries only the contract. BECAUSE: an unlabeled bullet list cannot say which tool a rule belongs to.
+- (tools) `prompt_snippet` is no longer rendered; `description` already rides in `tools[]`. BECAUSE: the snippet list duplicated every description's first sentence.
+- (tools) The reserved-arguments section is the only place the model learns `max_duration_secs`, which no schema declares. BECAUSE: the dispatcher peeks it from every call, so it has no owning tool to fold into.
 - (context) Context assembly omits empty sections. BECAUSE: every section is content-driven except the two harness-authored tail lines.
 - (context) A session that omits env chrome with nothing else assembles an empty system prompt. BECAUSE: the flag is the one way to ask for a literally empty prompt.
 - (context) A session's `bare_system_prompt` flag persists with the session, so reloads assemble the same system prompt. BECAUSE: a prompt-affecting property held only in memory silently changes the prompt on reload.

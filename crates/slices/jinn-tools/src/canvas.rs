@@ -30,13 +30,13 @@ pub fn definition() -> ToolDefinition {
             [canvas] bind config names (loopback by default); every later call swaps the \
             served file on the same URL and connected browsers follow. \
             After edits you do NOT need to call this again — saving the file (or any \
-            sibling in its directory) hot-reloads the page within a quarter second. \
-            Build artifacts from the canvas skill's skeleton; their /vendor/ paths are \
-            served by this server offline."
+            sibling in its directory) hot-reloads the page within a quarter second."
             .to_owned(),
         prompt_snippet: None,
         prompt_guidelines: vec![
             "After serving, put the returned URL in your reply so the user can click it."
+                .to_owned(),
+            "Build artifacts from the canvas skill's skeleton; their /vendor/ paths are served by this server offline."
                 .to_owned(),
         ],
         parameters: serde_json::json!({
@@ -202,5 +202,40 @@ mod tests {
 
         // Then the message names the parse failure.
         assert!(error.contains("invalid arguments"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_no_longer_carries_the_skeleton_rule() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then the skeleton rule is not there.
+        let d = description();
+        assert!(!d.contains("canvas skill's skeleton"), "{d}");
+    }
+
+    #[rstest::rstest]
+    fn guideline_carries_the_skeleton_rule() {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then the skeleton rule appears exactly once.
+        let n = guidelines()
+            .iter()
+            .filter(|g| g.contains("canvas skill's skeleton"))
+            .count();
+        assert_eq!(n, 1, "appears {n} times in {:?}", guidelines());
     }
 }

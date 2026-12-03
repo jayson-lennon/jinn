@@ -82,29 +82,11 @@ const SPAWN_ASK_MARGIN: Duration = Duration::from_secs(5);
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "interactive_term".to_owned(),
-        description: "Spawn an INTERACTIVE terminal program (vim, psql, ssh, htop, a REPL) in a \
-            pseudo-terminal and return its rendered screen. Use this instead of `bash` when the \
-            command is long-running, needs a full-screen TUI, cursor addressing, or incremental input. \
-            \
-            NOT A NON-INTERACTIVE COMMAND RUNNER: do NOT append shell redirections, pipes, \
-            `tee`, `grep`, `less`, or `> file` to the command. The program runs attached to a \
-            real terminal and the tool returns the RENDERED SCREEN — anything redirected or \
-            piped away never appears on that screen (you silently lose the output). Run the \
-            command bare: `interactive_term` with command \"vim notes.txt\", NOT \
-            \"vim notes.txt | tee out.txt\". If a command doesn't need interactivity, use \
-            `bash` instead. \
-            \
-            You can take a SNAPSHOT at any time without touching the program: a no-argument \
-            `interactive_term_send` re-renders and returns the current screen. \
-            \
-            BLOCKING: returns once the screen output settles (quiet window, capped), so you see \
-            the program's actual rendered state, not raw bytes. The session persists across tool \
-            calls — the program keeps running after this returns. \
-            \
-            Send input via `interactive_term_send` (keys like \"enter\", \"ctrl+c\", \"f4\", text, \
-            or both). Kill the session with `interactive_term_kill` when done. \
-            Each chat session has AT MOST ONE terminal: spawning again kills the previous \
-            program (unsaved work is lost) and reports it."
+        description: "Spawn a program (vim, psql, ssh, htop, a REPL) in a pseudo-terminal and return \
+            its rendered screen. BLOCKING: returns once the screen output settles (quiet window, \
+            capped), so the result is the program's actual rendered state, not raw bytes. The \
+            program keeps running after this returns. Each chat session has at most one terminal: \
+            spawning again kills the previous program (unsaved work is lost) and reports it."
             .to_owned(),
         prompt_snippet: Some(
             "Spawn interactive TUI programs (vim, psql, ssh, REPLs) in a PTY; returns the rendered screen"
@@ -424,5 +406,52 @@ mod tests {
                 .of_type::<jinn_tools_msg::ToolExecutionOutput>()
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_is_the_contract() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then none of the behavioral rules live there.
+        let d = description();
+        for rule in [
+            "Use this instead of `bash`",
+            "do NOT append",
+            "Run the command bare",
+            "use `bash` instead",
+            "SNAPSHOT",
+        ] {
+            assert!(!d.contains(rule), "description still carries {rule:?}: {d}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case("Prefer `bash` for one-shot commands")]
+    #[case("Do NOT add shell redirections, pipes, or grep")]
+    #[case("Run the command bare; filter nothing")]
+    #[case("call interactive_term_send with NO arguments to re-render")]
+    #[case("Each call BLOCKS until screen output settles")]
+    #[case("Kill the session with interactive_term_kill")]
+    #[case("the user has control, stop and wait")]
+    fn guidelines_hold_every_rule(#[case] rule: &str) {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then each behavioral rule appears exactly once.
+        let n = guidelines().iter().filter(|g| g.contains(rule)).count();
+        assert_eq!(n, 1, "{rule:?} appears {n} times in {:?}", guidelines());
     }
 }
