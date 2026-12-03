@@ -375,8 +375,8 @@ optional `model`, and answers one line per question — `is_bug: 0.96`,
 `team: payments (payments 0.93, account 0.07)`, `severity: 2.20 (blocking)`,
 or `is_bug: refused`. With no model named and none picked, the tool's
 result is the help sentence naming `<leader>sd`, so the model can tell you
-what to do. A tool call leaves the same node under the chat session, and
-the chat log's `decide` entry links to it.
+what to do. A tool call leaves the same node under the chat session, linked
+from the chat log's `decide` entry the way a subagent is.
 
 ## Serving MCP tools from Lua
 

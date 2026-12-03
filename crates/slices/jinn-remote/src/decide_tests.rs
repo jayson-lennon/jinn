@@ -419,7 +419,6 @@ fn seed_caller(ctx: &RunCtx) -> jinn_core_types::SessionId {
 /// read guard.
 #[derive(Debug, Clone)]
 struct NodeSnapshot {
-    id: jinn_core_types::SessionId,
     parent: Option<jinn_core_types::SessionId>,
     title: Option<String>,
     entries: Vec<ChatEntry>,
@@ -431,7 +430,7 @@ struct NodeSnapshot {
 /// a `decide` tool call.
 fn decision_node(state: &State) -> NodeSnapshot {
     let guard = state.read();
-    let (id, node) = guard
+    let (_, node) = guard
         .session
         .iter()
         .find(|(_, s)| {
@@ -443,7 +442,6 @@ fn decision_node(state: &State) -> NodeSnapshot {
         })
         .expect("a decision node exists");
     NodeSnapshot {
-        id: id.clone(),
         parent: node.parent_session().clone(),
         title: node.title().map(ToOwned::to_owned),
         entries: node.history().to_vec(),
@@ -487,7 +485,55 @@ async fn a_decide_nests_its_node_under_the_caller() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn the_callers_transcript_links_to_the_node() {
+async fn a_route_call_leaves_the_callers_transcript_untouched() {
+    // Given a caller with a real history, snapshotted.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let caller = seed_caller(&ctx);
+    ctx.state.with_session(|view| {
+        let session = view.session.map().get_mut(&caller).expect("the caller");
+        session.push_entry(jinn_core_types::ChatEntry::user("one"));
+        session.push_entry(jinn_core_types::ChatEntry::assistant("two"));
+    });
+    let before: Vec<String> = ctx
+        .state
+        .read()
+        .session
+        .get(&caller)
+        .expect("the caller")
+        .history()
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect();
+
+    // When a route call names that caller.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        Some(caller.clone()),
+    )
+    .await
+    .expect("a reply");
+
+    // Then the caller's transcript is byte-identical: a route call is not
+    // the model's tool use, so it is not a transcript event.
+    let after: Vec<String> = ctx
+        .state
+        .read()
+        .session
+        .get(&caller)
+        .expect("the caller")
+        .history()
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect();
+    assert_eq!(after, before);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_route_call_puts_no_decide_tool_call_on_the_caller() {
     // Given a context with a caller session.
     let server = answering_server(REPLY).await;
     let ctx = ctx_at(&server.url()).await;
@@ -503,22 +549,78 @@ async fn the_callers_transcript_links_to_the_node() {
     .await
     .expect("a reply");
 
-    // Then the caller holds a `decide` tool call whose child is the node,
-    // followed by its result.
-    let node_id = decision_node(&ctx.state).id;
+    // Then no entry on the caller is a `decide` tool call or result.
     let guard = ctx.state.read();
     let parent = guard.session.get(&caller).expect("the caller exists");
-    let entries: Vec<&ChatEntryKind> = parent.history().iter().map(|e| &e.kind).collect();
-    assert!(matches!(
-        entries.first(),
-        Some(ChatEntryKind::ToolCall { name, child_session, .. })
-            if name == "decide" && child_session == &Some(node_id.clone())
-    ));
-    assert!(matches!(
-        entries.get(1),
-        Some(ChatEntryKind::ToolResult { name, .. }) if name == "decide"
-    ));
-    assert_eq!(entries.len(), 2);
+    let decide_entries = parent
+        .history()
+        .iter()
+        .filter(|e| matches!(&e.kind, ChatEntryKind::ToolCall { name, .. } | ChatEntryKind::ToolResult { name, .. } if name == "decide"))
+        .count();
+    assert_eq!(decide_entries, 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_route_call_still_nests_the_node_under_the_caller() {
+    // Given a context with a caller session.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let caller = seed_caller(&ctx);
+
+    // When handling a request that names the caller.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        Some(caller.clone()),
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node's parent is the caller: the tree is where the link lives.
+    let node = decision_node(&ctx.state);
+    assert_eq!(node.parent, Some(caller));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_bare_route_call_lands_a_top_level_node_and_touches_no_caller() {
+    // Given a context with one session that is not named by the request.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let bystander = seed_caller(&ctx);
+    let before = ctx
+        .state
+        .read()
+        .session
+        .get(&bystander)
+        .expect("the bystander")
+        .history()
+        .len();
+
+    // When handling a request that names no caller.
+    let _ = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(Some(MODEL)),
+        None,
+    )
+    .await
+    .expect("a reply");
+
+    // Then the node is top-level, and the bystander is untouched.
+    let node = decision_node(&ctx.state);
+    assert_eq!(node.parent, None);
+    let after = ctx
+        .state
+        .read()
+        .session
+        .get(&bystander)
+        .expect("the bystander")
+        .history()
+        .len();
+    assert_eq!(after, before);
 }
 
 #[rstest::rstest]
@@ -748,6 +850,60 @@ async fn two_hundred_nodes_roll_up_to_exactly_their_sum() {
     assert_eq!(rows, 200);
     let expected = 200.0 * 0.000_004_2;
     assert!((stats.total_cost() - expected).abs() < 1e-12);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn decision_records_add_no_turns_to_their_caller() {
+    // Given a caller with a real two-turn history under it.
+    let server = answering_server(REPLY).await;
+    let ctx = ctx_at(&server.url()).await;
+    let caller = seed_caller(&ctx);
+    ctx.state.with_session(|view| {
+        let session = view.session.map().get_mut(&caller).expect("the caller");
+        session.push_entry(jinn_core_types::ChatEntry::user("one"));
+        session.push_entry(jinn_core_types::ChatEntry::assistant("two"));
+        session.push_entry(jinn_core_types::ChatEntry::user("three"));
+        session.push_entry(jinn_core_types::ChatEntry::assistant("four"));
+    });
+    let before = jinn_session_state::compute_turn_count(
+        ctx.state
+            .read()
+            .session
+            .get(&caller)
+            .expect("the caller")
+            .history(),
+        None,
+    );
+
+    // When five decision calls land under it through the real route.
+    let handle = handle(&ctx);
+    for _ in 0..5 {
+        let _ = handle_decide(
+            handle.as_ref(),
+            &ctx.state,
+            &request(Some(MODEL)),
+            Some(caller.clone()),
+        )
+        .await
+        .expect("a reply");
+    }
+
+    // Then the caller's turn count is what it was: a record is not a turn,
+    // on its own node or rolled into its caller.
+    let after = jinn_session_state::compute_turn_count(
+        ctx.state
+            .read()
+            .session
+            .get(&caller)
+            .expect("the caller")
+            .history(),
+        None,
+    );
+    assert_eq!(before, 4, "two user entries and two final replies");
+    // A record is not a turn — on its own node, rolled into its caller, nor
+    // is the tool-call pair the seed links onto the caller for the route source.
+    assert_eq!(after, before);
 }
 
 #[rstest::rstest]

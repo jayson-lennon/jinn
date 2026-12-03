@@ -587,6 +587,9 @@ const DECISION_KEY_ENV: &str = "TEST_OPENROUTER_KEY";
 /// `<leader>sd` leaves behind.
 struct DecideServer {
     port: u16,
+    /// The instance's state, so a test can seed a caller session and read
+    /// it back after a script ran against the real route.
+    state: State,
     _harness: TestHarness,
     _serve: tokio::task::JoinHandle<()>,
 }
@@ -673,7 +676,7 @@ impl DecideServer {
         )
         .with_settle_budget(Duration::from_millis(20));
         let shared = ServerShared::new(
-            state,
+            state.clone(),
             BusService::new_recording().0,
             4242,
             0,
@@ -692,6 +695,7 @@ impl DecideServer {
         });
         Self {
             port,
+            state,
             _harness: harness,
             _serve: serve,
         }
@@ -816,4 +820,99 @@ async fn sample_decide_script_reports_a_refused_question_without_raising() {
         std::fs::read_to_string(&result_file).expect("result reads"),
         "refused"
     );
+}
+
+/// Runs a sample script as the `luau` tool would: with `JINN_SESSION_ID`
+/// set to `session`, so every request it makes rides `X-Jinn-Session`.
+async fn run_sample_as_session(
+    script: &str,
+    args: Vec<String>,
+    port: u16,
+    session: &jinn_core_types::SessionId,
+) -> jinn_luau::commands::CommandOutcome {
+    let script = sample_script(script);
+    let session = session.to_string();
+    tokio::task::spawn_blocking(move || {
+        let _guard = SAMPLE_ENV_LOCK.lock();
+        // SAFETY: the guard serialises every writer of these names in this
+        // test binary; same argument as `run_sample_with_env`.
+        unsafe { std::env::set_var(jinn_luau::caps::PORT_ENV_VAR, port.to_string()) };
+        // SAFETY: still under the guard, so no concurrent reader races it.
+        unsafe { std::env::set_var(jinn_luau::caps::SESSION_ID_ENV_VAR, session) };
+        let outcome = jinn_luau::commands::run(
+            &jinn_luau::RunMode::Script(script),
+            args,
+            jinn_luau::Timeout::Secs(60),
+        )
+        .expect("script runs");
+        // SAFETY: still under the guard: leave the process as the other
+        // tests expect it.
+        unsafe { std::env::remove_var(jinn_luau::caps::SESSION_ID_ENV_VAR) };
+        // SAFETY: still under the guard, same restoration.
+        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
+        outcome
+    })
+    .await
+    .expect("the script task joins")
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_script_run_as_a_session_leaves_that_sessions_transcript_untouched() {
+    // Given a booted instance with the model picked, a caller session with a
+    // real history, and a mock upstream answering the question.
+    let mut upstream = mockito::Server::new_async().await;
+    upstream
+        .mock("POST", "/api/alpha/decisions")
+        .with_status(200)
+        .with_body(
+            r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"typesafe/jev-1.14"}"#,
+        )
+        .create_async()
+        .await;
+    let server = DecideServer::boot(upstream.url().as_str()).await;
+    let mut caller = jinn_session_state::ChatSessionState::new();
+    caller.push_entry(ChatEntry::user("one"));
+    caller.push_entry(ChatEntry::assistant("two"));
+    let caller_id = caller.session_id().clone();
+    let before: Vec<String> = caller.history().iter().map(|e| format!("{e:?}")).collect();
+    server
+        .state
+        .with_session(|view| view.session.map().insert(caller));
+    let dir = jinn_testutil::tempdir();
+
+    // When the sample script runs as that session — the `luau` tool's
+    // environment, `JINN_SESSION_ID` and all.
+    let outcome = run_sample_as_session(
+        "decide.luau",
+        vec![
+            server.port.to_string(),
+            dir.path.as_path().join("result.txt").display().to_string(),
+            dir.path.as_path().join("error.txt").display().to_string(),
+        ],
+        server.port,
+        &caller_id,
+    )
+    .await;
+    let error_text =
+        std::fs::read_to_string(dir.path.as_path().join("error.txt")).unwrap_or_default();
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "script error: {error_text}"
+    );
+
+    // Then the caller's transcript is byte-identical — a script's decision
+    // is not the model's tool use, so nothing was written into its chat —
+    // and the node still landed under it in the tree.
+    let guard = server.state.read();
+    let parent = guard.session.get(&caller_id).expect("the caller");
+    let after: Vec<String> = parent.history().iter().map(|e| format!("{e:?}")).collect();
+    assert_eq!(after, before);
+    let nested = guard
+        .session
+        .iter()
+        .filter(|(_, s)| s.parent_session() == &Some(caller_id.clone()))
+        .count();
+    assert_eq!(nested, 1, "one decision node under the caller");
 }

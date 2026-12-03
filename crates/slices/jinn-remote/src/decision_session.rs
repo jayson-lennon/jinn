@@ -106,11 +106,12 @@ fn source_label(source: DecisionCallSource) -> &'static str {
     }
 }
 
-/// Links the caller to the node, by source: a `Tool` call is linked to the
-/// `ToolCall` entry the orchestrator already recorded on the caller, by
-/// `tool_call_id`, and never pushes a second pair; a `Script` or `Route`
-/// call pushes its own pair onto the caller, because nothing else recorded
-/// it there.
+/// Links the caller to the node. Only a `Tool` call touches the caller:
+/// it is linked, by `tool_call_id`, to the `ToolCall` entry the orchestrator
+/// already recorded there — the node is where that call's child lives.
+/// A `Script` or `Route` call writes nothing to the caller's transcript: it
+/// was not the model's tool use, so it is not a transcript event. The node
+/// still hangs under the caller in the tree, which is where it is found.
 fn link_caller(
     map: &mut jinn_session_state::SessionMap,
     call: &DecisionCall,
@@ -121,28 +122,10 @@ fn link_caller(
     let Some(parent) = caller.and_then(|id| map.get_mut(id)) else {
         return;
     };
-    match call.source {
-        DecisionCallSource::Tool => {
-            if let Some(tool_call_id) = tool_call_id {
-                parent.link_child_to_tool_call(tool_call_id, node_id);
-            }
-        }
-        DecisionCallSource::Script | DecisionCallSource::Route => {
-            let id = ToolCallId::new(format!("decide_{}", SessionId::new()));
-            let mut entry =
-                ChatEntry::tool_call(id.clone(), DECISION_ENTRY_NAME, request_text(call));
-            if let jinn_core_types::ChatEntryKind::ToolCall { child_session, .. } = &mut entry.kind
-            {
-                *child_session = Some(node_id.clone());
-            }
-            parent.push_entry(entry);
-            parent.push_entry(ChatEntry::tool_result(
-                id,
-                DECISION_ENTRY_NAME,
-                reply_text(call),
-                ToolResultStatus::Success,
-            ));
-        }
+    if call.source == DecisionCallSource::Tool
+        && let Some(tool_call_id) = tool_call_id
+    {
+        parent.link_child_to_tool_call(tool_call_id, node_id);
     }
 }
 
