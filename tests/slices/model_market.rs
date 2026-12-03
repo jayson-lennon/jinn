@@ -1071,21 +1071,29 @@ fn ctrl_enter_on_the_default_row_clears_the_pin_and_the_route() {
 }
 
 #[rstest::rstest]
-fn ctrl_enter_in_table_mode_publishes_nothing_and_stays_open() {
-    // Given the popup in table mode, before any drill-in.
+fn ctrl_enter_in_table_mode_switches_the_session_without_drilling_in() {
+    // Given the popup in table mode with a model highlighted.
     let mut wired = Wired::new();
     wired.press("open-model-market", "search openrouter models");
+    seeded(&mut wired);
     assert!(wired.ui().read().detail_model.is_none());
 
     // When CTRL+ENTER fires.
     let result = wired.press(
         "confirm-model-market-seed",
-        "switch to the model, pin the endpoint, and route the session",
+        "switch to the model, seed it, and route the session",
     );
 
-    // Then nothing publishes, no detail is pinned, and the popup
-    // stays open — the drill-in stays `<enter>`'s job.
-    assert!(result.message_names.is_empty(), "nothing publishes");
+    // Then the session switches and the model is seeded — no endpoint, as
+    // table mode names none — and no detail page is opened.
+    let names = &result.message_names;
+    let position = |suffix: &str| {
+        names
+            .iter()
+            .position(|n| n.ends_with(suffix))
+            .unwrap_or_else(|| panic!("{suffix} must publish; got {names:?}"))
+    };
+    assert!(position("ProviderSwitch") < position("UpdateAppState"));
     assert!(wired.ui().read().detail_model.is_none());
 }
 
@@ -2516,8 +2524,11 @@ fn title_in_detail_mode_carries_the_model_in_focus_accent() {
 
     // Then the title reads the prefix and the model name, the
     // `openrouter/` prefix stripped.
+    // The two marker cells sit between the separator and the name.
     assert!(
-        title.contains(" OpenRouter Model Market ") && title.contains("\u{b7} a/small"),
+        title.contains(" OpenRouter Model Market ")
+            && title.contains("\u{b7}")
+            && title.contains("a/small"),
         "the title carries the model, got: {title:?}"
     );
 

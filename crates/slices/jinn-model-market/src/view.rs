@@ -84,6 +84,12 @@ struct MarketColumn {
     cell: fn(&MarketRow, &MarketUiState, &Theme) -> Line<'static>,
 }
 
+/// Cells the MODEL column keeps for a model's name.
+const MODEL_NAME_WIDTH: u16 = 41;
+/// Cells the two leading marker cells take: `\u{2605} ` and `\u{25cf} `, each
+/// a glyph and a space, or two blanks when the fact does not hold.
+const MARKER_CELLS_WIDTH: u16 = 4;
+
 /// The columns in table order — the same order as the `h`/`l` sort
 /// cycle, [`SORT_CYCLE`], plus the FLAGS display column. FLAGS exists
 /// because its glyphs (`†` pricing overrides, `f` `:free`) are display
@@ -141,7 +147,10 @@ const MARKET_COLUMNS: &[MarketColumn] = &[
         header: "MODEL",
         sort: SortColumn::Model,
         keyed: true,
-        width: 41,
+        // The seed and session marker cells lead the cell (two glyph-plus-
+        // space columns, blank when a fact does not hold), so the column
+        // is the 41 the name keeps plus those 4.
+        width: MODEL_NAME_WIDTH + MARKER_CELLS_WIDTH,
         cell: model_column,
     },
     MarketColumn {
@@ -517,6 +526,10 @@ fn title_spans(ui: &MarketUiState, data: &MarketDataState, theme: &Theme) -> Vec
         return vec![prefix];
     };
     let name = pinned_model_name(data, pinned);
+    // The detail page's model carries the same two markers as the table's
+    // MODEL column, read off the same stamped facts, so a seed model is
+    // recognisable without going back to the list.
+    let (seed_cell, session_cell) = model_markers(pinned, ui, theme);
     vec![
         prefix,
         Span::styled(
@@ -525,6 +538,8 @@ fn title_spans(ui: &MarketUiState, data: &MarketDataState, theme: &Theme) -> Vec
                 .fg(theme.popup_title)
                 .add_modifier(Modifier::BOLD),
         ),
+        seed_cell,
+        session_cell,
         Span::styled(
             name,
             Style::default()
@@ -728,7 +743,27 @@ fn model_column(row: &MarketRow, ui: &MarketUiState, theme: &Theme) -> Line<'sta
         base_len,
         theme.picker_highlight_bg,
     ));
-    Line::from(spans)
+    // The seed/session marker cells lead the MODEL column, as they lead
+    // every picker's row: `\u{2605}` on the seed model, `\u{25cf}` on the one
+    // this session uses, two fixed columns so names align down the list.
+    let (seed_cell, session_cell) = model_markers(&row.id, ui, theme);
+    let mut line = vec![seed_cell, session_cell];
+    line.append(&mut spans);
+    Line::from(line)
+}
+
+/// The two marker cells for one model, read off the stamped seed model and
+/// the stamped session model: star on the seed, circle on the session's.
+fn model_markers(
+    model_id: &str,
+    ui: &MarketUiState,
+    theme: &Theme,
+) -> (Span<'static>, Span<'static>) {
+    jinn_picker::picker_style::picker_markers(
+        ui.seed_model.as_deref() == Some(model_id),
+        ui.session_model.as_deref() == Some(model_id),
+        theme,
+    )
 }
 
 /// One segment of the MODEL column as styled spans: `text` starts at

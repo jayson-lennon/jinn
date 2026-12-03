@@ -563,6 +563,23 @@ fn open_market(ctx: &mut ActionCtx<'_>, ui: &MarketUiCell, _data: &MarketDataCel
                 .active_session()
                 .endpoint_override()
                 .map(str::to_owned);
+            // The session's model and the seed model ride along too: the
+            // table's MODEL column and the detail page mark them, and the
+            // view has no `AppState`. The seed is what new sessions start
+            // from; an alloy session names the member it would use next.
+            s.session_model = state
+                .active_session()
+                .profile()
+                .model
+                .last_model()
+                .map(str::to_owned);
+            s.seed_model = state
+                .frontend
+                .app_state
+                .last_model
+                .as_ref()
+                .and_then(ModelSelection::last_model)
+                .map(str::to_owned);
         }
     });
     IntentResult::new_message(FetchModels).with_scope_signal(ScopeSignal::Push(market_ui_scope()))
@@ -646,15 +663,16 @@ fn confirm_market_with(
     if ui.read().detail_model.is_some() {
         return confirm_detail(ctx, ui, data, confirm);
     }
-    if matches!(confirm, MarketConfirm::PinAndRoute) {
-        // No detail row is highlighted in table mode, so there is no
-        // endpoint to seed; the drill-in stays `<enter>`'s job.
-        return IntentResult::empty();
-    }
     let highlighted = highlighted(ui, data);
     let Some(row) = highlighted else {
         return IntentResult::empty();
     };
+    if matches!(confirm, MarketConfirm::PinAndRoute) {
+        // Table mode seeds the model and switches the session. There is no
+        // endpoint row to seed here — that half is detail mode's — and the
+        // session follows the model's endpoint seed, as a fresh session does.
+        return switch_and_seed_model(ctx, &row);
+    }
     // Drill in: pin the mode, request the endpoints once. Re-entering
     // a model whose detail is already cached publishes nothing — the
     // has-detail guard in `fetch_for_model` does that.
@@ -664,6 +682,25 @@ fn confirm_market_with(
     };
     ui.update(|s| s.enter_detail(row.id));
     result
+}
+
+/// Table-mode `<c-enter>`: the session switches to the highlighted model
+/// and the model is seeded for new sessions, in that order on the provider
+/// actor's mailbox. No endpoint is named: the session takes the model's
+/// endpoint seed, exactly as a new session would.
+fn switch_and_seed_model(ctx: &mut ActionCtx<'_>, row: &MarketRow) -> IntentResult {
+    let Some(session_id) = app(ctx).map(|state| state.active_session_id()) else {
+        return IntentResult::empty();
+    };
+    let model = ModelSelection::Single(row.id.clone());
+    IntentResult::new_message(ProviderSwitch {
+        session_id,
+        provider_id: model.clone(),
+    })
+    .with_message(UpdateAppState {
+        updates: vec![AppStateUpdate::SetLastModel(Some(model))],
+    })
+    .with_scope_signal(ScopeSignal::PopIf(market_ui_scope()))
 }
 
 /// Detail-mode confirm: the session switches to the detail's model, then

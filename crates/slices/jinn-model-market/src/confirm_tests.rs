@@ -183,17 +183,54 @@ async fn ctrl_enter_in_detail_mode_seeds_the_model_then_the_endpoint_then_routes
 
 #[rstest::rstest]
 #[tokio::test]
-async fn ctrl_enter_in_table_mode_does_nothing() {
-    // Given the market back in table mode.
+async fn ctrl_enter_in_table_mode_switches_the_session_and_seeds_the_model() {
+    // Given the market in table mode with a highlighted model.
+    let mut wired = Wired::new().await;
+    wired.leave_detail();
+
+    // When pressing ctrl-enter.
+    let names = &wired.fire("confirm-model-market-seed").message_names;
+
+    // Then the switch is published and the model seed follows it, with no
+    // endpoint seed — table mode names no endpoint row.
+    let position = |suffix: &str| {
+        names
+            .iter()
+            .position(|n| n.ends_with(suffix))
+            .unwrap_or_else(|| panic!("{suffix} must be published; got {names:?}"))
+    };
+    assert!(position("ProviderSwitch") < position("UpdateAppState"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_in_table_mode_publishes_no_endpoint_seed() {
+    // Given the market in table mode with a highlighted model.
+    let mut wired = Wired::new().await;
+    wired.leave_detail();
+
+    // When pressing ctrl-enter.
+    let names = &wired.fire("confirm-model-market-seed").message_names;
+
+    // Then no endpoint is seeded: the session follows the model's endpoint seed.
+    assert!(
+        !names.iter().any(|n| n.ends_with("SetEndpointDefault")),
+        "{names:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn ctrl_enter_in_table_mode_closes_the_popup() {
+    // Given the market in table mode with a highlighted model.
     let mut wired = Wired::new().await;
     wired.leave_detail();
 
     // When pressing ctrl-enter.
     let result = wired.fire("confirm-model-market-seed");
 
-    // Then nothing is published and the popup stays open.
-    assert!(result.messages.is_empty(), "{:?}", result.message_names);
-    assert_eq!(result.scope_signal, None);
+    // Then the popup closes, as every confirm does.
+    assert!(result.scope_signal.is_some());
 }
 
 #[rstest::rstest]

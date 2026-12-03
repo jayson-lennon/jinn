@@ -262,6 +262,14 @@ pub struct MarketUiState {
     /// same circle the endpoint picker uses. `None` when the session
     /// follows the model's seed.
     pub session_endpoint: Option<String>,
+    /// The model the session is on, as the picker spells model ids
+    /// (`provider/model`), stamped at open beside `session_id`. The table's
+    /// MODEL column marks it with the circle the other pickers use.
+    pub session_model: Option<String>,
+    /// The seed model — what new sessions start from — stamped at open the
+    /// same way. The table's MODEL column and the detail page mark it with
+    /// the star.
+    pub seed_model: Option<String>,
 }
 
 /// Resolves the mix the frame projects and sorts under: the shipped
@@ -309,6 +317,8 @@ impl Default for MarketUiState {
             active_mix: PROJECTION_MIX,
             session_id: None,
             session_endpoint: None,
+            session_model: None,
+            seed_model: None,
         }
     }
 }
