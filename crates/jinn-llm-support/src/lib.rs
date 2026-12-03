@@ -14,6 +14,7 @@
 
 pub mod entries_to_messages;
 pub mod image_convert;
+pub mod status_footer_decoration;
 pub mod token_estimator;
 pub mod tool_prompt;
 pub mod transcript_export;

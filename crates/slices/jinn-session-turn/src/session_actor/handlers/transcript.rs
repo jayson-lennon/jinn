@@ -1,13 +1,12 @@
-//! Freehand transcript adoption and the status footer — the two things a
-//! continuation does before it dispatches.
+//! Freehand transcript adoption, and the text of the status footer.
 //!
 //! The model was told it may edit `transcript.json` with the shell while a
 //! tool call ran. This module is the harness's half of that bargain: read
 //! the file back, and either take the model's version as the context or
 //! tell it, in an `Error` entry it will read, why the edit was refused.
-//! Either way the turn continues on a well-formed history, and a one-line
-//! footer says where things stand in place of the auto-compaction Freehand
-//! mode does not run.
+//! Either way the turn continues on a well-formed history. The status line
+//! itself is written by the continuation's dispatch step into the last tool
+//! result; this module only supplies its text and the gate both share.
 
 use jinn_core_types::{ChatEntry, SessionId};
 use jinn_kernel::common::actor_deps::BusPublish;
@@ -20,8 +19,9 @@ use jinn_session_state::{ChatSessionState, splice_over_span};
 
 use super::super::SessionPersistenceActor;
 
-/// The one status line appended after every adoption check, in the paper's
-/// shape minus cost.
+/// The one status line carried inside the last tool result of every
+/// Freehand continuation, in the paper's shape minus cost. The
+/// `<harness>` block that marks it is added by the decoration, not here.
 #[must_use]
 pub fn status_footer(
     turn: u32,
@@ -30,7 +30,7 @@ pub fn status_footer(
     elapsed_min: i64,
 ) -> String {
     format!(
-        "[harness] turn {turn} | context {context_tokens} tokens | total in {} (cached {}) out {} | {elapsed_min} min elapsed",
+        "turn {turn} | context {context_tokens} tokens | total in {} (cached {}) out {} | {elapsed_min} min elapsed",
         totals.input, totals.cached, totals.output
     )
 }
@@ -90,7 +90,6 @@ impl SessionPersistenceActor {
             self.record_outcome(session_id, path.as_ref(), outcome)
                 .await;
         }
-        self.append_status_footer(session_id);
     }
 
     /// Pushes the entry an adoption outcome produced (if any) and re-writes
@@ -119,35 +118,6 @@ impl SessionPersistenceActor {
             }
         });
         super::super::helpers::emit_history_appended(self.bus(), session_id).await;
-    }
-
-    /// Writes the one-line status footer for Freehand sessions: the previous
-    /// footer is retired first, so the context carries exactly one — the
-    /// meter's current reading, not a tape of past ones. The turn index
-    /// excludes footers, which are not turns.
-    pub(in crate::session_actor) fn append_status_footer(&self, session_id: &SessionId) {
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            if !session.profile().freehand {
-                return;
-            }
-            let _ = session.edit_history().remove_status_footers();
-            let turn = jinn_session_state::turn_count_excluding_footers(
-                session.history(),
-                session.fork_ordinal(),
-            );
-            let context_tokens = session.context_size().unwrap_or_default();
-            let totals = TokenTotals::from_ledger(session.token_ledger());
-            let elapsed_min = session.token_ledger().first().map_or(0, |record| {
-                super::streaming::elapsed_ms(record.timestamp) / 60_000
-            });
-            session.push_entry(ChatEntry::user(status_footer(
-                turn,
-                context_tokens,
-                totals,
-                elapsed_min,
-            )));
-        });
     }
 }
 
@@ -195,7 +165,7 @@ enum Adoption {
 }
 
 /// Whether adoption applies to this session right now.
-fn transcript_active(
+pub(super) fn transcript_active(
     session: &ChatSessionState,
     registry: &jinn_kernel::ProviderRegistryService,
 ) -> bool {
@@ -298,6 +268,55 @@ mod tests {
         (actor, state, audit, dir)
     }
 
+    /// Drives a Freehand session through one real continuation: seeds the
+    /// history, mints a live turn, applies the tool-use edge, and runs the
+    /// dispatch — returning what was published.
+    async fn continue_once(
+        actor: &SessionPersistenceActor,
+        state: &State,
+        audit: &jinn_kernel::common::services::BusAudit,
+        dir: &jinn_testutil::JinnTempDir,
+    ) -> jinn_inference_msg::SendToLlmProvider {
+        let (session_id, _path) = seeded(state, dir);
+        actor
+            .services
+            .turn_ledger
+            .mint(
+                &session_id,
+                jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+            )
+            .expect("a fresh turn's mint must be admitted");
+        let live = actor
+            .services
+            .turn_ledger
+            .live(&session_id)
+            .expect("live turn");
+        let token = live.turn;
+        let stream = live.stream.expect("live stream");
+        actor
+            .services
+            .turn_ledger
+            .ack_stream_ended(
+                &session_id,
+                &token,
+                &stream,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .expect("the tool-use edge must be admitted");
+        actor.assemble_and_send_continuation(&session_id).await;
+        audit
+            .of_type::<jinn_inference_msg::SendToLlmProvider>()
+            .pop()
+            .expect("a continuation was published")
+    }
+
+    fn tool_content(message: &jinn_core_types::LlmMessage) -> &str {
+        match message {
+            jinn_core_types::LlmMessage::Tool { content, .. } => content,
+            other => panic!("not a tool message: {other:?}"),
+        }
+    }
+
     fn texts(history: &[ChatEntry]) -> Vec<String> {
         history
             .iter()
@@ -382,7 +401,7 @@ mod tests {
         // Then every figure is present and there is no dollar sign.
         assert_eq!(
             line,
-            "[harness] turn 3 | context 9100 tokens | total in 1200 (cached 800) out 340 | 12 min elapsed"
+            "turn 3 | context 9100 tokens | total in 1200 (cached 800) out 340 | 12 min elapsed"
         );
         assert!(!line.contains('$'));
     }
@@ -404,16 +423,6 @@ mod tests {
                 output: 15
             }
         );
-    }
-
-    #[rstest::rstest]
-    fn footer_entry_is_an_in_context_user_entry() {
-        // Given the footer text.
-        let entry = ChatEntry::user(status_footer(1, 10, TokenTotals::default(), 0));
-
-        // When checking how it reads.
-        // Then it is a user entry, so the next export carries it.
-        assert!(matches!(entry.kind, ChatEntryKind::User { .. }));
     }
 
     #[rstest::rstest]
@@ -450,13 +459,9 @@ mod tests {
         // When the continuation checks for an edit.
         actor.adopt_transcript_edit(&session_id).await;
 
-        // Then no entry was added or changed besides the footer.
+        // Then history is exactly what it was — nothing added, nothing changed.
         let after = texts(state.read().session.active_session().history());
-        assert_eq!(after[..before.len()], before);
-        assert!(
-            after.len() == before.len() + 1,
-            "only the footer: {after:?}"
-        );
+        assert_eq!(after, before);
     }
 
     #[rstest::rstest]
@@ -507,7 +512,7 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn behavioral_session_appends_no_error_and_no_footer() {
+    async fn behavioral_session_adoption_changes_nothing() {
         // Given a behavioral session with the same seeded file.
         let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", false).await;
         let (session_id, path) = seeded(&state, &dir);
@@ -517,7 +522,7 @@ mod tests {
         // When the continuation runs its adoption step.
         actor.adopt_transcript_edit(&session_id).await;
 
-        // Then nothing changed: no error entry, no footer, file untouched.
+        // Then nothing changed: no error entry, history untouched.
         let session = state.read().session.active_session().clone();
         assert_eq!(session.history().len(), before);
         assert_eq!(std::fs::read_to_string(&path).expect("file"), "garbage");
@@ -547,48 +552,141 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[tokio::test]
-    async fn continuation_appends_exactly_one_status_footer() {
-        // Given a Freehand session that already carries a stale footer.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
-        let (session_id, _path) = seeded(&state, &dir);
-        state.write().active_session_mut().push_entry(ChatEntry::user(
-            "[harness] turn 1 | context 10 tokens | total in 0 (cached 0) out 0 | 0 min elapsed",
-        ));
+    fn footer_has_no_harness_prefix_inside_the_block() {
+        // Given the footer text for any turn.
+        let line = status_footer(2, 10, TokenTotals::default(), 0);
 
-        // When the continuation writes the footer.
-        actor.adopt_transcript_edit(&session_id).await;
-
-        // Then exactly one footer is in context — the stale one was retired.
-        let history = state.read().session.active_session().history().to_vec();
-        let footers: Vec<&ChatEntry> = history
-            .iter()
-            .filter(|entry| entry.is_status_footer())
-            .collect();
-        assert_eq!(footers.len(), 1, "got {:?}", texts(&history));
+        // When reading its start.
+        // Then it begins with the turn index: the block tag is the only marker.
+        assert!(line.starts_with("turn 2 |"), "got {line:?}");
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn footer_turn_index_is_not_inflated_by_footers() {
-        // Given a Freehand session with two real user turns and one stale
-        // footer already in context (the seeded tool loop plus a user turn).
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
-        let (session_id, _path) = seeded(&state, &dir);
-        state.write().active_session_mut().push_entry(ChatEntry::user(
-            "[harness] turn 1 | context 10 tokens | total in 0 (cached 0) out 0 | 0 min elapsed",
-        ));
-        state
-            .write()
-            .active_session_mut()
-            .push_entry(ChatEntry::user("second"));
+    async fn continuation_request_ends_with_a_decorated_tool_message() {
+        // Given a Freehand session on an OpenAI-compatible model.
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
 
-        // When the continuation writes the footer.
-        actor.adopt_transcript_edit(&session_id).await;
+        // When the continuation dispatches.
+        let published = continue_once(&actor, &state, &audit, &dir).await;
 
-        // Then the footer's turn index counts only the real turns.
+        // Then the last message is the tool result carrying the block, and
+        // no user message is a footer.
+        let last = published.messages.last().expect("a last message");
+        assert!(matches!(last, jinn_core_types::LlmMessage::Tool { .. }));
+        assert!(tool_content(last).ends_with("</harness>"), "got {last:?}");
+        assert!(
+            !published.messages.iter().any(|m| matches!(m,
+                jinn_core_types::LlmMessage::User { content, .. } if content.starts_with("[harness]"))),
+            "no user-role footer may ride"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn footer_turn_index_is_the_dispatch_count() {
+        // Given a Freehand session that has already made one dispatch, and
+        // whose history holds three user turns — so a user-turn count would
+        // read far higher than the dispatch count.
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let session_id = state.read().session.active_session_id().clone();
+        state.with_session(|view| {
+            view.session
+                .map()
+                .get_or_create(&session_id)
+                .push_token_record(record(Some(10), None, 1));
+        });
+
+        // When the continuation — the second dispatch — runs.
+        let published = continue_once(&actor, &state, &audit, &dir).await;
+
+        // Then the block reads the dispatch count, not the user-turn count.
+        let last = published.messages.last().expect("a last message");
+        let content = tool_content(last);
+        assert!(content.contains("<harness>\nturn 2 |"), "got {content:?}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn continuation_transcript_matches_the_published_request() {
+        // Given a Freehand session.
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+
+        // When the continuation dispatches.
+        let published = continue_once(&actor, &state, &audit, &dir).await;
+
+        // Then the staged export's tool content equals the published one.
+        let last = published.messages.last().expect("a last message");
+        let text = state
+            .read()
+            .session
+            .active_session()
+            .transcript()
+            .last_export
+            .clone()
+            .expect("an export was staged");
+        let export: serde_json::Value = serde_json::from_str(&text).expect("json");
+        let tools: Vec<&serde_json::Value> = export
+            .as_array()
+            .expect("an array")
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .collect();
+        let exported = tools.last().expect("a tool object")["content"]
+            .as_str()
+            .expect("string content");
+        assert_eq!(exported, tool_content(last));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn behavioral_session_is_undecorated() {
+        // Given a behavioral session on the same backend.
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", false).await;
+
+        // When the continuation dispatches.
+        let published = continue_once(&actor, &state, &audit, &dir).await;
+
+        // Then nothing carries the block.
+        assert!(
+            !format!("{:?}", published.messages).contains("</harness>"),
+            "behavioral requests must be untouched"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn anthropic_backend_freehand_session_is_undecorated() {
+        // Given a Freehand session on a backend without a transcript.
+        let (actor, state, audit, dir) = freehand_actor("claude", "anthropic", true).await;
+
+        // When the continuation dispatches.
+        let published = continue_once(&actor, &state, &audit, &dir).await;
+
+        // Then nothing carries the block.
+        assert!(
+            !format!("{:?}", published.messages).contains("</harness>"),
+            "only transcript-capable backends carry the footer"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn no_footer_entry_is_ever_persisted() {
+        // Given a Freehand session.
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+
+        // When the continuation dispatches.
+        let _ = continue_once(&actor, &state, &audit, &dir).await;
+
+        // Then no history entry carries the block or the old prefix.
         let history = state.read().session.active_session().history().to_vec();
-        let last = texts(&history).pop().expect("a footer");
-        assert!(last.starts_with("[harness] turn 2 |"), "got {last:?}");
+        for entry in &history {
+            let text = entry.text();
+            assert!(
+                !text.contains("<harness>") && !text.starts_with("[harness]"),
+                "got {text:?}"
+            );
+        }
     }
 }

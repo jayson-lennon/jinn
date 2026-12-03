@@ -94,7 +94,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) A forced system-prompt override replaces all generated system sections; Freehand mode instead drops only harness-authored sections. BECAUSE: a user-enabled skill is the user's decision, not harness chrome.
 - (freehand) Each session carries a persisted Freehand flag, toggled by `gmf` and `gmb` with a status hint. BECAUSE: the mode changes prompt, shell, transcript, and adoption per session, not per instance.
 - (freehand) A Freehand dispatch writes the assembled history to `transcript.json` before the provider request. BECAUSE: the model must see its own pending tool call in the file it edits mid-command.
-- (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, appending a status footer. BECAUSE: the model is the memory curator, and the harness only reports where it stands.
+- (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the status footer. BECAUSE: the footer is the observation's meter reading, and a user-role line reads as a person speaking.
+- (freehand) The status footer is a projection-time decoration, never a chat entry. BECAUSE: a persisted user entry survives into later requests and inflates the turn count.
+- (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.
 - (freehand) A malformed or invalid transcript edit reverts history and surfaces an `Error` entry. BECAUSE: one bad edit must not end a long autonomous run.
 - (freehand) A Freehand system prompt is the descriptive runtime text plus only user-enabled skills and tools. BECAUSE: harness-injected context is the cage the paper removes, but a user-enabled skill is the user's decision.
 - (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.

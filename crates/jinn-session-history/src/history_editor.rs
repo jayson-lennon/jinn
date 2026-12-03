@@ -347,27 +347,6 @@ where
         }
     }
 
-    /// Removes every Freehand status footer from the history, wherever it
-    /// sits, and returns how many. The footer is the harness's one status
-    /// line — retired when the next is written — so stale ones the model
-    /// re-imported through the transcript go too.
-    pub fn remove_status_footers(&mut self) -> usize {
-        let mut indices: Vec<usize> = self
-            .session
-            .history()
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.is_status_footer())
-            .map(|(index, _)| index)
-            .collect();
-        // Descending, so each removal leaves every earlier index valid.
-        indices.sort_unstable_by(|a, b| b.cmp(a));
-        indices
-            .into_iter()
-            .filter(|index| self.session.remove_history_entry_at(*index))
-            .count()
-    }
-
     /// Removes entries at `indices`, descending so earlier indices stay valid.
     ///
     /// Only valid for trailing streaming entries (stall-retry cleanup). Returns

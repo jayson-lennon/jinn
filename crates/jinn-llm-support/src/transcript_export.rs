@@ -339,6 +339,43 @@ mod tests {
         // Then the result is Ok(None).
         assert!(matches!(result, Ok(None)));
     }
+
+    #[rstest::rstest]
+    fn export_carries_the_footer_inside_the_tool_content() {
+        // Given a decorated continuation: the footer sits inside the tool
+        // result, exactly as the dispatch would publish it.
+        let mut messages = vec![
+            user("run it"),
+            LlmMessage::Assistant {
+                content: String::new(),
+                tool_calls: Some(vec![jinn_core_types::ToolCall {
+                    id: "c1".into(),
+                    name: "bash".to_owned(),
+                    arguments: "{}".to_owned(),
+                }]),
+            },
+            tool("c1", "ok", Vec::new()),
+        ];
+        crate::status_footer_decoration::decorate_status_footer(&mut messages, "turn 2 | ...");
+
+        // When serializing for the file.
+        let export = serialize_history(&messages);
+
+        // Then the last tool object's content is the decorated one, and the
+        // file holds no separate footer message.
+        let wire: serde_json::Value = serde_json::from_str(&export.text).expect("json");
+        let tools: Vec<&serde_json::Value> = wire
+            .as_array()
+            .expect("an array")
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .collect();
+        assert_eq!(
+            tools.last().expect("a tool")["content"],
+            "ok\n\n<harness>\nturn 2 | ...\n</harness>"
+        );
+        assert_eq!(wire.as_array().map(Vec::len), Some(3));
+    }
 }
 
 /// What one pre-dispatch export produced, for the caller to record on the

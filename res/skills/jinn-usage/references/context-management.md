@@ -190,10 +190,11 @@ In Freehand mode jinn:
   call (shorten a result, drop a turn, splice in an image) on the very next
   request, and tells the model in an error entry when an edit was malformed
   and the previous context was kept instead;
-- appends a one-line status footer after each round — turn, context size,
-  cumulative input/cached/output tokens, minutes elapsed — in place of the
-  pruning and compaction it otherwise runs (which you disable yourself; see
-  "Tune pruning and compaction" above);
+- writes a one-line status footer — turn, context size, cumulative
+  input/cached/output tokens, minutes elapsed — inside the last tool result
+  of every follow-up request, in a `<harness>` block after the command's
+  output, in place of the pruning and compaction it otherwise runs (which
+  you disable yourself; see "Tune pruning and compaction" above);
 - sends a system prompt that is only the shipped description of this loop
   plus the skills and tools you have enabled — no persona, project context
   files, tool guidelines, date, or working directory — and runs `bash` as a

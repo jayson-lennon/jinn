@@ -28,22 +28,6 @@ use jinn_core_types::{ChatEntryId, EntryTiming, ToolResultStatus};
 /// from a parent session and are skipped — only entries after the fork point count.
 #[must_use]
 pub fn compute_turn_count(history: &[ChatEntry], fork_ordinal: Option<usize>) -> u32 {
-    count_turns(history, fork_ordinal, |_| false)
-}
-
-/// The number of conversation turns, not counting entries for which
-/// `skip` holds — the Freehand status footer is a `User` entry that is
-/// not a turn, and would otherwise inflate the count by one per round.
-#[must_use]
-pub fn turn_count_excluding_footers(history: &[ChatEntry], fork_ordinal: Option<usize>) -> u32 {
-    count_turns(history, fork_ordinal, ChatEntry::is_status_footer)
-}
-
-fn count_turns(
-    history: &[ChatEntry],
-    fork_ordinal: Option<usize>,
-    skip: impl Fn(&ChatEntry) -> bool,
-) -> u32 {
     let len = history.len();
     let mut count = 0u32;
     for (i, entry) in history.iter().enumerate() {
@@ -51,9 +35,6 @@ fn count_turns(
         if let Some(ordinal) = fork_ordinal
             && i <= ordinal
         {
-            continue;
-        }
-        if skip(entry) {
             continue;
         }
         match &entry.kind {
@@ -375,32 +356,5 @@ mod tests {
         // Then the steering cycle is invisible but the later exchange counts
         // in full: user(1), recap(0), user(2), response(3).
         assert_eq!(count, 3);
-    }
-
-    #[rstest::rstest]
-    fn status_footers_do_not_count_as_turns() {
-        // Given one user turn, a footer, and a second user turn.
-        let history = vec![
-            ChatEntry::user("first"),
-            ChatEntry::user(
-                "[harness] turn 1 | context 10 tokens | total in 0 (cached 0) out 0 | 0 min elapsed",
-            ),
-            ChatEntry::user("second"),
-        ];
-
-        // When counting turns with footers excluded.
-        let count = turn_count_excluding_footers(&history, None);
-
-        // Then the footer is not a turn.
-        assert_eq!(count, 2);
-    }
-
-    #[rstest::rstest]
-    fn only_the_footer_prefix_marks_a_footer() {
-        // Given a user entry that mentions the harness but is not the footer.
-        // When checking either entry.
-        // Then only the prefixed one is a footer.
-        assert!(!ChatEntry::user("the [harness] line is mine").is_status_footer());
-        assert!(ChatEntry::user("[harness] turn 2 | ...").is_status_footer());
     }
 }

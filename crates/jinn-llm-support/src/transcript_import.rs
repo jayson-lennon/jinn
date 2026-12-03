@@ -36,6 +36,7 @@ use jinn_core_types::{ChatEntry, ToolResultStatus};
 use wherror::Error;
 
 use crate::entries_to_messages::{enforce_valid_tool_sequences, entries_to_messages};
+use crate::status_footer_decoration::strip_footer_block;
 
 /// The text the exporter writes on the synthesized user turn that carries a
 /// tool result's images; the importer folds such a turn back onto the
@@ -224,6 +225,9 @@ impl Walker {
             }
         };
         self.open_calls.retain(|open| open != id);
+        // The footer the last export wrote into this result is the
+        // harness's, not the model's; it is re-written fresh each dispatch.
+        let content = strip_footer_block(&content).to_owned();
         self.entries.push(ChatEntry::tool_result(
             id,
             name.clone(),
@@ -436,6 +440,36 @@ mod tests {
     }
 
     #[rstest::rstest]
+    fn import_strips_a_trailing_footer_block_from_tool_content() {
+        // Given a tool result as the exporter writes it, footer inside.
+        let text = r#"[{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"677\n\n<harness>\nturn 5 | ...\n</harness>"}]"#;
+
+        // When importing.
+        let entries = import(text).expect("imports");
+
+        // Then the result holds only the command's output.
+        let ChatEntryKind::ToolResult { content, .. } = &entries[1].kind else {
+            panic!("expected a tool result entry, got {:?}", kinds(&entries));
+        };
+        assert_eq!(content, "677");
+    }
+
+    #[rstest::rstest]
+    fn import_leaves_a_non_trailing_harness_string_in_tool_content() {
+        // Given stdout that prints the tag mid-stream — the model's text.
+        let text = r#"[{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"before <harness>\n</harness> after"}]"#;
+
+        // When importing.
+        let entries = import(text).expect("imports");
+
+        // Then the content is kept whole.
+        let ChatEntryKind::ToolResult { content, .. } = &entries[1].kind else {
+            panic!("expected a tool result entry, got {:?}", kinds(&entries));
+        };
+        assert_eq!(content, "before <harness>\n</harness> after");
+    }
+
+    #[rstest::rstest]
     fn import_folds_synthesized_image_user_message_onto_preceding_tool_result() {
         // Given the two-object shape the exporter writes for an image-bearing
         // tool result.
@@ -560,5 +594,40 @@ mod tests {
             serde_json::to_value(round_tripped).expect("serializes"),
             serde_json::from_str::<serde_json::Value>(&export.text).expect("parses")
         );
+    }
+
+    #[rstest::rstest]
+    fn export_import_export_is_stable_across_a_footer() {
+        // Given a continuation whose last tool result carries the footer,
+        // as every Freehand dispatch writes it.
+        let mut messages = vec![
+            LlmMessage::Assistant {
+                content: String::new(),
+                tool_calls: Some(vec![jinn_core_types::ToolCall {
+                    id: "c1".into(),
+                    name: "bash".to_owned(),
+                    arguments: "{}".to_owned(),
+                }]),
+            },
+            LlmMessage::Tool {
+                tool_call_id: "c1".into(),
+                name: "bash".to_owned(),
+                content: "ok".to_owned(),
+                attachments: Vec::new(),
+            },
+        ];
+        crate::status_footer_decoration::decorate_status_footer(&mut messages, "turn 2 | ...");
+        let first = serialize_history(&messages);
+
+        // When importing that file and dispatching the next continuation,
+        // which decorates the same result again with the same line.
+        let entries = import(&first.text).expect("imports");
+        let mut again = entries_to_messages(&entries);
+        crate::status_footer_decoration::decorate_status_footer(&mut again, "turn 2 | ...");
+        let second = serialize_history(&again);
+
+        // Then the second export is byte-identical: the stale block was
+        // stripped on the way in, not nested.
+        assert_eq!(first.text, second.text);
     }
 }

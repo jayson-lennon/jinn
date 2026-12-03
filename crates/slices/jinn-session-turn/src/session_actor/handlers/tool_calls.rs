@@ -11,6 +11,7 @@ use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_llm_support::status_footer_decoration::decorate_status_footer;
 use jinn_llm_support::transcript_export::stage_transcript;
 use jinn_session_state::ChatSessionState;
 use jinn_token_count_msg::TokenRecord;
@@ -194,7 +195,10 @@ impl SessionPersistenceActor {
     /// a continuation whose generation was cancelled is refused here and
     /// publishes nothing, instead of being published and torn down
     /// downstream by the inference actor's tombstone.
-    async fn assemble_and_send_continuation(&self, session_id: &jinn_core_types::SessionId) {
+    pub(super) async fn assemble_and_send_continuation(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+    ) {
         let stamp = jiff::Timestamp::now();
         // The continuation joins the live turn through the ledger, minting
         // its stream id. A turn the cancel drained (or that already
@@ -210,7 +214,7 @@ impl SessionPersistenceActor {
             return;
         };
 
-        let assembled = {
+        let mut assembled = {
             let inputs = {
                 let guard = self.state.read();
                 build_assembly_inputs(&guard, session_id)
@@ -276,7 +280,16 @@ impl SessionPersistenceActor {
             })
         };
 
+        // Read before the footer is written in: `<c>` is the size of the
+        // context the meter describes, not including the meter.
         let estimated_tokens = assembled.estimated_tokens();
+
+        // Freehand: the status footer rides inside the last tool result —
+        // the meter reading for the observation it came with. Written once,
+        // here, so the export below and the request carry the same bytes.
+        if let Some(footer) = self.freehand_footer(session_id) {
+            decorate_status_footer(&mut assembled.messages, &footer);
+        }
 
         // A pending handoff turn is the recap request: tools stay defined
         // (prefix continuity) but the API layer forbids calls — the recap
@@ -322,6 +335,33 @@ impl SessionPersistenceActor {
     ///
     /// Runs *before* the request is published so the file already carries
     /// the assistant turn whose tool call the model is about to run.
+    /// The Freehand status line for this continuation, or `None` when the
+    /// session is not in Freehand mode on a transcript-capable backend.
+    ///
+    /// `<t>` is the dispatch count: the ledger holds one record per request
+    /// and this continuation's record is already on it, so the second
+    /// dispatch reads `turn 2`.
+    fn freehand_footer(&self, session_id: &jinn_core_types::SessionId) -> Option<String> {
+        let registry = self.services.provider_registry.clone();
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            if !super::transcript::transcript_active(session, &registry) {
+                return None;
+            }
+            let ledger = session.token_ledger();
+            let totals = super::transcript::TokenTotals::from_ledger(ledger);
+            let elapsed_min = ledger.first().map_or(0, |record| {
+                super::streaming::elapsed_ms(record.timestamp) / 60_000
+            });
+            Some(super::transcript::status_footer(
+                ledger.len() as u32,
+                session.context_size().unwrap_or_default(),
+                totals,
+                elapsed_min,
+            ))
+        })
+    }
+
     fn stage_transcript_for(
         &self,
         session_id: &jinn_core_types::SessionId,
