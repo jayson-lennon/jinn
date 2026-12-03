@@ -16,9 +16,9 @@ use futures::FutureExt;
 use crate::tool_types::ToolContext;
 use jinn_core_types::ToolCallId;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
+use jinn_preferences_config::schemas::term::InteractiveTermPrefs;
 use jinn_term_msg::DEFAULT_PTY_SIZE;
 use jinn_term_msg::command::SpawnTermOutcome;
-use jinn_term_msg::settle::default_max_wait;
 
 use super::BoxedToolFuture;
 use jinn_tools_msg::truncation::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncate_tail};
@@ -37,6 +37,43 @@ pub struct StreamCtx {
 /// Shared tool-call parsing across the three interactive-term tools.
 pub(crate) mod parse {
     use serde_json::Value;
+
+    /// The failure a call receives when it carries `max_duration_secs`.
+    ///
+    /// The name is advertised as a reserved argument for every tool, so an
+    /// agent reaches for it here to make the call wait. An interactive
+    /// program is meant to outlive its calls; nothing is killed at any
+    /// limit, so the argument cannot apply. The notice says so and names the
+    /// right tool for waiting.
+    pub const MAX_DURATION_NOT_APPLICABLE: &str = "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. If you want to wait for the interactive session, use a bash sleep in your next tool call";
+
+    /// Whether a tool call's arguments carry the reserved `max_duration_secs`
+    /// key, whatever its value.
+    ///
+    /// Malformed JSON or a non-object root reads as absent, so the call
+    /// proceeds to the tool's own validation, which already reports it.
+    #[must_use]
+    pub fn has_max_duration_secs(raw: &str) -> bool {
+        let Ok(v) = serde_json::from_str::<Value>(raw) else {
+            return false;
+        };
+        v.get("max_duration_secs").is_some()
+    }
+
+    /// The per-call settle cap from `settle_time_ms`, when the call supplies
+    /// a usable one.
+    ///
+    /// Returns `None` when the key is absent, is `0`, is not a whole number,
+    /// or the JSON is malformed — each means "use the configured default".
+    /// Only this key is read: `max_duration_secs` and the legacy `timeout`
+    /// are kill-timer names on other tools and never reach a settle wait.
+    #[must_use]
+    pub fn settle_time_ms(raw: &str) -> Option<u64> {
+        let v: Value = serde_json::from_str(raw).ok()?;
+        v.get("settle_time_ms")
+            .and_then(Value::as_u64)
+            .filter(|ms| *ms > 0)
+    }
 
     /// Extracts a string field from the tool-call JSON.
     #[must_use]
@@ -74,9 +111,18 @@ pub(crate) mod parse {
     }
 }
 
-/// Per-call settle budget (`max_duration_secs` maps onto it); the actor caps
-/// at its own hard bound regardless.
+/// Per-call settle cap (`settle_time_ms` maps onto it); the tool's own
+/// defensive margin below is the only outer bound.
 const SPAWN_ASK_MARGIN: Duration = Duration::from_secs(5);
+
+/// The settle cap a call gets when it supplies no `settle_time_ms`: the
+/// configured `[term] settle_max_wait_ms`, so one setting governs the default.
+///
+/// Read live from the context's config layer; an absent section falls back to
+/// the schema's default (3000 ms).
+pub(crate) fn default_settle_ms(ctx: &ToolContext) -> u64 {
+    ctx.config.read::<InteractiveTermPrefs>().settle_max_wait_ms
+}
 
 /// Returns the tool definition for the `interactive_term` built-in tool.
 pub fn definition() -> ToolDefinition {
@@ -107,9 +153,9 @@ pub fn definition() -> ToolDefinition {
                     "type": "string",
                     "description": "The interactive command to run (e.g. \"vim notes.txt\", \"psql -d mydb\")"
                 },
-                "max_duration_secs": {
+                "settle_time_ms": {
                     "type": "number",
-                    "description": "The terminal output will be returned to you when it settles (doesn't change), or at max_duration_sec, whichever comes first. This is NOT a way to sleep and wait. This is strictly for ensuring you get output for interactive application that update their display frequently (like htop or a game)."
+                    "description": "The screen is returned when its output settles (stops changing), or when this many milliseconds have elapsed, whichever comes first. This is NOT a way to sleep and wait. It exists so frequently-redrawing programs (like htop or a game) still return a readable screen, and so a slow-starting program can be given longer to draw. Raise it for slow starts; omit it or pass 0 for the default of 3000 (configured by [term] settle_max_wait_ms)."
                 }
             },
             "required": ["command"]
@@ -122,6 +168,17 @@ pub fn definition() -> ToolDefinition {
 pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     let tool_call_id = call.id;
     let tool_name = call.name;
+
+    // `max_duration_secs` cannot apply here: an interactive program outlives
+    // its calls and nothing is killed at any limit. Refused before anything
+    // else so a refused call never reaches the coordinator.
+    if parse::has_max_duration_secs(&call.arguments) {
+        return failure_future(
+            &tool_call_id,
+            &tool_name,
+            parse::MAX_DURATION_NOT_APPLICABLE,
+        );
+    }
 
     // Every live terminal must be reachable by the user (overlay toggle key +
     // sidebar symbol), which requires a chat-session anchor. Spawning outside
@@ -145,8 +202,12 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             "missing required `command` argument",
         );
     };
-    let max_wait = crate::orchestrator::extract_max_duration(&call.arguments)
-        .map_or_else(default_max_wait, Duration::from_secs);
+    // Settle cap: the call's `settle_time_ms`, else the configured default.
+    // Resolved before `ctx` moves into the async block.
+    let max_wait = parse::settle_time_ms(&call.arguments).map_or_else(
+        || Duration::from_millis(default_settle_ms(&ctx)),
+        Duration::from_millis,
+    );
 
     let Some(coordinator) = ctx.interactive_term.clone() else {
         return failure_future(

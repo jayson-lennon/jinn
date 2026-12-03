@@ -22,6 +22,10 @@ use super::{
 /// A self-managed tool receives the per-call `max_duration_secs` (peeked via
 /// `extract_max_duration`) inside its `ToolContext.timeout` instead, and is
 /// responsible for enforcing (or ignoring) that budget itself.
+///
+/// The interactive-terminal tools are the one family that goes further: a
+/// program is meant to outlive its calls, so they refuse `max_duration_secs`
+/// outright before executing rather than receiving it.
 pub type BuiltinToolEntry = (
     ToolDefinition,
     fn(ToolCall, ToolContext) -> BoxedToolFuture,
@@ -138,17 +142,17 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
         (
             interactive_term::definition(),
             interactive_term::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
+            true,
         ),
         (
             interactive_term_send::definition(),
             interactive_term_send::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
+            true,
         ),
         (
             interactive_term_kill::definition(),
             interactive_term_kill::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
+            true,
         ),
     ]
 }

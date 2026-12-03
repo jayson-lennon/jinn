@@ -23,7 +23,6 @@ use jinn_core_types::ToolCallId;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 use jinn_term_msg::TermExitInfo;
 use jinn_term_msg::command::{SendTermOutcome, TermScreen};
-use jinn_term_msg::settle::default_max_wait;
 
 use super::BoxedToolFuture;
 use super::interactive_term::{failure_result, parse, success_result};
@@ -71,9 +70,9 @@ pub fn definition() -> ToolDefinition {
                     "type": "boolean",
                     "description": "Press enter after the text/keys (optional, default false)"
                 },
-                "max_duration_secs": {
+                "settle_time_ms": {
                     "type": "number",
-                    "description": "Maximum seconds to wait for the screen to settle. Default 3."
+                    "description": "The screen is returned when its output settles (stops changing), or when this many milliseconds have elapsed, whichever comes first. This is NOT a way to sleep and wait. Omit it or pass 0 for the default of 3000 (configured by [term] settle_max_wait_ms)."
                 }
             },
             "required": []
@@ -87,6 +86,17 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     let tool_call_id = call.id;
     let tool_name = call.name;
 
+    // `max_duration_secs` cannot apply here: an interactive program outlives
+    // its calls and nothing is killed at any limit. Refused before anything
+    // else so a refused call never reaches the coordinator.
+    if parse::has_max_duration_secs(&call.arguments) {
+        return super::interactive_term::failure_future(
+            &tool_call_id,
+            &tool_name,
+            parse::MAX_DURATION_NOT_APPLICABLE,
+        );
+    }
+
     // Target: the calling chat session's own terminal. There is no
     // model-facing session argument — cross-session addressing cannot happen.
     let Some(chat_session_id) = ctx.session_id.clone() else {
@@ -97,6 +107,14 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
              Spawn a terminal with interactive_term from within a conversation session first.",
         );
     };
+
+    // Settle cap: the call's `settle_time_ms`, else the configured default.
+    // Resolved while `ctx` is still whole, before the coordinator handle is
+    // moved out of it.
+    let max_wait = parse::settle_time_ms(&call.arguments).map_or_else(
+        || Duration::from_millis(super::interactive_term::default_settle_ms(&ctx)),
+        Duration::from_millis,
+    );
 
     let Some(coordinator) = ctx.interactive_term else {
         return super::interactive_term::failure_future(
@@ -109,8 +127,6 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     let text = parse::string_field(&call.arguments, "text");
     let keys = parse::keys_field(&call.arguments, "keys");
     let enter = parse::bool_field(&call.arguments, "enter");
-    let max_wait = crate::orchestrator::extract_max_duration(&call.arguments)
-        .map_or_else(default_max_wait, Duration::from_secs);
     let ask_timeout = max_wait + ASK_MARGIN;
 
     // Stream context for the settle wait's delta events (watchdog keepalive).
