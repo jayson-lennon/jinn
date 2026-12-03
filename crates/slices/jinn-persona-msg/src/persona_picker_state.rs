@@ -40,6 +40,11 @@ pub struct PersonaPickerState {
     /// The theme the rows were built with, so a repaint recolors them
     /// consistently instead of stranding them on a stale palette.
     pub theme: Theme,
+    /// The seed persona's name as it stood when the picker opened, for the
+    /// status line. `None` when no persona is seeded.
+    pub seed_name: Option<String>,
+    /// The active session's persona name, recorded the same way.
+    pub session_name: Option<String>,
 }
 
 impl Default for PersonaPickerState {
@@ -50,6 +55,8 @@ impl Default for PersonaPickerState {
             // first keypress before any render behaves as it always has.
             results_viewport: RESULTS_VIEWPORT_FALLBACK,
             theme: jinn_theme::default_theme(),
+            seed_name: None,
+            session_name: None,
         }
     }
 }

@@ -129,8 +129,8 @@ fn open_page_result(ui: &MarketUiCell, model_id: Option<String>) -> IntentResult
 /// the advertised *behavior* is what the popup honors for each key,
 /// whichever mechanism binds it.
 pub const MARKET_BINDINGS: &[(&str, &str)] = &[
-    ("<enter>", "switch+route"),
-    ("<c-enter>", "switch+pin"),
+    ("<enter>", "session"),
+    ("<c-enter>", "seed+session"),
     ("<esc>", "close/back"),
     ("k", "up"),
     ("j", "down"),
@@ -212,14 +212,14 @@ pub fn attach_market_rows(routes: &KeyRoutes, ui: &MarketUiCell, data: &MarketDa
         "confirm-model-market",
         "<enter>",
         "general",
-        "switch to the model and route the session",
+        "switch this session to the model and route it",
         action(ui, data, confirm_market),
     ));
     routes.attach(row(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "<c-enter>",
         "general",
-        "switch to the model, pin the endpoint, and route the session",
+        "switch to the model, seed it and the endpoint, and route the session",
         action(ui, data, confirm_market_pin),
     ));
     routes.attach(row(
@@ -493,7 +493,7 @@ fn table_char_action(ui: &MarketUiCell, data: &MarketDataCell, ch: char) -> Char
 /// highlight, `h`/`l` cycle the detail sort columns, `s` flips the
 /// detail direction, `m` toggles the projection mix (the detail table's
 /// PROJ reads the active mix), `?` toggles the help card, `O` opens the
-/// pinned model's page. There is no filter in detail mode — `f`/`i` are
+/// drilled-in model's page. There is no filter in detail mode — `f`/`i` are
 /// unclaimed here and fall through.
 fn detail_char_action(ui: &MarketUiCell, data: &MarketDataCell, ch: char) -> CharAction {
     match ch {
@@ -536,7 +536,7 @@ fn detail_char_action(ui: &MarketUiCell, data: &MarketDataCell, ch: char) -> Cha
             CharAction::Acted(IntentResult::empty())
         }
         'O' => {
-            // Detail mode's "highlighted model" is the pin itself: the
+            // Detail mode's "highlighted model" is the drill-in itself: the
             // model the user drilled into. Same command, same actor, no
             // fetch — the detail table stands.
             let model_id = ui.read().detail_model.clone();
@@ -563,6 +563,23 @@ fn open_market(ctx: &mut ActionCtx<'_>, ui: &MarketUiCell, _data: &MarketDataCel
                 .active_session()
                 .endpoint_override()
                 .map(str::to_owned);
+            // The session's model and the seed model ride along too: the
+            // table's MODEL column and the detail page mark them, and the
+            // view has no `AppState`. The seed is what new sessions start
+            // from; an alloy session names the member it would use next.
+            s.session_model = state
+                .active_session()
+                .profile()
+                .model
+                .last_model()
+                .map(str::to_owned);
+            s.seed_model = state
+                .frontend
+                .app_state
+                .last_model
+                .as_ref()
+                .and_then(ModelSelection::last_model)
+                .map(str::to_owned);
         }
     });
     IntentResult::new_message(FetchModels).with_scope_signal(ScopeSignal::Push(market_ui_scope()))
@@ -571,7 +588,7 @@ fn open_market(ctx: &mut ActionCtx<'_>, ui: &MarketUiCell, _data: &MarketDataCel
 /// `<esc>`: a focused filter clears — text emptied, selection reset,
 /// focus back on the table; the popup stays open. Nothing publishes —
 /// the clear is not highlight motion worth fetching for. Detail mode
-/// returns to the table — the pin clears, everything table-side exactly
+/// returns to the table — the drill-in clears, everything table-side exactly
 /// as it was, the popup stays open. Table mode closes the popup.
 fn escape_market(
     _ctx: &mut ActionCtx<'_>,
@@ -598,9 +615,9 @@ fn escape_market(
 /// publishes. Detail mode confirms the highlighted detail row as a
 /// **session route**: the session switches to the detail's model and is
 /// routed through the highlighted endpoint — the Default sentinel clears
-/// the route, so the session follows the model's pin. Both close the popup
+/// the route, so the session follows the model's seed. Both close the popup
 /// with the scope pop, exactly as table mode does. Table mode drills in —
-/// the popup pins the highlighted row's model, requests its endpoints once
+/// the popup drills into the highlighted row's model, requests its endpoints once
 /// through the debounced fetch, and stays open.
 fn confirm_market(
     ctx: &mut ActionCtx<'_>,
@@ -610,9 +627,9 @@ fn confirm_market(
     confirm_market_with(ctx, ui, data, MarketConfirm::Route)
 }
 
-/// Ctrl+Enter: the same switch, plus the model-wide pin. In detail mode the
+/// Ctrl+Enter: the same switch, plus the model and endpoint seeds. In detail mode the
 /// session switches to the detail's model, that endpoint becomes the model's
-/// pinned default, and the session is routed through it. Table mode has no
+/// seeded default, and the session is routed through it. Table mode has no
 /// detail row to confirm, so the key does nothing there.
 fn confirm_market_pin(
     ctx: &mut ActionCtx<'_>,
@@ -627,7 +644,7 @@ fn confirm_market_pin(
 enum MarketConfirm {
     /// `<enter>` — switch the model and route the session.
     Route,
-    /// `<c-enter>` — switch the model, pin the default, and route the session.
+    /// `<c-enter>` — switch the model, seed it, and route the session.
     PinAndRoute,
 }
 
@@ -646,15 +663,16 @@ fn confirm_market_with(
     if ui.read().detail_model.is_some() {
         return confirm_detail(ctx, ui, data, confirm);
     }
-    if matches!(confirm, MarketConfirm::PinAndRoute) {
-        // No detail row is highlighted in table mode, so there is no
-        // endpoint to pin; the drill-in stays `<enter>`'s job.
-        return IntentResult::empty();
-    }
     let highlighted = highlighted(ui, data);
     let Some(row) = highlighted else {
         return IntentResult::empty();
     };
+    if matches!(confirm, MarketConfirm::PinAndRoute) {
+        // Table mode seeds the model and switches the session. There is no
+        // endpoint row to seed here — that half is detail mode's — and the
+        // session follows the model's endpoint seed, as a fresh session does.
+        return switch_and_seed_model(ctx, &row);
+    }
     // Drill in: pin the mode, request the endpoints once. Re-entering
     // a model whose detail is already cached publishes nothing — the
     // has-detail guard in `fetch_for_model` does that.
@@ -666,6 +684,25 @@ fn confirm_market_with(
     result
 }
 
+/// Table-mode `<c-enter>`: the session switches to the highlighted model
+/// and the model is seeded for new sessions, in that order on the provider
+/// actor's mailbox. No endpoint is named: the session takes the model's
+/// endpoint seed, exactly as a new session would.
+fn switch_and_seed_model(ctx: &mut ActionCtx<'_>, row: &MarketRow) -> IntentResult {
+    let Some(session_id) = app(ctx).map(|state| state.active_session_id()) else {
+        return IntentResult::empty();
+    };
+    let model = ModelSelection::Single(row.id.clone());
+    IntentResult::new_message(ProviderSwitch {
+        session_id,
+        provider_id: model.clone(),
+    })
+    .with_message(UpdateAppState {
+        updates: vec![AppStateUpdate::SetLastModel(Some(model))],
+    })
+    .with_scope_signal(ScopeSignal::PopIf(market_ui_scope()))
+}
+
 /// Detail-mode confirm: the session switches to the detail's model, then
 /// the endpoint half of `confirm` applies.
 ///
@@ -673,9 +710,11 @@ fn confirm_market_with(
 /// than written onto the session here: the switch is asynchronous, and a
 /// route written synchronously would land on the previous model's profile.
 /// Both ride the provider actor's mailbox in publish order, so the route is
-/// applied to the already-switched session. `SetLastModel` rides between
-/// them, and `<c-enter>` adds `SetEndpointDefault` ahead of the route so the
-/// pin is in place before the session is persisted with its route.
+/// applied to the already-switched session. `<c-enter>` adds the model seed
+/// (`SetLastModel`) and the endpoint seed (`SetEndpointDefault`) ahead of the
+/// route, in that order, so both seeds are in place before the session is
+/// persisted with its route; `<enter>` adds neither, so a per-session model
+/// choice leaves what new sessions start from untouched.
 ///
 /// The row resolves through
 /// [`ui_state::highlighted_detail_row`] — the *rendered* (sorted)
@@ -713,16 +752,17 @@ fn confirm_detail(
     let switch = IntentResult::new_message(ProviderSwitch {
         session_id: session_id.clone(),
         provider_id: ModelSelection::Single(pinned_model.clone()),
-    })
-    .with_message(UpdateAppState {
-        updates: vec![AppStateUpdate::SetLastModel(model)],
     });
     let result = match confirm {
         MarketConfirm::Route => switch,
-        MarketConfirm::PinAndRoute => switch.with_message(SetEndpointDefault {
-            model: pinned_model,
-            tag: tag.clone(),
-        }),
+        MarketConfirm::PinAndRoute => switch
+            .with_message(UpdateAppState {
+                updates: vec![AppStateUpdate::SetLastModel(model)],
+            })
+            .with_message(SetEndpointDefault {
+                model: pinned_model,
+                tag: tag.clone(),
+            }),
     };
 
     result
@@ -779,3 +819,7 @@ fn has_detail_read(data: &MarketDataCell, model_id: &str) -> bool {
 fn has_detail(data: &MarketDataState, model_id: &str) -> bool {
     data.detail.as_ref().is_some_and(|d| d.model_id == model_id)
 }
+
+#[cfg(test)]
+#[path = "confirm_tests.rs"]
+mod confirm_tests;

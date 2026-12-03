@@ -1553,7 +1553,13 @@ fn send_suffix(
 /// measured against, so a stall is read as a gap between two lines rather
 /// than a difference of two clocks.
 pub(crate) fn elapsed_ms(origin: jiff::Timestamp) -> i64 {
-    let now = jiff::Timestamp::now();
+    elapsed_ms_since(origin, jiff::Timestamp::now())
+}
+
+/// [`elapsed_ms`] against a supplied `now`, so the conversion is pure
+/// arithmetic: the span from `origin` to `now` in whole milliseconds,
+/// rounded to the nearest, never truncated.
+pub(crate) fn elapsed_ms_since(origin: jiff::Timestamp, now: jiff::Timestamp) -> i64 {
     now.since(origin)
         .ok()
         .and_then(|span| span.total(jiff::Unit::Millisecond).ok())

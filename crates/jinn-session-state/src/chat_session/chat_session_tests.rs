@@ -7062,6 +7062,48 @@ fn new_bot_links_parent_without_inheriting_conversation() {
 
 #[rstest::rstest]
 #[test]
+fn new_bot_carries_the_parents_endpoint_route() {
+    // Given a parent session routed through its own endpoint.
+    let mut parent = ChatSessionState::new();
+    parent.set_endpoint_override(Some("azure/us-east".to_owned()));
+
+    // When creating a bot of that parent.
+    let bot = ChatSessionState::new_bot(&parent, true);
+
+    // Then the bot is routed through the same endpoint.
+    assert_eq!(bot.endpoint_override(), Some("azure/us-east"));
+}
+
+#[rstest::rstest]
+fn new_bot_carries_the_parents_decision_model() {
+    // Given a parent session with its own decision model override.
+    let mut parent = ChatSessionState::new();
+    parent.set_decision_model_override(Some("openrouter/typesafe/jev-1.14".to_owned()));
+
+    // When creating a bot of that parent.
+    let bot = ChatSessionState::new_bot(&parent, true);
+
+    // Then the bot decides with the same model.
+    assert_eq!(
+        bot.decision_model_override(),
+        Some("openrouter/typesafe/jev-1.14")
+    );
+}
+
+#[rstest::rstest]
+fn new_bot_of_a_seed_following_parent_follows_the_seed() {
+    // Given a parent session with no overrides of its own.
+    let parent = ChatSessionState::new();
+
+    // When creating a bot of that parent.
+    let bot = ChatSessionState::new_bot(&parent, true);
+
+    // Then the bot has no overrides either, and follows the seed as the parent does.
+    assert_eq!(bot.endpoint_override(), None);
+    assert_eq!(bot.decision_model_override(), None);
+}
+
+#[rstest::rstest]
 fn new_bot_copies_parent_environment() {
     // Given a parent session with temp-rooted environment values set.
     let dir = jinn_testutil::tempdir();

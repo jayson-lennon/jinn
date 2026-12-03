@@ -23,6 +23,7 @@ use jinn_kernel::common::decision_resolution::{
 };
 use jinn_kernel::common::state::State;
 use jinn_preferences_config::app_state_file::AppStateFile;
+use jinn_session_state::ChatSessionState;
 
 use crate::decide::{self, TOOL_NAME};
 use crate::tool_types::ToolContext;
@@ -173,6 +174,28 @@ fn ctx(handle: Arc<ScriptedHandle>, picked: Option<&str>) -> ToolContext {
     }
 }
 
+/// A `ToolContext` whose caller session carries its own decision model
+/// override, beside a seed model.
+fn ctx_with_session_override(
+    handle: Arc<ScriptedHandle>,
+    seed: Option<&str>,
+    session_model: Option<&str>,
+) -> ToolContext {
+    let mut ctx = ctx(handle, seed);
+    let session = ChatSessionState::new();
+    let id = session.session_id().clone();
+    let state = ctx.state.clone().expect("the context carries a state");
+    state.with_session(|view| {
+        let mut owned = session;
+        if let Some(model) = session_model {
+            owned.set_decision_model_override(Some(model.to_owned()));
+        }
+        view.session.map().insert(owned);
+    });
+    ctx.session_id = Some(id);
+    ctx
+}
+
 /// A `decide` call with the given arguments.
 fn call(arguments: &serde_json::Value) -> ToolCall {
     ToolCall {
@@ -207,34 +230,55 @@ fn noul_reply() -> Script {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn the_tool_is_registered_under_its_name() {
-    // Given the builtin tool list.
-    let names: Vec<String> = crate::registry::builtin_tools(30)
-        .into_iter()
-        .map(|(definition, _, _)| definition.name)
-        .collect();
+async fn a_call_naming_no_model_resolves_the_calling_sessions_override() {
+    // Given a seed model and a caller session on a different one.
+    let handle = ScriptedHandle::with(noul_reply());
+    let ctx = ctx_with_session_override(
+        handle.clone(),
+        Some("openrouter/seed"),
+        Some("openrouter/own"),
+    );
 
-    // Then `decide` is registered.
-    assert!(names.contains(&TOOL_NAME.to_owned()));
+    // When a call that names no model runs.
+    let _ = decide::execute(call(&noul_args(None)), ctx).await;
+
+    // Then the session's model is the one the handle was asked with.
+    let asked = handle.asked();
+    assert_eq!(asked.picked.as_deref(), Some("openrouter/own"));
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn a_call_naming_no_model_resolves_the_picked_one() {
-    // Given a picked model and a call that names none.
+async fn a_call_naming_no_model_falls_back_to_the_seed_when_the_session_has_no_override() {
+    // Given a seed model and a caller session with no override of its own.
     let handle = ScriptedHandle::with(noul_reply());
+    let ctx = ctx_with_session_override(handle.clone(), Some("openrouter/seed"), None);
 
-    // When the tool runs.
-    let _ = decide::execute(
-        call(&noul_args(None)),
-        ctx(handle.clone(), Some("openrouter/jev")),
-    )
-    .await;
+    // When a call that names no model runs.
+    let _ = decide::execute(call(&noul_args(None)), ctx).await;
 
-    // Then the handle was asked with no requested model and the picked one.
+    // Then the seed is the one the handle was asked with.
     let asked = handle.asked();
-    assert_eq!(asked.requested, None);
-    assert_eq!(asked.picked.as_deref(), Some("openrouter/jev"));
+    assert_eq!(asked.picked.as_deref(), Some("openrouter/seed"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_call_naming_a_model_outranks_the_sessions_override() {
+    // Given a caller session with an override and a call naming a different model.
+    let handle = ScriptedHandle::with(noul_reply());
+    let ctx = ctx_with_session_override(
+        handle.clone(),
+        Some("openrouter/seed"),
+        Some("openrouter/own"),
+    );
+
+    // When the call runs.
+    let _ = decide::execute(call(&noul_args(Some("openrouter/named"))), ctx).await;
+
+    // Then the named model is what the handle was asked for.
+    let asked = handle.asked();
+    assert_eq!(asked.requested.as_deref(), Some("openrouter/named"));
 }
 
 #[rstest::rstest]

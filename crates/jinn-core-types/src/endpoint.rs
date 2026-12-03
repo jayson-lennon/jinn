@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A pinned OpenRouter routing endpoint.
+/// A seeded OpenRouter routing endpoint.
 ///
 /// `tag` is the OpenRouter routing slug sent as `provider.order[0]`.
 /// `provider_name` is human-readable display metadata.

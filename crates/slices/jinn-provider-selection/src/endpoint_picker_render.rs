@@ -125,12 +125,12 @@ pub fn endpoint_preview(
     ]
 }
 
-/// The status line: the model's pin, the session's own route, and the fetch
+/// The status line: the model's seed, the session's own route, and the fetch
 /// state.
 ///
 /// Each label prefers the matching marked row's fetched provider name and
 /// falls back to the routing tag the picker was opened with — which is what
-/// makes a scripted session route, or a hand-edited pin, legible during the
+/// makes a scripted session route, or a hand-edited seed, legible during the
 /// window before the rows land and when the upstream no longer advertises it.
 ///
 /// While a fetch is in flight it shows a spinner-style indicator; otherwise
@@ -145,12 +145,12 @@ pub fn endpoint_status(
     let gray = Style::default().fg(theme.muted_text);
     let orange = Style::default().fg(theme.accent_action);
 
-    let pinned = crate::endpoint_picker_actions::pinned_label(state)
-        .or_else(|| state.pinned_tag_hint.clone())
+    let seed = crate::endpoint_picker_actions::seed_label(state)
+        .or_else(|| state.seed_tag_hint.clone())
         .unwrap_or_else(|| "auto-route".to_owned());
     let session = crate::endpoint_picker_actions::session_route_label(state)
         .or_else(|| state.session_tag_hint.clone())
-        .unwrap_or_else(|| "follows pin".to_owned());
+        .unwrap_or_else(|| "follows seed".to_owned());
 
     let field = |label: &str, value: String| {
         vec![
@@ -161,7 +161,7 @@ pub fn endpoint_status(
     };
 
     let mut spans = Vec::new();
-    spans.extend(field("Routing", pinned));
+    spans.extend(field("Seed", seed));
     spans.extend(field("Session", session));
 
     if loading {

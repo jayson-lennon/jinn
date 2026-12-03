@@ -236,8 +236,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) Image attachments require models.dev-confirmed image-capable models while text-only and unknown models get an error entry.
 - (session) Model selection supports multi-provider alloy configs that round-trip through serde.
 - (session) `as_single` returns `None` for an alloy and the string for a single model.
-- (session) Pinning one OpenRouter endpoint on profile makes dispatch force `provider.order=[tag]` and `allow_fallbacks:false` for prefix-cache affinity when OpenRouter backend serves model.
-- (session) Endpoint pin applies only to Single non-alloy OpenRouter backend models, not alloys or other backends.
+- (session) Seeding one OpenRouter endpoint on profile makes dispatch force `provider.order=[tag]` and `allow_fallbacks:false` for prefix-cache affinity when OpenRouter backend serves model.
+- (session) An endpoint seed applies only to Single non-alloy OpenRouter backend models, not alloys or other backends.
 - (session) Lifecycle setup/teardown commands spawn terminal-isolated, like tool children.
 - (skills) Project skills override same-named global skills, the discovery walk collects ancestors least-local-first, most-local-wins is a later-overwrites-earlier pass.
 - (skills) Agent skills are discovered from `~/.agents/skills/*/SKILL.md` and `.agents/skills/*/SKILL.md`.
@@ -384,7 +384,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (pickers) The session-lifecycle picker starts sessions with a scripted lifecycle from jinn.toml.
 - (pickers) Entries whose setup command has $-parameters hand off to the arg-input popup before setup runs.
 - (pickers) The reasoning-effort picker builds seven effort entries inline at open.
-- (pickers) On confirm the reasoning-effort picker sets the session's reasoning override, emits MarkSessionInteracted, and seeds the global default via UpdateAppState.
+- (pickers) The reasoning-effort picker's plain confirm sets the session effort; modified also seeds it. BECAUSE: a per-session effort tweak must not move every new session's start.
 - (config) The compaction model is configured only by the `model` key of `[context_curation.compaction]` in jinn.toml.
 - (config) No compaction-model picker exists.
 - (slices) Status-bar slice crate owns status bar element and status-hint cell: IntentHandler, clipboard writer, slice actions write hint, element renders hint.
@@ -1109,7 +1109,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) tell_session interrupt to a busy target becomes an attribution-prefixed steering fragment at next prompt-assembly boundary and never cancels in-flight work.
 - (tools) tell_session idle-target interrupt falls back to ordinary delivery: seeded bot run or intersession user turn.
 - (persona) Active session's profile persona is the authority for sidebar, persona picker's pre-selection, and context assembly.
-- (persona) The persona picker binds only the active session and persists the choice as startup-session seed.
+- (persona) The persona picker's plain confirm binds only the active session; modified also persists it as the seed. BECAUSE: a per-session persona tweak must not move every new session's start.
 - (persona) No global active-persona selection exists.
 - (persona) Sessions with stored scanned-catalog-absent personas are rewritten to default persona on catalog load or hydration, backstopped by first available persona.
 - (persona) A persona may carry one `<compaction>` body block whose text replaces the handoff recap prompt. BECAUSE: personas process compaction in their own way.
@@ -1301,7 +1301,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (model-market) Vals fetch derives its data URL at refresh by fetching vals.ai leaderboard and extracting the current hashed `_astro` JSON path. BECAUSE: the data file's name is content-hashed per deploy and no stable alias exists.
 - (paths) AppPaths resolves a scores cache directory holding one subdirectory per benchmark source. BECAUSE: two sources share one TTL discipline under one actor.
 - (model-market) The popup keybind footer always renders MARKET_BINDINGS as two rows, costing one viewport result row. BECAUSE: the binding set overflows one row at common widths, and deterministic geometry beats conditional layout.
-- (model-market) Market popup's `O` opens highlighted model's openrouter.ai page in the OS default browser, or pinned model's page in detail mode. BECAUSE: The user chose default-browser open and asked `O` to target the popup's current model.
+- (model-market) Market popup's `O` opens highlighted model's openrouter.ai page in the OS default browser, or the detail page's model in detail mode. BECAUSE: The user chose default-browser open and asked `O` to target the popup's current model.
 - (model-market) Opening a market-popup page builds `https://openrouter.ai/` plus listing id without `openrouter/` prefix, variant suffix included. BECAUSE: that remainder is OpenRouter's page path verbatim and variant pages resolve.
 - (model-market) A failed page open publishes a chat error entry into the popup-open UI cell session. BECAUSE: Input hook cannot see AppState, so missing opener must not fail silently in modal popup.
 - (session-store) The session-store actor publishes ActiveSessionChanged on every activation, including in-memory. BECAUSE: Only in-memory activation moved the pointer silently, and web UI pages follow the active session.
@@ -1348,7 +1348,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The phone `#` button shows the unread session count across both sidebar lists and marks Sessions|Library tabs holding unread sessions. BECAUSE: a count without a marked row in the visible list reads as a wrong number.
 - (webui2) Tools modal commits row clicks at once as deny filters over disabled rows and dismissal only closes with no revert. BECAUSE: the user chose commit-at-once over an open-time snapshot the server reads back.
 - (webui2) Web UI MCP modal pushes fresh rows per `McpRuntimeStored` event using page's last filter and runtime cell's effective status projection. BECAUSE: The stored event lands after cell write, while a singleton's status lives outside per-session buckets.
-- (webui2) Web UI persona modal closes on pick, writes session persona synchronously, then publishes TUI confirm's `UpdateAppState(SetPersona)` and `MarkSessionInteracted`.
+- (webui2) Web UI persona modal closes on pick, writes session persona synchronously, then publishes only `MarkSessionInteracted`. BECAUSE: the user chose session-only persona picks on the web.
 - (webui2) Block-less persona appends shared error entry and the page receives that entry in the reply. BECAUSE: Nothing pushes idle-time history append to the page, so the reply is only delivery path.
 - (webui2) Shared contract-crate builders and filters build tool, MCP server, persona picker rows, not private copies. BECAUSE: one builder cannot drift across the TUI and the web UI.
 - (webui2) Applets picker is an always-listed menu item opening a filterable modal over the saved-app catalog. BECAUSE: the catalog is instance-wide, so the picker depends on no session.
@@ -1472,7 +1472,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The web UI market remembers sort column, direction, and mix in the browser. BECAUSE: persistence is the web norm.
 - (webui2) The web UI market clears the filter on every open. BECAUSE: a stale filter reads as missing models.
 - (webui2) Web UI market row detail page carries model endpoints, facts line, and openrouter.ai popout link. BECAUSE: detail-before-commit avoids accidental switches.
-- (webui2) "Use this model" on an endpoint row pins that endpoint. BECAUSE: the endpoint pin is TUI detail mode's reason to exist.
+- (webui2) "Use this model" on an endpoint row seeds that endpoint. BECAUSE: the endpoint seed is TUI detail mode's reason to exist.
 - (model-market) Model-market contract crate's shared model page URL builder serves TUI `O` key and web popout. BECAUSE: One builder cannot drift between the surfaces.
 - (webui2) Web UI market rows use model-market contract crate's shared projection, TUI's filter, sort, and projection over the slice's data cell. BECAUSE: one projection cannot drift between the two surfaces.
 - (webui2) Web UI market's usage-derived mix reads session-tree's measured token usage through the same aggregate that TUI's render facts seed. BECAUSE: PROJ must rank under the same workload on both surfaces.
@@ -1564,15 +1564,17 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) A session opt-out of environment discovery makes session-init write neither `_static.md` nor context files like cwd's `AGENTS.md` into the session. BECAUSE: from-scratch provider call avoids project context, and session opt-out lets one worker decide both writes.
 - (remote) The remote slice's `/send` is strictly delivery into a live session and refuses bot targets. BECAUSE: `/send` must not bypass tell_session's bot composition.
 - (remote) Remote slice's `/run` is the only external path creating a session from the request profile, never active, archived on completion. BECAUSE: A full provider request needs the session as a primitive without disturbing the user's view.
-- (remote) A `POST /run` request requires `prompt` and `model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) A `POST /run` request requires `prompt`; every knob absent from the body means none of that thing. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) `POST /run` resolves its model as request, then calling session, then seed, refusing when none exists. BECAUSE: a script run from inside jinn should run on that session's model without naming it.
+- (remote) `POST /run` takes the calling session's endpoint route when the request names none. BECAUSE: a session routed through one endpoint does not expect a script it called to run on the seed.
 - (remote) Absent tools, skills, MCP servers, persona, `_static.md`, and context files each mean none. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
 - (remote) The run session omits env chrome, so date and cwd are left out. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
 - (remote) Run cwd resolves to its `cwd` knob, else named parent session's cwd, else instance's own. BECAUSE: a run needs the caller's cwd and cannot otherwise name it.
-- (remote) Run endpoint resolves to the `endpoint` knob, else the model's pin. BECAUSE: a run needs the route the model already takes and cannot otherwise name it.
-- (session) Session endpoint uses the model's pinned default unless a persisted session override wins each turn. BECAUSE: Per-model defaults must not re-route sessions that chose a route on reload or config change.
-- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: Routing tags are OpenRouter's vocabulary, so live-list validation avoids silent pin fallback.
+- (remote) Run endpoint resolves to the `endpoint` knob, else the model's seed. BECAUSE: a run needs the route the model already takes and cannot otherwise name it.
+- (session) Session endpoint uses the model's seed unless a persisted session override wins each turn. BECAUSE: per-model seeds must not re-route sessions that chose a route on reload or config change.
+- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: Routing tags are OpenRouter's vocabulary, so live-list validation avoids silent seed fallback.
 - (remote) A model whose provider has no endpoints refuses the `endpoint` knob outright. BECAUSE: Only live-list validation is honest, so refuse the knob when no list exists.
-- (remote) `jinn remote endpoints <model>` lists routing tags line-by-line from the same endpoint list `/run` validates against, marking the pinned one. BECAUSE: Tags come only from the live list, and scripts need commands, not visual pickers.
+- (remote) `jinn remote endpoints <model>` lists routing tags line-by-line from the same endpoint list `/run` validates against, marking the seeded one. BECAUSE: Tags come only from the live list, and scripts need commands, not visual pickers.
 - (remote) A `POST /run` session is automated with `parent_session` from the `X-Jinn-Session` header's session, or none. BECAUSE: the calling session is transport metadata only the host knows, so provenance rides the request.
 - (remote) `POST /run` by a persona with no `<compaction>` block returns 400 naming the persona. BECAUSE: a run has no user to catch fallback, so blockless personas are blockers not downgrades.
 - (remote) A `POST /run` applies `NameFilter` mode+globs to tools/skills and always withholds `conclude`, `notify_parent`, `spawn_subagent`, `load_bot`. BECAUSE: `POST /run` is a provider call, not an agent, so four tools need session trees.
@@ -1583,16 +1585,23 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (compaction) Model recap rides back after compaction in a fixed frame including summary, permanently pinned chat entries, and a continue-session prompt.
 - (webui2) **Teardown + archive** are unconfirmed in the ☰ menu's current-session band and every row's `⋮`. BECAUSE: Parity with the row menu's unconfirmed twin prevents one gesture on two doors drifting.
 - (webui2) A Web UI market row detail page carries the model's endpoints and a popout link. BECAUSE: Detail-before-commit avoids accidental switches.
-- (webui2) A market row detail page's "Use this model" on an endpoint row pins that endpoint. BECAUSE: The endpoint pin is the TUI detail mode's reason to exist.
+- (webui2) A market row detail page's "Use this model" on an endpoint row seeds that endpoint. BECAUSE: the endpoint seed is the TUI detail mode's reason to exist.
 - (webui2) Subagents, bots, or automated sessions on Idle record no settle time and push no banner, so rows never mark gold. BECAUSE: Those origins are automation not user-typed, and `parent-completed` bots would otherwise notify each parent turn.
 - (context) The context-size actor debounces context-affecting events 50 ms, recalculates once per burst, and schedules one extra recalculation per mid-recalculation event. BECAUSE: Prune batches publish per-entry `ContextOverrideChanged`. 131 tiktoken passes queue, wedging input and cancel until timeout.
 - (context) Context-assembly service and prune actor run `assemble()` and each worker's `evaluate`, respectively, on blocking threads. BECAUSE: Both are CPU-bound tiktoken and regex passes over full history, starving shared runtime workers inline.
-- (webui2) Only the TUI sets a session's endpoint route, while the web pins the model's default. BECAUSE: the user chose pin-only for the web.
-- (pickers) Endpoint picker and market's detail mode share one confirm rule: plain routes session, modified pins default and routes session. BECAUSE: pins are per-model, routes per-conversation, so one rule keeps gestures unambiguous.
-- (pickers) An endpoint row marks the model's pin and session's route with two separate markers. BECAUSE: a scripted route must show on open and similar filled glyphs blur at small sizes.
+- (webui2) Only the TUI sets a session's endpoint route, while the web seeds the model's endpoint. BECAUSE: the user chose seed-only for the web.
+- (pickers) Endpoint picker and market detail share one confirm rule: plain sets the session route, modified seeds and sets it. BECAUSE: seeds are per-model, routes per-conversation, so one rule keeps gestures unambiguous.
+- (pickers) An endpoint row marks the model's seed and session's route with two separate markers. BECAUSE: a scripted route must show on open and similar filled glyphs blur at small sizes.
 - (session) The provider actor writes a session's endpoint route after each model switch gesture publishes. BECAUSE: the switch is asynchronous, so a synchronous write lands on the previous model.
 - (skills) The jinn-usage skill lists session endpoint routing as TUI-only. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
 - (skills) The jinn-usage skill names the two row markers in ui-map.md.
 - (tools) The interactive-terminal tools are self-managed, so the dispatcher never times or kills their calls. BECAUSE: a program is meant to outlive its calls, and a killed call orphans the session silently.
 - (tools) A call to an interactive-terminal tool carrying `max_duration_secs` fails before execution with a notice that these sessions run until killed. BECAUSE: the name is advertised for every tool, so agents passed it to wait, and nothing else stops them.
 - (tools) The interactive-terminal tools ignore `dump_to_path`. BECAUSE: a rendered screen is small and the model can write it to disk itself.
+- (pickers) Model, persona, decision, reasoning, and endpoint pickers share one confirm rule: plain sets the session value, modified seeds and sets session. BECAUSE: one gesture meaning means a habit learned once transfers.
+- (pickers) Every picker row marks seed with a star and session with a circle in two fixed columns. BECAUSE: one glyph vocabulary lets a user read any picker without learning its markers.
+- (session) A new session's persona comes from the seed persona, not the active session's. BECAUSE: inheriting the active session made every per-session persona tweak the next session's start.
+- (session) A session's decision model is its own override when set, else the seed. BECAUSE: a per-session decider must not move every session's decider.
+- (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
+- (session) A subagent or bot copies its parent's endpoint route and decision model override at spawn. BECAUSE: a child runs the parent's task, so it takes the parent's routing choices.
+- (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.

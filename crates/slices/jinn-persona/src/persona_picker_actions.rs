@@ -34,14 +34,16 @@ use jinn_theme::Theme;
 pub fn build_persona_entries(
     personas: &[Persona],
     active: Option<&str>,
+    seed: Option<&str>,
     theme: &Theme,
 ) -> Vec<PersonaEntry> {
-    PersonaRow::rows(personas, active)
+    PersonaRow::rows(personas, active, seed)
         .into_iter()
         .map(|row| PersonaEntry {
             name: row.name,
             description: row.description,
             is_active: row.is_active,
+            is_seed: row.is_seed,
             theme: theme.clone(),
         })
         .collect()
@@ -66,11 +68,16 @@ pub fn open(
     state: &mut PersonaPickerState,
     personas: &[Persona],
     active: Option<&str>,
+    seed: Option<&str>,
     theme: &Theme,
 ) {
     state.selection.reset();
     state.theme = theme.clone();
+    state.session_name = active.map(ToOwned::to_owned);
+    state.seed_name = seed.map(ToOwned::to_owned);
     state
         .selection
-        .set_items(wrap_entries(build_persona_entries(personas, active, theme)));
+        .set_items(wrap_entries(build_persona_entries(
+            personas, active, seed, theme,
+        )));
 }

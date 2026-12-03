@@ -277,10 +277,13 @@ impl ProviderActor {
         ) else {
             return;
         };
-        let (theme, active) = {
+        let (theme, session, seed) = {
             let s = self.state.read();
             (
                 s.frontend.theme.clone(),
+                s.active_session()
+                    .decision_model_override()
+                    .map(ToOwned::to_owned),
                 s.frontend.app_state.decision_model.clone(),
             )
         };
@@ -289,18 +292,28 @@ impl ProviderActor {
             crate::decision_picker_actions::refresh(
                 picker,
                 cache.as_ref(),
-                active.as_deref(),
+                session.as_deref(),
+                seed.as_deref(),
                 &theme,
             );
         });
     }
 
     fn handle_load_provider_picker_entries(&self) {
-        let (model_cache, theme, model_selection, alloy_mode) = {
+        let (model_cache, theme, model_selection, seed_selection, alloy_mode) = {
             let s = self.state.read();
             let theme = s.frontend.theme.clone();
             let model_selection = s.active_session().profile().model.clone();
-            (None, theme, model_selection, self.alloy_mode())
+            // The seed is the model new sessions start from: `last_model`
+            // in the persisted app state. An unset seed marks no row.
+            let seed_selection = s.frontend.app_state.last_model.clone().unwrap_or_default();
+            (
+                None,
+                theme,
+                model_selection,
+                seed_selection,
+                self.alloy_mode(),
+            )
         };
         let model_cache = model_cache.or_else(|| self.model_cache());
         // Into the picker's own cell, not the kernel's frontend state: the
@@ -313,6 +326,7 @@ impl ProviderActor {
                 model_cache.as_ref(),
                 &theme,
                 &model_selection,
+                &seed_selection,
                 alloy_mode,
             );
         });
@@ -439,18 +453,14 @@ impl ProviderActor {
             let s = self.state.read();
             let model = s.active_session().profile().model.clone();
             let theme = s.frontend.theme.clone();
-            let pinned_tag = self.pinned_tag_for(&model);
+            let seed_tag = self.seed_tag_for(&model);
             let session_tag = s.active_session().endpoint_override().map(str::to_owned);
-            (
-                model,
-                OwnedRouteMarkers::new(pinned_tag, session_tag),
-                theme,
-            )
+            (model, OwnedRouteMarkers::new(seed_tag, session_tag), theme)
         };
         // The pin hint lets the status line name the pin before the rows land;
         // the open action cannot read the registry, so it is written here.
         self.endpoint_picker_cell.update(|picker| {
-            picker.pinned_tag_hint.clone_from(&markers.pinned_tag);
+            picker.seed_tag_hint.clone_from(&markers.seed_tag);
         });
 
         let Some(target) = resolve_openrouter_target(&self.deps.services, &model) else {
@@ -492,7 +502,7 @@ impl ProviderActor {
             // On error: sentinel only, cache untouched, keep prior fetched_at.
             Err(()) => (
                 vec![EndpointEntry::auto_route(
-                    markers.is_unpinned(),
+                    markers.is_unseeded(),
                     markers.effective_tag().is_none(),
                     theme,
                 )],
@@ -510,11 +520,11 @@ impl ProviderActor {
         });
     }
 
-    /// The routing tag pinned for `model` in `providers.toml`, if any.
+    /// The routing tag seeded for `model` in `providers.toml`, if any.
     ///
     /// `None` for an alloy, for a model with no row, and for the
     /// `no-provider` placeholder id — all three auto-route.
-    fn pinned_tag_for(&self, model: &ModelSelection) -> Option<String> {
+    fn seed_tag_for(&self, model: &ModelSelection) -> Option<String> {
         let ModelSelection::Single(provider_id) = model else {
             return None;
         };
@@ -2075,7 +2085,7 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn set_endpoint_default_pins_the_tag_for_the_named_model() {
-        // Given a registry with no endpoint pins.
+        // Given a registry with no endpoint seeds.
         let storage = CountingConfigStorage::working();
         let (_harness, _state, deps) = ctx_with(openrouter_config(), storage.clone()).await;
 
@@ -2089,7 +2099,7 @@ mod endpoint_default_tests {
         )
         .await;
 
-        // Then the registry resolves that model to the pinned tag.
+        // Then the registry resolves that model to the seeded tag.
         assert_eq!(
             deps.services
                 .provider_registry
@@ -2103,7 +2113,7 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn set_endpoint_default_persists_the_row_to_storage() {
-        // Given a registry with no endpoint pins.
+        // Given a registry with no endpoint seeds.
         let storage = CountingConfigStorage::working();
         let (_harness, _state, deps) = ctx_with(openrouter_config(), storage).await;
 
@@ -2127,7 +2137,7 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn set_endpoint_default_replaces_the_existing_row_for_the_same_model() {
-        // Given a registry already pinning this model to one upstream.
+        // Given a registry already seeding this model to one upstream.
         let mut config = openrouter_config();
         config
             .endpoint_defaults
@@ -2137,7 +2147,7 @@ mod endpoint_default_tests {
             });
         let (_harness, _state, deps) = ctx_with(config, CountingConfigStorage::working()).await;
 
-        // When the actor re-pins the same model to another upstream.
+        // When the actor re-seeds the same model to another upstream.
         tell(
             &deps,
             SetEndpointDefault {
@@ -2160,7 +2170,7 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn set_endpoint_default_leaves_other_models_rows_untouched() {
-        // Given a registry pinning two different models.
+        // Given a registry seeding two different models.
         let mut config = openrouter_config();
         config
             .endpoint_defaults
@@ -2176,7 +2186,7 @@ mod endpoint_default_tests {
             });
         let (_harness, _state, deps) = ctx_with(config, CountingConfigStorage::working()).await;
 
-        // When the actor re-pins only the first model.
+        // When the actor re-seeds only the first model.
         tell(
             &deps,
             SetEndpointDefault {
@@ -2199,7 +2209,7 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn set_endpoint_default_performs_exactly_one_save() {
-        // Given a registry with no endpoint pins.
+        // Given a registry with no endpoint seeds.
         let storage = CountingConfigStorage::working();
         let (_harness, _state, deps) = ctx_with(openrouter_config(), storage.clone()).await;
 
@@ -2220,7 +2230,7 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn clearing_the_pin_removes_the_row() {
-        // Given a registry pinning this model.
+        // Given a registry seeding this model.
         let mut config = openrouter_config();
         config
             .endpoint_defaults
@@ -2240,7 +2250,7 @@ mod endpoint_default_tests {
         )
         .await;
 
-        // Then the model has no pin and auto-routes again.
+        // Then the model has no seed and auto-routes again.
         assert!(
             deps.services
                 .provider_registry
@@ -2252,11 +2262,11 @@ mod endpoint_default_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn clearing_an_unpinned_model_does_not_save() {
-        // Given a registry with no endpoint pins.
+        // Given a registry with no endpoint seeds.
         let storage = CountingConfigStorage::working();
         let (_harness, _state, deps) = ctx_with(openrouter_config(), storage.clone()).await;
 
-        // When the actor applies the auto-route sentinel to an unpinned model.
+        // When the actor applies the auto-route sentinel to an unseeded model.
         tell(
             &deps,
             SetEndpointDefault {
@@ -2485,7 +2495,7 @@ mod session_endpoint_tests {
         )
         .await;
 
-        // Then the session follows the model's pin again.
+        // Then the session follows the model's seed again.
         assert_eq!(route_of(&state, &id), None);
     }
 

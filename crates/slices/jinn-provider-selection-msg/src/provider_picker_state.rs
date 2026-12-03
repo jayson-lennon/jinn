@@ -46,6 +46,14 @@ pub struct ProviderPickerState {
     pub selection: jinn_selection_widget::SelectionState<PickerEntry<ProviderPickerEntry>>,
     /// How many result rows fit on screen, measured by the render pass.
     pub results_viewport: usize,
+    /// The seed model's display name, as it stood when the picker opened.
+    ///
+    /// The render pass cannot read app state, so the open action records
+    /// what the status line should say rather than resolving the seed again.
+    /// `None` when no model is seeded.
+    pub seed_name: Option<String>,
+    /// The active session's model display name, recorded the same way.
+    pub session_name: String,
 }
 
 impl Default for ProviderPickerState {
@@ -53,6 +61,8 @@ impl Default for ProviderPickerState {
         Self {
             selection: jinn_selection_widget::SelectionState::new(),
             results_viewport: RESULTS_VIEWPORT_FALLBACK,
+            seed_name: None,
+            session_name: String::new(),
         }
     }
 }

@@ -111,10 +111,18 @@ impl Wired {
         cell.read().selection.filter().to_owned()
     }
 
-    /// Picks `model` as the decision model, the way a prior `<leader>sd`
-    /// confirm would have left it.
+    /// Seeds `model` as the decision model, the way a prior `<leader>sd`
+    /// `<c-enter>` would have left it.
     fn pick(&self, model: &str) {
         self.state.borrow_mut().frontend.app_state.decision_model = Some(model.to_owned());
+    }
+
+    /// Gives the active session its own decision model override.
+    fn set_session_override(&self, model: &str) {
+        self.state
+            .borrow_mut()
+            .active_session_mut()
+            .set_decision_model_override(Some(model.to_owned()));
     }
 
     /// Puts the active session on a model, which is what the refresh
@@ -146,15 +154,26 @@ impl Wired {
             .reader::<jinn_provider_selection_msg::ProviderCell>(&provider_state_slot())
             .and_then(|cell| cell.read().model_cache.clone());
         let theme = self.state.borrow().frontend.theme.clone();
-        let active = self.picked();
+        let session = self.session_override();
+        let seed = self.picked();
         self.cell().update(|picker| {
             crate::decision_picker_actions::refresh(
                 picker,
                 cache.as_ref(),
-                active.as_deref(),
+                session.as_deref(),
+                seed.as_deref(),
                 &theme,
             );
         });
+    }
+
+    /// The active session's own decision model override.
+    fn session_override(&self) -> Option<String> {
+        self.state
+            .borrow()
+            .active_session()
+            .decision_model_override()
+            .map(ToOwned::to_owned)
     }
 
     /// The currently picked decision model.
@@ -313,14 +332,14 @@ async fn opening_the_picker_marks_the_picked_model_active() {
     // When the picker opens.
     wired.open();
 
-    // Then the status line names it.
+    // Then the status line names it under `Seed:`.
     let frame = wired.draw();
     let status = frame
         .iter()
-        .find(|line| line.contains("Picked:"))
+        .find(|line| line.contains("Seed:"))
         .unwrap_or_else(|| panic!("the popup draws a status line; got {frame:?}"));
     assert!(
-        status.contains("openrouter/typesafe/jev-1.14"),
+        status.contains("Seed: openrouter/typesafe/jev-1.14"),
         "got: {status}"
     );
 }
@@ -334,13 +353,13 @@ async fn opening_with_no_pick_reports_none_in_the_status_line() {
     // When the picker opens.
     wired.open();
 
-    // Then the status line says `Picked: none`.
+    // Then the status line says `Seed: none`.
     let frame = wired.draw();
     let status = frame
         .iter()
-        .find(|line| line.contains("Picked:"))
+        .find(|line| line.contains("Seed:"))
         .unwrap_or_else(|| panic!("the popup draws a status line; got {frame:?}"));
-    assert!(status.contains("none"), "got: {status}");
+    assert!(status.contains("Seed: none"), "got: {status}");
 }
 
 #[rstest::rstest]
@@ -390,33 +409,61 @@ async fn confirming_publishes_the_picked_model_and_the_interacted_mark() {
     // When enter is pressed.
     let result = wired.fire("confirm-decision-picker");
 
-    // Then both messages travel out: the pick, and the session mark.
-    for expected in ["MarkSessionInteracted", "UpdateAppState"] {
-        assert!(
-            result.message_names.iter().any(|n| n.contains(expected)),
-            "confirm must emit {expected}; got {:?}",
-            result.message_names
-        );
-    }
+    // Then the session mark travels out and no app-state update does: a
+    // per-session pick is this conversation's choice.
+    assert!(
+        result
+            .message_names
+            .iter()
+            .any(|n| n.contains("MarkSessionInteracted")),
+        "confirm must persist the session; got {:?}",
+        result.message_names
+    );
+    assert!(
+        !result
+            .message_names
+            .iter()
+            .any(|n| n.contains("UpdateAppState")),
+        "plain confirm must not seed; got {:?}",
+        result.message_names
+    );
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn confirming_publishes_the_highlighted_model_as_the_pick() {
+async fn confirming_writes_the_highlighted_model_to_the_session() {
     // Given an open picker with one row highlighted.
     let wired = Wired::new().await;
     wired.open();
 
-    // When enter is pressed, and the published messages are captured.
-    let result = wired.fire("confirm-decision-picker");
+    // When enter is pressed.
+    wired.fire("confirm-decision-picker");
+
+    // Then the active session's own override is that row's expanded id —
+    // the pick is the session's, so it is written in place and persisted
+    // with the session.
+    assert_eq!(
+        wired.session_override().as_deref(),
+        Some("openrouter/typesafe/jev-1.14")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_seeds_the_highlighted_model() {
+    // Given an open picker with one row highlighted.
+    let wired = Wired::new().await;
+    wired.open();
+
+    // When ctrl-enter is pressed, and the published messages are captured.
+    let result = wired.fire("seed-and-session-decision-picker");
     let sink = RecordingSink::default();
     for publish in result.messages {
         publish(&sink);
     }
 
     // Then the `UpdateAppState` carries exactly one `SetDecisionModel` for
-    // that row's expanded id — the pick is global, so it rides the message
-    // the state actor applies rather than being written in place.
+    // that row's expanded id, and the session carries it too.
     let published = sink.published.lock().expect("sink lock");
     let updates: Vec<jinn_preferences_config::protocol::app_state_command::AppStateUpdate> =
         published
@@ -435,6 +482,79 @@ async fn confirming_publishes_the_highlighted_model_as_the_pick() {
         [jinn_preferences_config::protocol::app_state_command::AppStateUpdate::SetDecisionModel(Some(model))]
             if model == "openrouter/typesafe/jev-1.14"
     ));
+    assert_eq!(
+        wired.session_override().as_deref(),
+        Some("openrouter/typesafe/jev-1.14")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_publishes_the_seed_before_the_persist() {
+    // Given an open picker.
+    let wired = Wired::new().await;
+    wired.open();
+
+    // When ctrl-enter is pressed.
+    let result = wired.fire("seed-and-session-decision-picker");
+
+    // Then the seed write lands first and the persist second.
+    assert!(matches!(
+        result.message_names.as_slice(),
+        [seed, persist] if seed.contains("UpdateAppState") && persist.contains("MarkSessionInteracted")
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn opening_the_picker_marks_the_session_and_seed_models_when_they_differ() {
+    // Given a seed the session does not use: the session has its own override.
+    let wired = Wired::new().await;
+    wired.pick("openrouter/typesafe/jev-1.14");
+    wired.set_session_override("openrouter/other/decider");
+
+    // When the picker opens.
+    wired.open();
+
+    // Then the status line names both, the seed under `Seed:` and the
+    // session's under `Session:`.
+    let frame = wired.draw();
+    let status = frame
+        .iter()
+        .find(|line| line.contains("Seed:"))
+        .unwrap_or_else(|| panic!("the popup draws a status line; got {frame:?}"));
+    assert!(
+        status.contains("Seed: openrouter/typesafe/jev-1.14"),
+        "got: {status}"
+    );
+    assert!(
+        status.contains("Session: openrouter/other/decider"),
+        "got: {status}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_session_row_and_the_seed_row_carry_their_markers() {
+    // Given a session on one decision model and a seed on another.
+    let wired = Wired::with_cache(Some(cache_with_decision_models(3))).await;
+    wired.pick("openrouter/vendor/model-1");
+    wired.set_session_override("openrouter/vendor/model-1");
+    wired.open();
+
+    // When the rows are read back.
+    let marks: Vec<(bool, bool)> = wired
+        .cell()
+        .read()
+        .selection
+        .items()
+        .iter()
+        .map(|item| (item.entry().is_seed, item.entry().is_active))
+        .collect();
+
+    // Then exactly one row is marked both, and no other row is marked.
+    assert_eq!(marks.iter().filter(|(s, a)| *s && *a).count(), 1);
+    assert!(marks.iter().filter(|(s, a)| !*s && !*a).count() >= 1);
 }
 
 /// Captures every message a route result publishes, as JSON.

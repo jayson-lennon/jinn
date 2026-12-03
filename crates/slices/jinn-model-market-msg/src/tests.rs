@@ -119,6 +119,8 @@ fn ui_state_reset_restores_the_opener_defaults() {
         active_mix: (1_000, 0.5, 2_000),
         session_id: Some(jinn_core_types::SessionId::new_v5_tag("s-reset")),
         session_endpoint: Some("stale-route".to_owned()),
+        session_model: Some("openrouter/stale/session".to_owned()),
+        seed_model: Some("openrouter/stale/seed".to_owned()),
     };
 
     // When the opener resets it.

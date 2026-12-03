@@ -30,6 +30,7 @@ pub use endpoint::EndpointEntry;
 pub use endpoint::{EndpointPickerState, endpoint_picker_scope, endpoint_picker_slot};
 pub use entries::ProviderPickerEntry;
 pub use entries::pre_check_active_models;
+pub use entries::provider_row;
 pub use jinn_core_types::{Endpoint, ReasoningEffort};
 pub use provider_picker_state::ProviderPickerState;
 pub use provider_picker_state::provider_picker_scope;

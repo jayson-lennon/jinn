@@ -84,6 +84,12 @@ struct MarketColumn {
     cell: fn(&MarketRow, &MarketUiState, &Theme) -> Line<'static>,
 }
 
+/// Cells the MODEL column keeps for a model's name.
+const MODEL_NAME_WIDTH: u16 = 41;
+/// Cells the two leading marker cells take: `\u{2605} ` and `\u{25cf} `, each
+/// a glyph and a space, or two blanks when the fact does not hold.
+const MARKER_CELLS_WIDTH: u16 = 4;
+
 /// The columns in table order — the same order as the `h`/`l` sort
 /// cycle, [`SORT_CYCLE`], plus the FLAGS display column. FLAGS exists
 /// because its glyphs (`†` pricing overrides, `f` `:free`) are display
@@ -141,7 +147,10 @@ const MARKET_COLUMNS: &[MarketColumn] = &[
         header: "MODEL",
         sort: SortColumn::Model,
         keyed: true,
-        width: 41,
+        // The seed and session marker cells lead the cell (two glyph-plus-
+        // space columns, blank when a fact does not hold), so the column
+        // is the 41 the name keeps plus those 4.
+        width: MODEL_NAME_WIDTH + MARKER_CELLS_WIDTH,
         cell: model_column,
     },
     MarketColumn {
@@ -154,7 +163,7 @@ const MARKET_COLUMNS: &[MarketColumn] = &[
 ];
 
 /// One detail-mode column: the same shape as a [`MarketColumn`], over
-/// [`DetailRow`]s. A renderer receives the row, the pinned model's
+/// [`DetailRow`]s. A renderer receives the row, the detail page's model's
 /// listing row (the Default sentinel's price source — `None` when a
 /// refresh emptied the table mid-mode), and the theme.
 struct DetailColumn {
@@ -263,7 +272,7 @@ const DETAIL_COLUMNS: &[DetailColumn] = &[
 /// endpoint's own, or the sentinel's from the model's listing row.
 /// A sentinel with no listing row left prices at NaN, which both
 /// formatters render as `NaN` — an unreachable-in-practice fallback
-/// (the pin lives only while the table that listed the model still
+/// (the detail-page model lives only while the table that listed it still
 /// does), never a panic.
 fn detail_prices(row: &DetailRow, model: Option<&MarketRow>) -> (f64, f64, Option<f64>) {
     match row {
@@ -496,7 +505,7 @@ fn render_mode_table(
     frame.render_stateful_widget(table, table_area, &mut table_state);
 }
 
-/// The pinned model's listing row — the Default sentinel's price
+/// The detail page's model's listing row — the Default sentinel's price
 /// source — or `None` when the table no longer carries it.
 fn model_listing_row<'a>(data: &'a MarketDataState, ui: &MarketUiState) -> Option<&'a MarketRow> {
     let pinned = ui.detail_model.as_ref()?;
@@ -517,6 +526,10 @@ fn title_spans(ui: &MarketUiState, data: &MarketDataState, theme: &Theme) -> Vec
         return vec![prefix];
     };
     let name = pinned_model_name(data, pinned);
+    // The detail page's model carries the same two markers as the table's
+    // MODEL column, read off the same stamped facts, so a seed model is
+    // recognisable without going back to the list.
+    let (seed_cell, session_cell) = model_markers(pinned, ui, theme);
     vec![
         prefix,
         Span::styled(
@@ -525,6 +538,8 @@ fn title_spans(ui: &MarketUiState, data: &MarketDataState, theme: &Theme) -> Vec
                 .fg(theme.popup_title)
                 .add_modifier(Modifier::BOLD),
         ),
+        seed_cell,
+        session_cell,
         Span::styled(
             name,
             Style::default()
@@ -534,7 +549,7 @@ fn title_spans(ui: &MarketUiState, data: &MarketDataState, theme: &Theme) -> Vec
     ]
 }
 
-/// The pinned model's display name: `author/slug[:variant]`, the
+/// The detail page's model's display name: `author/slug[:variant]`, the
 /// `openrouter/` prefix stripped — from the listing row when the table
 /// still carries it, else from the pinned id itself.
 fn pinned_model_name(data: &MarketDataState, pinned: &str) -> String {
@@ -635,8 +650,8 @@ fn table_row(row: &MarketRow, selected: bool, ui: &MarketUiState, theme: &Theme)
 /// endpoint, with the same selection styling as the table.
 ///
 /// The ENDPOINT column leads with the two markers the endpoint picker uses
-/// — the star for the model's pin, the circle for the session's route — read
-/// off the detail's stamped pin and the opener's stamped session route. The
+/// — the star for the model's seed, the circle for the session's route — read
+/// off the detail's stamped seed and the opener's stamped session route. The
 /// session's route follows the dispatch precedence: its own override when it
 /// carries one, else the pin.
 fn detail_table_row(
@@ -672,7 +687,7 @@ fn detail_table_row(
 /// The ENDPOINT cell's line with the two markers prepended.
 ///
 /// The row's own tag — `None` for the Default sentinel — is the pin when it
-/// equals the detail's stamped pin, and is the session's route when it equals
+/// equals the detail's stamped seed, and is the session's route when it equals
 /// the session's effective route. The two facts are independent, so one row
 /// can carry both.
 fn endpoint_markers_line(
@@ -686,11 +701,11 @@ fn endpoint_markers_line(
         DetailRow::Default => None,
         DetailRow::Endpoint(endpoint) => Some(endpoint.tag.as_str()),
     };
-    let is_pinned = tag.is_some() && tag == pinned;
+    let is_seed = tag.is_some() && tag == pinned;
     let effective = ui.session_endpoint.as_deref().or(pinned);
     let is_session_route = tag == effective;
     let (star, circle) =
-        jinn_provider_selection_msg::endpoint::endpoint_markers(is_pinned, is_session_route, theme);
+        jinn_provider_selection_msg::endpoint::endpoint_markers(is_seed, is_session_route, theme);
     let mut spans = vec![star, circle];
     spans.extend(line.spans);
     Line::from(spans)
@@ -728,7 +743,27 @@ fn model_column(row: &MarketRow, ui: &MarketUiState, theme: &Theme) -> Line<'sta
         base_len,
         theme.picker_highlight_bg,
     ));
-    Line::from(spans)
+    // The seed/session marker cells lead the MODEL column, as they lead
+    // every picker's row: `\u{2605}` on the seed model, `\u{25cf}` on the one
+    // this session uses, two fixed columns so names align down the list.
+    let (seed_cell, session_cell) = model_markers(&row.id, ui, theme);
+    let mut line = vec![seed_cell, session_cell];
+    line.append(&mut spans);
+    Line::from(line)
+}
+
+/// The two marker cells for one model, read off the stamped seed model and
+/// the stamped session model: star on the seed, circle on the session's.
+fn model_markers(
+    model_id: &str,
+    ui: &MarketUiState,
+    theme: &Theme,
+) -> (Span<'static>, Span<'static>) {
+    jinn_picker::picker_style::picker_markers(
+        ui.seed_model.as_deref() == Some(model_id),
+        ui.session_model.as_deref() == Some(model_id),
+        theme,
+    )
 }
 
 /// One segment of the MODEL column as styled spans: `text` starts at

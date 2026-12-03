@@ -169,7 +169,7 @@ pub struct OutboundHandle {
     market_view: Arc<Mutex<Option<(MarketViewBody, SessionId)>>>,
     /// The model whose detail page is open, so an endpoints push answers
     /// only a page still showing it.
-    market_pinned: Arc<Mutex<Option<String>>>,
+    market_detail_model: Arc<Mutex<Option<String>>>,
     /// The detail page's sort, so an endpoints push answers in the sort
     /// the page last asked.
     market_detail_view: Arc<Mutex<DetailViewBody>>,
@@ -248,14 +248,14 @@ impl OutboundHandle {
     }
 
     /// Records the model whose detail page is open.
-    pub(crate) fn remember_market_pinned(&self, model_id: &str) {
-        *self.market_pinned.lock() = Some(model_id.to_owned());
+    pub(crate) fn remember_market_detail_model(&self, model_id: &str) {
+        *self.market_detail_model.lock() = Some(model_id.to_owned());
     }
 
     /// The model whose detail page is open, or `None`.
     #[must_use]
-    pub(crate) fn market_pinned(&self) -> Option<String> {
-        self.market_pinned.lock().clone()
+    pub(crate) fn market_detail_model(&self) -> Option<String> {
+        self.market_detail_model.lock().clone()
     }
 
     /// Records the detail page's sort.
@@ -293,7 +293,7 @@ pub(crate) use handlers::with_status_figure;
 #[cfg(test)]
 pub(crate) use handlers::{
     applets_rescanned, applets_serving_changed, archive_failed, context_override_changed,
-    elapsed_ms, flush, follow_active_session, library_membership_changed, mcp_runtime_stored,
+    elapsed_ms_since, flush, follow_active_session, library_membership_changed, mcp_runtime_stored,
     model_cache_stored, phase_changed, picker_entries_loaded, pin_changed, prompt_templates_loaded,
     provider_switched, reconcile, session_cwd_changed, sessions_changed, skills_loaded,
     startup_hydration_finished, teardown_finished, teardown_started,
@@ -374,7 +374,7 @@ impl OutboundHandle {
             told_dash_rows: Arc::new(Mutex::new(HashMap::new())),
             tearing_down: Arc::new(Mutex::new(std::collections::HashSet::new())),
             market_view: Arc::new(Mutex::new(None)),
-            market_pinned: Arc::new(Mutex::new(None)),
+            market_detail_model: Arc::new(Mutex::new(None)),
             market_detail_view: Arc::new(Mutex::new(DetailViewBody::default())),
         }
     }

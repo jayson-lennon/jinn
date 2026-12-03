@@ -576,7 +576,7 @@ fn active_provider_promoted_to_first() {
     ];
 
     // When sorting with empty filter and active_provider "c/model".
-    let result = sorted_entries(&entries, "", "c/model");
+    let result = sorted_entries(&entries, "", "c/model", "__no_seed__");
 
     // Then "c/model" is first (promoted).
     assert_eq!(result[0].provider_id, "c/model");
@@ -594,7 +594,7 @@ fn active_entry_marked_active() {
     ];
 
     // When sorting with empty filter and active_provider "c/model".
-    let result = sorted_entries(&entries, "", "c/model");
+    let result = sorted_entries(&entries, "", "c/model", "__no_seed__");
 
     // Then only the promoted entry is marked active.
     assert!(result[0].is_active);
@@ -603,12 +603,54 @@ fn active_entry_marked_active() {
 }
 
 #[rstest::rstest]
+fn seed_entry_marked_seed() {
+    // Given entries ["a/model", "b/model"] with the session on a and the seed on b.
+    let entries = vec![make_sorted_entry("a"), make_sorted_entry("b")];
+
+    // When sorting with active_provider "a/model" and seed_provider "b/model".
+    let result = sorted_entries(&entries, "", "a/model", "b/model");
+
+    // Then only b is marked seed, and only a is marked active.
+    assert_eq!(result[0].provider_id, "a/model");
+    assert!(result[0].is_active);
+    assert!(!result[0].is_seed);
+    assert_eq!(result[1].provider_id, "b/model");
+    assert!(result[1].is_seed);
+    assert!(!result[1].is_active);
+}
+
+#[rstest::rstest]
+fn seed_matching_the_session_marks_that_row_both() {
+    // Given entries with the session and the seed on the same model.
+    let entries = vec![make_sorted_entry("a"), make_sorted_entry("b")];
+
+    // When sorting with active_provider and seed_provider both "a/model".
+    let result = sorted_entries(&entries, "", "a/model", "a/model");
+
+    // Then that row carries both marks and the other carries neither.
+    assert!(result[0].is_active && result[0].is_seed);
+    assert!(!result[1].is_active && !result[1].is_seed);
+}
+
+#[rstest::rstest]
+fn no_seed_marks_no_row() {
+    // Given entries and a seed id no row carries.
+    let entries = vec![make_sorted_entry("a"), make_sorted_entry("b")];
+
+    // When sorting with seed_provider "__no_seed__".
+    let result = sorted_entries(&entries, "", "a/model", "__no_seed__");
+
+    // Then no row is marked seed.
+    assert!(result.iter().all(|entry| !entry.is_seed));
+}
+
+#[rstest::rstest]
 fn sorted_entries_preserves_order_when_filtering() {
     // Given entries ["a/model", "b/model"] with active_provider "b/model" and non-empty filter.
     let entries = vec![make_sorted_entry("a"), make_sorted_entry("b")];
 
     // When sorting with filter "a" and active_provider "b/model".
-    let result = sorted_entries(&entries, "a", "b/model");
+    let result = sorted_entries(&entries, "a", "b/model", "__no_seed__");
 
     // Then order is unchanged (filter is non-empty).
     assert_eq!(result[0].provider_id, "a/model");
@@ -625,7 +667,7 @@ fn available_entry_comes_first() {
     ];
 
     // When sorting with empty filter and no active provider.
-    let result = sorted_entries(&entries, "", "__no_provider__");
+    let result = sorted_entries(&entries, "", "__no_provider__", "__no_seed__");
 
     // Then the available entry comes first.
     assert_eq!(result.len(), 3);
@@ -642,7 +684,7 @@ fn sorted_entries_sorts_by_model_name_within_blocks() {
     ];
 
     // When sorting with empty filter and no active provider.
-    let result = sorted_entries(&entries, "", "__no_provider__");
+    let result = sorted_entries(&entries, "", "__no_provider__", "__no_seed__");
 
     // Then entries are sorted alphabetically by model name.
     assert_eq!(result[0].provider_id, "b/alpha");
@@ -663,6 +705,7 @@ fn make_model_entry(name: &str, model: &str) -> ProviderPickerEntry {
         is_available: true,
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: default_theme(),
     }
@@ -682,6 +725,7 @@ fn make_sorted_entry(name: &str) -> ProviderPickerEntry {
         is_available: true,
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: default_theme(),
     }

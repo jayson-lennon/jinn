@@ -748,9 +748,13 @@ pub(crate) struct PersistableCore {
     #[serde(default)]
     bare_system_prompt: bool,
     /// The routing tag this session sends every turn through, when the
-    /// caller asked for one; `None` is the model's pin. Absent in older blobs.
+    /// caller asked for one; `None` is the model's seed. Absent in older blobs.
     #[serde(default)]
     endpoint_override: Option<String>,
+    /// The decision model this session's `decide` calls use when the call
+    /// names none; `None` is the seed. Absent in older blobs.
+    #[serde(default)]
+    decision_model_override: Option<String>,
     /// What a run in a bot sees of the conversation.
     #[serde(default)]
     behavior: BotBehavior,
@@ -803,6 +807,7 @@ impl From<&SessionSnapshotMetadata> for PersistableCore {
             persist: metadata.persist,
             bare_system_prompt: metadata.bare_system_prompt,
             endpoint_override: metadata.endpoint_override.clone(),
+            decision_model_override: metadata.decision_model_override.clone(),
             behavior: metadata.behavior,
             prep_mode: metadata.prep_mode,
             trigger: metadata.trigger,
@@ -837,6 +842,7 @@ impl From<PersistableCore> for SessionSnapshotMetadata {
             persist: core.persist,
             bare_system_prompt: core.bare_system_prompt,
             endpoint_override: core.endpoint_override.clone(),
+            decision_model_override: core.decision_model_override.clone(),
             behavior: core.behavior,
             prep_mode: core.prep_mode,
             trigger: core.trigger,

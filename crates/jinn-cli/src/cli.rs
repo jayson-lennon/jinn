@@ -403,7 +403,7 @@ pub enum RemoteCommands {
         #[arg(long)]
         model: Option<String>,
 
-        /// The routing endpoint tag the model must already pin.
+        /// The routing endpoint tag the model must already seed.
         #[arg(long)]
         endpoint: Option<String>,
 

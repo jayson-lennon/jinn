@@ -189,7 +189,7 @@ export function App(): JSX.Element {
     store.set((s) => {
       s.marketFilter = '';
       s.marketRows = [];
-      s.marketPinnedId = null;
+      s.marketDetailId = null;
       s.marketEndpoints = [];
       s.marketDetailSorting = null;
       s.marketSorting = null;

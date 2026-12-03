@@ -863,7 +863,13 @@ fn outcome_from_history(last_entry: Option<ChatEntry>) -> TurnOutcome {
 /// measured against, so a stall is read as a gap between two lines rather
 /// than a difference of two clocks.
 pub(crate) fn elapsed_ms(origin: jiff::Timestamp) -> i64 {
-    let now = jiff::Timestamp::now();
+    elapsed_ms_since(origin, jiff::Timestamp::now())
+}
+
+/// [`elapsed_ms`] against a supplied `now`, so the conversion is pure
+/// arithmetic: the span from `origin` to `now` in whole milliseconds,
+/// rounded to the nearest, never truncated.
+pub(crate) fn elapsed_ms_since(origin: jiff::Timestamp, now: jiff::Timestamp) -> i64 {
     now.since(origin)
         .ok()
         .and_then(|span| span.total(jiff::Unit::Millisecond).ok())
@@ -4792,16 +4798,33 @@ mod tool_loop_round_order {
 
     #[rstest::rstest]
     #[test]
-    fn elapsed_ms_reports_the_whole_milliseconds_since_an_origin() {
-        // Given an origin exactly 1500 ms in the past.
-        let origin = jiff::Timestamp::now()
-            .checked_sub(jiff::Span::new().milliseconds(1500))
-            .expect("a timestamp 1500 ms ago");
+    fn elapsed_ms_rounds_up_at_the_half_millisecond() {
+        // Given an origin, and a `now` 1500.6 ms after it.
+        let origin = jiff::Timestamp::UNIX_EPOCH;
+        let now = origin
+            .checked_add(jiff::Span::new().milliseconds(1500).microseconds(600))
+            .expect("1500.6 ms later");
 
         // When the elapsed whole milliseconds are computed.
-        let elapsed = super::elapsed_ms(origin);
+        let elapsed = super::elapsed_ms_since(origin, now);
 
-        // Then it is 1500, plus only the microseconds the call itself took.
-        assert!((1500..=1501).contains(&elapsed), "got {elapsed}");
+        // Then the fraction rounds up: 1501, not the truncated 1500.
+        assert_eq!(elapsed, 1501);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn elapsed_ms_rounds_down_below_the_half_millisecond() {
+        // Given an origin, and a `now` 1500.4 ms after it.
+        let origin = jiff::Timestamp::UNIX_EPOCH;
+        let now = origin
+            .checked_add(jiff::Span::new().milliseconds(1500).microseconds(400))
+            .expect("1500.4 ms later");
+
+        // When the elapsed whole milliseconds are computed.
+        let elapsed = super::elapsed_ms_since(origin, now);
+
+        // Then the fraction rounds down: 1500.
+        assert_eq!(elapsed, 1500);
     }
 }

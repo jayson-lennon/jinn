@@ -14,7 +14,7 @@ fn default_persona_name() -> String {
 
 /// Per-session model and persona selection.
 ///
-/// A routing endpoint is deliberately absent: pinning one is a property of
+/// A routing endpoint is deliberately absent: seeding one is a property of
 /// the model, not of the session, so it lives in `providers.toml` as a
 /// `[[endpoint_defaults]]` row. See `jinn_provider_config::EndpointDefault`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -346,7 +346,7 @@ mod tests {
         // When serialized back out for persistence.
         let written = serde_json::to_string(&profile).expect("serialize");
 
-        // Then the stale pin is gone — the routing choice now lives in
+        // Then the stale seed is gone — the routing choice now lives in
         // providers.toml, and rewriting it here would resurrect it.
         assert!(
             !written.contains("endpoint"),

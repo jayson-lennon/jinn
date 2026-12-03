@@ -49,6 +49,7 @@ fn static_provider_entry(
         is_available: registry.is_available(&provider.id, api_keys),
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: theme.clone(),
     }
@@ -86,6 +87,7 @@ fn alias_entry(
         is_available,
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: theme.clone(),
     }
@@ -117,6 +119,7 @@ fn remote_entry(
         is_available,
         is_remote: true,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: theme.clone(),
     }
@@ -229,12 +232,17 @@ pub fn load_provider_entries(
 /// followed by unavailable entries (sorted by model name). When `filter` is empty,
 /// the entry matching `active_provider` is promoted to the very top and marked active.
 ///
-/// `active_provider` is in `{name}/{model}` format (e.g., `"ollama/llama3"`).
+/// `active_provider` and `seed_provider` are in `{name}/{model}` format (e.g.,
+/// `"ollama/llama3"`). `active_provider` is the session's model — its row carries
+/// the session marker; `seed_provider` is the model new sessions start from — its
+/// row carries the seed marker. The seed row is not promoted: the session's row
+/// is where the cursor expects to land.
 #[must_use]
 pub fn sorted_entries(
     entries: &[ProviderPickerEntry],
     filter: &str,
     active_provider: &str,
+    seed_provider: &str,
 ) -> Vec<ProviderPickerEntry> {
     // Split into available and unavailable blocks.
     let mut available: Vec<ProviderPickerEntry> =
@@ -257,9 +265,12 @@ pub fn sorted_entries(
         promote_active_to_top(&mut available, |e| e.provider_id == active_provider, filter);
     }
 
-    // Mark active entries.
+    // Mark the session's row and the seed row. Only the available block is
+    // marked: an unavailable seed is still the seed, but it is not a row the
+    // cursor can land on, so its marker would point at nothing actionable.
     for entry in &mut available {
         entry.is_active = entry.provider_id == active_provider;
+        entry.is_seed = entry.provider_id == seed_provider;
     }
 
     // Merge: available first, then unavailable.
