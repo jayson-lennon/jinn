@@ -54,6 +54,19 @@ pub struct SessionProfile {
     /// Reasoning effort selected when this session was created.
     #[serde(default)]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Whether this session runs in Freehand mode.
+    ///
+    /// Freehand mode changes the system prompt, the bash spawn, and the
+    /// transcript loop for this session only: the assembled history is
+    /// written to `transcript.json` before every dispatch, an edited file
+    /// is adopted at the next continuation, and a status footer rides each
+    /// turn. Toggled per session by `gmf` / `gmb`, never by config.
+    ///
+    /// A session saved before this key existed deserializes to `false`,
+    /// and a behavioral session writes no key at all: its stored profile
+    /// is byte-identical to one saved before the mode existed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub freehand: bool,
 }
 
 impl Default for SessionProfile {
@@ -64,6 +77,7 @@ impl Default for SessionProfile {
             tool_filter: None,
             skill_filter: None,
             reasoning_effort: None,
+            freehand: false,
         }
     }
 }
@@ -92,6 +106,7 @@ impl SessionProfile {
         tool_filter: Option<NameFilter>,
         skill_filter: Option<NameFilter>,
         reasoning_effort: Option<ReasoningEffort>,
+        freehand: bool,
     ) -> Self {
         Self {
             model,
@@ -99,6 +114,7 @@ impl SessionProfile {
             tool_filter,
             skill_filter,
             reasoning_effort,
+            freehand,
         }
     }
 }
@@ -155,6 +171,7 @@ mod tests {
             Some(filter.clone()),
             None,
             None,
+            false,
         );
 
         // When serialized and deserialized.
@@ -180,6 +197,7 @@ mod tests {
             None,
             Some(filter.clone()),
             None,
+            false,
         );
 
         // When serialized and deserialized.
@@ -206,6 +224,7 @@ mod tests {
             Some(filter.clone()),
             None,
             None,
+            false,
         );
 
         // When serialized then deserialized.
@@ -277,6 +296,44 @@ mod tests {
 
         // Then the saved effort is preserved.
         assert_eq!(reloaded.reasoning_effort, Some(ReasoningEffort::High));
+    }
+
+    #[rstest::rstest]
+    fn freehand_defaults_to_false() {
+        // Given a default profile.
+        let profile = SessionProfile::default();
+
+        // When reading the Freehand flag.
+        // Then it is off.
+        assert!(!profile.freehand);
+    }
+
+    #[rstest::rstest]
+    fn freehand_round_trips_through_serialization() {
+        // Given a profile with Freehand mode on.
+        let profile = SessionProfile {
+            freehand: true,
+            ..SessionProfile::from_config("ollama/llama3".to_owned())
+        };
+
+        // When serializing then deserializing.
+        let json = serde_json::to_string(&profile).expect("serialize");
+        let reloaded: SessionProfile = serde_json::from_str(&json).expect("deserialize");
+
+        // Then the flag survives the round trip.
+        assert!(reloaded.freehand);
+    }
+
+    #[rstest::rstest]
+    fn legacy_json_without_freehand_deserializes_to_false() {
+        // Given JSON from a version before the Freehand flag existed.
+        let json = r#"{"model":{"single":"ollama/llama3"},"persona_name":"coding-assistant"}"#;
+
+        // When deserializing.
+        let profile: SessionProfile = serde_json::from_str(json).expect("deserialize");
+
+        // Then the flag is off, so an old session never starts in Freehand mode.
+        assert!(!profile.freehand);
     }
 
     #[rstest::rstest]

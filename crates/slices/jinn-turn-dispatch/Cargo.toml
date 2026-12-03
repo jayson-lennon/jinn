@@ -22,6 +22,7 @@ jinn-provider-selection-msg = { workspace = true }
 jinn-kernel = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
 jinn-context-assembly = { workspace = true }
+jinn-llm-support = { workspace = true }
 jinn-slices = { workspace = true }
 serde_json = { workspace = true }
 error-stack = { workspace = true }

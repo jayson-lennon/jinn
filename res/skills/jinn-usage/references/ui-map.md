@@ -250,7 +250,7 @@ fixed column drawn here, and the `#` button goes away.
 | Session cwd | Status bar, line 1 |
 | "Working…" / queue count / session kind | Streaming indicator row |
 | Which OpenRouter endpoint a session uses / the model's pinned endpoint | The endpoint picker (`<leader>sE`): `★` is the pin, `●` is this session's route; its status line names both (`Routing:`, `Session:`) |
-| Yank / hint messages ("yanked …") | Status bar, line 2 right side |
+| Yank / hint messages ("yanked …"), including the "Freehand mode" / "behavioral mode" hint after `gmf` / `gmb` | Status bar, line 2 right side |
 | Token-density strip / the `>` arrow | Minimap column |
 | The colored vertical line | Border column (focus accent) |
 | Pinned entries / isolate / audit | Chat log (selection) + Pins sidebar section + audit popup; on the web UI, a 📌 at the entry's left edge and the entry's `⋮` → Pin |

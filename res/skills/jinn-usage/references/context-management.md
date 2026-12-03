@@ -172,3 +172,35 @@ The **Pins** section shows one row per standalone pinned entry, one row per
 completed tool **result** of a pinned loop, and one row per tool call still
 missing its result. Pin a saved plan or a skill load and the loop
 contributes one row; pin state still applies to the whole loop.
+
+## Freehand mode: `gmf` / `gmb`
+
+Freehand mode turns context management over to the model, per session.
+Press `gmf` to switch the active session into it and `gmb` to switch back;
+the status bar shows a transient "Freehand mode" / "behavioral mode" hint
+on each switch, and the choice is saved with the session.
+
+In Freehand mode jinn:
+
+- writes the conversation — exactly the message array it is about to send,
+  in the provider's own format, without the system prompt — to
+  `transcript.json` in the session's working directory, before every
+  request;
+- adopts whatever the model did to that file with the shell during a tool
+  call (shorten a result, drop a turn, splice in an image) on the very next
+  request, and tells the model in an error entry when an edit was malformed
+  and the previous context was kept instead;
+- appends a one-line status footer after each round — turn, context size,
+  cumulative input/cached/output tokens, minutes elapsed — in place of the
+  pruning and compaction it otherwise runs (which you disable yourself; see
+  "Tune pruning and compaction" above);
+- sends a system prompt that is only the shipped description of this loop
+  plus the skills and tools you have enabled — no persona, project context
+  files, tool guidelines, date, or working directory — and runs `bash` as a
+  login shell so the model finds your profile's `PATH`.
+
+Everything else about the session is untouched: skills, MCP servers, stream
+rules, and the tool filter stay exactly as you set them. Freehand mode
+covers the OpenAI-compatible backends; on Anthropic or Google the flag is
+saved but no transcript is written.
+

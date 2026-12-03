@@ -45,6 +45,9 @@ pub struct AssemblySessionProjection {
     /// Whether the assembled prompt omits the harness-authored tail lines
     /// (date, cwd). Persisted with the session.
     pub bare_system_prompt: bool,
+    /// `true` when the session runs in Freehand mode. Persisted with the
+    /// session; read by the assembly input builders.
+    pub freehand: bool,
 
     /// Whether this session is a bot, which decides whether it is
     /// offered the bot-only tools.
@@ -72,6 +75,7 @@ impl AssemblySessionProjection {
             context_files: session.discovered_context_files().to_vec(),
             static_section: session.discovered_static_section().map(str::to_owned),
             bare_system_prompt: session.is_bare_system_prompt(),
+            freehand: session.profile().freehand,
             is_bot: session.is_bot(),
             bot_has_parent: session.parent_session().is_some(),
         }

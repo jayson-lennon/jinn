@@ -61,6 +61,7 @@ mod records;
 mod selection;
 mod streaming;
 mod tool_calls;
+pub mod transcript;
 mod viewport;
 
 // Local types that moved into child modules keep their public paths here.

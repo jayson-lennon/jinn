@@ -203,6 +203,22 @@ pub struct ToolContext {
     pub model_name_resolver: Option<std::sync::Arc<dyn jinn_core_types::ModelNameResolver>>,
 }
 
+impl ToolContext {
+    /// Whether the calling session runs in Freehand mode, read from its
+    /// profile. `false` when no state or session is bound — the behavioral
+    /// default every tool already assumes.
+    #[must_use]
+    pub fn session_is_freehand(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            let guard = state.read();
+            self.session_id
+                .as_ref()
+                .and_then(|id| guard.session.get(id))
+                .is_some_and(|session| session.profile().freehand)
+        })
+    }
+}
+
 impl fmt::Debug for ToolContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToolContext")

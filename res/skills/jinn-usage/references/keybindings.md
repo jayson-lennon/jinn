@@ -59,6 +59,8 @@ Context (see `context-management.md`):
 | `r`   | Reset the selected entry to default context handling                    |
 | `gci` | Isolate: force-include the selected entry's tool loop, exclude the rest |
 | `gcp` | Edit the auto-pruner accumulation token threshold                       |
+| `gmf` | Switch this session to Freehand mode (the model curates its own context) |
+| `gmb` | Switch this session back to behavioral mode                              |
 | `e`   | Expand / collapse the selected tool entry                               |
 | `h`   | Toggle visibility of excluded (collapsed) blocks                        |
 | `a`   | Toggle the audit popup for the selected entry                           |

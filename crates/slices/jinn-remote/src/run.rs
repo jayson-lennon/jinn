@@ -289,6 +289,7 @@ async fn build_profile(ctx: &RunCtx, request: &RunRequest) -> Result<SessionProf
         Some(tool_filter),
         skill_filter,
         request.reasoning_effort,
+        false,
     ))
 }
 

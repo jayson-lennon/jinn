@@ -91,13 +91,19 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) jinn carries durable cross-session facts in AGENTS.md and CLAUDE.md files, personas, and skills.
 - (context) jinn uses `session_search` and `session_fetch` tools for cross-session recall.
 - (context) jinn carries planning state in pinned plan files.
-- (context) A forced system-prompt override replaces all generated system sections.
+- (context) A forced system-prompt override replaces all generated system sections; Freehand mode instead drops only harness-authored sections. BECAUSE: a user-enabled skill is the user's decision, not harness chrome.
+- (freehand) Each session carries a persisted Freehand flag, toggled by `gmf` and `gmb` with a status hint. BECAUSE: the mode changes prompt, shell, transcript, and adoption per session, not per instance.
+- (freehand) A Freehand dispatch writes the assembled history to `transcript.json` before the provider request. BECAUSE: the model must see its own pending tool call in the file it edits mid-command.
+- (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, appending a status footer. BECAUSE: the model is the memory curator, and the harness only reports where it stands.
+- (freehand) A malformed or invalid transcript edit reverts history and surfaces an `Error` entry. BECAUSE: one bad edit must not end a long autonomous run.
+- (freehand) A Freehand system prompt is the descriptive runtime text plus only user-enabled skills and tools. BECAUSE: harness-injected context is the cage the paper removes, but a user-enabled skill is the user's decision.
+- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
 - (context) Context assembly builds the system prompt from ordered per-section builders, omitting empty sections.
 - (context) The assembled system prompt travels as an explicit field through dispatch and provider requests.
 - (context) Message array carries only chat history, and provider request builders never extract content from it.
 - (context) System-kind chat entries ride in context as `[System]`-prefixed `User` messages in order when pinned or forced-included, never in system prompt.
-- (context) Context assembly partitions history into top, bottom, and working groups, preserving tool-call/result loops atomically.
+- (context) Context assembly partitions behavioral-mode history into top, bottom, and working groups, preserving tool-call/result loops atomically. BECAUSE: a Freehand transcript is a flat model-edited array with no pin positions.
 - (context) Task-list tool results include the next-step line.
 - (context) Context assembly inserts only pin and working-history messages.
 - (context) Context assembly does not inject a synthetic task-list snapshot.
@@ -152,7 +158,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (history) History workers are limited to compaction and auto-prune strategies, with no auto-steer worker.
 - (history) A per-session steering buffer exists for mid-turn message injection.
 - (history) Drained steering entries become normal User entries with default context override and are never pinned.
-- (history) Only history editor API writes chat history, chunks assistant tool-call/result loops atomically, expands entry-keyed operations to whole chunks with pin>user>worker-precedence.
+- (history) Only history editor API writes chat history, and Freehand transcript adoption routes through `restore_history`. BECAUSE: a second writer bypassing the editor would break tool-loop atomicity.
+- (history) The history editor chunks assistant tool-call/result loops atomically, expanding entry-keyed operations to whole chunks with pin>user>worker-precedence.
 - (history) The `x` context toggle or pinning on a member applies to its whole tool loop.
 - (identity) **This repository** uses Fossil for version control.
 - (identity) The app supports git, hg, jj, and fossil via marker detection.

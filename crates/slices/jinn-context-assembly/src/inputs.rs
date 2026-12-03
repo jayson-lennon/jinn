@@ -53,6 +53,7 @@ pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> Assemb
         context_files: session.context_files,
         static_section: session.static_section,
         bare_system_prompt: session.bare_system_prompt,
+        freehand: session.freehand,
     }
 }
 

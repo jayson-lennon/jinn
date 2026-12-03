@@ -11,6 +11,7 @@ use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_llm_support::transcript_export::stage_transcript;
 use jinn_session_state::ChatSessionState;
 use jinn_token_count_msg::TokenRecord;
 use jinn_tools_msg::{
@@ -289,6 +290,8 @@ impl SessionPersistenceActor {
             .is_some_and(jinn_kernel::ChatSessionState::is_handoff_pending)
             .then_some(jinn_inference_msg::ToolChoiceKind::None);
 
+        self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
+
         tracing::info!(
             session_id = %session_id,
             model = ?model_used,
@@ -311,6 +314,52 @@ impl SessionPersistenceActor {
             tool_choice,
         })
         .await;
+    }
+
+    /// Writes `transcript.json` for this continuation when the session is
+    /// in Freehand mode on an OpenAI-compatible model, and records what was
+    /// written. A no-op for every other session.
+    ///
+    /// Runs *before* the request is published so the file already carries
+    /// the assistant turn whose tool call the model is about to run.
+    fn stage_transcript_for(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        assembled: &jinn_slices::AssembledPrompt,
+        model: Option<&str>,
+    ) {
+        let registry = self.services.provider_registry.clone();
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            let staged = {
+                let (freehand, history, cwd) = {
+                    let profile = session.profile();
+                    (
+                        profile.freehand,
+                        session.history().to_vec(),
+                        session.cwd().clone(),
+                    )
+                };
+                match stage_transcript(
+                    &history,
+                    &assembled.messages,
+                    &cwd,
+                    freehand,
+                    model,
+                    &registry,
+                ) {
+                    Ok(staged) => staged,
+                    Err(error) => {
+                        tracing::warn!(%error, "freehand transcript export failed");
+                        None
+                    }
+                }
+            };
+            let Some(staged) = staged else {
+                return;
+            };
+            session.record_transcript_export(staged.hash, staged.text.0, staged.span);
+        });
     }
 
     /// Every open call in the turn has closed — the turn's work set is
@@ -409,6 +458,11 @@ impl SessionPersistenceActor {
             });
             return;
         }
+
+        // Freehand: take the model's edit of `transcript.json` before the
+        // queued mutations drain, then say where things stand. Both are
+        // no-ops for a behavioral session.
+        self.adopt_transcript_edit(session_id).await;
 
         self.apply_pending_mutations_and_steering(session_id).await;
 

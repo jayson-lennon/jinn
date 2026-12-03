@@ -43,7 +43,7 @@ use jinn_session_history_msg::SubmitHistoryMutations;
 use jinn_session_history_msg::TaskListUpdated;
 use jinn_session_history_msg::{
     ChatEntryPinChanged, PinChatEntry, PushChatEntry, ResetSessionContext, SetEntryContextOverride,
-    UnpinChatEntry,
+    SetFreehand, UnpinChatEntry,
 };
 use jinn_session_msg::{
     GiveUpProviderRetries, MarkSessionInteracted, RetryStalledSession, TurnCompleted,
@@ -192,6 +192,7 @@ impl SessionPersistenceActor {
             .handles::<UnpinChatEntry>()
             .handles::<SetEntryContextOverride>()
             .handles::<ResetSessionContext>()
+            .handles::<SetFreehand>()
             // Events (also broadcast targets — every publish of these
             // schemas reaches this actor, whatever slice emitted it).
             .handles::<StreamToken>()
@@ -270,6 +271,12 @@ impl MsgHandler<SetEntryContextOverride> for SessionPersistenceActor {
 impl MsgHandler<ResetSessionContext> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &ResetSessionContext, _ctx: &mut MsgCtx<'_>) {
         self.handle_reset_session_context(msg).await;
+    }
+}
+
+impl MsgHandler<SetFreehand> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &SetFreehand, _ctx: &mut MsgCtx<'_>) {
+        self.handle_set_freehand(msg).await;
     }
 }
 

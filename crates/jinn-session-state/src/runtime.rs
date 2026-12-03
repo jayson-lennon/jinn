@@ -133,6 +133,12 @@ pub struct SessionCoreEphemeral {
     /// discovers; a `POST /run` session is the bare one.
     #[serde(skip)]
     pub skip_environment_discovery: bool,
+    /// Freehand transcript bookkeeping: what the last dispatch wrote to
+    /// `transcript.json` and which slice of history it stood for. Read by
+    /// the next continuation to decide whether the model edited the file.
+    /// Process-local: a reloaded session re-exports on its first dispatch.
+    #[serde(skip)]
+    pub transcript: crate::chat_session::transcript::TranscriptState,
 }
 
 /// Presentation-owned state that is discarded when a session closes.

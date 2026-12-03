@@ -438,14 +438,18 @@ fn spawn_shell_command(
     shell: &str,
     session_id: Option<&SessionId>,
     remote_port: Option<u16>,
+    login: bool,
 ) -> std::io::Result<KillOnDrop> {
     // The shell was resolved at launch: Git Bash over the WSL `bash.exe`
     // launcher on Windows, `/bin/bash` or bare `bash` on Unix (this tool
     // promises bash semantics, and $SHELL may be fish, dash, or zsh —
     // shells that reject bash syntax such as brace expansion and `$$`).
+    // A Freehand session runs the command in a login shell (`-lc`) so the
+    // user's profile is sourced and the model finds the `PATH` and
+    // environment its user has; every other session runs `-c`.
     let mut std_cmd = std::process::Command::new(shell);
     std_cmd
-        .arg("-c")
+        .arg(if login { "-lc" } else { "-c" })
         .arg(command)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -533,6 +537,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             &shell,
             ctx.session_id.as_ref(),
             ctx.remote_port,
+            ctx.session_is_freehand(),
         );
 
         let mut child = match spawn_result {
@@ -1011,6 +1016,51 @@ mod tests {
         );
     }
 
+    /// Asks bash, spawned through the tool's own spawn path with `login`,
+    /// whether it is a login shell, and returns its trimmed answer.
+    #[cfg(unix)]
+    async fn login_shell_flag(login: bool) -> String {
+        use tokio::io::AsyncReadExt as _;
+        let dir = jinn_testutil::tempdir();
+        let mut child = spawn_shell_command(
+            "shopt login_shell",
+            &dir.path,
+            &shell_for_tests(),
+            None,
+            None,
+            login,
+        )
+        .expect("spawn should succeed");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).await.expect("read stdout");
+        out.trim().to_owned()
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn login_shell_flag_is_on_when_spawned_as_login() {
+        // Given a spawn with `login = true`.
+        // When asking bash whether it is a login shell.
+        let flag = login_shell_flag(true).await;
+
+        // Then bash reports a login shell.
+        assert_eq!(flag.split_once('\t').map(|(_, v)| v), Some("on"));
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn login_shell_flag_is_off_when_spawned_without_login() {
+        // Given a spawn with `login = false`, the behavioral default.
+        // When asking bash whether it is a login shell.
+        let flag = login_shell_flag(false).await;
+
+        // Then bash reports a non-login shell.
+        assert_eq!(flag.split_once('\t').map(|(_, v)| v), Some("off"));
+    }
+
     #[cfg(unix)]
     #[rstest::rstest]
     #[tokio::test]
@@ -1018,8 +1068,9 @@ mod tests {
         // Given a shell spawned through the tool's own spawn path, kept
         // alive long enough to inspect.
         let dir = jinn_testutil::tempdir();
-        let child = spawn_shell_command("sleep 5", &dir.path, &shell_for_tests(), None, None)
-            .expect("spawn should succeed");
+        let child =
+            spawn_shell_command("sleep 5", &dir.path, &shell_for_tests(), None, None, false)
+                .expect("spawn should succeed");
 
         // When reading the session ids of the test process and the shell
         // via libc. `ps` cannot be used here: procps has `sid`, BSD ps has

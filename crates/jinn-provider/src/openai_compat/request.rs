@@ -110,6 +110,21 @@ pub fn build_request(
     }
 }
 
+/// Converts a conversation history into the exact Chat-Completions message
+/// array `build_request` sends — same coalescing, same per-message wire
+/// shape — with no system message prepended.
+///
+/// This is the one wire mapping the Freehand transcript exporter and the
+/// request builder share, so a file written from this function is what the
+/// model actually receives on the wire, minus the harness-owned system
+/// prompt. Tool results carrying attachments expand to their two-object
+/// shape (the `tool` message followed by the synthesized image-carrying
+/// user turn), which the importer folds back.
+#[must_use]
+pub fn history_to_wire_json(messages: &[LlmMessage]) -> Vec<serde_json::Value> {
+    coalesce_messages(&messages.iter().collect::<Vec<_>>())
+}
+
 /// Coalesce consecutive messages of the same coalescable role into one.
 ///
 /// Only `user` and `assistant` (without tool_calls) messages are coalescable.

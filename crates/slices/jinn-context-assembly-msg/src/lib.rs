@@ -59,6 +59,13 @@ pub struct AssemblyInputs {
     /// serialized inputs deserializing.
     #[serde(default)]
     pub bare_system_prompt: bool,
+    /// `true` when the session runs in Freehand mode: the system prompt is
+    /// the shipped descriptive runtime text alone (plus user-enabled tool
+    /// schemas and skills), and the assembled history is mirrored to
+    /// `transcript.json` for the model to edit. Persisted with the session;
+    /// the serde default keeps older serialized inputs deserializing.
+    #[serde(default)]
+    pub freehand: bool,
 }
 
 /// Ask message: assemble a prompt from these inputs.

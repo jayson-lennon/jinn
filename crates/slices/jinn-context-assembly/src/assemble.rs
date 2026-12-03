@@ -15,8 +15,8 @@ use jinn_context::env_context::{
     context_files_section, cwd_section, date_section, persona_section, static_section,
 };
 use jinn_context_assembly_msg::AssemblyInputs;
-use jinn_core_types::LlmMessage;
 use jinn_core_types::ToolDefinition;
+use jinn_core_types::{LlmMessage, SessionId};
 use jinn_kernel::protocol::{ChatEntry, PinPosition, entries_to_messages};
 use jinn_llm_support::token_estimator::{
     IMAGE_ATTACHMENT_TOKENS, TokenCounter, tool_schema_tokens,
@@ -25,6 +25,7 @@ use jinn_llm_support::tool_prompt::build_tool_context_block;
 use jinn_skills::format_skills_for_prompt;
 use jinn_slices::AssembledPrompt;
 use jinn_slices::SystemPrompt;
+use marked_path::{Absolute, MarkedPathBuf};
 
 /// Assembles a complete LLM prompt from caller-provided inputs, in a
 /// single pure pass.
@@ -61,6 +62,7 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         context_files,
         static_section: static_section_content,
         bare_system_prompt,
+        freehand,
     } = inputs;
 
     let persona = persona.as_ref();
@@ -96,6 +98,10 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         .cloned()
         .collect();
     let skills_block = format_skills_for_prompt(&filtered, loaded_skills);
+
+    if *freehand {
+        return assemble_freehand(session_id, cwd, history, tool_defs, &skills_block, counter);
+    }
 
     // Compose environment sections. The static section comes first: harness
     // facts precede persona and project context. Builders returning an empty
@@ -181,6 +187,69 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         session_id: session_id.clone(),
         system_prompt,
         messages: final_messages,
+        tool_definitions: tool_defs,
+        estimated_tokens,
+        system_tokens,
+    }
+}
+
+/// The Freehand system prompt as shipped in `res/prompts/freehand.md`, the
+/// same file the bundled catalogue installs into the user prompts dir.
+static FREEHAND_PROMPT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../res/prompts/freehand.md"
+));
+
+/// The wire content-part type the prompt names for inserting an image.
+const FREEHAND_IMAGE_PART: &str = "image_url";
+
+/// Assembles a Freehand-mode prompt: the shipped descriptive text with its
+/// placeholders resolved, then the `<available_skills>` block only when the
+/// user has enabled some skill, and the tool definitions exactly as the
+/// session's filter and the provider gate left them. No static section,
+/// persona, context files, tool-context block, date, or cwd ride: those
+/// are the harness-authored sections a user cannot switch off, and the
+/// mode's whole claim is that none of them is decided for the model.
+///
+/// History is the whole in-context run — pins have no meaning when the
+/// model owns the array — converted the same way the behavioral path
+/// converts it.
+fn assemble_freehand(
+    session_id: &SessionId,
+    cwd: &MarkedPathBuf<Absolute>,
+    history: &[ChatEntry],
+    tool_defs: Vec<ToolDefinition>,
+    skills_block: &str,
+    counter: &dyn TokenCounter,
+) -> AssembledPrompt {
+    let transcript_path = cwd
+        .as_ref()
+        .join(jinn_llm_support::transcript_export::TRANSCRIPT_FILE_NAME);
+    let system_prompt = {
+        let text = FREEHAND_PROMPT
+            .replace("{transcript_path}", &transcript_path.to_string_lossy())
+            .replace("{image_part}", FREEHAND_IMAGE_PART);
+        let parts: Vec<String> = [text.trim().to_owned(), skills_block.trim().to_owned()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect();
+        SystemPrompt::new(parts.join("\n\n"))
+    };
+    // The whole in-context run, in order: a pinned entry is just an entry
+    // the model may prune like any other once the array is its own.
+    let messages = entries_to_messages(history);
+    let system_tokens = {
+        let system_text = u32::try_from(system_prompt.as_deref().map_or(0, |c| counter.count(c)))
+            .unwrap_or(u32::MAX);
+        let schema_tokens =
+            u32::try_from(tool_schema_tokens_seq(&tool_defs, counter)).unwrap_or(u32::MAX);
+        system_text.saturating_add(schema_tokens)
+    };
+    let estimated_tokens = count_messages(&messages, counter).saturating_add(system_tokens);
+    AssembledPrompt {
+        session_id: session_id.clone(),
+        system_prompt,
+        messages,
         tool_definitions: tool_defs,
         estimated_tokens,
         system_tokens,
@@ -1181,6 +1250,171 @@ mod tests {
         let persona_at = system.find("PERSONA MARKER").expect("persona present");
         let context_at = system.find("CONTEXT MARKER").expect("context present");
         assert!(static_at < persona_at && static_at < context_at);
+    }
+
+    /// A Freehand session whose registry holds one function tool, with the
+    /// harness-authored sections that the mode must drop all present on
+    /// the state, so their absence from the prompt is a property of the
+    /// branch and not of an empty fixture.
+    fn freehand_state_with_everything() -> (State, SessionId) {
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("run it")]);
+        {
+            let cell = state
+                .read()
+                .persona_selection()
+                .expect("persona cell attached");
+            let () = cell.update(|p| {
+                p.entries.push(jinn_slices::Persona {
+                    name: jinn_core_types::DEFAULT_PERSONA_NAME.to_owned(),
+                    description: "Test persona".to_owned(),
+                    body: "PERSONA MARKER".to_owned(),
+                    handoff_prompt: String::new(),
+                });
+            });
+        }
+        {
+            let cell = state.read().tool_registry().expect("tool cell attached");
+            cell.update(|r| {
+                r.global.insert("bash".to_owned(), make_tool("bash"));
+            });
+        }
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_static_section(Some("STATIC MARKER".to_owned()));
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_context_files(vec![ContextFile {
+                path: jinn_testutil::volume_root()
+                    .join_all(["proj", "AGENTS.md"])
+                    .expect("bare-name join keeps the root absolute"),
+                content: "CONTEXT MARKER".to_owned(),
+            }]);
+        state.write().active_session_mut().profile_mut().freehand = true;
+        (state, session_id)
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_prompt_is_the_shipped_text_with_the_transcript_path_resolved() {
+        // Given a Freehand session with every harness section present.
+        let (state, session_id) = freehand_state_with_everything();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the prompt is the shipped text, with the path resolved and
+        // no harness-authored section riding.
+        let system = result.system_prompt.to_string();
+        assert!(system.starts_with("You are a coding agent."));
+        assert!(!system.contains("{transcript_path}"));
+        assert!(!system.contains("{image_part}"));
+        assert!(system.contains("add it as image_url to "));
+        assert!(system.contains("transcript.json"));
+        assert!(!system.contains("STATIC MARKER"));
+        assert!(!system.contains("PERSONA MARKER"));
+        assert!(!system.contains("CONTEXT MARKER"));
+        assert!(!system.contains("Tool guidelines"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_prompt_carries_no_date_or_cwd_line() {
+        // Given a Freehand session.
+        let (state, session_id) = freehand_state_with_everything();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then neither the date line nor the cwd line is present.
+        let system = result.system_prompt.to_string();
+        let cwd_line = jinn_context::env_context::cwd_section(guard.active_session().cwd());
+        assert!(!system.contains(&cwd_line));
+        assert!(!system.contains("Today's date"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_with_no_skills_emits_no_skills_block() {
+        // Given a Freehand session with no skills discovered.
+        let (state, session_id) = freehand_state_with_everything();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then no skills block rides.
+        assert!(
+            !result
+                .system_prompt
+                .to_string()
+                .contains("<available_skills>")
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_with_an_enabled_skill_emits_the_skills_block() {
+        // Given a Freehand session with one discovered skill the filter permits.
+        let (state, session_id) = freehand_state_with_everything();
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_skills(vec![make_skill("demo")]);
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the skills block rides after the shipped text.
+        let system = result.system_prompt.to_string();
+        let text_at = system
+            .find("You are a coding agent.")
+            .expect("shipped text");
+        let skills_at = system.find("<available_skills>").expect("skills block");
+        assert!(text_at < skills_at);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_keeps_tool_definitions_the_filter_permits() {
+        // Given a Freehand session with one function tool registered.
+        let (state, session_id) = freehand_state_with_everything();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the tool's schema rides in the request, and nothing of its
+        // prompt block rides in the system prompt.
+        assert_eq!(result.tool_definitions.len(), 1);
+        assert_eq!(result.tool_definitions[0].name, "bash");
+        assert!(
+            !result
+                .system_prompt
+                .to_string()
+                .contains("bash does things")
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn freehand_history_rides_as_the_whole_in_context_run() {
+        // Given a Freehand session with a user turn and a tool loop.
+        let (state, session_id) = freehand_state_with_everything();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the user turn is the one message.
+        assert_eq!(result.messages.len(), 1);
+        assert!(
+            matches!(&result.messages[0], LlmMessage::User { content, .. } if content == "run it")
+        );
     }
 
     #[rstest::rstest]

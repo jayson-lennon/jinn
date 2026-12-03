@@ -67,7 +67,7 @@ pub enum ToolChoice {
 pub use no_providers::NoProvidersAvailableFactory;
 pub use openai_compat::{
     EndpointInfo, OpenAiCompatibleFactory, OpenAiCompatibleService, PricingOverride,
-    ProviderConfig, list_endpoints, list_endpoints_default_client,
+    ProviderConfig, history_to_wire_json, list_endpoints, list_endpoints_default_client,
 };
 pub use sample::SampleLlmServiceFactory;
 pub use service::{

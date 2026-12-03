@@ -10,11 +10,14 @@ marked-path = { workspace = true }
 jinn-context = { workspace = true }
 jinn-core-types = { workspace = true }
 jinn-provider = { workspace = true }
+jinn-provider-config = { workspace = true }
+jinn-session-state = { workspace = true }
 derive_more = { workspace = true }
 error-stack = { workspace = true }
 image = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 # The bytes-based conversion default stages non-decodable bytes through a
 # temp file so the ImageMagick subprocess (path-only) can read them.
 tempfile = { workspace = true }

@@ -228,7 +228,7 @@ pub fn entries_to_messages(entries: &[ChatEntry]) -> Vec<LlmMessage> {
 /// This is the safety net for states the write-time history editor cannot
 /// produce: legacy persisted sessions and hypothetical future bugs. Normal
 /// editor-produced histories never trip it.
-pub(super) fn enforce_valid_tool_sequences(messages: &mut Vec<LlmMessage>) {
+pub fn enforce_valid_tool_sequences(messages: &mut Vec<LlmMessage>) {
     let mut out: Vec<LlmMessage> = Vec::with_capacity(messages.len());
     // Open batch: (declaring assistant's index in `out`, unresolved call ids,
     // resolved tool messages held until the batch validates).
