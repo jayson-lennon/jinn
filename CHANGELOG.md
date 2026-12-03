@@ -7,6 +7,10 @@
   - `interactive_term` and `interactive_term_send` take `settle_time_ms` instead: how long to wait for the screen to settle before returning it, in milliseconds. The call's value is honored with no ceiling; omitted or `0` uses `[term] settle_max_wait_ms`.
   - `settle_max_wait_ms` is now the default settle cap, not a hard ceiling.
   - The tools ignore `dump_to_path`. A rendered screen is small; write it to disk if needed.
+- (tools) `[tools] max_output_lines` and `max_output_bytes` set to `0` mean no cap; the shipped caps (2000 lines / 50KB) apply only when the key is absent.
+  - A configured cap is now respected end to end: bash's streaming buffer cuts against the same figure as the final pass instead of a hardcoded 100KB / 2000-line / 50KB threshold.
+  - When the streaming buffer does cut, the result leads with `[harness] earlier output was discarded to bound memory; showing the tail]` so the model is told the head is gone. One marker, no matter how many cuts.
+  - `read`, `grep`, `powershell`, and MCP tool results resolve the same two keys through the same rule.
 - (pickers) The model, persona, reasoning-effort, and decision-model pickers follow the endpoint picker's two-key rule: `<enter>` sets the session's value, `<c-enter>` seeds it for new sessions and sets the session.
   - Every picker's rows lead with the same two markers: `★` on the seed and `●` on the session's value. Status lines read `Seed:` and `Session:`.
   - New sessions take their persona from the seed instead of copying the previous session's.
