@@ -28,7 +28,7 @@ canvas server.
 | Command                 | What it does                                                              |
 | ----------------------- | ------------------------------------------------------------------------- |
 | `jinn remote instances` | One row per running instance: PID, PORT, STARTED, CWD                     |
-| `jinn remote endpoints <model>` | The model's routing tags, one per line; the pinned one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints |
+| `jinn remote endpoints <model>` | The model's routing tags, one per line; the seeded one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints |
 | `jinn remote send`      | Deliver a message (flags below)                                    |
 
 Each running instance registers `{pid, port, cwd, started_at}` in a registry
@@ -98,7 +98,7 @@ some-cmd | jinn remote run --prompt-file - \
 | `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                 |
 | `--static-section`        | Discover the user's `_static.md` into the run's system prompt; off by default                    |
 | `--context-files`         | Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd; off by default                              |
-| `--endpoint <tag>`        | Must name the model's pinned endpoint (see below); absent = no check                            |
+| `--endpoint <tag>`        | Must name the model's seeded endpoint (see below); absent = no check                            |
 | `--timeout <secs>`        | How long the instance holds the turn; `0` (default) = the instance's ten-minute default        |
 | `--instance <pid>`        | Target a specific instance; the default target is the newest                                  |
 
@@ -111,10 +111,10 @@ the sidebar (and the web UI's rail) for the length of its turn, then moves
 to the Archive picker. Nothing in the TUI or the page moves to it: the
 active session and the viewed session stay where you left them.
 
-**`--endpoint` is a selector; the pin is the default.** An endpoint pin is
-a per-model default in `providers.toml`. Without the flag the run routes
+**`--endpoint` is a selector; the seed is the default.** An endpoint seed is
+a per-model value in `providers.toml`. Without the flag the run routes
 through it; with the flag it routes through the named tag for this one
-request, whatever the pin says. The tag must be one of the model's —
+request, whatever the seed says. The tag must be one of the model's —
 `jinn remote endpoints <model>` lists them — and a model whose provider
 has no endpoints refuses the flag. The flag is optional and most runs
 omit it.
@@ -197,7 +197,7 @@ every other field is a knob you add, and absent means none of it:**
 | `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
 | `static_section`    | `true`                                            | `_static.md` skipped |
 | `context_files`     | `true`                                            | context files skipped |
-| `endpoint`          | string: a routing tag from `jinn remote endpoints <model>` | the model's pin |
+| `endpoint`          | string: a routing tag from `jinn remote endpoints <model>` | the model's seed |
 | `timeout_secs`      | integer; `0` = the default                        | the ten-minute default |
 
 The reply is `{"text": …, "outcome": "succeeded"|"error"|"canceled", "session_id": …}`.
@@ -216,7 +216,7 @@ turn.
 | Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
 | `endpoint` not among the model's | 400 | `endpoint \`…\` is not one of \`…\`'s endpoints; known: …` |
 | `endpoint` on a provider with no endpoints | 400 | `\`…\`'s provider has no endpoints to route through` |
-| the endpoint list cannot be read | 400 | `could not list \`…\`'s endpoints: …` — never a silent fall to the pin |
+| the endpoint list cannot be read | 400 | `could not list \`…\`'s endpoints: …` — never a silent fall to the seed |
 | `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |
 | `cwd` not absolute, or not a directory | 400 | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory` |
 | The deadline passed           | 504    | (a `RunResponse` with `outcome: canceled`) |

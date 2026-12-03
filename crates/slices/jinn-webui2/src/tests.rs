@@ -4737,7 +4737,7 @@ async fn switching_persona_writes_the_sessions_persona() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn switching_persona_publishes_the_terminals_two_messages_in_order() {
+async fn switching_persona_publishes_only_the_session_persist() {
     // Given a catalog holding one persona with a handoff block.
     let h = harness_with_personas(&[("reviewer", "Reviews code.", true)]);
 
@@ -4750,8 +4750,42 @@ async fn switching_persona_publishes_the_terminals_two_messages_in_order() {
     )
     .await;
 
-    // Then the two messages are published in the terminal's order.
-    assert_eq!(h.audit.names(), ["UpdateAppState", "MarkSessionInteracted"]);
+    // Then only the session persist is published: the page's persona pick
+    // is session-only, so no seed is written.
+    assert_eq!(h.audit.names(), ["MarkSessionInteracted"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn switching_persona_leaves_the_seed_persona_untouched() {
+    // Given a seeded persona and a catalog holding another.
+    let h = harness_with_personas(&[
+        ("brainstorm", "Explores the problem.", true),
+        ("reviewer", "Reviews code.", true),
+    ]);
+    h.state.with_frontend_app_state(|ops| {
+        ops.set(jinn_preferences_config::app_state_file::AppStateFile {
+            persona_name: Some("brainstorm".to_owned()),
+            ..jinn_preferences_config::app_state_file::AppStateFile::default()
+        });
+    });
+
+    // When the page switches to the other.
+    say(
+        &h,
+        ClientMsg::SwitchPersona {
+            persona: "reviewer".to_owned(),
+        },
+    )
+    .await;
+
+    // Then the session carries the pick, and the seed is still the first.
+    let guard = h.state.read();
+    assert_eq!(guard.session.active_session().persona_name(), "reviewer");
+    assert_eq!(
+        guard.frontend.app_state.persona_name.as_deref(),
+        Some("brainstorm")
+    );
 }
 
 #[rstest::rstest]

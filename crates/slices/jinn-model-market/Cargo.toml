@@ -39,6 +39,9 @@ zip = { workspace = true }
 
 [dev-dependencies]
 jinn-testutil = { workspace = true }
+# The confirm tests wire the slice the way composition does, so the registry
+# is seeded through the shared catalog rather than by hand.
+jinn-cell-catalog = { workspace = true }
 mockito = { workspace = true }
 ctor = "0.8"
 rustls = { workspace = true }

@@ -924,13 +924,13 @@ fn enter_on_the_default_row_switches_the_model_and_clears_the_sessions_route() {
         "switch to the model and route the session",
     );
 
-    // Then the switch publishes and the route is cleared, with no pin
+    // Then the switch publishes and the route is cleared, with no seed
     // written — `<enter>` touches this session only. The write-back
     // behind the route command is `provider_actor.rs`'s
-    // `session_endpoint_tests`; the pin path is `<c-enter>`'s.
+    // `session_endpoint_tests`; the seed path is `<c-enter>`'s.
     assert_eq!(
         result.message_names,
-        vec!["ProviderSwitch", "UpdateAppState", "SetSessionEndpoint"]
+        vec!["ProviderSwitch", "SetSessionEndpoint"]
     );
     let drained = drain_payloads(&mut result);
     let route_payload = drained
@@ -961,11 +961,11 @@ fn enter_on_a_provider_row_switches_the_model_and_routes_the_session() {
         "switch to the model and route the session",
     );
 
-    // Then the same three publish but the route carries the endpoint's
-    // routing tag (empty string is still Some), and no pin is written.
+    // Then the same two publish but the route carries the endpoint's
+    // routing tag (empty string is still Some), and no seed is written.
     assert_eq!(
         result.message_names,
-        vec!["ProviderSwitch", "UpdateAppState", "SetSessionEndpoint"]
+        vec!["ProviderSwitch", "SetSessionEndpoint"]
     );
     let drained = drain_payloads(&mut result);
     let route_payload = drained
@@ -995,7 +995,7 @@ fn ctrl_enter_on_a_provider_row_publishes_switch_pin_then_route() {
 
     // When CTRL+ENTER fires.
     let mut result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1034,7 +1034,7 @@ fn ctrl_enter_on_the_default_row_clears_the_pin_and_the_route() {
 
     // When CTRL+ENTER fires.
     let mut result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1079,7 +1079,7 @@ fn ctrl_enter_in_table_mode_publishes_nothing_and_stays_open() {
 
     // When CTRL+ENTER fires.
     let result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1099,7 +1099,7 @@ fn ctrl_enter_at_the_fetch_order_twin_pins_the_untagged_row() {
 
     // When CTRL+ENTER fires.
     let mut result = wired.press(
-        "confirm-model-market-pin",
+        "confirm-model-market-seed",
         "switch to the model, pin the endpoint, and route the session",
     );
 
@@ -1733,11 +1733,11 @@ fn footer_renders_the_advertised_keys() {
     let lower = row_text(&buffer, popup.y + popup.height - 2, popup.width);
     let footer = format!("{upper}\n{lower}");
     assert!(
-        footer.contains("<enter> switch+route"),
+        footer.contains("<enter> session"),
         "footer shows the session confirm, got: {footer:?}"
     );
     assert!(
-        footer.contains("<c-enter> switch+pin"),
+        footer.contains("<c-enter> seed+session"),
         "footer shows the pin confirm, got: {footer:?}"
     );
     assert!(
@@ -2616,12 +2616,12 @@ fn footer_in_detail_mode_advertises_both_confirms() {
     // Then both confirms are advertised with their mode-truthful
     // labels, and no bare `switch` label stands alone.
     assert!(
-        footer.contains("<enter> switch+route"),
-        "the footer advertises switch+route, got: {footer:?}"
+        footer.contains("<enter> session"),
+        "the footer advertises session, got: {footer:?}"
     );
     assert!(
-        footer.contains("<c-enter> switch+pin"),
-        "the footer advertises switch+pin, got: {footer:?}"
+        footer.contains("<c-enter> seed+session"),
+        "the footer advertises seed+session, got: {footer:?}"
     );
     assert!(
         !footer.contains("switch "),

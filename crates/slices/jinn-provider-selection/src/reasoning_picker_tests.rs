@@ -544,15 +544,154 @@ async fn confirming_asks_the_persistence_messages_to_run() {
     // When enter is pressed.
     let result = wired.fire("confirm-reasoning-picker");
 
-    // Then both persistence messages travel out: the session is written now,
-    // and the global default is seeded for sessions created later.
-    for expected in ["MarkSessionInteracted", "UpdateAppState"] {
-        assert!(
-            result.message_names.iter().any(|n| n.contains(expected)),
-            "confirm must emit {expected}; got {:?}",
-            result.message_names
-        );
+    // Then the session is written now, and the seed is left alone: a
+    // per-session effort is this conversation's choice.
+    assert!(
+        result
+            .message_names
+            .iter()
+            .any(|n| n.contains("MarkSessionInteracted")),
+        "confirm must persist the session; got {:?}",
+        result.message_names
+    );
+    assert!(
+        !result
+            .message_names
+            .iter()
+            .any(|n| n.contains("UpdateAppState")),
+        "plain confirm must not seed; got {:?}",
+        result.message_names
+    );
+}
+
+/// The effort the published `UpdateAppState` seeds, if any.
+fn seeded_effort_of(result: jinn_slices::RouteResult) -> Option<ReasoningEffort> {
+    #[derive(Default)]
+    struct RecordingSink {
+        published: std::sync::Mutex<Vec<(String, serde_json::Value)>>,
     }
+    impl jinn_slices::PublishSink for RecordingSink {
+        fn publish_schema(
+            &self,
+            schema_id: trouper::schema::SchemaId,
+            payload: serde_json::Value,
+            _name: &'static str,
+        ) {
+            self.published
+                .lock()
+                .expect("sink lock")
+                .push((format!("{schema_id}"), payload));
+        }
+    }
+    let sink = RecordingSink::default();
+    for closure in result.messages {
+        closure(&sink);
+    }
+    let published = sink.published.lock().expect("sink lock");
+    let (_, payload) = published
+        .iter()
+        .find(|(id, _)| id.ends_with("UpdateAppState"))?;
+    let command: jinn_preferences_config::protocol::app_state_command::UpdateAppState =
+        serde_json::from_value(payload.clone()).expect("the payload is an UpdateAppState");
+    command.updates.into_iter().find_map(|update| {
+        match update {
+        jinn_preferences_config::protocol::app_state_command::AppStateUpdate::SetReasoningEffort(
+            effort,
+        ) => effort,
+        _ => None,
+    }
+    })
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_seeds_the_effort_for_new_sessions() {
+    // Given an open picker with the highlight on the first row.
+    let wired = Wired::new().await;
+    wired.open();
+
+    // When ctrl-enter is pressed.
+    let result = wired.fire("seed-and-session-reasoning-picker");
+
+    // Then the seed travels out as a SetReasoningEffort update.
+    assert!(
+        result
+            .message_names
+            .iter()
+            .any(|n| n.contains("UpdateAppState")),
+        "the modified confirm must seed; got {:?}",
+        result.message_names
+    );
+    assert_eq!(
+        seeded_effort_of(result),
+        Some(ReasoningEffort::Max),
+        "the first row is the Max effort"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_also_writes_the_session() {
+    // Given an open picker with the highlight on the first row.
+    let wired = Wired::new().await;
+    wired.open();
+
+    // When ctrl-enter is pressed.
+    wired.fire("seed-and-session-reasoning-picker");
+
+    // Then the session's own effort is the seeded one.
+    assert_eq!(wired.session_effort(), Some(ReasoningEffort::Max));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_publishes_the_seed_before_the_persist() {
+    // Given an open picker.
+    let wired = Wired::new().await;
+    wired.open();
+
+    // When ctrl-enter is pressed.
+    let result = wired.fire("seed-and-session-reasoning-picker");
+
+    // Then the seed write lands first and the persist second.
+    assert!(matches!(
+        result.message_names.as_slice(),
+        [seed, persist] if seed.contains("UpdateAppState") && persist.contains("MarkSessionInteracted")
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn opening_the_picker_marks_the_seeded_effort() {
+    // Given a seed effort that differs from the session's own.
+    let wired = Wired::new().await;
+    wired.set_session_effort(ReasoningEffort::Low);
+    wired.state.borrow_mut().frontend.app_state.reasoning_effort = Some(ReasoningEffort::High);
+    wired.open();
+
+    // When the rows are read back.
+    let cell = wired.cell();
+    let guard = cell.read();
+    let seeds: Vec<bool> = guard
+        .selection
+        .items()
+        // ALL_EFFORTS lists Max first and None last: rows 0..=6.
+        .iter()
+        .map(|item| item.entry().is_seed)
+        .collect();
+    let actives: Vec<bool> = guard
+        .selection
+        .items()
+        .iter()
+        .map(|item| item.entry().is_active)
+        .collect();
+
+    // Then the seed row and the session row are marked, and only those.
+    assert_eq!(seeds, vec![false, false, true, false, false, false, false]);
+    assert_eq!(
+        actives,
+        vec![false, false, false, false, true, false, false]
+    );
 }
 
 #[rstest::rstest]
@@ -692,10 +831,10 @@ async fn the_status_line_names_the_sessions_active_effort() {
     // When the popup is drawn.
     let frame = wired.draw();
 
-    // Then the status line reports it.
+    // Then the status line reports it under `Session:`.
     let rendered: String = frame.concat();
     assert!(
-        rendered.contains("Active: low"),
+        rendered.contains("Session: low"),
         "the status line names the session's effort; got {rendered:?}"
     );
 }
@@ -710,10 +849,10 @@ async fn the_status_line_says_none_when_the_session_has_no_effort() {
     // When the popup is drawn.
     let frame = wired.draw();
 
-    // Then the status line reports "Active: none".
+    // Then the status line reports "Session: none".
     let rendered: String = frame.concat();
     assert!(
-        rendered.contains("Active: none"),
+        rendered.contains("Session: none"),
         "the status line names the session's effort; got {rendered:?}"
     );
 }
@@ -729,10 +868,10 @@ async fn the_active_efforts_row_is_marked_in_the_drawn_picker() {
     // When the popup is drawn.
     let frame = wired.draw();
 
-    // Then the active row is drawn with the bold arrow marker.
+    // Then the active row is drawn with the session marker in the second column.
     let rendered: String = frame.concat();
     assert!(
-        rendered.contains("> high"),
+        rendered.contains("\u{25cf} high"),
         "the active effort's row carries the marker; got {rendered:?}"
     );
 }
@@ -867,7 +1006,7 @@ async fn the_picker_declares_exactly_its_confirm_and_cancel_keys_in_the_footer()
         .iter()
         .map(|row| row.notation)
         .collect();
-    assert_eq!(advertised, vec!["<enter>", "<esc>"]);
+    assert_eq!(advertised, vec!["<enter>", "<c-enter>", "<esc>"]);
 }
 
 #[rstest::rstest]

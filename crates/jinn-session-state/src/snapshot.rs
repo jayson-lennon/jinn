@@ -125,6 +125,10 @@ pub struct SessionSnapshotMetadata {
     /// blob, so a reloaded session routes the same way.
     #[serde(default)]
     pub endpoint_override: Option<String>,
+    /// The decision model this session's `decide` calls use when the call
+    /// names none; `None` is the seed. Absent in older blobs.
+    #[serde(default)]
+    pub decision_model_override: Option<String>,
     /// What a run in a bot sees of the conversation.
     #[serde(default)]
     pub behavior: BotBehavior,
@@ -186,6 +190,7 @@ impl From<&SessionCore> for SessionSnapshotMetadata {
             in_library: core.storage.in_library,
             bare_system_prompt: core.storage.bare_system_prompt,
             endpoint_override: core.storage.endpoint_override.clone(),
+            decision_model_override: core.storage.decision_model_override.clone(),
             behavior: core.bot.behavior,
             prep_mode: core.bot.prep_mode,
             trigger: core.bot.trigger,
@@ -228,6 +233,7 @@ impl From<SessionSnapshotMetadata> for SessionCore {
         core.storage.in_library = metadata.in_library;
         core.storage.bare_system_prompt = metadata.bare_system_prompt;
         core.storage.endpoint_override = metadata.endpoint_override;
+        core.storage.decision_model_override = metadata.decision_model_override;
         core.bot.behavior = metadata.behavior;
         core.bot.prep_mode = metadata.prep_mode;
         core.bot.trigger = metadata.trigger;

@@ -48,7 +48,7 @@ export type RunKnobs = {
 	mcp: { string }?,
 
 	--- The routing tag to send this run through, instead of the model's
-	--- pinned default. A selector: absent means the pin (the session sets
+	--- seeded endpoint. A selector: absent means the seed (the session sets
 	--- it, no work needed), present means that tag. Learn the names with
 	--- `jinn remote endpoints <model>`. A tag not among the model's is a
 	--- 400 listing the known ones; a model whose provider has no endpoints

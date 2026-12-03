@@ -286,6 +286,8 @@ impl Wired {
         let guard = cell.read();
         let footers = vec![
             crate::provider_picker_render::provider_status(
+                guard.seed_name.as_deref(),
+                &guard.session_name,
                 crate::provider_picker_actions::selected_count(&guard),
                 false,
                 None,
@@ -355,6 +357,26 @@ fn switched_to(recorder: &Recording) -> Option<ModelSelection> {
     Some(switch.provider_id)
 }
 
+/// The model the single published `UpdateAppState` seeds, or `None`.
+fn seeded_model(recorder: &Recording) -> Option<ModelSelection> {
+    let index = recorder
+        .names
+        .borrow()
+        .iter()
+        .position(|n| n.ends_with("UpdateAppState"))?;
+    let payload = recorder.payloads.borrow().get(index)?.clone();
+    let update = serde_json::from_value::<
+        jinn_preferences_config::protocol::app_state_command::UpdateAppState,
+    >(payload)
+    .ok()?;
+    match update.updates.first()? {
+        jinn_preferences_config::protocol::app_state_command::AppStateUpdate::SetLastModel(
+            model,
+        ) => model.clone(),
+        _ => None,
+    }
+}
+
 /// Whether anything named `suffix` was published.
 fn published(result: &jinn_slices::RouteResult, suffix: &str) -> bool {
     result.message_names.iter().any(|n| n.ends_with(suffix))
@@ -374,6 +396,7 @@ fn entry(id: &str, available: bool) -> ProviderPickerEntry {
         is_available: available,
         is_remote: false,
         is_active: false,
+        is_seed: false,
         selected: false,
         theme: jinn_theme::default_theme(),
     }
@@ -739,6 +762,101 @@ async fn confirm_on_an_empty_list_does_nothing() {
         result.message_names
     );
     assert_eq!(result.scope_signal, None);
+}
+
+// ── Confirming: session vs seed ─────────────────────────────────────────
+
+#[rstest::rstest]
+#[tokio::test]
+async fn confirm_switches_the_session_without_seeding() {
+    // Given the model picker with the highlight on the first available row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the plain key.
+    let result = wired.fire("confirm-provider-picker");
+
+    // Then no app-state update is published: the seed is untouched.
+    assert!(
+        !published(&result, "UpdateAppState"),
+        "plain confirm must not seed; messages: {:?}",
+        result.message_names
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_switches_the_session_and_seeds() {
+    // Given the model picker with the highlight on the first available row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then both the switch and the app-state update are published.
+    assert!(
+        published(&result, "ProviderSwitch"),
+        "messages: {:?}",
+        result.message_names
+    );
+    assert!(
+        published(&result, "UpdateAppState"),
+        "messages: {:?}",
+        result.message_names
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_publishes_the_seed_before_the_switch() {
+    // Given the model picker with a highlighted row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then the seed write lands first, so a session created the instant the
+    // picker closes already reads the new seed.
+    assert!(matches!(
+        result.message_names.as_slice(),
+        [seed, switch] if seed.ends_with("UpdateAppState") && switch.ends_with("ProviderSwitch")
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_seeds_the_highlighted_model() {
+    // Given the model picker with the highlight on the first available row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then the app-state update seeds that model.
+    assert_eq!(
+        seeded_model(&publish(result)),
+        Some(ModelSelection::Single("m1".to_owned()))
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn seed_and_session_closes_the_picker() {
+    // Given the model picker with a highlighted row.
+    let wired = Wired::new().await;
+    wired.with_entries(sample_entries());
+
+    // When confirming with the modified key.
+    let result = wired.fire("seed-and-session-provider-picker");
+
+    // Then the picker closes.
+    assert_eq!(
+        result.scope_signal,
+        Some(ScopeSignal::PopIf(provider_picker_scope()))
+    );
 }
 
 // ── Alloy ───────────────────────────────────────────────────────────────

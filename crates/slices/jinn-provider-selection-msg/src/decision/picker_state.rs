@@ -36,12 +36,12 @@ pub struct DecisionPickerState {
     /// The theme the rows were built with, so a repaint recolors them
     /// consistently.
     pub theme: Theme,
-    /// The picked model's id the status line reports, seeded when the
-    /// picker opens.
-    ///
-    /// The render pass cannot read app state, so the picker records what the
-    /// status should say rather than resolving the pick again.
-    pub active_name: Option<String>,
+    /// The session's own decision model id as it stood when the picker
+    /// opened, for the status line. `None` when the session has none.
+    pub session_name: Option<String>,
+    /// The seed decision model's id as it stood when the picker opened.
+    /// `None` when nothing is seeded.
+    pub seed_name: Option<String>,
 }
 
 impl Default for DecisionPickerState {
@@ -50,7 +50,8 @@ impl Default for DecisionPickerState {
             selection: jinn_selection_widget::SelectionState::new(),
             results_viewport: RESULTS_VIEWPORT_FALLBACK,
             theme: jinn_theme::default_theme(),
-            active_name: None,
+            session_name: None,
+            seed_name: None,
         }
     }
 }

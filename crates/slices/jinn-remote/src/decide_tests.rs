@@ -219,6 +219,95 @@ async fn a_request_naming_no_model_uses_the_picked_one() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_request_naming_no_model_uses_the_calling_sessions_override_over_the_seed() {
+    // Given a host that serves two decision models, a seed on the first, and
+    // a caller session overriding to the second.
+    let mut server = mockito::Server::new_async().await;
+    let seed_mock = server
+        .mock("POST", "/api/alpha/decisions")
+        .match_body(mockito::Matcher::PartialJson(
+            serde_json::json!({ "model": SLUG }),
+        ))
+        .with_status(200)
+        .with_body(REPLY)
+        .expect(0)
+        .create_async()
+        .await;
+    let override_mock = server
+        .mock("POST", "/api/alpha/decisions")
+        .match_body(mockito::Matcher::PartialJson(
+            serde_json::json!({ "model": "typesafe/other-1" }),
+        ))
+        .with_status(200)
+        .with_body(REPLY)
+        .create_async()
+        .await;
+    let mut config = providers_config(&[("openrouter", openrouter_entry(&server.url()))]);
+    config
+        .providers
+        .get_mut("openrouter")
+        .expect("the openrouter entry")
+        .models
+        .push("typesafe/other-1".to_owned());
+    let ctx = ctx_with(config).await;
+    pick_model(&ctx, MODEL);
+    let caller = seed_caller(&ctx);
+    ctx.state.with_session(|view| {
+        let session = view.session.map().get_mut(&caller).expect("the caller");
+        session.set_decision_model_override(Some("openrouter/typesafe/other-1".to_owned()));
+    });
+
+    // When handling a request that names no model, from that caller.
+    let reply = handle_decide(
+        handle(&ctx).as_ref(),
+        &ctx.state,
+        &request(None),
+        Some(caller),
+    )
+    .await
+    .expect("a reply");
+
+    // Then the override's model was the one sent, and the seed's was not.
+    override_mock.assert_async().await;
+    seed_mock.assert_async().await;
+    assert!(matches!(
+        reply.answers["is_bug"],
+        DecisionAnswer::Noul { .. }
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_request_with_no_caller_uses_the_seed() {
+    // Given a seed model and a request with no caller session.
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("POST", "/api/alpha/decisions")
+        .match_body(mockito::Matcher::PartialJson(
+            serde_json::json!({ "model": SLUG }),
+        ))
+        .with_status(200)
+        .with_body(REPLY)
+        .create_async()
+        .await;
+    let ctx = ctx_at(&server.url()).await;
+    pick_model(&ctx, MODEL);
+
+    // When handling a request that names no model, from no caller.
+    let reply = handle_decide(handle(&ctx).as_ref(), &ctx.state, &request(None), None)
+        .await
+        .expect("a reply");
+
+    // Then the seed was the one sent.
+    mock.assert_async().await;
+    assert!(matches!(
+        reply.answers["is_bug"],
+        DecisionAnswer::Noul { .. }
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn a_request_naming_no_model_with_none_picked_is_refused_naming_the_picker() {
     // Given a context with no model picked.
     let ctx = ctx_at("http://unused.invalid").await;

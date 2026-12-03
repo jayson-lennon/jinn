@@ -686,11 +686,11 @@ fn endpoint_markers_line(
         DetailRow::Default => None,
         DetailRow::Endpoint(endpoint) => Some(endpoint.tag.as_str()),
     };
-    let is_pinned = tag.is_some() && tag == pinned;
+    let is_seed = tag.is_some() && tag == pinned;
     let effective = ui.session_endpoint.as_deref().or(pinned);
     let is_session_route = tag == effective;
     let (star, circle) =
-        jinn_provider_selection_msg::endpoint::endpoint_markers(is_pinned, is_session_route, theme);
+        jinn_provider_selection_msg::endpoint::endpoint_markers(is_seed, is_session_route, theme);
     let mut spans = vec![star, circle];
     spans.extend(line.spans);
     Line::from(spans)

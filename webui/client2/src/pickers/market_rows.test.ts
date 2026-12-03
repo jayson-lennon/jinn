@@ -244,7 +244,7 @@ describe('applyMarketDetail', () => {
     // Given a page pinned to a/one.
     const store = createStore();
     store.set((s) => {
-      s.marketPinnedId = 'a/one';
+      s.marketDetailId = 'a/one';
       s.marketDetailSorting = 'proj';
     });
     await settled();
@@ -275,7 +275,7 @@ describe('applyMarketDetail', () => {
     const store = createStore();
     await onDefaultView(store);
     store.set((s) => {
-      s.marketPinnedId = 'a/one';
+      s.marketDetailId = 'a/one';
       s.marketDetailView = { sort: 'lat', dir: 'asc' };
       s.marketDetailSorting = 'lat';
     });
@@ -306,7 +306,7 @@ describe('applyMarketDetail', () => {
     const store = createStore();
     await onDefaultView(store);
     store.set((s) => {
-      s.marketPinnedId = 'a/one';
+      s.marketDetailId = 'a/one';
       s.marketDetailView = { sort: 'lat', dir: 'asc' };
       s.marketDetailSorting = 'lat';
     });
@@ -335,7 +335,7 @@ describe('applyMarketDetail', () => {
     // Given a page no longer pinned.
     const store = createStore();
     store.set((s) => {
-      s.marketPinnedId = null;
+      s.marketDetailId = null;
     });
     await settled();
 
@@ -383,7 +383,7 @@ describe('resetMarketDetail', () => {
     // Given a page pinned with endpoints.
     const store = createStore();
     store.set((s) => {
-      s.marketPinnedId = 'a/one';
+      s.marketDetailId = 'a/one';
       s.marketEndpoints = [endpoint(null)];
       s.marketDetailSorting = 'proj';
       s.marketModelFacts = { context_length: 1, is_free: false, has_overrides: false, pinned_tag: null };
@@ -395,7 +395,7 @@ describe('resetMarketDetail', () => {
     await settled();
 
     // Then the detail state is cleared.
-    expect(store.state.marketPinnedId).toBeNull();
+    expect(store.state.marketDetailId).toBeNull();
     expect(store.state.marketEndpoints).toEqual([]);
     expect(store.state.marketDetailSorting).toBeNull();
     expect(store.state.marketModelFacts).toBeNull();

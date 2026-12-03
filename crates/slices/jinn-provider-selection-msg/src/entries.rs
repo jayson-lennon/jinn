@@ -53,6 +53,8 @@ pub struct ProviderPickerEntry {
     pub is_remote: bool,
     /// Whether this entry is the currently active provider.
     pub is_active: bool,
+    /// Whether this entry is the seed: the model every new session starts from.
+    pub is_seed: bool,
     /// Whether this entry has been selected (checked) for multi-select alloy building.
     pub selected: bool,
     /// Theme for rendering.
@@ -121,6 +123,14 @@ fn render_provider_row(
     let (model_indices, provider_indices) = split_match_indices(match_indices, entry.model.len());
 
     let mut spans = Vec::new();
+
+    // The seed/session marker cells: `★` on the seed model, `●` on the one
+    // this session uses. Two fixed columns, blank when a fact does not hold,
+    // so every row's text starts at the same place.
+    let (seed_cell, session_cell) =
+        jinn_picker::picker_style::picker_markers(entry.is_seed, entry.is_active, &entry.theme);
+    spans.push(seed_cell);
+    spans.push(session_cell);
 
     // Prefix (status + alias arrow if applicable).
     if entry.is_alias {

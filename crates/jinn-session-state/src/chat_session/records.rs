@@ -366,6 +366,19 @@ impl ChatSessionState {
         self.core.storage.endpoint_override = tag;
     }
 
+    /// The decision model this session's `decide` calls use when the call
+    /// names none, when the session has one of its own. `None` means the
+    /// seed decides.
+    pub fn decision_model_override(&self) -> Option<&str> {
+        self.core.storage.decision_model_override.as_deref()
+    }
+
+    /// Makes every `decide` call in this session that names no model use
+    /// `model`. `None` returns to the seed. Persisted with the session.
+    pub fn set_decision_model_override(&mut self, model: Option<String>) {
+        self.core.storage.decision_model_override = model;
+    }
+
     /// Restore the token ledger from persisted data.
     pub fn restore_token_ledger(&mut self, records: Vec<TokenRecord>) {
         self.core.history_work.token_ledger = records;

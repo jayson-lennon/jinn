@@ -26,10 +26,10 @@ AI — a snapshot bundled at build time) and VALS (Vals Index, from Vals AI —
 fetched live on open and cached on disk) are the performance columns. `l`/`h`
 cycle the sort column, `s` reverses it, `<enter>` switches the session to the
 highlighted model (in detail mode it also routes the session through the
-highlighted endpoint; `<c-enter>` pins that endpoint as the model's default as
-well), `m`
+highlighted endpoint; `<c-enter>` also seeds the model and that endpoint for
+new sessions), `m`
 toggles the pricing mix, `O` opens the highlighted model's openrouter.ai page
-in your OS default browser (in detail mode it opens the pinned model's page),
+in your OS default browser (in detail mode it opens the drilled-in model's page),
 `<c-r>` refetches everything, `?` shows the help card.
 
 ### In the web UI
@@ -41,8 +41,8 @@ columns), one line on a wide screen. The header is the sort control (tap
 to sort, tap again to reverse; PROJ ascending by default), **mix** toggles
 the fixed vs the session tree's measured mix, **⟳** refreshes, and a row's
 detail page carries its endpoints, a ⧉ popout to the model's openrouter.ai
-page, and **Use this model** — which pins the highlighted endpoint the same
-way the TUI's detail-mode `<enter>` does. See [Web UI](webui.md).
+page, and **Use this model** — which seeds the highlighted endpoint for new
+sessions, as the TUI's detail-mode `<c-enter>` does for the endpoint. See [Web UI](webui.md).
 
 ## Reasoning effort
 
@@ -55,15 +55,44 @@ model.
 A **decision model** answers typed questions with calibrated probabilities
 instead of prose — yes/no, pick-one, on-a-scale — in one forward pass. It is
 a model kind beside the chat model, not a chat model: it cannot complete a
-prompt, and a chat model cannot return a probability. `<leader>sd` picks
-the one `jinn.llm.decide` and the `decide` tool use when a call names no
-model, and the pick persists in `state.toml` across restarts. The picker
+prompt, and a chat model cannot return a probability. When a call names no
+`model`, the one that answers is resolved in this order: the **session's**
+decision model when the session has one, else the **seed** (`decision_model`
+in `state.toml`, which persists across restarts). `<leader>sd` sets either —
+`<enter>` the session's, `<c-enter>` the seed and the session's. The picker
 lists every decision model discovery found on OpenRouter — `<c-r>`
 refreshes the list in place, which is how a cache that predates the feature
-fills. With no model picked, a call that names none raises with the help
-sentence naming `<leader>sd`. Scripts make the call
+fills. With no session value and no seed, a call that names none raises with
+the help sentence naming `<leader>sd`. Scripts make the call
 through `jinn.llm.decide`; the chat model makes it through the `decide`
 tool. See `luau.md`.
+
+## Seed and session
+
+Every picker that chooses a value a session uses — model, persona,
+reasoning effort, decision model, and OpenRouter endpoint — has two keys and
+two markers, under one rule:
+
+- **`<enter>`** sets the **session** value: this conversation's own choice.
+- **`<c-enter>`** sets the session value *and* the **seed**: the value every
+  new session starts from. `<c-enter>` is the only key that moves the seed.
+
+A session uses its own session value when it has one, otherwise the seed. So a
+per-session tweak on `<enter>` never leaks into the next session you start, and
+`<c-enter>` is how you change what the next session starts with.
+
+Each row leads with two markers: a `★` on the seed and a `●` on the value this
+session uses — a row can carry both. The status line names both (`Seed:` and
+`Session:`). "Pin" is a different thing in jinn: a pinned message is kept in
+context.
+
+| Picker | Key | `<enter>` sets | `<c-enter>` also seeds |
+| --- | --- | --- | --- |
+| Model | `<leader>sm` | this session's model | `last_model` in `state.toml` |
+| Persona | `<leader>se` | this session's persona | `persona_name` in `state.toml` |
+| Reasoning effort | `<leader>sr` | this session's effort | `reasoning_effort` in `state.toml` |
+| Decision model | `<leader>sd` | this session's decision model | `decision_model` in `state.toml` |
+| Endpoint | `<leader>sE` | this session's route | the model's `[[endpoint_defaults]]` row |
 
 ## OpenRouter endpoint routing
 
@@ -71,14 +100,12 @@ OpenRouter serves each model through multiple upstream **endpoints** (routing
 tags) with different pricing and uptime. Routing through one endpoint improves
 prefix-cache hits, and you can set that at either of two scopes:
 
-- **The model's pin** — a per-model default that applies in every session.
+- **The model's seed** — a per-model endpoint that every new session starts from.
 - **The session's route** — this conversation's choice, which wins over the
-  pin for this session only.
+  seed for this session only.
 
-Both pickers follow one rule: `<enter>` sets the session's route, `<c-enter>`
-sets the pin *and* routes the session through the same endpoint. On the
-"Default (auto-route)" row, `<enter>` clears the session's route so it follows
-the pin again, and `<c-enter>` clears both.
+On the "Default (auto-route)" row, `<enter>` clears the session's route so it
+follows the seed again, and `<c-enter>` clears both.
 
 1. Select an OpenRouter-served single model.
 2. `<leader>sE` opens the endpoint picker; `<c-r>` fetches/refreshes the
@@ -86,25 +113,23 @@ the pin again, and `<c-enter>` clears both.
    session's lifetime).
 3. Move to an endpoint and press `<enter>` or `<c-enter>`.
 
-Each row leads with two markers: a `★` on the model's pinned default and a `●`
-on the endpoint this session routes through — so a row can carry both at once.
-The picker's status line names both too (`Routing:` for the pin, `Session:` for
-the route). The same markers lead each endpoint row of the model market's
-detail mode, where both keys also switch the session to that model.
+Each row leads with the two markers: a `★` on the model's seeded endpoint and a
+`●` on the endpoint this session routes through. The same markers lead each
+endpoint row of the model market's detail mode, where both keys also switch the
+session to that model.
 
-A pin is a **per-model default**, and a session route is per-conversation: a
+A seed is **per-model**, and a session route is per-conversation: a
 `POST /run` can route through any of the model's endpoints for one request with
 its `endpoint` knob, and a Luau script can set a session's route —
 `jinn remote endpoints <model>` lists them. `<c-enter>` writes a
-`[[endpoint_defaults]]` row into `providers.toml`, so the pin applies to that
-model in every session, including sessions you create later; the block is
-hand-editable, and a model absent from it auto-routes. A session's route
-persists with the session. `providers.toml` edits apply when the next stream
-opens, so a hand-edit of this row reaches every session using that model from
-its next request. A pin or route set in a picker takes effect on the session's
-next request too.
+`[[endpoint_defaults]]` row into `providers.toml`, so the seed applies to that
+model in every new session; the block is hand-editable, and a model absent from
+it auto-routes. A session's route persists with the session. `providers.toml`
+edits apply when the next stream opens, so a hand-edit of this row reaches every
+session using that model from its next request. A seed or route set in a picker
+takes effect on the session's next request too.
 
-Scope rules: a pin applies only to a **single (non-alloy) model served via
+Scope rules: a seed applies only to a **single (non-alloy) model served via
 OpenRouter**; alloys and every other backend keep their usual auto-routing.
 
 ## Provider configuration (`providers.toml`)
@@ -125,8 +150,8 @@ cache > models.dev.
 
 `providers.toml` stays hand-authored: discovered models are served from the
 API-discovered cache, and the endpoint picker is the one automated writer;
-it adds your `[[endpoint_defaults]]` row when you confirm a pin and deletes
-it when you choose auto-route. Everything else in the file is left alone,
+it adds your `[[endpoint_defaults]]` row when you confirm a seed with
+`<c-enter>` and deletes it when you seed auto-route. Everything else in the file is left alone,
 comments included. **Edits apply when the next stream opens.** A whole-file
 syntax error aborts launch (fail-fast, with a legible error); an edit made
 while running is refused and the previous registry stays in effect.

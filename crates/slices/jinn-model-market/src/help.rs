@@ -124,17 +124,17 @@ fn detail_section(theme: &Theme) -> Vec<Line<'static>> {
     lines.extend([
         entry(
             "ENDPOINT",
-            "Provider hosting the model. DEFAULT (OpenRouter auto-picks) is always at the top. A \u{2605} marks the model's pinned default and a \u{25cf} the endpoint this session routes through — the same markers as the endpoint picker.",
+            "Provider hosting the model. DEFAULT (OpenRouter auto-picks) is always at the top. A \u{2605} marks the model's seeded endpoint and a \u{25cf} the endpoint this session routes through — the same markers as the endpoint picker.",
             theme,
         ),
         entry(
             "ENTER",
-            "Switch the session to this model and route it through the highlighted endpoint. DEFAULT clears the session's route so it follows the model's pin.",
+            "Switch this session to the model and route it through the highlighted endpoint. DEFAULT clears the session's route so it follows the model's seed.",
             theme,
         ),
         entry(
             "CTRL+ENTER",
-            "The same switch, and also pin the highlighted endpoint as the model's default for every session. DEFAULT clears the pin and the session's route.",
+            "The same switch, and also seed the model and the highlighted endpoint for every new session. DEFAULT clears the seed and the session's route.",
             theme,
         ),
         entry(

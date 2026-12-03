@@ -57,7 +57,7 @@ type EndpointPickerCell = TypedCell<EndpointPickerState>;
 pub const ENDPOINT_PICKER_BINDINGS: &[(&str, &str)] = &[
     ("<c-r>", "refresh"),
     ("<enter>", "session"),
-    ("<c-enter>", "pin+session"),
+    ("<c-enter>", "seed+session"),
     ("<esc>", "cancel"),
 ];
 
@@ -132,11 +132,11 @@ pub fn attach_endpoint_picker_rows(routes: &KeyRoutes, cell: &EndpointPickerCell
         action(cell, confirm_session_route),
     ));
     routes.attach(row(
-        "confirm-pin-and-session",
+        "confirm-seed-and-session",
         "<c-enter>",
         "general",
-        "pin the highlighted endpoint and route the session through it",
-        action(cell, confirm_pin_and_session),
+        "seed the highlighted endpoint and route the session through it",
+        action(cell, confirm_seed_and_session),
     ));
     routes.attach(row(
         "cancel-endpoint-picker",
@@ -294,7 +294,7 @@ pub fn register_endpoint_picker_input_hook(routes: &KeyRoutes, cell: &EndpointPi
 ///
 /// A single (non-alloy) model pushes the scope and asks the provider actor to
 /// load the upstream list behind its cache. An alloy declines: its upstream
-/// routing is chosen provider-side, so pinning one here would be meaningless.
+/// routing is chosen provider-side, so seeding one here would be meaningless.
 fn open_endpoint_picker(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
@@ -331,11 +331,11 @@ fn open_endpoint_picker(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> I
 /// The session's own route is session state, so this action writes it the
 /// way the reasoning picker writes its effort — straight onto the active
 /// session's profile — and the `MarkSessionInteracted` it publishes is what
-/// makes the session actor persist it. The pin is untouched: `<enter>` is
+/// makes the session actor persist it. The seed is untouched: `<enter>` is
 /// this conversation's choice and nothing wider.
 ///
 /// The highlighted auto-route sentinel clears the route rather than setting
-/// one, so the session follows the model's pin again.
+/// one, so the session follows the model's seed again.
 fn confirm_session_route(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
     let Some((session_id, _)) = apply_confirm(ctx, cell) else {
         return IntentResult::empty();
@@ -344,17 +344,17 @@ fn confirm_session_route(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> 
         .with_scope_signal(ScopeSignal::PopIf(endpoint_picker_scope()))
 }
 
-/// Ctrl+Enter: pin the highlighted endpoint as the model-wide default *and*
+/// Ctrl+Enter: seed the highlighted endpoint as the model-wide start *and*
 /// route the session through it.
 ///
-/// The session half is exactly [`confirm_session_route`]. The pin is a
+/// The session half is exactly [`confirm_session_route`]. The seed is a
 /// `[[endpoint_defaults]]` row in `providers.toml`, not session state, so this
 /// action cannot apply it: an [`ActionCtx`] carries only app state, the slice
 /// cells, and the config layer — never `Services`, and `ConfigStorage` lives
 /// there. So the action publishes a command and the provider actor performs
-/// the write. On the sentinel the pin is cleared, and the session's route is
+/// the write. On the sentinel the seed is cleared, and the session's route is
 /// cleared with it.
-fn confirm_pin_and_session(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
+fn confirm_seed_and_session(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> IntentResult {
     let Some((session_id, tag)) = apply_confirm(ctx, cell) else {
         return IntentResult::empty();
     };
@@ -362,7 +362,7 @@ fn confirm_pin_and_session(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -
         return IntentResult::empty();
     };
     // The row is keyed by the model the choice applies to, not by the session
-    // that made it: the pin outlives this session and covers every other one
+    // that made it: the seed outlives this session and covers every other one
     // using the same model. Only a `Single` selection can reach here — the
     // open action gates alloys out — so there is no rotation to resolve.
     let jinn_core_types::model_selection::ModelSelection::Single(model) =
@@ -371,7 +371,7 @@ fn confirm_pin_and_session(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -
         return IntentResult::empty();
     };
 
-    // The pin leads and the persist follows: the two land on the same
+    // The seed leads and the persist follows: the two land on the same
     // mailbox in this order, so the session is saved after the model's
     // default is in place rather than before it.
     IntentResult::new_message(SetEndpointDefault {
@@ -425,7 +425,7 @@ fn apply_confirm(
     Some((session_id, tag))
 }
 
-/// Escape: close without pinning.
+/// Escape: close without seeding.
 fn cancel_endpoint_picker(_ctx: &mut ActionCtx<'_>, _cell: &EndpointPickerCell) -> IntentResult {
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(endpoint_picker_scope()))
 }

@@ -21,12 +21,17 @@ use jinn_kernel::Services;
 /// the shared row builder (`provider_rows`), applies available-first
 /// sorting and active-provider promotion, then wraps the entries through
 /// the provider spec's hooks and stores them via `SelectionState::set_items`.
+///
+/// `model_selection` is the active session's model — its row carries the
+/// session marker — and `seed_selection` the model new sessions start from,
+/// whose row carries the seed marker.
 pub(crate) fn load_provider_picker_items(
     services: &Services,
     picker: &mut SelectionState<PickerEntry<ProviderPickerEntry>>,
     model_cache: Option<&ModelCache>,
     theme: &jinn_theme::Theme,
     model_selection: &ModelSelection,
+    seed_selection: &ModelSelection,
     alloy_mode: bool,
 ) {
     let registry = services.provider_registry.read();
@@ -34,7 +39,8 @@ pub(crate) fn load_provider_picker_items(
     let all = load_provider_entries(&registry, &api_keys, model_cache, theme);
 
     let active_model = model_selection.display_str().to_owned();
-    let mut entries = sorted_entries(&all, "", &active_model);
+    let seed_model = seed_selection.display_str().to_owned();
+    let mut entries = sorted_entries(&all, "", &active_model, &seed_model);
 
     // Pre-check entries matching the current model selection, but only when
     // the picker is in alloy mode. Single mode never builds checkmarks.

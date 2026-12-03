@@ -41,7 +41,7 @@ fn rows_marks_the_active_persona_and_keeps_the_cell_order() {
     let personas = fixture();
 
     // When building rows marking "learning-tutor".
-    let rows = PersonaRow::rows(&personas, Some("learning-tutor"));
+    let rows = PersonaRow::rows(&personas, Some("learning-tutor"), None);
 
     // Then the order is the input's (the cell's name sort) and the mark
     // landed on the right row.
@@ -54,7 +54,7 @@ fn rows_marks_the_active_persona_and_keeps_the_cell_order() {
 #[test]
 fn search_text_is_name_then_description() {
     // Given a row built from a persona.
-    let row = &PersonaRow::rows(&fixture(), None)[0];
+    let row = &PersonaRow::rows(&fixture(), None, None)[0];
 
     // Then its search text is the space-joined fields — the shape the
     // field split's offset contract relies on.
@@ -65,7 +65,7 @@ fn search_text_is_name_then_description() {
 #[test]
 fn empty_filter_returns_the_rows_unchanged_with_no_ranges() {
     // Given built rows and an empty filter.
-    let rows = PersonaRow::rows(&fixture(), None);
+    let rows = PersonaRow::rows(&fixture(), None, None);
 
     // When filtering with the empty string.
     let filtered = filter_rows(&rows, "");
@@ -80,7 +80,7 @@ fn empty_filter_returns_the_rows_unchanged_with_no_ranges() {
 #[test]
 fn filter_matches_across_both_fields_by_fuzzy_terms() {
     // Given built rows.
-    let rows = PersonaRow::rows(&fixture(), None);
+    let rows = PersonaRow::rows(&fixture(), None, None);
 
     // When filtering with a term matching only the description field.
     let filtered = filter_rows(&rows, "teaches");
@@ -104,7 +104,7 @@ fn segments_split_the_fields_at_the_separator() {
     // (the final 'e'; the description starts at name_len+1). Hand-picked
     // so the test pins the split contract, not the matcher's alignment
     // preferences (the filter tests cover those).
-    let row = &PersonaRow::rows(&fixture(), None)[0];
+    let row = &PersonaRow::rows(&fixture(), None, None)[0];
     let name_len = row.name.len();
     let indices = vec![0, 1, 2, name_len + 1, name_len + 11];
 
@@ -146,7 +146,7 @@ fn segments_split_the_fields_at_the_separator() {
 #[test]
 fn segments_without_a_filter_are_one_plain_run_per_field() {
     // Given rows filtered by the empty string.
-    let rows = PersonaRow::rows(&fixture(), None);
+    let rows = PersonaRow::rows(&fixture(), None, None);
     let filtered = &filter_rows(&rows, "")[0];
 
     // When splitting the fields.
@@ -157,4 +157,34 @@ fn segments_without_a_filter_are_one_plain_run_per_field() {
     assert!(!segments.name[0].matched);
     assert_eq!(segments.description.len(), 1);
     assert!(!segments.description[0].matched);
+}
+
+#[rstest::rstest]
+fn rows_mark_the_seed_and_the_session_independently() {
+    // Given both fixture personas, session on the first and seed on the second.
+    let personas = fixture();
+
+    // When building rows with the session and the seed on different personas.
+    let rows = PersonaRow::rows(&personas, Some("coding-assistant"), Some("learning-tutor"));
+
+    // Then the first is the session's row and the second the seed row.
+    assert!(rows[0].is_active && !rows[0].is_seed);
+    assert!(rows[1].is_seed && !rows[1].is_active);
+}
+
+#[rstest::rstest]
+fn a_row_that_is_both_seed_and_session_is_marked_both() {
+    // Given both fixture personas with the session and the seed on the same one.
+    let personas = fixture();
+
+    // When building rows with the session and the seed both on the first.
+    let rows = PersonaRow::rows(
+        &personas,
+        Some("coding-assistant"),
+        Some("coding-assistant"),
+    );
+
+    // Then that row carries both marks.
+    assert!(rows[0].is_active && rows[0].is_seed);
+    assert!(!rows[1].is_active && !rows[1].is_seed);
 }

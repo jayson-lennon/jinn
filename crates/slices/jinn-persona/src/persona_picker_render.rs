@@ -26,6 +26,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
+use ratatui::text::Span;
 
 /// The popup rect for the persona picker: the shared selection-widget popup.
 #[must_use]
@@ -69,6 +70,36 @@ pub fn persona_picker_binds() -> Vec<jinn_picker::BindRow> {
         .collect()
 }
 
+/// The status line: the seed persona and the session's persona.
+///
+/// `Seed:` names the persona new sessions start from, or `none` when nothing
+/// is seeded; `Session:` names the active session's persona. The keybind row
+/// above advertises the keys; this line carries the dynamic state.
+#[must_use]
+pub fn persona_status(state: &PersonaPickerState, theme: &jinn_theme::Theme) -> Line<'static> {
+    let gray = Style::default().fg(theme.muted_text);
+    let field = |label: &str, value: String| {
+        vec![
+            Span::styled(format!("{label}: "), gray),
+            Span::styled(value, Style::default().fg(theme.primary_text)),
+            Span::styled("  ", gray),
+        ]
+    };
+    let mut spans = Vec::new();
+    spans.extend(field(
+        "Seed",
+        state.seed_name.clone().unwrap_or_else(|| "none".to_owned()),
+    ));
+    spans.extend(field(
+        "Session",
+        state
+            .session_name
+            .clone()
+            .unwrap_or_else(|| "none".to_owned()),
+    ));
+    Line::from(spans)
+}
+
 /// Draws the persona picker popup for one frame.
 pub fn render_persona_picker(frame: &mut Frame<'_>, area: Rect, facts: &RenderFacts) {
     let Some(cell) = facts
@@ -89,7 +120,7 @@ pub fn render_persona_picker(frame: &mut Frame<'_>, area: Rect, facts: &RenderFa
     let layout = {
         let guard = cell.read();
         let state: &PersonaPickerState = &guard;
-        let footers = vec![Line::from(String::new()), Line::from(keybind.0)];
+        let footers = vec![persona_status(state, theme), Line::from(keybind.0)];
 
         jinn_selection_widget::SelectionWidget::new(&state.selection)
             .title(Line::from(" Personas "))

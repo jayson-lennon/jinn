@@ -236,7 +236,7 @@ mod detail_projection_tests {
         let (data, ui) = fixture();
 
         // When the projection resolves.
-        let rows = detail_rows(&data, &ui).expect("pinned detail projects");
+        let rows = detail_rows(&data, &ui).expect("detail mode projects");
 
         // Then the sentinel is first and every endpoint follows in fetch
         // order.

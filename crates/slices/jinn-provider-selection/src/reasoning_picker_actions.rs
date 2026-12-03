@@ -59,7 +59,8 @@ const fn effort_description(effort: ReasoningEffort) -> &'static str {
 /// effort active.
 #[must_use]
 pub fn build_effort_entries(
-    active: Option<ReasoningEffort>,
+    session: Option<ReasoningEffort>,
+    seed: Option<ReasoningEffort>,
     theme: &Theme,
 ) -> Vec<ReasoningEffortEntry> {
     ALL_EFFORTS
@@ -68,7 +69,8 @@ pub fn build_effort_entries(
             effort,
             name: effort.as_str().to_owned(),
             description: effort_description(effort).to_owned(),
-            is_active: active == Some(effort),
+            is_active: session == Some(effort),
+            is_seed: seed == Some(effort),
             theme: theme.clone(),
         })
         .collect()
@@ -98,15 +100,17 @@ fn wrap_entries(
 /// every session that has since made its own choice.
 pub fn open(
     state: &mut jinn_provider_selection_msg::ReasoningPickerState,
-    active: Option<ReasoningEffort>,
+    session: Option<ReasoningEffort>,
+    seed: Option<ReasoningEffort>,
     theme: &Theme,
 ) {
     state.selection.reset();
     state.theme = theme.clone();
-    state.active_name = active.map(|effort| effort.as_str().to_owned());
+    state.session_name = session.map(|effort| effort.as_str().to_owned());
+    state.seed_name = seed.map(|effort| effort.as_str().to_owned());
     state
         .selection
-        .set_items(wrap_entries(build_effort_entries(active, theme)));
+        .set_items(wrap_entries(build_effort_entries(session, seed, theme)));
 }
 
 /// The effort the highlight currently selects, if any.
@@ -120,22 +124,38 @@ pub fn highlighted_effort(
         .map(|item| item.entry().effort)
 }
 
-/// The status line: the session's active effort, e.g. `Active: high`, or
-/// `Active: none` when the session has no effort of its own.
+/// The status line: the seed effort and the session's own effort.
+///
+/// `Seed:` names the effort new sessions start from, or `none` when nothing
+/// is seeded; `Session:` names the active session's own effort, or `none`
+/// when it has none.
 #[must_use]
 pub fn reasoning_status(
     state: &jinn_provider_selection_msg::ReasoningPickerState,
     theme: &Theme,
 ) -> ratatui::text::Line<'static> {
-    let active = state.active_name.as_deref().unwrap_or("none");
-    ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(
-            "Active: ".to_owned(),
-            ratatui::style::Style::default().fg(theme.muted_text),
-        ),
-        ratatui::text::Span::styled(
-            active.to_owned(),
-            ratatui::style::Style::default().fg(theme.primary_text),
-        ),
-    ])
+    let gray = ratatui::style::Style::default().fg(theme.muted_text);
+    let field = |label: &str, value: String| {
+        vec![
+            ratatui::text::Span::styled(format!("{label}: "), gray),
+            ratatui::text::Span::styled(
+                value,
+                ratatui::style::Style::default().fg(theme.primary_text),
+            ),
+            ratatui::text::Span::styled("  ".to_owned(), gray),
+        ]
+    };
+    let mut spans = Vec::new();
+    spans.extend(field(
+        "Seed",
+        state.seed_name.clone().unwrap_or_else(|| "none".to_owned()),
+    ));
+    spans.extend(field(
+        "Session",
+        state
+            .session_name
+            .clone()
+            .unwrap_or_else(|| "none".to_owned()),
+    ));
+    ratatui::text::Line::from(spans)
 }

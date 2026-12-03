@@ -115,7 +115,8 @@ pub struct ResolvedDecision {
 
 /// Resolve a decision model name to what the wire needs.
 ///
-/// `requested` wins when present; otherwise `picked`; otherwise the call
+/// `requested` wins when present; otherwise `picked` — the calling session's
+/// own decision model when it has one, else the seed; otherwise the call
 /// is refused with [`DecisionResolveError::NoModel`]. The name resolves
 /// through the registry (an expanded id, or an alias), and the model must
 /// sit on OpenRouter — the one decision wire — with its API key resolved.

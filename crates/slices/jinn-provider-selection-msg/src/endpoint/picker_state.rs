@@ -50,13 +50,13 @@ pub struct EndpointPickerState {
     /// widget report's `max_scroll()`). `usize::MAX` until the first frame
     /// measures it, so scrolls before any render behave as if unbounded.
     pub preview_max_scroll: usize,
-    /// The model's pinned routing tag as it stood when the picker opened.
+    /// The model's seeded routing tag as it stood when the picker opened.
     ///
     /// A hint for the status line during the window before the rows land —
     /// on a cold open the fetch is still in flight and there is no marked row
     /// to read a label from. The render context cannot reach session state or
     /// the registry, so the open action writes what it knows here.
-    pub pinned_tag_hint: Option<String>,
+    pub seed_tag_hint: Option<String>,
     /// The active session's own routing override as it stood when the picker
     /// opened; the status line's pre-fetch fallback for the `Session:` label.
     pub session_tag_hint: Option<String>,
@@ -74,7 +74,7 @@ impl Default for EndpointPickerState {
             // No frame has measured the pane yet, so nothing clamps: the
             // first render replaces this with the report's bound.
             preview_max_scroll: usize::MAX,
-            pinned_tag_hint: None,
+            seed_tag_hint: None,
             session_tag_hint: None,
         }
     }

@@ -384,7 +384,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (pickers) The session-lifecycle picker starts sessions with a scripted lifecycle from jinn.toml.
 - (pickers) Entries whose setup command has $-parameters hand off to the arg-input popup before setup runs.
 - (pickers) The reasoning-effort picker builds seven effort entries inline at open.
-- (pickers) On confirm the reasoning-effort picker sets the session's reasoning override, emits MarkSessionInteracted, and seeds the global default via UpdateAppState.
+- (pickers) The reasoning-effort picker's plain confirm sets the session effort; modified also seeds it. BECAUSE: a per-session effort tweak must not move every new session's start.
 - (config) The compaction model is configured only by the `model` key of `[context_curation.compaction]` in jinn.toml.
 - (config) No compaction-model picker exists.
 - (slices) Status-bar slice crate owns status bar element and status-hint cell: IntentHandler, clipboard writer, slice actions write hint, element renders hint.
@@ -1109,7 +1109,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) tell_session interrupt to a busy target becomes an attribution-prefixed steering fragment at next prompt-assembly boundary and never cancels in-flight work.
 - (tools) tell_session idle-target interrupt falls back to ordinary delivery: seeded bot run or intersession user turn.
 - (persona) Active session's profile persona is the authority for sidebar, persona picker's pre-selection, and context assembly.
-- (persona) The persona picker binds only the active session and persists the choice as startup-session seed.
+- (persona) The persona picker's plain confirm binds only the active session; modified also persists it as the seed. BECAUSE: a per-session persona tweak must not move every new session's start.
 - (persona) No global active-persona selection exists.
 - (persona) Sessions with stored scanned-catalog-absent personas are rewritten to default persona on catalog load or hydration, backstopped by first available persona.
 - (persona) A persona may carry one `<compaction>` body block whose text replaces the handoff recap prompt. BECAUSE: personas process compaction in their own way.
@@ -1348,7 +1348,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The phone `#` button shows the unread session count across both sidebar lists and marks Sessions|Library tabs holding unread sessions. BECAUSE: a count without a marked row in the visible list reads as a wrong number.
 - (webui2) Tools modal commits row clicks at once as deny filters over disabled rows and dismissal only closes with no revert. BECAUSE: the user chose commit-at-once over an open-time snapshot the server reads back.
 - (webui2) Web UI MCP modal pushes fresh rows per `McpRuntimeStored` event using page's last filter and runtime cell's effective status projection. BECAUSE: The stored event lands after cell write, while a singleton's status lives outside per-session buckets.
-- (webui2) Web UI persona modal closes on pick, writes session persona synchronously, then publishes TUI confirm's `UpdateAppState(SetPersona)` and `MarkSessionInteracted`.
+- (webui2) Web UI persona modal closes on pick, writes session persona synchronously, then publishes only `MarkSessionInteracted`. BECAUSE: the user chose session-only persona picks on the web.
 - (webui2) Block-less persona appends shared error entry and the page receives that entry in the reply. BECAUSE: Nothing pushes idle-time history append to the page, so the reply is only delivery path.
 - (webui2) Shared contract-crate builders and filters build tool, MCP server, persona picker rows, not private copies. BECAUSE: one builder cannot drift across the TUI and the web UI.
 - (webui2) Applets picker is an always-listed menu item opening a filterable modal over the saved-app catalog. BECAUSE: the catalog is instance-wide, so the picker depends on no session.
@@ -1588,8 +1588,14 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) The context-size actor debounces context-affecting events 50 ms, recalculates once per burst, and schedules one extra recalculation per mid-recalculation event. BECAUSE: Prune batches publish per-entry `ContextOverrideChanged`. 131 tiktoken passes queue, wedging input and cancel until timeout.
 - (context) Context-assembly service and prune actor run `assemble()` and each worker's `evaluate`, respectively, on blocking threads. BECAUSE: Both are CPU-bound tiktoken and regex passes over full history, starving shared runtime workers inline.
 - (webui2) Only the TUI sets a session's endpoint route, while the web pins the model's default. BECAUSE: the user chose pin-only for the web.
-- (pickers) Endpoint picker and market's detail mode share one confirm rule: plain routes session, modified pins default and routes session. BECAUSE: pins are per-model, routes per-conversation, so one rule keeps gestures unambiguous.
-- (pickers) An endpoint row marks the model's pin and session's route with two separate markers. BECAUSE: a scripted route must show on open and similar filled glyphs blur at small sizes.
+- (pickers) Endpoint picker and market detail share one confirm rule: plain sets the session route, modified seeds and sets it. BECAUSE: seeds are per-model, routes per-conversation, so one rule keeps gestures unambiguous.
+- (pickers) An endpoint row marks the model's seed and session's route with two separate markers. BECAUSE: a scripted route must show on open and similar filled glyphs blur at small sizes.
 - (session) The provider actor writes a session's endpoint route after each model switch gesture publishes. BECAUSE: the switch is asynchronous, so a synchronous write lands on the previous model.
 - (skills) The jinn-usage skill lists session endpoint routing as TUI-only. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
 - (skills) The jinn-usage skill names the two row markers in ui-map.md.
+- (pickers) Model, persona, decision, reasoning, and endpoint pickers share one confirm rule: plain sets the session value, modified seeds and sets session. BECAUSE: one gesture meaning means a habit learned once transfers.
+- (pickers) Every picker row marks seed with a star and session with a circle in two fixed columns. BECAUSE: one glyph vocabulary lets a user read any picker without learning its markers.
+- (session) A new session's persona comes from the seed persona, not the active session's. BECAUSE: inheriting the active session made every per-session persona tweak the next session's start.
+- (session) A session's decision model is its own override when set, else the seed. BECAUSE: a per-session decider must not move every session's decider.
+- (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
+- (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.

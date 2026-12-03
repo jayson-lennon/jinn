@@ -178,7 +178,7 @@ means _none of that thing_.
 | `reasoning_effort` | The model's reasoning level                                                                         | `"high"`                                        |
 | `static_section`   | The user's `_static.md` in the system prompt                                                        | `true`                                          |
 | `context_files`    | `AGENTS.md`/`CLAUDE.md` from the run's cwd                                                          | `true`                                          |
-| `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the pin | `"gmicloud/fp8"`                   |
+| `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the seed | `"gmicloud/fp8"`                   |
 | `timeout_secs`     | How long the instance holds the turn (default 600)                                                  | `900`                                           |
 
 Every knob, on one call. In Lua the filter knobs are tables with `mode`
