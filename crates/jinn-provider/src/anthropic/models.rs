@@ -6,7 +6,6 @@
 use error_stack::{Report, ResultExt as _};
 use reqwest::Client;
 
-use crate::InputModalities;
 use crate::ModelInfo;
 use crate::service::LlmServiceError;
 
@@ -65,11 +64,7 @@ pub(crate) async fn list_models_with_base_url(
     Ok(models
         .data
         .into_iter()
-        .map(|m| ModelInfo {
-            id: m.id,
-            context_length: m.context_window,
-            input_modalities: InputModalities::text(),
-        })
+        .map(|m| ModelInfo::text_model(m.id, m.context_window))
         .collect())
 }
 
@@ -117,6 +112,7 @@ mod tests {
                 id: "claude-3".to_owned(),
                 context_length: Some(200_000),
                 input_modalities: InputModalities::text(),
+                output_modalities: crate::OutputModalities::text(),
             }
         );
         mock.assert_async().await;

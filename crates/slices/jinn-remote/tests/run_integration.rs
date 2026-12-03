@@ -34,6 +34,7 @@ use jinn_kernel::Services;
 use jinn_kernel::State;
 use jinn_persona_msg::Personas;
 use jinn_persona_msg::personas_slot;
+use jinn_preferences_config::app_state_file::AppStateFile;
 use jinn_provider_config::ProviderEntry;
 use jinn_provider_config::ProviderRegistry;
 use jinn_provider_config::ProviderRegistryService;
@@ -271,21 +272,53 @@ fn sample_script(name: &str) -> MarkedPathBuf<Absolute> {
 /// or every run would parent to the session running the suite. Scrubbed
 /// here, at the one entry point, rather than assumed absent.
 async fn run_sample(script: &str, args: Vec<String>) -> jinn_luau::commands::CommandOutcome {
+    run_sample_with_env(script, args, None).await
+}
+
+/// [`run_sample`] with `JINN_PORT` set to `port` for the script's run, the
+/// way a launching instance exports it to the scripts it spawns — so a
+/// sample's bare-path `jinn.llm.*` call resolves to that listener.
+async fn run_sample_on_port(
+    script: &str,
+    args: Vec<String>,
+    port: u16,
+) -> jinn_luau::commands::CommandOutcome {
+    run_sample_with_env(script, args, Some(port)).await
+}
+
+/// Serialises every run that touches `JINN_PORT`: the variable is
+/// process-global, and only one script may see a value at a time.
+static SAMPLE_ENV_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+async fn run_sample_with_env(
+    script: &str,
+    args: Vec<String>,
+    port: Option<u16>,
+) -> jinn_luau::commands::CommandOutcome {
     let script = sample_script(script);
     tokio::task::spawn_blocking(move || {
-        // SAFETY: every caller removes the same name and nothing in this
-        // test binary sets it, so concurrent removals are idempotent — the
-        // only writer is the bash tool that launched the suite, and it
-        // wrote before this process started.
+        let _guard = SAMPLE_ENV_LOCK.lock();
+        // SAFETY: the guard serialises every writer of these names in this
+        // test binary, and the only other writer — the bash tool that
+        // launched the suite — wrote before this process started.
         unsafe { std::env::remove_var(jinn_luau::caps::SESSION_ID_ENV_VAR) };
         // SAFETY: same argument as above, for the port.
         unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
-        jinn_luau::commands::run(
+        if let Some(port) = port {
+            // SAFETY: still under the guard, so no concurrent reader of
+            // the environment races this write.
+            unsafe { std::env::set_var(jinn_luau::caps::PORT_ENV_VAR, port.to_string()) };
+        }
+        let outcome = jinn_luau::commands::run(
             &jinn_luau::RunMode::Script(script),
             args,
             jinn_luau::Timeout::Secs(60),
         )
-        .expect("script runs")
+        .expect("script runs");
+        // SAFETY: still under the guard: leave the process as the other
+        // tests expect it.
+        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
+        outcome
     })
     .await
     .expect("blocking task joins")
@@ -537,4 +570,349 @@ async fn hello_script_leaves_the_run_session_bare() {
         run.cwd.as_path(),
         std::env::current_dir().expect("cwd").as_path()
     );
+}
+
+// ---------------------------------------------------------------------------
+// POST /decide through the real Luau runtime
+// ---------------------------------------------------------------------------
+
+/// The decision model the decide fixture's registry knows — the expanded
+/// id, built from the provider name and the model listed under it.
+const DECISION_MODEL: &str = "openrouter/typesafe/jev-1.14";
+/// The env var the decide fixture's OpenRouter entry reads its key from.
+const DECISION_KEY_ENV: &str = "TEST_OPENROUTER_KEY";
+
+/// A booted router whose registry knows one OpenRouter provider at
+/// `upstream`, with `DECISION_MODEL` picked in app state — the world
+/// `<leader>sd` leaves behind.
+struct DecideServer {
+    port: u16,
+    /// The instance's state, so a test can seed a caller session and read
+    /// it back after a script ran against the real route.
+    state: State,
+    _harness: TestHarness,
+    _serve: tokio::task::JoinHandle<()>,
+}
+
+impl DecideServer {
+    /// [`Self::boot`] with `DECISION_MODEL` picked; `upstream` is the
+    /// mockito host the OpenRouter wire is pointed at.
+    async fn boot(upstream: &str) -> Self {
+        Self::boot_with_pick(upstream, Some(DECISION_MODEL)).await
+    }
+
+    /// [`Self::boot`] with `pick` as the picked decision model, or none.
+    async fn boot_with_pick(upstream: &str, pick: Option<&str>) -> Self {
+        let harness = TestHarness::new().await;
+        let state = State::new(AppState::default());
+        state.with_frontend_app_state(|ops| {
+            ops.set(AppStateFile {
+                decision_model: pick.map(str::to_owned),
+                ..AppStateFile::default()
+            });
+        });
+        let mut services = Services::new_fake_with_bus(harness.bus()).await;
+        services.trouper_system = harness.system().clone();
+        services.provider_registry = ProviderRegistryService::new(
+            ProviderRegistry::from_config(ProvidersConfig {
+                providers: [(
+                    "openrouter".to_owned(),
+                    ProviderEntry {
+                        backend: "openrouter".to_owned(),
+                        models: vec!["typesafe/jev-1.14".to_owned()],
+                        base_url: Some(format!("{upstream}/api/v1/")),
+                        api_key_env: Some(DECISION_KEY_ENV.to_owned()),
+                        requires_key: true,
+                        extra_body: None,
+                        context_length: None,
+                        model_info: Vec::new(),
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                aliases: Vec::new(),
+                default_provider: None,
+                endpoint_defaults: Vec::new(),
+            })
+            .expect("registry builds"),
+        );
+        services
+            .api_keys
+            .insert(DECISION_KEY_ENV.to_owned(), "test-key".to_owned());
+        let personas = {
+            let slices = Slices::new();
+            slices
+                .register::<Personas>(
+                    personas_slot(),
+                    Personas::new(vec![jinn_slices::persona::Persona {
+                        name: jinn_remote_msg::EMPTY_PERSONA_NAME.to_owned(),
+                        description: String::new(),
+                        body: String::new(),
+                        handoff_prompt: "Generate a context compaction summary of this session."
+                            .to_owned(),
+                    }]),
+                )
+                .expect("slot is free")
+        };
+        // What `activate` does: mint the one production decision handle
+        // and set it on `Services.decision`, so `/decide` and the `decide`
+        // tool reach the wire through it in this harness as in production.
+        let decision_http = reqwest::Client::new();
+        {
+            let handle = jinn_remote::decide::RemoteDecisionHandle::new(
+                services.clone(),
+                decision_http.clone(),
+                state.clone(),
+                harness.bus().clone(),
+            );
+            let _ = services.decision.set(handle);
+        }
+        let run = RunCtx::new(
+            state.clone(),
+            config_layer(""),
+            services,
+            personas,
+            harness.bus(),
+        )
+        .with_settle_budget(Duration::from_millis(20));
+        let shared = ServerShared::new(
+            state.clone(),
+            BusService::new_recording().0,
+            4242,
+            0,
+            "test".to_owned(),
+            run,
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("ephemeral bind");
+        let port = listener.local_addr().expect("addr").port();
+        let app = router(shared);
+        let serve = tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, app).await {
+                tracing::warn!("test /decide server ended: {e}");
+            }
+        });
+        Self {
+            port,
+            state,
+            _harness: harness,
+            _serve: serve,
+        }
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sample_decide_script_reads_the_answer_from_the_picked_model() {
+    // Given a mock OpenRouter decisions endpoint that answers the question
+    // — and accepts only the model's BARE slug, never jinn's prefixed
+    // registry id — and a booted instance with the decision model picked.
+    let mut upstream = mockito::Server::new_async().await;
+    let mock = upstream
+        .mock("POST", "/api/alpha/decisions")
+        .match_body(mockito::Matcher::JsonString(
+            r#"{"model":"typesafe/jev-1.14","state":"My checkout page shows a blank screen after I click Pay.","questions":{"is_bug":{"type":"noul","instructions":"Is the customer reporting a software defect?"}}}"#
+                .to_owned(),
+        ))
+        .with_status(200)
+        .with_body(r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"typesafe/jev-1.14"}"#)
+        .create_async()
+        .await;
+    let server = DecideServer::boot(upstream.url().as_str()).await;
+    let dir = jinn_testutil::tempdir();
+    let result_file = dir.path.as_path().join("result.txt");
+    let error_file = dir.path.as_path().join("error.txt");
+
+    // When the sample script runs against it, naming no model.
+    let outcome = run_sample_on_port(
+        "decide.luau",
+        vec![
+            server.port.to_string(),
+            result_file.display().to_string(),
+            error_file.display().to_string(),
+        ],
+        server.port,
+    )
+    .await;
+
+    // Then the script read the answer and the model, and the upstream saw
+    // exactly the request the contract names.
+    let error_text = std::fs::read_to_string(&error_file).unwrap_or_default();
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "script error: {error_text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&result_file).expect("result reads"),
+        "noul=0.96 model=typesafe/jev-1.14"
+    );
+    mock.assert_async().await;
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sample_decide_script_raises_when_no_model_is_picked() {
+    // Given a booted instance with no decision model picked, and a file
+    // for the script's error line.
+    let upstream = mockito::Server::new_async().await;
+    let server = DecideServer::boot_with_pick(upstream.url().as_str(), None).await;
+    let dir = jinn_testutil::tempdir();
+    let result_file = dir.path.as_path().join("result.txt");
+    let error_file = dir.path.as_path().join("error.txt");
+
+    // When the sample script runs against it.
+    let outcome = run_sample_on_port(
+        "decide.luau",
+        vec![
+            server.port.to_string(),
+            result_file.display().to_string(),
+            error_file.display().to_string(),
+        ],
+        server.port,
+    )
+    .await;
+
+    // Then the script exits non-zero and its error line carries the
+    // server's help sentence naming the picker.
+    assert_eq!(outcome.status, jinn_luau::ExitStatus(1));
+    let written = std::fs::read_to_string(&error_file).expect("error file reads");
+    assert!(written.contains("<leader>sd"), "got: {written}");
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sample_decide_script_reports_a_refused_question_without_raising() {
+    // Given a mock decisions endpoint that refuses the question.
+    let mut upstream = mockito::Server::new_async().await;
+    upstream
+        .mock("POST", "/api/alpha/decisions")
+        .with_status(200)
+        .with_body(r#"{"answers":{"is_bug":{"type":"refusal"}},"model":"typesafe/jev-1.14"}"#)
+        .create_async()
+        .await;
+    let server = DecideServer::boot(upstream.url().as_str()).await;
+    let dir = jinn_testutil::tempdir();
+    let result_file = dir.path.as_path().join("result.txt");
+    let error_file = dir.path.as_path().join("error.txt");
+
+    // When the sample script runs against it.
+    let outcome = run_sample_on_port(
+        "decide.luau",
+        vec![
+            server.port.to_string(),
+            result_file.display().to_string(),
+            error_file.display().to_string(),
+        ],
+        server.port,
+    )
+    .await;
+
+    // Then the script exits zero and reports the refusal.
+    let error_text = std::fs::read_to_string(&error_file).unwrap_or_default();
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "script error: {error_text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&result_file).expect("result reads"),
+        "refused"
+    );
+}
+
+/// Runs a sample script as the `luau` tool would: with `JINN_SESSION_ID`
+/// set to `session`, so every request it makes rides `X-Jinn-Session`.
+async fn run_sample_as_session(
+    script: &str,
+    args: Vec<String>,
+    port: u16,
+    session: &jinn_core_types::SessionId,
+) -> jinn_luau::commands::CommandOutcome {
+    let script = sample_script(script);
+    let session = session.to_string();
+    tokio::task::spawn_blocking(move || {
+        let _guard = SAMPLE_ENV_LOCK.lock();
+        // SAFETY: the guard serialises every writer of these names in this
+        // test binary; same argument as `run_sample_with_env`.
+        unsafe { std::env::set_var(jinn_luau::caps::PORT_ENV_VAR, port.to_string()) };
+        // SAFETY: still under the guard, so no concurrent reader races it.
+        unsafe { std::env::set_var(jinn_luau::caps::SESSION_ID_ENV_VAR, session) };
+        let outcome = jinn_luau::commands::run(
+            &jinn_luau::RunMode::Script(script),
+            args,
+            jinn_luau::Timeout::Secs(60),
+        )
+        .expect("script runs");
+        // SAFETY: still under the guard: leave the process as the other
+        // tests expect it.
+        unsafe { std::env::remove_var(jinn_luau::caps::SESSION_ID_ENV_VAR) };
+        // SAFETY: still under the guard, same restoration.
+        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
+        outcome
+    })
+    .await
+    .expect("the script task joins")
+}
+
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_script_run_as_a_session_leaves_that_sessions_transcript_untouched() {
+    // Given a booted instance with the model picked, a caller session with a
+    // real history, and a mock upstream answering the question.
+    let mut upstream = mockito::Server::new_async().await;
+    upstream
+        .mock("POST", "/api/alpha/decisions")
+        .with_status(200)
+        .with_body(
+            r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"typesafe/jev-1.14"}"#,
+        )
+        .create_async()
+        .await;
+    let server = DecideServer::boot(upstream.url().as_str()).await;
+    let mut caller = jinn_session_state::ChatSessionState::new();
+    caller.push_entry(ChatEntry::user("one"));
+    caller.push_entry(ChatEntry::assistant("two"));
+    let caller_id = caller.session_id().clone();
+    let before: Vec<String> = caller.history().iter().map(|e| format!("{e:?}")).collect();
+    server
+        .state
+        .with_session(|view| view.session.map().insert(caller));
+    let dir = jinn_testutil::tempdir();
+
+    // When the sample script runs as that session — the `luau` tool's
+    // environment, `JINN_SESSION_ID` and all.
+    let outcome = run_sample_as_session(
+        "decide.luau",
+        vec![
+            server.port.to_string(),
+            dir.path.as_path().join("result.txt").display().to_string(),
+            dir.path.as_path().join("error.txt").display().to_string(),
+        ],
+        server.port,
+        &caller_id,
+    )
+    .await;
+    let error_text =
+        std::fs::read_to_string(dir.path.as_path().join("error.txt")).unwrap_or_default();
+    assert_eq!(
+        outcome.status,
+        jinn_luau::ExitStatus(0),
+        "script error: {error_text}"
+    );
+
+    // Then the caller's transcript is byte-identical — a script's decision
+    // is not the model's tool use, so nothing was written into its chat —
+    // and the node still landed under it in the tree.
+    let guard = server.state.read();
+    let parent = guard.session.get(&caller_id).expect("the caller");
+    let after: Vec<String> = parent.history().iter().map(|e| format!("{e:?}")).collect();
+    assert_eq!(after, before);
+    let nested = guard
+        .session
+        .iter()
+        .filter(|(_, s)| s.parent_session() == &Some(caller_id.clone()))
+        .count();
+    assert_eq!(nested, 1, "one decision node under the caller");
 }

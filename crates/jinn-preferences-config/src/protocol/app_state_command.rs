@@ -23,6 +23,8 @@ pub enum AppStateUpdate {
     SetReasoningEffort(Option<ReasoningEffort>),
     /// Set the web UI's (the web UI) color mode (`light`/`dark`/`system`).
     SetWebTheme(Option<String>),
+    /// Set the picked decision model.
+    SetDecisionModel(Option<String>),
 }
 
 impl AppStateUpdate {
@@ -39,6 +41,7 @@ impl AppStateUpdate {
                 state.reasoning_effort = *v;
             }
             Self::SetWebTheme(v) => state.web_theme.clone_from(v),
+            Self::SetDecisionModel(v) => state.decision_model.clone_from(v),
         }
     }
 }
@@ -207,5 +210,36 @@ mod tests {
 
         // Then reasoning_effort is cleared.
         assert!(state.reasoning_effort.is_none());
+    }
+
+    #[rstest::rstest]
+    fn set_decision_model_some_applies_to_state() {
+        // Given default app-state.
+        let mut state = AppStateFile::default();
+
+        // When applying SetDecisionModel with a model.
+        AppStateUpdate::SetDecisionModel(Some("openrouter/typesafe/jev-1.14".to_owned()))
+            .apply(&mut state);
+
+        // Then decision_model is set.
+        assert_eq!(
+            state.decision_model.as_deref(),
+            Some("openrouter/typesafe/jev-1.14")
+        );
+    }
+
+    #[rstest::rstest]
+    fn set_decision_model_none_clears_existing() {
+        // Given app-state with a picked decision model.
+        let mut state = AppStateFile {
+            decision_model: Some("openrouter/typesafe/jev-1.14".to_owned()),
+            ..AppStateFile::default()
+        };
+
+        // When applying SetDecisionModel(None).
+        AppStateUpdate::SetDecisionModel(None).apply(&mut state);
+
+        // Then decision_model is cleared.
+        assert!(state.decision_model.is_none());
     }
 }

@@ -31,6 +31,7 @@ pub mod chat_entry_id;
 mod chat_entry_serde;
 pub mod chat_history;
 pub mod context_override;
+pub mod decision;
 pub mod endpoint;
 pub mod entry_timing;
 pub mod filter;
@@ -61,6 +62,10 @@ pub use chat_entry::{
 pub use chat_entry_id::ChatEntryId;
 pub use chat_history::ChatHistory;
 pub use context_override::ContextOverride;
+pub use decision::{
+    DecisionAnswer, DecisionCall, DecisionCallSource, DecisionQuestion, DecisionState,
+    DecisionUsage, NoulCriteria,
+};
 pub use endpoint::Endpoint;
 pub use entry_timing::EntryTiming;
 pub use filter::{FilterMode, NameFilter};

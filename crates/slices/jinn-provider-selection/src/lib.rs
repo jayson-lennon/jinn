@@ -16,6 +16,11 @@
 //! `FrontendState` (the picker host lens lends them from `&AppState`).
 
 pub mod attachment_gate;
+mod decision_picker_actions;
+pub mod decision_picker_render;
+mod decision_picker_routes;
+#[cfg(test)]
+mod decision_picker_tests;
 pub mod discover_actor;
 pub mod endpoint_loader;
 mod endpoint_picker_actions;
@@ -43,6 +48,8 @@ use jinn_provider_selection_msg::ProviderCell;
 use jinn_slices::SliceHost;
 use trouper::actor::ActorPath;
 
+pub use decision_picker_routes::open_from_scope as open_decision_picker_from_scope;
+pub use jinn_provider_selection_msg::decision::decision_picker_scope;
 pub use jinn_provider_selection_msg::endpoint::endpoint_picker_scope;
 pub use jinn_provider_selection_msg::reasoning_picker_scope;
 pub use jinn_provider_selection_msg::resolve_endpoint_tag;
@@ -218,6 +225,50 @@ pub fn activate_picker(host: &mut SliceHost<'_, jinn_slices::RenderFacts>) {
     // The picker's keys, and the filter's input hook, are this slice's own.
     reasoning_picker_routes::attach_reasoning_picker_rows(host.key_routes(), &cell);
     reasoning_picker_routes::register_reasoning_picker_input_hook(host.key_routes(), &cell);
+}
+
+/// Registers the decision-model picker: its overlay, its keys, and its
+/// filter hook.
+///
+/// Sits beside [`activate_picker`] for the same reason: a menu is not a
+/// service, so composition calls this from the same slice host. Its cell
+/// belongs to the shared catalog, so this resolves the handle rather than
+/// minting one.
+///
+/// # Panics
+///
+/// Panics if the catalog has not run — the menu's rows and render would
+/// otherwise act on an absent cell and paint nothing.
+#[expect(
+    clippy::expect_used,
+    reason = "bootstrap assertion: broken slice wiring must abort launch, not continue degraded"
+)]
+pub fn activate_decision_picker(host: &mut SliceHost<'_, jinn_slices::RenderFacts>) {
+    let cell = host
+        .slices()
+        .reader::<jinn_provider_selection_msg::decision::DecisionPickerState>(
+            &jinn_provider_selection_msg::decision::decision_picker_slot(),
+        )
+        .expect("the cell catalog registers the decision-picker slot before any slice activates");
+
+    let scope = decision_picker_scope();
+    host.register_overlay(
+        scope.clone(),
+        std::sync::Arc::new(decision_picker_render::decision_picker_overlay_rect),
+    );
+    host.register_overlay_selectable(&scope);
+    host.register_overlay_slot(
+        scope.clone(),
+        jinn_provider_selection_msg::decision::decision_picker_slot(),
+    );
+    host.register_overlay_view(
+        scope,
+        std::sync::Arc::new(decision_picker_render::render_decision_picker),
+    );
+
+    // The picker's keys, and the filter's input hook, are this slice's own.
+    decision_picker_routes::attach_decision_picker_rows(host.key_routes(), &cell);
+    decision_picker_routes::register_decision_picker_input_hook(host.key_routes(), &cell);
 }
 
 /// Registers the OpenRouter endpoint picker: its overlay, its keys, and its

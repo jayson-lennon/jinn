@@ -296,8 +296,18 @@ pub fn handle_submit_message(
         return handle_submit_message_with_autocomplete(state, config);
     }
 
-    if validator::validate_submit_message(state).is_err() {
-        return IntentResult::empty();
+    match validator::validate_submit_message(state) {
+        Ok(()) => {}
+        Err(validator::SubmitMessageError::ReadOnlyRecord) => {
+            // A decision record has no conversation to continue. The line is
+            // transient — shown, never persisted, never sent to a model — and
+            // is the whole of the UX: the user learns why nothing happened.
+            state.active_session_mut().push_entry(ChatEntry::transient(
+                "This is a record of a decision call, not a conversation.",
+            ));
+            return IntentResult::empty();
+        }
+        Err(validator::SubmitMessageError::EmptyBuffer) => return IntentResult::empty(),
     }
 
     let session_id = state.session.active_session_id().clone();

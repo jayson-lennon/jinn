@@ -5,7 +5,6 @@
 use error_stack::{Report, ResultExt as _};
 use reqwest::Client;
 
-use crate::InputModalities;
 use crate::ModelInfo;
 use crate::service::LlmServiceError;
 
@@ -75,11 +74,7 @@ pub(crate) async fn list_models_with_base_url(
     Ok(models
         .models
         .into_iter()
-        .map(|m| ModelInfo {
-            id: m.name,
-            context_length: m.input_token_limit,
-            input_modalities: InputModalities::text(),
-        })
+        .map(|m| ModelInfo::text_model(m.name, m.input_token_limit))
         .collect())
 }
 
@@ -127,6 +122,7 @@ mod tests {
                 id: "gemini-pro".to_owned(),
                 context_length: Some(32_000),
                 input_modalities: InputModalities::text(),
+                output_modalities: crate::OutputModalities::text(),
             }
         );
         mock.assert_async().await;

@@ -50,6 +50,21 @@ way the TUI's detail-mode `<enter>` does. See [Web UI](webui.md).
 Levels are none/minimal/low/medium/high/xhigh/max-style, depending on the
 model.
 
+## Decision models
+
+A **decision model** answers typed questions with calibrated probabilities
+instead of prose — yes/no, pick-one, on-a-scale — in one forward pass. It is
+a model kind beside the chat model, not a chat model: it cannot complete a
+prompt, and a chat model cannot return a probability. `<leader>sd` picks
+the one `jinn.llm.decide` and the `decide` tool use when a call names no
+model, and the pick persists in `state.toml` across restarts. The picker
+lists every decision model discovery found on OpenRouter — `<c-r>`
+refreshes the list in place, which is how a cache that predates the feature
+fills. With no model picked, a call that names none raises with the help
+sentence naming `<leader>sd`. Scripts make the call
+through `jinn.llm.decide`; the chat model makes it through the `decide`
+tool. See `luau.md`.
+
 ## OpenRouter endpoint routing
 
 OpenRouter serves each model through multiple upstream **endpoints** (routing

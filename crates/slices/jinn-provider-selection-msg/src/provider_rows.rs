@@ -157,6 +157,12 @@ fn merge_remote_entries(
             if static_ids.contains(&provider_id) {
                 continue;
             }
+            // A decision model answers typed questions, not prompts, so it
+            // is no candidate for a chat model. It has its own picker; here
+            // it would fail the first turn with an opaque provider error.
+            if model_info.output_modalities.is_decision_model() {
+                continue;
+            }
             entries.push(remote_entry(
                 provider_name,
                 &model_info.id,

@@ -74,7 +74,9 @@ the def file:
   is the one sentinel — it returns `nil` for an absent variable.
 - **`http` and `llm` have opposite failure models.** `http.request` returns
   a non-200 as a status (only transport failure raises); `jinn.llm.request`
-  raises on every failure shape, so it is always wrapped in `pcall`.
+  and `jinn.llm.decide` raise on every failure shape, so both are always
+  wrapped in `pcall`. A refused *question* in a decision call is not a
+  failure: it is an answer, `{ type = "refusal" }`.
 - **`endpoint` selects a route.** `jinn remote endpoints <model>` lists a
   model's routing tags, the pinned one marked `*`; the knob accepts any of
   them for one run.
@@ -96,7 +98,7 @@ if res.status ~= 200 then
     jinn.exit(1)
 end
 local repo = jinn.json.decode(res.body)
-print(("{} stars").format(repo.stargazers_count))
+print(string.format("%d stars", repo.stargazers_count))
 ```
 
 ```
@@ -262,8 +264,8 @@ anything composed.
 
 `jinn.llm.request` is a thin wrapper over the `http` family, which stays
 available for anything that is not a provider request. `http.request`
-posts to `"/run"` the same way, resolving the bare path against
-`JINN_PORT`, and stamps the session header on every request. The HTTP
+posts to `"/run"` (or `"/decide"`) the same way, resolving the bare path
+against `JINN_PORT`, and stamps the session header on every request. The HTTP
 ceremony it leaves to you — a status check, a body decode, an `outcome`
 check — is exactly what `jinn.llm` folds in, so reach for `http` only
 when you want to see the wire. A request carries a per-request
@@ -292,6 +294,88 @@ registry is `~/.local/state/jinn/remote-instances.json` — a JSON array of
 `{ pid, port, cwd, started_at }` rows — and a one-row file is
 `jinn.json.decode(jinn.fs.read(path))[1].port`. Read it with `jinn.fs`,
 not by shelling out to `jinn remote instances` and parsing its columns.
+
+## Ask a decision model (a probability from a script)
+
+A **decision call** asks a decision model typed questions about a piece of
+state and reads back one calibrated answer per question — a probability, a
+pick, or a position on a scale. `jinn.llm.decide`
+makes that call against the launching instance's `POST /decide`; the API
+key stays on the instance.
+
+```lua
+local ok, reply = pcall(jinn.llm.decide, {
+    state = "My checkout page shows a blank screen after I click Pay.",
+    questions = {
+        is_bug = { type = "noul", instructions = "Is the customer reporting a software defect?" },
+        team   = { type = "choice", instructions = "Which team should own this ticket?",
+                   criteria = { account = "Login or profile", payments = "Checkout or billing" } },
+    },
+})
+if not ok then
+    jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))
+    return 1
+end
+local bug = reply.answers.is_bug
+if bug.type == "noul" and bug.noul > 0.8 then
+    print(string.format("is_bug: %.2f -> %s", bug.noul, reply.answers.team.choice))
+end
+```
+
+Two Luau rules the example follows. A `noul` question's `criteria` keys are
+the **strings** `["true"]` / `["false"]` — `true` and `false` are keywords
+and cannot be bare table keys, and a boolean key fails at encode time with
+`cannot use a value as a JSON object key`. And format with
+`string.format("%s: %.2f", …)` or backtick interpolation
+`` `is_bug: {bug.noul:.2f}` `` — `{}` is not a Luau placeholder. Call string
+methods with `:`, never `("x").format(a)`: Luau parses that as a call of the
+literal, drops it, and shifts the arguments left, so `("x{}y").format("a")`
+prints `a`.
+
+Iterate arrays with `ipairs`, and answer maps with `pairs`; `pairs` over
+an answers map has no order, so print in a fixed key order when the order
+matters.
+
+`state` is what the questions are about — a string, or a table of related
+context. `questions` maps each question's key to the question, and each
+answer comes back under the same key. Three question types exist:
+`noul` (a yes/no; the answer's `noul` is the probability the condition
+holds), `choice` (`criteria` maps each option's key to its description; the
+answer's `choice` is one of those keys), and `score` (`criteria` lists the
+levels lowest first; the answer's `score` is an index into it). Every
+numeric answer carries an optional `confidence`.
+
+**Check `type` before reading a number.** A question the provider declined
+comes back as `{ type = "refusal" }` under its key and the call does not
+raise — "not answered" is never a safe or negative verdict, so a refusal
+must not be read as `0.0`. Everything else raises, under the same one
+failure model as `jinn.llm.request`: a transport failure, a non-200 (with
+the server's `error` sentence — the help sentence naming `<leader>sd` when
+no decision model is picked and the call names none), and a 200 whose body
+cannot be decoded. Wrap it in `pcall`.
+
+`model` is optional: absent, the call uses the decision model picked in
+`<leader>sd`; present, it names one call's model in `provider/model` form —
+the same shape the picker stores — as in
+`jinn.llm.decide{ model = "openrouter/typesafe/jev-1.14", ... }`. A bare
+`jinn.llm.decide` resolves `/decide` against `JINN_PORT` exactly as
+`jinn.llm.request` resolves `/run`, so the "From a bare terminal" rules
+below apply the same way. Pick the model first; see `models-and-providers.md`.
+
+Each call leaves a **node** in the session tree, nested under the session
+the script ran in (the one `JINN_SESSION_ID` names) — a read-only record
+of the state, each question, and each answer. Open it to see the call;
+its cost rolls into the calling session's total, and the status bar names
+the model that answered. A call that raises leaves no node.
+
+The chat model reaches the same wire without a script: the **`decide`
+tool** takes `state`, `questions` (the same map, any mix of types), and an
+optional `model`, and answers one line per question — `is_bug: 0.96`,
+`team: payments (payments 0.93, account 0.07)`, `severity: 2.20 (blocking)`,
+or `is_bug: refused`. With no model named and none picked, the tool's
+result is the help sentence naming `<leader>sd`, so the model can tell you
+what to do. A tool call leaves the same node under the chat session, linked
+from the chat log's `decide` entry the way a subagent is.
 
 ## Serving MCP tools from Lua
 

@@ -1095,3 +1095,79 @@ describe('fullscreen', () => {
     expect(store.state.fullscreen).toBe(true);
   });
 });
+
+describe('the viewed session is read-only', () => {
+  it('a sessions frame whose viewed row is read-only sets the fact', async () => {
+    // Given a store already viewing s1.
+    const store = createStore();
+    applyAll(store, snapshotFrames({ sessions: [sessionRow()] }));
+    await settled();
+
+    // When a sessions frame arrives whose s1 row is read-only.
+    apply(store, { type: 'sessions', rows: [sessionRow({ read_only: true })], library: [], hydrating: false });
+    await settled();
+
+    // Then the store says the viewed session is read-only.
+    expect(store.state.sessionReadOnly).toBe(true);
+  });
+
+  it('a sessions frame whose viewed row is not read-only clears the fact', async () => {
+    // Given a store viewing a read-only s1.
+    const store = createStore();
+    applyAll(store, snapshotFrames({ sessions: [sessionRow({ read_only: true })] }));
+    await settled();
+    apply(store, { type: 'sessions', rows: [sessionRow({ read_only: true })], library: [], hydrating: false });
+    await settled();
+
+    // When a sessions frame arrives whose s1 row is writable again.
+    apply(store, { type: 'sessions', rows: [sessionRow({ read_only: false })], library: [], hydrating: false });
+    await settled();
+
+    // Then the store says the viewed session is writable.
+    expect(store.state.sessionReadOnly).toBe(false);
+  });
+
+  it('the snapshot sets the fact even though its sessions frame precedes the header', async () => {
+    // Given a fresh store, sent the connect snapshot whose s1 row is
+    // read-only: the rows arrive before any session is viewed.
+    const store = createStore();
+    applyAll(store, snapshotFrames({ sessions: [sessionRow({ read_only: true })] }));
+    await settled();
+
+    // Then the header's arrival settles it: the viewed session is read-only.
+    expect(store.state.sessionReadOnly).toBe(true);
+  });
+
+  it('switching to a writable session clears the fact', async () => {
+    // Given a store viewing a read-only s1, with a writable s2 listed.
+    const store = createStore();
+    applyAll(
+      store,
+      snapshotFrames({
+        sessions: [sessionRow({ read_only: true }), sessionRow({ session_id: 's2' })],
+      }),
+    );
+    await settled();
+
+    // When the page switches to s2.
+    applyAll(store, snapshotFrames({ sessions: [sessionRow({ read_only: true }), sessionRow({ session_id: 's2' })], session_id: 's2' }));
+    await settled();
+
+    // Then the viewed session is writable.
+    expect(store.state.sessionReadOnly).toBe(false);
+  });
+
+  it('an older server row that omits the flag reads as writable', async () => {
+    // Given a row with no read_only field at all.
+    const row = sessionRow();
+    delete (row as Partial<SessionRow>).read_only;
+    const store = createStore();
+
+    // When it is applied as the viewed row.
+    applyAll(store, snapshotFrames({ sessions: [row] }));
+    await settled();
+
+    // Then the session is writable.
+    expect(store.state.sessionReadOnly).toBe(false);
+  });
+});

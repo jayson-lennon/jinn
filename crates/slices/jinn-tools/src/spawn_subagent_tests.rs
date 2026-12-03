@@ -87,6 +87,7 @@ async fn spawn_subagent_ctx_with(
         mcp_coordinator: None,
         canvas_server: None,
         interactive_term: None,
+        decision: None,
         task_spawns: Some(services.task_spawns.clone()),
         session_store: Some(services.session_store.clone()),
         trouper_system: Some(harness.system().clone()),

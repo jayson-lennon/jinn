@@ -174,6 +174,12 @@ pub struct ToolContext {
     /// PTY sessions. Resolved from `services.interactive_term` at dispatch
     /// time. `None` in tests and for every tool that doesn't need it.
     pub interactive_term: Option<std::sync::Arc<dyn jinn_term_msg::TermHandle>>,
+    /// Decision-model handle — `Some` only for the `decide` tool, which
+    /// asks a decision model typed questions and reads calibrated
+    /// probabilities back. Resolved from `services.decision` at dispatch
+    /// time. `None` in tests and for every tool that doesn't need it.
+    pub decision:
+        Option<std::sync::Arc<dyn jinn_kernel::common::decision_resolution::DecisionHandle>>,
     /// In-flight subagent spawn registry — read by the stall watchdog to
     /// skip sessions suspended on a `spawn_subagent` call, and written by the `spawn_subagent`
     /// tool through its drop-guard. `None` in tests.
@@ -242,6 +248,7 @@ mod tests {
             mcp_coordinator: None,
             canvas_server: None,
             interactive_term: None,
+            decision: None,
             task_spawns: None,
             session_store: None,
             trouper_system: None,

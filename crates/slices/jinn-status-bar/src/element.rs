@@ -254,32 +254,48 @@ pub fn render_session_info_line(
     let left_side = {
         let turn_symbol = '\u{21BB}';
         let mut left_spans: Vec<Span> = Vec::new();
-        // Cache-hit percentage — leftmost, shown only when there are cache hits.
-        if let Some(pct) = stats.cache_hit_percent {
-            let cache_glyph = '\u{2B22}'; // ⬢
+        // A decision record is not a conversation: it has no context window
+        // in use, no turns, and no working time. Its line carries the three
+        // facts the call actually produced — the tokens, the cost, and (on
+        // the right) the model — and nothing a chat turn would measure.
+        if session.is_decision_record() {
             left_spans.push(Span::styled(
-                format!("{cache_glyph} {pct}% "),
-                cache_hit_style(theme, pct),
+                format!(
+                    "\u{2191}{} \u{2193}{} {}",
+                    stats.tokens_sent_label(),
+                    stats.tokens_received_label(),
+                    stats.cost_label()
+                ),
+                style,
+            ));
+        } else {
+            // Cache-hit percentage — leftmost, shown only when there are cache hits.
+            if let Some(pct) = stats.cache_hit_percent {
+                let cache_glyph = '\u{2B22}'; // ⬢
+                left_spans.push(Span::styled(
+                    format!("{cache_glyph} {pct}% "),
+                    cache_hit_style(theme, pct),
+                ));
+            }
+            left_spans.push(Span::styled(
+                format!(
+                    "\u{2191}{} \u{2193}{} {}",
+                    stats.tokens_sent_label(),
+                    stats.tokens_received_label(),
+                    stats.context_label(),
+                ),
+                style,
+            ));
+            left_spans.push(Span::styled(format!(" {}", stats.cost_label()), style));
+            left_spans.push(Span::styled(
+                format!(
+                    " {turn_symbol}{} {}",
+                    stats.turn_count,
+                    stats.working_label()
+                ),
+                style,
             ));
         }
-        left_spans.push(Span::styled(
-            format!(
-                "\u{2191}{} \u{2193}{} {}",
-                stats.tokens_sent_label(),
-                stats.tokens_received_label(),
-                stats.context_label(),
-            ),
-            style,
-        ));
-        left_spans.push(Span::styled(format!(" {}", stats.cost_label()), style));
-        left_spans.push(Span::styled(
-            format!(
-                " {turn_symbol}{} {}",
-                stats.turn_count,
-                stats.working_label()
-            ),
-            style,
-        ));
         Paragraph::new(Line::from(left_spans))
             .style(style)
             .alignment(Alignment::Left)

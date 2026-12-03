@@ -161,6 +161,7 @@ mod tests {
                     id: MODEL_ID.to_owned(),
                     context_length,
                     input_modalities: jinn_provider_config::InputModalities::text(),
+                    output_modalities: jinn_provider_config::OutputModalities::text(),
                 }],
             )]
             .into_iter()

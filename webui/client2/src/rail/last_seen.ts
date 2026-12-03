@@ -69,6 +69,18 @@ export function viewedRowSettledAt(
   return row === undefined || row.last_settled_at === null ? null : row.last_settled_at;
 }
 
+/** Whether the viewed session's row says it is read-only — a record the
+ *  user opens to read, never types into. A row that is not listed, or an
+ *  older server's row that omits the flag, reads as false. */
+export function viewedRowIsReadOnly(
+  sessionId: string,
+  sessions: readonly SessionRow[],
+  library: readonly SessionRow[],
+): boolean {
+  const row = [...sessions, ...library].find((r) => r.session_id === sessionId);
+  return row?.read_only === true;
+}
+
 /**
  * Persists the map, less any session no longer listed: archived sessions
  * must not accumulate. A refused write leaves the in-memory map intact.

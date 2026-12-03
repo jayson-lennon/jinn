@@ -17,10 +17,12 @@ fn install_rustls_provider_for_tests() {
 }
 
 mod backend;
+mod decision;
 mod fake;
 mod input_modalities;
 mod no_providers;
 mod openai_compat;
+mod output_modalities;
 mod retry;
 mod sample;
 mod service;
@@ -31,6 +33,13 @@ pub mod anthropic;
 pub mod google;
 
 pub use anthropic::AnthropicFactory;
+pub use decision::fake::{FakeDecisionService, FakeDecisionServiceFactory, RecordedDecision};
+pub use decision::openrouter::{
+    OpenRouterDecisionFactory, OpenRouterDecisionService, decisions_url,
+};
+pub use decision::{
+    DecisionError, DecisionReply, DecisionRequest, DecisionService, DecisionServiceFactory,
+};
 pub use google::GoogleFactory;
 
 pub use backend::{Backend, BackendError};
@@ -41,6 +50,7 @@ pub use jinn_core_types::llm_message::LlmMessage;
 pub use jinn_core_types::reasoning::ReasoningEffort;
 pub use jinn_core_types::tool_types::{ServerToolType, ToolCall, ToolDefinition, ToolResult};
 pub use jinn_core_types::url_citation::UrlCitation;
+pub use output_modalities::{OutputModalities, OutputModality};
 
 /// The tool-choice constraint a request can carry, in provider terms.
 ///
@@ -85,6 +95,30 @@ pub struct ModelInfo {
     /// Defaults to text-only for legacy caches lacking the field.
     #[serde(default = "InputModalities::text")]
     pub input_modalities: InputModalities,
+    /// Output modalities the model produces: text, or typed decision
+    /// answers. A model marked with the decisions modality is a decision
+    /// model — a separate kind from a chat model, listed by its own picker
+    /// and excluded from the chat model picker and the model market.
+    /// Defaults to text-only, so a cache written before the field existed
+    /// loads with every entry read as a chat model.
+    #[serde(default = "OutputModalities::text")]
+    pub output_modalities: OutputModalities,
+}
+
+impl ModelInfo {
+    /// A chat model's metadata: text-only input and output.
+    ///
+    /// The one constructor the provider listing paths share, so adding a
+    /// later field is a one-place change rather than a sweep of literals.
+    #[must_use]
+    pub fn text_model(id: String, context_length: Option<u32>) -> Self {
+        Self {
+            id,
+            context_length,
+            input_modalities: InputModalities::text(),
+            output_modalities: OutputModalities::text(),
+        }
+    }
 }
 
 #[cfg(test)]

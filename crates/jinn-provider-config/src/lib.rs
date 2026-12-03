@@ -41,8 +41,9 @@ pub use endpoint_default::{endpoint_default_for, has_pin, pinned_tag};
 pub use generic_factory::GenericLlmServiceFactory;
 pub use jinn_provider::{
     ChatStream, FakeLlmServiceFactory, InputModalities, LlmService, LlmServiceError,
-    LlmServiceFactory, Modality, ModelInfo, NoProvidersAvailableFactory, SampleLlmServiceFactory,
-    ScriptedResponse, StopReason, StreamEvent, TOOL_LOOP_TRIGGER, ToolStream,
+    LlmServiceFactory, Modality, ModelInfo, NoProvidersAvailableFactory, OutputModalities,
+    OutputModality, SampleLlmServiceFactory, ScriptedResponse, StopReason, StreamEvent,
+    TOOL_LOOP_TRIGGER, ToolStream,
 };
 pub use model_cache::{ModelCache, ModelCacheError, cache_path};
 pub use models_dev::ModelsDevData;

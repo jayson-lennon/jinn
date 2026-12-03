@@ -166,6 +166,48 @@ impl ChatSessionState {
         self.core.identity.parent_session = Some(parent);
     }
 
+    /// Links the most recent `ToolCall` entry with `tool_call_id` to `child`,
+    /// so the UI can offer "open the session this call made" and a reader
+    /// can follow a decision or a subagent back to its node.
+    ///
+    /// Does nothing when no such entry exists.
+    pub fn link_child_to_tool_call(
+        &mut self,
+        tool_call_id: &jinn_core_types::ToolCallId,
+        child: &SessionId,
+    ) {
+        self.edit_history().with_last_matching_mut(
+            |entry| {
+                matches!(
+                    &entry.kind,
+                    jinn_core_types::ChatEntryKind::ToolCall { id, .. } if id == tool_call_id
+                )
+            },
+            |entry| {
+                if let jinn_core_types::ChatEntryKind::ToolCall { child_session, .. } =
+                    &mut entry.kind
+                {
+                    child_session.replace(child.clone());
+                }
+            },
+        );
+    }
+
+    /// Whether this session is the record of a decision call — a node a
+    /// user opens to read, never one they type into.
+    ///
+    /// The presence of the record is the fact: an `Automated` session whose
+    /// first entry is a `decide` tool call. `/run` sessions are also
+    /// `Automated`, so the origin alone would not tell them apart.
+    #[must_use]
+    pub fn is_decision_record(&self) -> bool {
+        self.origin() == SessionOrigin::Automated
+            && matches!(
+                self.history().first().map(|e| &e.kind),
+                Some(jinn_core_types::ChatEntryKind::ToolCall { name, .. }) if name == "decide"
+            )
+    }
+
     /// This session's unique identifier.
     pub fn session_id(&self) -> &SessionId {
         &self.core.identity.session_id

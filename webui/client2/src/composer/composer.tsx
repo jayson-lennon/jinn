@@ -63,6 +63,9 @@ function pastedImages(event: ClipboardEvent): File[] {
 
 export function Composer(props: ComposerProps): JSX.Element {
   const busy = (): boolean => isBusy(props.store.state.phase);
+  // A decision record is something the user opens to read; there is no
+  // conversation to continue, so the composer stays disabled for it.
+  const readOnly = (): boolean => props.store.state.sessionReadOnly;
   // How many messages already wait behind the running turn — what tells the
   // user a queued message was taken, since it does not enter the transcript
   // until its turn runs.
@@ -73,6 +76,7 @@ export function Composer(props: ComposerProps): JSX.Element {
   const hasContent = (): boolean => hasSendContent(draft(), chips());
 
   const placeholder = (): string => {
+    if (readOnly()) return 'read-only record';
     if (!busy()) return 'Message jinn…';
     return queueLen() === 0
       ? 'Queue a message for after this turn…'
@@ -138,6 +142,7 @@ export function Composer(props: ComposerProps): JSX.Element {
   };
 
   const submit = (): void => {
+    if (readOnly()) return;
     // Everything is read before the composer is cleared: the images ride
     // the message, and reading them after the clear would send none.
     const text = draft();
@@ -316,6 +321,7 @@ export function Composer(props: ComposerProps): JSX.Element {
           ref={setDraftRef}
           class="draft"
           data-testid="draft"
+          disabled={readOnly()}
           placeholder={placeholder()}
           value={draft()}
           onInput={(e) => {
@@ -356,12 +362,22 @@ export function Composer(props: ComposerProps): JSX.Element {
           <Show
             when={busy()}
             fallback={
-              <button class="primary" data-testid="send" onClick={submit} disabled={!hasContent()}>
+              <button
+                class="primary"
+                data-testid="send"
+                onClick={submit}
+                disabled={readOnly() || !hasContent()}
+              >
                 Send
               </button>
             }
           >
-            <button class="q" data-testid="queue" onClick={submit} disabled={!hasContent()}>
+            <button
+              class="q"
+              data-testid="queue"
+              onClick={submit}
+              disabled={readOnly() || !hasContent()}
+            >
               Q
               <Show when={queueLen() > 0}>
                 <span class="queue-depth" data-testid="queue-depth">

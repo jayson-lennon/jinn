@@ -76,7 +76,7 @@ pub fn register_all_cells(slices: &Slices) {
 /// The `jinn-slices` infrastructure slots are not counted: they are
 /// registered lazily by the first caller that resolves one, and a harness
 /// that never renders never creates them.
-const EXPECTED_CELL_COUNT: usize = 49;
+const EXPECTED_CELL_COUNT: usize = 50;
 
 // ── The catalog ─────────────────────────────────────────────────────
 //
@@ -290,8 +290,8 @@ fn register_catalog(slices: &Slices) -> usize {
         jinn_model_market_msg::MarketUiState::default()
     );
 
-    // jinn-provider-selection — the provider cell, both pickers, and the
-    // reasoning picker.
+    // jinn-provider-selection — the provider cell, both pickers, the
+    // reasoning picker, and the decision-model picker.
     register!(
         slices,
         count,
@@ -315,6 +315,12 @@ fn register_catalog(slices: &Slices) -> usize {
         count,
         jinn_provider_selection_msg::reasoning::reasoning_picker_slot(),
         jinn_provider_selection_msg::reasoning::ReasoningPickerState::default()
+    );
+    register!(
+        slices,
+        count,
+        jinn_provider_selection_msg::decision::decision_picker_slot(),
+        jinn_provider_selection_msg::decision::DecisionPickerState::default()
     );
 
     // jinn-quake-bar — the quake overlay's input state.

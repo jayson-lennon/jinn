@@ -100,6 +100,7 @@ Misc:
 | `<leader>sM` | MCP server picker/inspector      |
 | `<leader>sh` | Theme picker                     |
 | `<leader>sr` | Reasoning-effort picker          |
+| `<leader>sd` | Decision-model picker (`<c-r>` refreshes the list in place) |
 | `<leader>sE` | OpenRouter endpoint picker       |
 | `<leader>sp` | Project picker                   |
 | `<leader>sl` | Session lifecycle recipe picker  |

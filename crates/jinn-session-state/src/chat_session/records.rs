@@ -15,6 +15,50 @@ impl ChatSessionState {
         self.core.history_work.token_ledger.push(record);
     }
 
+    /// The model a reader sees this session as using: the one its profile
+    /// dispatches to, else the one its ledger last records.
+    ///
+    /// A decision node has no profile model — it is a record, not a
+    /// conversation, and must never read as a dispatch target — but it did
+    /// run on a model, and the ledger row names it. A session with neither
+    /// has no model to show.
+    #[must_use]
+    pub fn model_display(&self) -> Option<&str> {
+        let selected = self.model_selection();
+        if !selected.is_no_provider() {
+            return Some(selected.display_str());
+        }
+        self.token_ledger()
+            .last()
+            .and_then(|record| record.model_used.as_deref())
+    }
+
+    /// Records what one decision call consumed as a single ledger row, so
+    /// the node's cost rolls into its caller's and the tree's totals through
+    /// the existing summing.
+    ///
+    /// `None` records nothing: a call whose usage the provider did not
+    /// report has an unknown cost, and an unknown cost must never be summed
+    /// as a zero.
+    pub fn push_decision_cost(
+        &mut self,
+        usage: Option<jinn_core_types::DecisionUsage>,
+        served_model: &str,
+    ) {
+        let Some(usage) = usage else {
+            return;
+        };
+        self.core.history_work.token_ledger.push(TokenRecord {
+            timestamp: jiff::Timestamp::now(),
+            tokens_sent: usage.input_tokens,
+            tokens_received: usage.output_tokens,
+            cost: usage.cost,
+            model_used: Some(served_model.to_owned()),
+            prompt_tokens: Some(usage.input_tokens),
+            cached_tokens: None,
+        });
+    }
+
     /// Read-only access to this session's task list.
     pub fn task_list(&self) -> &jinn_tools_msg::TaskList {
         &self.core.history_work.task_list
@@ -340,5 +384,64 @@ impl ChatSessionState {
     /// Restore the creation timestamp from persisted data.
     pub fn restore_created_at(&mut self, ts: jiff::Timestamp) {
         self.core.identity.created_at = ts;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ledger_row(model: &str) -> TokenRecord {
+        TokenRecord {
+            timestamp: jiff::Timestamp::now(),
+            tokens_sent: 10,
+            tokens_received: 2,
+            cost: None,
+            model_used: Some(model.to_owned()),
+            prompt_tokens: None,
+            cached_tokens: None,
+        }
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn model_display_is_the_profile_model_when_the_session_has_one() {
+        // Given a session whose profile selects a model, and a ledger row naming another.
+        let mut session = ChatSessionState::new();
+        session.set_model(ModelSelection::Single("openai/gpt-4".to_owned()));
+        session.push_token_record(ledger_row("typesafe/jev-1.14"));
+
+        // When reading the model a reader sees.
+        let shown = session.model_display();
+
+        // Then it is the profile's model, not the ledger's.
+        assert_eq!(shown, Some("openai/gpt-4"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn model_display_falls_back_to_the_ledgers_last_model_with_no_profile_model() {
+        // Given a session with no selected model and a ledger row naming the model that ran.
+        let mut session = ChatSessionState::new();
+        session.push_token_record(ledger_row("typesafe/jev-1.14"));
+
+        // When reading the model a reader sees.
+        let shown = session.model_display();
+
+        // Then it is the ledger's model.
+        assert_eq!(shown, Some("typesafe/jev-1.14"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn model_display_is_none_with_no_profile_model_and_no_ledger_row() {
+        // Given a fresh session: no selected model, nothing recorded.
+        let session = ChatSessionState::new();
+
+        // When reading the model a reader sees.
+        let shown = session.model_display();
+
+        // Then there is no model to show.
+        assert_eq!(shown, None);
     }
 }

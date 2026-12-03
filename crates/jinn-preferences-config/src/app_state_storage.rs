@@ -249,6 +249,7 @@ mod tests {
             sidebar_width: Some(40),
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
 
         // When saving and reloading.
@@ -303,6 +304,7 @@ mod tests {
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
 
         // When saving and reloading.
@@ -329,6 +331,7 @@ mod tests {
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
         service.save(&state).expect("save");
 
@@ -356,6 +359,7 @@ mod tests {
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
         service.save(&state).expect("save");
 
@@ -367,6 +371,7 @@ mod tests {
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
         service.save(&updated).expect("save updated");
 
@@ -390,6 +395,7 @@ mod tests {
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,
+            decision_model: None,
         };
         service.save(&state).expect("save");
 

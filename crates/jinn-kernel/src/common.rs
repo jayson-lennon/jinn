@@ -8,6 +8,7 @@ pub mod app_state;
 pub mod bridge;
 pub mod bus;
 pub mod core;
+pub mod decision_resolution;
 pub mod frontend_projection;
 pub mod phase_events;
 pub mod provider_resolution;

@@ -219,6 +219,7 @@ impl ActorSystemBuilder {
             canvas_server: std::sync::Arc::new(std::sync::OnceLock::new()),
             interactive_term: std::sync::Arc::new(std::sync::OnceLock::new()),
             remote_port: std::sync::Arc::new(std::sync::OnceLock::new()),
+            decision: std::sync::Arc::new(std::sync::OnceLock::new()),
             request_dump: jinn_kernel::common::request_dump::RequestDumpService::new(dump_requests),
             task_spawns,
             slices: jinn_slices::Slices::new(),
