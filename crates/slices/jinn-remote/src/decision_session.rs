@@ -20,9 +20,7 @@
 
 use jinn_core_types::SessionProfile;
 use jinn_core_types::chat_entry::ChatEntry;
-use jinn_core_types::decision::{
-    DecisionCall, DecisionCallSource, render_answers, render_call_footer,
-};
+use jinn_core_types::decision::{DecisionCall, DecisionCallSource, render_answers};
 use jinn_core_types::{SessionId, ToolCallId, ToolResultStatus};
 use jinn_kernel::State;
 use jinn_session_lifecycle_msg::SessionCreated;
@@ -42,20 +40,16 @@ fn request_text(call: &DecisionCall) -> String {
     serde_json::json!({ "state": call.state, "questions": call.questions }).to_string()
 }
 
-/// The reply half of the transcript: the answers, the call's figures, and
-/// what asked.
+/// The reply half of the transcript: the answers, and nothing else. The
+/// call's model, tokens and cost are the status bar's to show, from the
+/// ledger row — a transcript entry carries no per-entry cost.
 fn reply_text(call: &DecisionCall) -> String {
-    format!(
-        "{}\n\n{}\nsource: {}",
-        render_answers(&call.answers),
-        render_call_footer(call),
-        source_label(call.source)
-    )
+    render_answers(&call.answers)
 }
 
 /// Builds the node: automated, nested under `caller`, titled after its
-/// first question, holding the request and the reply, carrying the call's
-/// cost.
+/// first question, holding the request and the reply as its two entries,
+/// and the call's cost as a ledger row.
 fn build_node(
     cwd: &MarkedPathBuf<Absolute>,
     call: &DecisionCall,
@@ -95,15 +89,6 @@ fn title_for(call: &DecisionCall) -> String {
         .next()
         .map_or_else(|| "decision".to_owned(), Clone::clone);
     format!("decide: {key}")
-}
-
-/// The word a reader sees for the call's source.
-fn source_label(source: DecisionCallSource) -> &'static str {
-    match source {
-        DecisionCallSource::Script => "script (jinn.llm.decide)",
-        DecisionCallSource::Tool => "decide tool",
-        DecisionCallSource::Route => "POST /decide",
-    }
 }
 
 /// Links the caller to the node. Only a `Tool` call touches the caller:

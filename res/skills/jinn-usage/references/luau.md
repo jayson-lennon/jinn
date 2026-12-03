@@ -365,9 +365,9 @@ below apply the same way. Pick the model first; see `models-and-providers.md`.
 
 Each call leaves a **node** in the session tree, nested under the session
 the script ran in (the one `JINN_SESSION_ID` names) — a read-only record
-of the state, each question, each answer, the model, the latency, the
-tokens, and the cost. Open it to see the call; its cost rolls into the
-calling session's total. A call that raises leaves no node.
+of the state, each question, and each answer. Open it to see the call;
+its cost rolls into the calling session's total, and the status bar names
+the model that answered. A call that raises leaves no node.
 
 The chat model reaches the same wire without a script: the **`decide`
 tool** takes `state`, `questions` (the same map, any mix of types), and an

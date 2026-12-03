@@ -227,9 +227,9 @@ turn.
 and answers one calibrated result per question — a probability, a pick, or
 a position on a scale. It runs no turn: one call, one answer map. Each
 call leaves a **node** in the session tree — a read-only record of what
-was asked, what answered, the model, the latency, the tokens, and the
-cost — nested under the session the `X-Jinn-Session` header names, or
-top-level when it names none. Open it to see the call. `model` is
+was asked and what answered — nested under the session the
+`X-Jinn-Session` header names, or top-level when it names none. Open it
+to see the call; the status bar names the model that answered. `model` is
 optional; absent, the picked decision model
 (`<leader>sd`) is used. Three question types: `noul` (yes/no), `choice`
 (pick one of `criteria`'s keys), `score` (an index into `criteria`'s

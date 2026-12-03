@@ -727,7 +727,7 @@ async fn a_refused_request_leaves_no_node() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn the_nodes_reply_names_the_route_as_its_source() {
+async fn the_nodes_reply_is_the_answers_alone() {
     // Given a context.
     let server = answering_server(REPLY).await;
     let ctx = ctx_at(&server.url()).await;
@@ -742,13 +742,15 @@ async fn the_nodes_reply_names_the_route_as_its_source() {
     .await
     .expect("a reply");
 
-    // Then the node's reply carries the route's source label.
+    // Then the node's reply is the answers alone: no model line, no
+    // latency, no token count, no cost, no source — a transcript entry
+    // carries no per-entry figures.
     let node = decision_node(&ctx.state);
     let Some(ChatEntryKind::ToolResult { content, .. }) = node.entries.get(1).map(|e| &e.kind)
     else {
         panic!("the second entry is the reply");
     };
-    assert!(content.contains("source: POST /decide"));
+    assert_eq!(content, "is_bug: 0.96");
 }
 
 #[rstest::rstest]

@@ -234,29 +234,6 @@ fn render_spread(probabilities: &BTreeMap<String, f64>) -> String {
     format!(" ({body})")
 }
 
-/// Renders the call as the footer a node's reply carries: the model, the
-/// latency, the tokens, and the cost — or `cost: unknown` when the
-/// provider reported none.
-#[must_use]
-pub fn render_call_footer(call: &DecisionCall) -> String {
-    let elapsed_ms = call.elapsed.as_millis();
-    match &call.usage {
-        Some(usage) => {
-            let cost = usage
-                .cost
-                .map_or_else(|| "unknown".to_owned(), |c| format!("${c:.6}"));
-            format!(
-                "model: {} · {elapsed_ms} ms · {}→{} tokens · {cost}",
-                call.served_model, usage.input_tokens, usage.output_tokens
-            )
-        }
-        None => format!(
-            "model: {} · {elapsed_ms} ms · usage not reported · cost: unknown",
-            call.served_model
-        ),
-    }
-}
-
 impl DecisionAnswer {
     /// The wire word for this answer's kind: `noul`, `choice`, `score`, or
     /// `refusal` — the discriminator a client switches on.
