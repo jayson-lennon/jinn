@@ -60,9 +60,8 @@ the one `jinn.llm.decide` and the `decide` tool use when a call names no
 model, and the pick persists in `state.toml` across restarts. The picker
 lists every decision model discovery found on OpenRouter — `<c-r>`
 refreshes the list in place, which is how a cache that predates the feature
-fills — and the chat model picker (`<leader>sm`) and the model market
-(`<leader>so`) never list one. With no model picked, a call that names none
-raises with the help sentence naming `<leader>sd`. Scripts make the call
+fills. With no model picked, a call that names none raises with the help
+sentence naming `<leader>sd`. Scripts make the call
 through `jinn.llm.decide`; the chat model makes it through the `decide`
 tool. See `luau.md`.
 
