@@ -5,8 +5,10 @@
 //! continuation reads the file back and compares. Three facts survive that
 //! gap, and only these: the hash of the bytes jinn wrote (so "edited" is a
 //! hash mismatch, not a guess), the text jinn wrote (so a rejected edit can
-//! be reverted byte for byte), and the slice of history the file stood for
-//! (so adoption replaces exactly that slice and nothing outside it).
+//! be reverted byte for byte), the slice of history the file stood for (so
+//! adoption replaces exactly that slice and nothing outside it), and ���
+//! from adoption until the provider's verdict — the history as it stood
+//! before the edit (so an array the API rejects can be put back).
 //!
 //! Process-local: a reloaded session re-exports on its first dispatch.
 
@@ -24,7 +26,7 @@ pub struct TranscriptSpan {
 }
 
 /// What the last dispatch wrote, and what it stood for.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct TranscriptState {
     /// SHA-256 (lowercase hex) of the bytes last written to the file.
     pub hash: Option<String>,
@@ -32,14 +34,33 @@ pub struct TranscriptState {
     pub last_export: Option<String>,
     /// The history slice the export stood for.
     pub span: Option<TranscriptSpan>,
+    /// The history as it stood before an adopted edit, held until the
+    /// provider accepts or rejects the edited array: acceptance clears it,
+    /// rejection restores it.
+    pub pre_edit: Option<Vec<ChatEntry>>,
 }
 
 impl TranscriptState {
-    /// Records a fresh export over `[start, end)`.
+    /// Records a fresh export over `[start, end)`. A fresh export
+    /// supersedes whatever edit the previous one might have adopted, so any
+    /// held pre-edit history is dropped with it.
     pub fn record_export(&mut self, hash: String, text: String, span: TranscriptSpan) {
         self.hash = Some(hash);
         self.last_export = Some(text);
         self.span = Some(span);
+        self.pre_edit = None;
+    }
+
+    /// Holds `history` as the pre-edit state of an edit just adopted, so a
+    /// provider rejection can put it back.
+    pub fn record_adopted_edit(&mut self, history: Vec<ChatEntry>) {
+        self.pre_edit = Some(history);
+    }
+
+    /// Takes the held pre-edit history, if any: the caller is about to
+    /// restore it, and it must not be restored twice.
+    pub fn take_pre_edit(&mut self) -> Option<Vec<ChatEntry>> {
+        self.pre_edit.take()
     }
 
     /// Records the hash of a file that was just adopted, so the same bytes
@@ -150,6 +171,38 @@ mod tests {
 
         // Then it covers everything.
         assert_eq!(span, TranscriptSpan { start: 0, end: 4 });
+    }
+
+    #[rstest::rstest]
+    fn a_fresh_export_drops_a_held_pre_edit_history() {
+        // Given a state holding the pre-edit history of an adopted edit.
+        let mut state = TranscriptState::default();
+        state.record_adopted_edit(vec![ChatEntry::user("before")]);
+
+        // When the next dispatch records a fresh export.
+        state.record_export(
+            "hash".to_owned(),
+            "text".to_owned(),
+            TranscriptSpan { start: 0, end: 1 },
+        );
+
+        // Then the held history is gone — the new export supersedes that edit.
+        assert!(state.take_pre_edit().is_none());
+    }
+
+    #[rstest::rstest]
+    fn taking_the_pre_edit_history_yields_it_exactly_once() {
+        // Given a state holding the pre-edit history of an adopted edit.
+        let mut state = TranscriptState::default();
+        state.record_adopted_edit(vec![ChatEntry::user("before")]);
+
+        // When taking it twice.
+        let first = state.take_pre_edit();
+        let second = state.take_pre_edit();
+
+        // Then the first take has it and the second has nothing.
+        assert_eq!(texts(&first.expect("held")), vec!["before"]);
+        assert!(second.is_none());
     }
 
     #[rstest::rstest]

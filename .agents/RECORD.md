@@ -97,7 +97,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the status footer. BECAUSE: the footer is the observation's meter reading, and a user-role line reads as a person speaking.
 - (freehand) The status footer is a projection-time decoration, never a chat entry. BECAUSE: a persisted user entry survives into later requests and inflates the turn count.
 - (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.
-- (freehand) A malformed or invalid transcript edit reverts history and surfaces an `Error` entry. BECAUSE: one bad edit must not end a long autonomous run.
+- (freehand) A malformed transcript edit, or one the provider rejects, reverts history and surfaces an `Error` entry. BECAUSE: one bad edit must not end a long autonomous run.
 - (freehand) A Freehand system prompt is the descriptive runtime text plus only user-enabled skills and tools. BECAUSE: harness-injected context is the cage the paper removes, but a user-enabled skill is the user's decision.
 - (freehand) Freehand keeps the `skill` tool's guidance block and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
 - (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.

@@ -189,7 +189,9 @@ In Freehand mode jinn:
 - adopts whatever the model did to that file with the shell during a tool
   call (shorten a result, drop a turn, splice in an image) on the very next
   request, and tells the model in an error entry when an edit was malformed
-  and the previous context was kept instead;
+  and the previous context was kept instead — the same revert runs when the
+  provider rejects the edited request, so the next dispatch carries the
+  pre-edit context;
 - writes a one-line status footer — turn, context size, cumulative
   input/cached/output tokens, minutes elapsed — inside the last tool result
   of every follow-up request, in a `<harness>` block after the command's

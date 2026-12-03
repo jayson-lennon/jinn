@@ -122,8 +122,10 @@ impl SessionPersistenceActor {
 }
 
 /// Rewrites the file from the last export and records its hash, so the
-/// next continuation does not read the refused edit again.
-fn revert_file(session: &mut ChatSessionState, path: Option<&std::path::Path>) {
+/// next continuation does not read the refused edit again. Called for a
+/// malformed edit at adoption, and for an API-rejected one at the error
+/// settle.
+pub(super) fn revert_file(session: &mut ChatSessionState, path: Option<&std::path::Path>) {
     let (Some(path), Some(last)) = (path, session.transcript().last_export.clone()) else {
         return;
     };
@@ -182,12 +184,20 @@ pub(super) fn transcript_active(
 
 /// Reads the edited file into entries and splices them over the exported
 /// span; on a rejected edit, records the reason and leaves history alone.
+///
+/// A well-formed edit is held provisionally: the history as it stood before
+/// the splice is kept until the provider's verdict on the edited array, so
+/// [`revert_rejected_edit`](SessionPersistenceActor::revert_rejected_edit)
+/// can put it back if the API refuses. The settle that does so is the
+/// error arm of the completion fold (`streaming.rs`).
 fn adopt(session: &mut ChatSessionState, current: TranscriptExport) -> Adoption {
     match import_transcript(&current.text) {
         Ok(entries) => {
             let history = session.history().to_vec();
             let span = session.transcript().span_or_whole(history.len());
-            session.restore_history(splice_over_span(&history, span, entries));
+            let spliced = splice_over_span(&history, span, entries);
+            session.transcript_mut().record_adopted_edit(history);
+            session.restore_history(spliced);
             Adoption::Adopted(current.hash)
         }
         Err(error) => {
@@ -490,6 +500,258 @@ mod tests {
         let history = state.read().session.active_session().history().to_vec();
         assert!(
             matches!(&history[3].kind, ChatEntryKind::Error(text) if text.starts_with("transcript.json rejected"))
+        );
+    }
+
+    /// A completion for the session's live turn, stamped `retryable` or not.
+    fn completion(
+        actor: &SessionPersistenceActor,
+        session_id: &jinn_core_types::SessionId,
+        reason: jinn_inference_msg::StreamCompletedReason,
+        retryable: bool,
+    ) -> jinn_inference_msg::StreamCompleted {
+        let live = actor
+            .services
+            .turn_ledger
+            .live(session_id)
+            .expect("a live turn");
+        jinn_inference_msg::StreamCompleted {
+            session_id: session_id.clone(),
+            reason,
+            retryable,
+            assistant_content: None,
+            tool_calls: None,
+            cost: None,
+            provider_completion_tokens: None,
+            provider_prompt_tokens: None,
+            cached_tokens: None,
+            thinking_content: None,
+            dispatched_at: jiff::Timestamp::now(),
+            model_used: None,
+            turn: live.turn,
+            stream: live.stream.unwrap_or_default(),
+        }
+    }
+
+    /// Drives the session to a streaming turn whose file carries an adopted
+    /// edit (the tool result shortened to "short"), with the pre-edit
+    /// history held. Returns the session id, the file path, and the
+    /// pre-edit texts.
+    async fn adopted_edit_awaiting_verdict(
+        actor: &SessionPersistenceActor,
+        state: &State,
+        dir: &jinn_testutil::JinnTempDir,
+    ) -> (
+        jinn_core_types::SessionId,
+        marked_path::MarkedPathBuf<marked_path::Absolute>,
+        Vec<String>,
+    ) {
+        let (session_id, path) = seeded(state, dir);
+        let before = texts(state.read().session.active_session().history());
+        let live = actor
+            .services
+            .turn_ledger
+            .mint(
+                &session_id,
+                jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+            )
+            .expect("a fresh turn's mint must be admitted");
+        let _ = live;
+        std::fs::write(&path, r#"[{"role":"user","content":"run it"},{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"short"}]"#)
+            .expect("the model shortens the tool result");
+        actor.adopt_transcript_edit(&session_id).await;
+        assert!(
+            state
+                .read()
+                .session
+                .active_session()
+                .transcript()
+                .pre_edit
+                .is_some(),
+            "the adopted edit is held pending the provider's verdict"
+        );
+        (session_id, path, before)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn api_rejection_restores_the_pre_edit_history() {
+        // Given a Freehand session whose adopted edit the provider refused.
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, _path, before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
+        let event = completion(
+            &actor,
+            &session_id,
+            jinn_inference_msg::StreamCompletedReason::Error,
+            false,
+        );
+
+        // When the non-retryable error settles.
+        actor.on_stream_completed(&event).await;
+
+        // Then history is the pre-edit history again, above the revert's
+        // error entry. (The provider's own error entry is the inference
+        // actor's push, upstream of this handler, and is not seeded here.)
+        let history = state.read().session.active_session().history().to_vec();
+        let tail = history.len() - 1;
+        assert_eq!(texts(&history[..tail]), before, "{history:?}");
+        assert!(
+            matches!(&history[history.len() - 1].kind, ChatEntryKind::Error(text) if text.contains("rejected by the provider"))
+        );
+        assert!(
+            state
+                .read()
+                .session
+                .active_session()
+                .transcript()
+                .pre_edit
+                .is_none(),
+            "the held copy is consumed, not restored twice"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn api_rejection_rewrites_the_file_to_the_last_export() {
+        // Given a Freehand session whose adopted edit the provider refused.
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, path, _before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
+        let last_export = state
+            .read()
+            .session
+            .active_session()
+            .transcript()
+            .last_export
+            .clone()
+            .expect("an export was recorded");
+        let event = completion(
+            &actor,
+            &session_id,
+            jinn_inference_msg::StreamCompletedReason::Error,
+            false,
+        );
+
+        // When the non-retryable error settles.
+        actor.on_stream_completed(&event).await;
+
+        // Then the file is back to the last export, byte for byte.
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), last_export);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_finished_completion_accepts_the_adopted_edit() {
+        // Given a Freehand session whose adopted edit the provider answered.
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, _path, before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
+        let event = completion(
+            &actor,
+            &session_id,
+            jinn_inference_msg::StreamCompletedReason::Finished,
+            false,
+        );
+
+        // When the completion settles.
+        actor.on_stream_completed(&event).await;
+
+        // Then the edited history stands (the shortened result is in it)
+        // and nothing is held any more.
+        let history = texts(state.read().session.active_session().history());
+        assert!(history.iter().any(|t| t == "short"), "{history:?}");
+        assert_ne!(history, before);
+        assert!(
+            state
+                .read()
+                .session
+                .active_session()
+                .transcript()
+                .pre_edit
+                .is_none()
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_error_without_an_adopted_edit_reverts_nothing() {
+        // Given a Freehand session with no edit adopted since the last export.
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, _path) = seeded(&state, &dir);
+        let before = texts(state.read().session.active_session().history());
+        actor
+            .services
+            .turn_ledger
+            .mint(
+                &session_id,
+                jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+            )
+            .expect("a fresh turn's mint must be admitted");
+        let event = completion(
+            &actor,
+            &session_id,
+            jinn_inference_msg::StreamCompletedReason::Error,
+            false,
+        );
+
+        // When the non-retryable error settles.
+        actor.on_stream_completed(&event).await;
+
+        // Then history is unchanged — no revert entry, no restore.
+        assert_eq!(
+            texts(state.read().session.active_session().history()),
+            before
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_retryable_error_defers_without_reverting() {
+        // Given a Freehand session whose adopted edit is awaiting the verdict,
+        // streaming with an in-flight generation (the shape a deferral needs).
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, path, _before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
+        let edited_file = std::fs::read_to_string(&path).expect("file");
+        // Arm the in-flight guard the deferral gate reads, the way a real
+        // dispatch does: the stamped mint registers the stream.
+        let grant = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
+            &actor.services,
+            &actor.state,
+            &session_id,
+            jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+            jiff::Timestamp::now(),
+        )
+        .await
+        .expect("the stamped mint registers the stream");
+        let _ = grant;
+        {
+            let mut state = actor.state.write();
+            state
+                .active_session_mut()
+                .append_stream_token("partial", jiff::Timestamp::now())
+                .expect("a streaming index");
+        }
+        let event = completion(
+            &actor,
+            &session_id,
+            jinn_inference_msg::StreamCompletedReason::Error,
+            true,
+        );
+
+        // When the retryable error arrives.
+        let deferred = actor.defer_provider_error_settle(&event);
+
+        // Then the turn is held for the watchdog, and the edit is untouched:
+        // history still edited, file still edited, snapshot still held.
+        assert!(deferred, "a live streaming turn's retryable error defers");
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), edited_file);
+        let state = state.read();
+        let session = state.session.active_session();
+        assert!(
+            texts(session.history()).iter().any(|t| t == "short"),
+            "the edited history stands while the retry is pending"
+        );
+        assert!(
+            session.transcript().pre_edit.is_some(),
+            "the pre-edit copy is still held for the verdict"
         );
     }
 

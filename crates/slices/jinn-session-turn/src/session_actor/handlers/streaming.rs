@@ -808,11 +808,24 @@ fn apply_completion_entries(
     event: &StreamCompleted,
     output_tokens: Option<u32>,
 ) {
+    if event.reason == StreamCompletedReason::Finished {
+        // The provider answered the request, so an adopted Freehand
+        // transcript edit it carried is accepted: the held pre-edit copy
+        // is dropped. Runs before the ledger work so a missing token record
+        // (a session restored mid-stream) cannot leave it held.
+        session.transcript_mut().take_pre_edit();
+    }
     if event.reason == StreamCompletedReason::Canceled {
         session.push_entry(ChatEntry::error("Cancelled"));
     } else if event.reason == StreamCompletedReason::Error {
         // Error entry is pushed by the LLM actor via PushChatEntry before
         // emitting StreamCompleted(Error). Nothing to push here.
+        //
+        // A Freehand transcript edit adopted since the last export is
+        // provisional until the provider answers, and this is the refusal:
+        // the edited array is what the API just rejected, so history goes
+        // back to what the edit replaced. No-op when nothing is held.
+        revert_rejected_transcript_edit(session);
     } else if let Some(output_tokens) = output_tokens {
         // Finalize the last record if one exists (i.e., prompt assembled first).
         // If no record exists (e.g., session restored mid-stream), skip silently.
@@ -830,6 +843,24 @@ fn apply_completion_entries(
             tracing::error!(err = ?e, "failed to finalize token record");
         }
     }
+}
+
+/// Puts history back when a provider error refused an adopted Freehand
+/// transcript edit, and re-writes the file to the last export. Pure on the
+/// session, so it runs under the completion fold's write lock.
+fn revert_rejected_transcript_edit(session: &mut ChatSessionState) {
+    let Some(pre_edit) = session.transcript_mut().take_pre_edit() else {
+        return;
+    };
+    session.restore_history(pre_edit);
+    session.push_entry(ChatEntry::error(
+        "transcript.json edit was rejected by the provider; the previous context was restored",
+    ));
+    let path = jinn_llm_support::transcript_export::transcript_path(session.cwd()).ok();
+    super::transcript::revert_file(
+        session,
+        path.as_ref().map(marked_path::MarkedPathBuf::as_ref),
+    );
 }
 
 /// Derives a turn's outcome from the session's last history entry.
