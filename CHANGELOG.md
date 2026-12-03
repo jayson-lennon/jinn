@@ -2,6 +2,16 @@
 
 ## (development)
 
+- (pickers) The model, persona, reasoning-effort, and decision-model pickers follow the endpoint picker's two-key rule: `<enter>` sets the session's value, `<c-enter>` seeds it for new sessions and sets the session.
+  - Every picker's rows lead with the same two markers: `★` on the seed and `●` on the session's value. Status lines read `Seed:` and `Session:`.
+  - New sessions take their persona from the seed instead of copying the previous session's.
+  - The decision model has a per-session value; `decide` uses the session's, else the seed, and a call's own `model` argument outranks both.
+- (webui) The persona picker on the web sets only the session's persona.
+- (openrouter) The model market's list marks the seed and session models, the detail page marks the model in its title, and `<c-enter>` on a model switches to it and seeds it.
+- Subagents and bots inherit their parent's endpoint route and decision model.
+- (remote) `model` is optional on `POST /run`, `jinn remote run`, and `jinn.llm.request`: absent, the run uses the calling session's model, else the seed. The endpoint follows the same rule.
+  - A request with no model anywhere is refused with a 400.
+
 ## 2026-12-02 v1.37.0
 
 - Mess with plan and goal prompts again.
