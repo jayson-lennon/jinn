@@ -6693,7 +6693,7 @@ fn decision_node(parent: &jinn_core_types::SessionId) -> jinn_session_state::Cha
     let mut node = jinn_session_state::ChatSessionState::new();
     node.set_origin(jinn_session_msg::SessionOrigin::Automated);
     node.set_parent_session(parent.clone());
-    node.set_title("decide: is_bug · typesafe/jev-1.14".to_owned());
+    node.set_title("decide: is_bug".to_owned());
     node.push_entry(jinn_core_types::chat_entry::ChatEntry::tool_call(
         "tc_1", "decide", "{}",
     ));
@@ -6747,6 +6747,71 @@ fn a_chat_sessions_row_is_not_read_only() {
         .find(|r| r.session_id == active_id(&h.state))
         .expect("the active session is listed");
     assert!(!row.read_only);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_decision_nodes_header_names_the_model_its_ledger_records() {
+    // Given a page whose active session is a decision node: no selected
+    // model, one ledger row naming the model that ran.
+    let h = harness();
+    let parent = active_id(&h.state);
+    let mut node = decision_node(&parent);
+    let node_id = node.session_id().clone();
+    node.push_decision_cost(
+        Some(jinn_core_types::DecisionUsage {
+            input_tokens: 286,
+            output_tokens: 21,
+            cost: Some(0.000_012),
+            upstream_cost: None,
+        }),
+        "typesafe/jev-1.14-20261014",
+    );
+    {
+        let mut guard = h.state.write();
+        guard.session.insert(node);
+        assert!(guard.session.set_active(node_id), "the node becomes active");
+    }
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the snapshot's header names the ledger's model.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.model_label, "typesafe/jev-1.14-20261014");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_chat_sessions_header_names_its_selected_model() {
+    // Given a page whose active session has a selected model and an empty ledger.
+    let h = harness();
+    h.state.write().session.active_session_mut().set_model(
+        jinn_core_types::ModelSelection::Single("openai/gpt-4".to_owned()),
+    );
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the snapshot's header names the selected model.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.model_label, "openai/gpt-4");
 }
 
 #[rstest::rstest]

@@ -54,8 +54,8 @@ fn reply_text(call: &DecisionCall) -> String {
 }
 
 /// Builds the node: automated, nested under `caller`, titled after its
-/// first question and model, holding the request and the reply, carrying
-/// the call's cost.
+/// first question, holding the request and the reply, carrying the call's
+/// cost.
 fn build_node(
     cwd: &MarkedPathBuf<Absolute>,
     call: &DecisionCall,
@@ -86,15 +86,15 @@ fn build_node(
     node
 }
 
-/// The node's title: its first question key and the model that served it.
+/// The node's title: its first question key. The model that served the
+/// call is the status bar's to name, from the ledger row — not the title's.
 fn title_for(call: &DecisionCall) -> String {
     let key = call
         .questions
         .keys()
         .next()
         .map_or_else(|| "decision".to_owned(), Clone::clone);
-    let model = &call.served_model;
-    format!("decide: {key} · {model}")
+    format!("decide: {key}")
 }
 
 /// The word a reader sees for the call's source.

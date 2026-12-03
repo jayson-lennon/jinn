@@ -651,7 +651,7 @@ async fn the_nodes_reply_names_the_route_as_its_source() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn the_nodes_title_names_its_first_question_and_model() {
+async fn the_nodes_title_names_its_first_question() {
     // Given a context.
     let server = answering_server(REPLY).await;
     let ctx = ctx_at(&server.url()).await;
@@ -666,12 +666,10 @@ async fn the_nodes_title_names_its_first_question_and_model() {
     .await
     .expect("a reply");
 
-    // Then the title is the first question key and the served model.
+    // Then the title is the first question key — the model is the status
+    // bar's to name, from the ledger row.
     let node = decision_node(&ctx.state);
-    assert_eq!(
-        node.title.as_deref(),
-        Some("decide: is_bug · typesafe/jev-1.14")
-    );
+    assert_eq!(node.title.as_deref(), Some("decide: is_bug"));
 }
 
 /// A caller session with `n` decision nodes under it, each seeded by a real

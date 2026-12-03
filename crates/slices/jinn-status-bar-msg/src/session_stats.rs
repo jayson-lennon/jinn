@@ -218,25 +218,25 @@ pub fn cache_hit_percent_from(cached_total: u64, measured_sent: u64) -> Option<u
 
 /// The model display string: resolved name, reasoning effort, modality.
 fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) -> String {
-    let active_model = session.profile().model.clone();
-    let (model, resolved_for_lookup) = {
-        // For an Alloy, the bar surfaces the last-rotated member (which one
-        // actually answered) from the token ledger, falling back to the first
-        // member before any dispatch. For a Single selection the model _is_ the
-        // source of truth — never read the historical ledger, which would show
-        // a stale model after switching providers via the picker.
-        let last_dispatched = active_model.as_alloy().and_then(|_| {
-            session
-                .token_ledger()
-                .last()
-                .and_then(|record| record.model_used.clone())
-        });
-        let resolved = last_dispatched
-            .as_deref()
-            .unwrap_or_else(|| active_model.display_str());
-        if active_model.is_no_provider() {
-            ("no model selected".to_owned(), None)
-        } else {
+    // For an Alloy, the bar surfaces the last-rotated member (which one
+    // actually answered) from the token ledger, falling back to the first
+    // member before any dispatch. For a Single selection the model _is_ the
+    // source of truth — never read the historical ledger, which would show a
+    // stale model after switching providers via the picker. A session with no
+    // selection at all — a decision node — shows the model its ledger records
+    // instead of "no model selected"; `model_display` holds that order.
+    let last_dispatched = session.profile().model.as_alloy().and_then(|_| {
+        session
+            .token_ledger()
+            .last()
+            .and_then(|record| record.model_used.clone())
+    });
+    let resolved = last_dispatched
+        .as_deref()
+        .or_else(|| session.model_display());
+    let (model, resolved_for_lookup) = match resolved {
+        None => ("no model selected".to_owned(), None),
+        Some(resolved) => {
             let display = if let Some((provider, model_id)) = resolved.split_once('/') {
                 format!("({provider})/{model_id}")
             } else {
@@ -245,7 +245,7 @@ fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) ->
             (display, Some(resolved.to_owned()))
         }
     };
-    let model = match active_model.as_alloy() {
+    let model = match session.profile().model.as_alloy() {
         Some(alloy) => format!("[alloy {}] {model}", alloy.models.len()),
         None => model,
     };
@@ -479,6 +479,43 @@ mod tests {
             stats.model,
             "(openrouter)/anthropic/claude-sonnet-4 [high] <t>"
         );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn model_label_names_the_ledgers_model_for_a_session_with_no_selection() {
+        // Given a session with no selected model — a decision node — whose one
+        // ledger row names the model that ran.
+        let mut node = ChatSessionState::new();
+        node.push_token_record(TokenRecord {
+            timestamp: jiff::Timestamp::now(),
+            tokens_sent: 10,
+            tokens_received: 2,
+            cost: Some(0.0),
+            model_used: Some(format!("{PROVIDER}/{MODEL_ID}")),
+            prompt_tokens: Some(10),
+            cached_tokens: None,
+        });
+
+        // When computing its statistics.
+        let stats = session_stats(&node, Some(&cache()), SignedDuration::ZERO);
+
+        // Then the model reads as provider/model with its cached modality, not
+        // "no model selected".
+        assert_eq!(stats.model, "(openrouter)/anthropic/claude-sonnet-4 <t>");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn model_label_is_no_model_selected_with_no_selection_and_no_ledger_row() {
+        // Given a session with no selected model and nothing recorded.
+        let session = ChatSessionState::new();
+
+        // When computing its statistics.
+        let stats = session_stats(&session, Some(&cache()), SignedDuration::ZERO);
+
+        // Then the model reads as not selected.
+        assert_eq!(stats.model, "no model selected");
     }
 
     #[rstest::rstest]
