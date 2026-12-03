@@ -90,7 +90,17 @@ pub fn aggregate_tree_stats<S: ::std::hash::BuildHasher>(
     let mut stats = TreeAggregateStats::default();
     aggregate_live_sessions(&mut stats, &members.live);
     aggregate_frozen_nodes(&mut stats, &members.frozen);
-    stats.session_count = members.live.len() + members.frozen.len();
+    // The count means "this many sessions": sessions, bots, subagents, and
+    // automations all count. A decision record is the one tree member that
+    // is not a session — it stays listed and its cost still rolls up, but
+    // it is not tallied. A frozen member is never a decision record.
+    stats.session_count = members
+        .live
+        .iter()
+        .filter(|session| !session.is_decision_record())
+        .count()
+        + members.frozen.len();
+    stats.member_count = members.live.len() + members.frozen.len();
     stats.total_working = union_member_intervals(&members.intervals);
     stats
 }

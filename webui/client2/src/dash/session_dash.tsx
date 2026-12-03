@@ -84,13 +84,20 @@ function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: (
     <div class="dash-section" data-testid="dash-stats">
       <h3 class="dash-section-title">Session</h3>
       <StatRow label="Model" value={props.stats.model} />
-      <StatRow label="Context" value={props.stats.context_label} />
+      {/* A decision record is not a conversation: it has no context in use,
+          no turns and no working time, so those rows are not drawn — the
+          terminal status bar's own rule. */}
+      <Show when={!props.stats.is_record}>
+        <StatRow label="Context" value={props.stats.context_label} />
+      </Show>
       <StatRow label="Tokens" value={`↑${props.stats.tokens_sent} ↓${props.stats.tokens_received}`} />
       <StatRow label="Cost" value={props.stats.cost} />
-      <StatRow label="Turns" value={String(props.stats.turn_count)} />
-      <StatRow label="Working time" value={props.stats.working} />
-      <Show when={props.stats.cache_hit_percent !== null}>
-        <CacheRow percent={props.stats.cache_hit_percent ?? 0} />
+      <Show when={!props.stats.is_record}>
+        <StatRow label="Turns" value={String(props.stats.turn_count)} />
+        <StatRow label="Working time" value={props.stats.working} />
+        <Show when={props.stats.cache_hit_percent !== null}>
+          <CacheRow percent={props.stats.cache_hit_percent ?? 0} />
+        </Show>
       </Show>
       <Show when={props.stats.tree !== null}>
         <TreeBlock tree={props.stats.tree ?? unreachableTree()} />
@@ -270,6 +277,7 @@ export function Dash(props: {
  */
 function emptyStats(): SessionStats {
   return {
+    is_record: false,
     cwd: '',
     cache_hit_percent: null,
     tokens_sent: '…',

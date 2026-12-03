@@ -126,8 +126,12 @@ pub fn session_stats(
 /// The tree aggregate: every figure summed over the session's whole tree.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TreeStats {
-    /// How many live sessions and frozen nodes the tree holds.
+    /// How many sessions the tree holds: a decision record is a member but
+    /// not a session, so it is not counted here.
     pub session_count: usize,
+    /// How many members the tree holds, decision records included. This is
+    /// what decides whether the aggregate is shown at all.
+    pub member_count: usize,
     /// The tree's cache-hit percentage over measured turns, when it has one.
     pub cache_hit_percent: Option<u32>,
     /// The tree's effective sent tokens.
@@ -186,6 +190,7 @@ pub fn tree_stats<S: BuildHasher>(
     let tree = aggregate_tree_stats(sessions, frozen_nodes, session_id, live_intervals);
     TreeStats {
         session_count: tree.session_count,
+        member_count: tree.member_count,
         cache_hit_percent: cache_hit_percent_from(tree.cached_total, tree.measured_sent),
         effective_sent: tree.effective_sent,
         total_received: tree.total_received,
@@ -196,10 +201,12 @@ pub fn tree_stats<S: BuildHasher>(
 }
 
 /// Whether the status bar shows the tree aggregate at all: only a tree of
-/// more than one member has anything to aggregate.
+/// more than one member has anything to aggregate. A decision record is a
+/// member, so a session whose only children are decision calls still has a
+/// tree to sum — their cost must not vanish from the caller's bar.
 #[must_use]
 pub fn tree_is_shown(tree: &TreeStats) -> bool {
-    tree.session_count > 1
+    tree.member_count > 1
 }
 
 /// The cache-hit percentage over measured turns only, or `None` when there
@@ -218,25 +225,25 @@ pub fn cache_hit_percent_from(cached_total: u64, measured_sent: u64) -> Option<u
 
 /// The model display string: resolved name, reasoning effort, modality.
 fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) -> String {
-    let active_model = session.profile().model.clone();
-    let (model, resolved_for_lookup) = {
-        // For an Alloy, the bar surfaces the last-rotated member (which one
-        // actually answered) from the token ledger, falling back to the first
-        // member before any dispatch. For a Single selection the model _is_ the
-        // source of truth — never read the historical ledger, which would show
-        // a stale model after switching providers via the picker.
-        let last_dispatched = active_model.as_alloy().and_then(|_| {
-            session
-                .token_ledger()
-                .last()
-                .and_then(|record| record.model_used.clone())
-        });
-        let resolved = last_dispatched
-            .as_deref()
-            .unwrap_or_else(|| active_model.display_str());
-        if active_model.is_no_provider() {
-            ("no model selected".to_owned(), None)
-        } else {
+    // For an Alloy, the bar surfaces the last-rotated member (which one
+    // actually answered) from the token ledger, falling back to the first
+    // member before any dispatch. For a Single selection the model _is_ the
+    // source of truth — never read the historical ledger, which would show a
+    // stale model after switching providers via the picker. A session with no
+    // selection at all — a decision node — shows the model its ledger records
+    // instead of "no model selected"; `model_display` holds that order.
+    let last_dispatched = session.profile().model.as_alloy().and_then(|_| {
+        session
+            .token_ledger()
+            .last()
+            .and_then(|record| record.model_used.clone())
+    });
+    let resolved = last_dispatched
+        .as_deref()
+        .or_else(|| session.model_display());
+    let (model, resolved_for_lookup) = match resolved {
+        None => ("no model selected".to_owned(), None),
+        Some(resolved) => {
             let display = if let Some((provider, model_id)) = resolved.split_once('/') {
                 format!("({provider})/{model_id}")
             } else {
@@ -245,7 +252,7 @@ fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) ->
             (display, Some(resolved.to_owned()))
         }
     };
-    let model = match active_model.as_alloy() {
+    let model = match session.profile().model.as_alloy() {
         Some(alloy) => format!("[alloy {}] {model}", alloy.models.len()),
         None => model,
     };
@@ -282,7 +289,7 @@ mod tests {
     )]
     use super::*;
     use jinn_core_types::{ChatEntry, ModelSelection, WorkingInterval};
-    use jinn_provider_config::ModelInfo;
+    use jinn_provider_config::{ModelInfo, OutputModalities};
     use jinn_token_count_msg::TokenRecord;
 
     /// The provider and model id the cache below is keyed by.
@@ -306,6 +313,7 @@ mod tests {
                     id: MODEL_ID.to_owned(),
                     context_length: Some(WINDOW),
                     input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
                 }],
             )]
             .into_iter()
@@ -482,6 +490,43 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn model_label_names_the_ledgers_model_for_a_session_with_no_selection() {
+        // Given a session with no selected model — a decision node — whose one
+        // ledger row names the model that ran.
+        let mut node = ChatSessionState::new();
+        node.push_token_record(TokenRecord {
+            timestamp: jiff::Timestamp::now(),
+            tokens_sent: 10,
+            tokens_received: 2,
+            cost: Some(0.0),
+            model_used: Some(format!("{PROVIDER}/{MODEL_ID}")),
+            prompt_tokens: Some(10),
+            cached_tokens: None,
+        });
+
+        // When computing its statistics.
+        let stats = session_stats(&node, Some(&cache()), SignedDuration::ZERO);
+
+        // Then the model reads as provider/model with its cached modality, not
+        // "no model selected".
+        assert_eq!(stats.model, "(openrouter)/anthropic/claude-sonnet-4 <t>");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn model_label_is_no_model_selected_with_no_selection_and_no_ledger_row() {
+        // Given a session with no selected model and nothing recorded.
+        let session = ChatSessionState::new();
+
+        // When computing its statistics.
+        let stats = session_stats(&session, Some(&cache()), SignedDuration::ZERO);
+
+        // Then the model reads as not selected.
+        assert_eq!(stats.model, "no model selected");
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn cwd_display_is_the_session_cwd_shortened() {
         // Given a fresh session on its default cwd.
         let session = session();
@@ -584,6 +629,7 @@ mod tests {
         // Given a tree of one session.
         let tree = TreeStats {
             session_count: 1,
+            member_count: 1,
             ..TreeStats::default()
         };
 
@@ -600,6 +646,7 @@ mod tests {
         // Given a tree of two sessions.
         let tree = TreeStats {
             session_count: 2,
+            member_count: 2,
             ..TreeStats::default()
         };
 
@@ -608,5 +655,107 @@ mod tests {
 
         // Then it does.
         assert!(shown);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn tree_is_shown_for_a_session_whose_only_children_are_decision_records() {
+        // Given a tree of one session and three decision records: one session,
+        // four members.
+        let tree = TreeStats {
+            session_count: 1,
+            member_count: 4,
+            ..TreeStats::default()
+        };
+
+        // When asking whether the bar shows it.
+        let shown = tree_is_shown(&tree);
+
+        // Then it does — the records' cost still has to reach the caller's bar.
+        assert!(shown);
+    }
+
+    /// A decision record as the seed builds one — automated, its first entry
+    /// a `decide` tool call, nested under `parent`, carrying one ledger row —
+    /// keyed by its own id so the tree walk finds it.
+    fn decision_record_under(parent: &SessionId) -> (SessionId, ChatSessionState) {
+        let mut node = ChatSessionState::new();
+        node.set_origin(jinn_session_msg::SessionOrigin::Automated);
+        node.set_parent_session(parent.clone());
+        node.push_entry(ChatEntry::tool_call("tc", "decide", "{}"));
+        node.push_decision_cost(
+            Some(jinn_core_types::DecisionUsage {
+                input_tokens: 300,
+                output_tokens: 20,
+                cost: Some(0.000_01),
+                upstream_cost: None,
+            }),
+            "typesafe/jev-1.14",
+        );
+        let id = node.session_id().clone();
+        (id, node)
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_lone_session_counts_as_one_session() {
+        // Given a tree of one session and nothing else.
+        let parent = session();
+        let parent_id = parent.session_id().clone();
+        let sessions = HashMap::from([(parent_id.clone(), parent)]);
+        let frozen = HashMap::new();
+
+        // When computing the tree's statistics.
+        let stats = tree_stats(&sessions, &frozen, &parent_id, &HashMap::new());
+
+        // Then it is one session and one member.
+        assert_eq!(stats.session_count, 1);
+        assert_eq!(stats.member_count, 1);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn decision_records_are_not_counted_as_sessions() {
+        // Given a session with three decision records under it.
+        let parent = session();
+        let parent_id = parent.session_id().clone();
+        let sessions = HashMap::from([
+            (parent_id.clone(), parent),
+            decision_record_under(&parent_id),
+            decision_record_under(&parent_id),
+            decision_record_under(&parent_id),
+        ]);
+        let frozen = HashMap::new();
+
+        // When computing the tree's statistics.
+        let stats = tree_stats(&sessions, &frozen, &parent_id, &HashMap::new());
+
+        // Then the session count is one — the records are not sessions —
+        // while the member count is four, and their cost still rolled up.
+        assert_eq!(stats.session_count, 1);
+        assert_eq!(stats.member_count, 4);
+        assert!((stats.total_cost - 0.000_03).abs() < 1e-12);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_real_child_still_counts_beside_decision_records() {
+        // Given a session with one real child session and two decision records.
+        let (parent_id, parent, child) = parent_and_child();
+        let child_id = child.session_id().clone();
+        let sessions = HashMap::from([
+            (parent_id.clone(), parent),
+            (child_id, child),
+            decision_record_under(&parent_id),
+            decision_record_under(&parent_id),
+        ]);
+        let frozen = HashMap::new();
+
+        // When computing the tree's statistics.
+        let stats = tree_stats(&sessions, &frozen, &parent_id, &HashMap::new());
+
+        // Then the two sessions count and the two records do not.
+        assert_eq!(stats.session_count, 2);
+        assert_eq!(stats.member_count, 4);
     }
 }

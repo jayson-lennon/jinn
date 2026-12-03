@@ -16,6 +16,7 @@ accept the offer; that choice is theirs.
 | prompts          | `~/.config/jinn/prompts/*.md`     | Prompt templates (`#name` tokens in input)                                                                                                                                         |
 | skills           | `~/.agents/skills/*/SKILL.md`     | Agent skills (project `.agents/skills/` override same-named globals)                                                                                                               |
 | sessions         | `~/.local/share/jinn/sessions.db` | SQLite: sessions, history, search index (leave it to jinn)                                                                                                                        |
+| `state.toml`     | `~/.local/state/jinn/state.toml`  | Machine-managed picks and UI state: last model, reasoning effort, decision model, web theme. Written by pickers, never by hand; no key here is documented as a setting. |
 
 `jinn.toml` is auto-created with a fully commented default on first run.
 Your comments survive every save: jinn patches documents in place.

@@ -15,6 +15,7 @@
 //! other.
 
 pub mod cell;
+pub mod decision;
 pub mod endpoint;
 pub mod entries;
 #[cfg(test)]

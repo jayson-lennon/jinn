@@ -203,10 +203,21 @@ impl ContextSizeActor {
     pub(crate) async fn recalculate(&self) {
         let (session_id, generation_snapshot) = {
             let state = self.state.read();
+            let active = state.session.active_session_id();
+            // A decision record never takes a chat turn, so there is no
+            // chat prompt to size. Assembling one would write a figure
+            // built from tools and a system prompt that were never sent;
+            // its real request is already in its ledger row.
+            if state
+                .try_session(active)
+                .is_some_and(jinn_session_state::ChatSessionState::is_decision_record)
+            {
+                return;
+            }
             (
-                state.session.active_session_id().clone(),
+                active.clone(),
                 state
-                    .try_session(state.session.active_session_id())
+                    .try_session(active)
                     .map(jinn_session_state::ChatSessionState::size_generation),
             )
         };
@@ -467,6 +478,33 @@ mod tests {
                 .context_size()
                 .is_none(),
             "non-active session should not have context_size set"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn recalculate_leaves_a_decision_records_context_size_unset() {
+        // Given a decision record as the active session.
+        let actor = test_actor().await;
+        let mut node = ChatSessionState::new();
+        node.set_origin(jinn_session_msg::SessionOrigin::Automated);
+        node.push_entry(ChatEntry::tool_call("tc_1", "decide", "{}"));
+        let node_id = node.session_id().clone();
+        {
+            let mut state = actor.state.write();
+            state.session.insert(node);
+            assert!(state.session.set_active(node_id));
+        }
+
+        // When recalculating.
+        actor.recalculate().await;
+
+        // Then no chat-prompt figure was written: the record's request is
+        // its ledger row's, not an assembly of tools it never received.
+        let state = actor.state.read();
+        assert!(
+            state.active_session().context_size().is_none(),
+            "a decision record must not have a context_size"
         );
     }
 

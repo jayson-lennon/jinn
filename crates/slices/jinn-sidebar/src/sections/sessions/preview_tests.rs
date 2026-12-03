@@ -162,6 +162,7 @@ fn model_cache_with_context_length(
             id: model_id.to_owned(),
             context_length: Some(context_length),
             input_modalities: jinn_provider_config::InputModalities::text(),
+            output_modalities: jinn_provider_config::OutputModalities::text(),
         }],
     );
     jinn_provider_config::ModelCache {

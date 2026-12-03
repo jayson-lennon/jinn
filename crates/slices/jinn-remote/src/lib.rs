@@ -31,12 +31,17 @@
 //! (`src/remote_cli.rs`), not here: it needs no slice infrastructure,
 //! only the `-msg` contract and the registry file.
 
+pub mod decide;
+pub mod decision_session;
 pub mod delivery;
 pub mod remote_actor;
 pub mod run;
 pub mod run_listener_actor;
 pub mod server;
 mod settle;
+
+#[cfg(test)]
+mod decide_tests;
 
 #[cfg(test)]
 mod remote_tests;
@@ -130,6 +135,19 @@ pub async fn activate(
         personas,
         bus.clone(),
     );
+    // The one production decision handle: the `/decide` route and the
+    // `decide` tool both reach OpenRouter through it. Set before the
+    // listener spawns so no request can arrive first.
+    {
+        let handle = decide::RemoteDecisionHandle::new(
+            services.clone(),
+            run.http.clone(),
+            state.clone(),
+            bus.clone(),
+        );
+        let _ = services.decision.set(handle);
+    }
+
     let system: trouper::system::ActorSystem = host.system().clone();
     let deps = remote_actor::RemoteListenerActorDeps {
         bind,

@@ -236,6 +236,7 @@ fn tool_ctx(
         mcp_coordinator: None,
         canvas_server: None,
         interactive_term: None,
+        decision: None,
         task_spawns: None,
         session_store: Some(store),
         trouper_system: None,

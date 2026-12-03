@@ -77,6 +77,7 @@ async fn ctx_with(
         mcp_coordinator: None,
         canvas_server: None,
         interactive_term: None,
+        decision: None,
         task_spawns: None,
         session_store: None,
         trouper_system: Some(harness.system().clone()),

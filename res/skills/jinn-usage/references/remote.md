@@ -132,6 +132,7 @@ thirty-second script budget kills it.
 | `/sessions` | GET    | Live sessions: `id`, `title`, `phase` (`idle`/`streaming`/`working`/`cancelling`), `bot` |
 | `/send`     | POST   | Deliver a message into a live session; JSON body               |
 | `/run`      | POST   | Run one provider request in a fresh session and wait for the reply; JSON body |
+| `/decide`   | POST   | Ask a decision model typed questions about a state; JSON body; leaves a read-only node |
 
 The port comes from `jinn remote instances` (or the registry); discovery
 runs through jinn. All requests are plain `http://127.0.0.1:<port>/…`.
@@ -219,6 +220,55 @@ turn.
 | `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |
 | `cwd` not absolute, or not a directory | 400 | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory` |
 | The deadline passed           | 504    | (a `RunResponse` with `outcome: canceled`) |
+
+### `/decide` over curl
+
+`POST /decide` asks a **decision model** typed questions about a `state`
+and answers one calibrated result per question — a probability, a pick, or
+a position on a scale. It runs no turn: one call, one answer map. Each
+call leaves a **node** in the session tree — a read-only record of what
+was asked and what answered — nested under the session the
+`X-Jinn-Session` header names, or top-level when it names none. Open it
+to see the call; the status bar names the model that answered. `model` is
+optional; absent, the picked decision model
+(`<leader>sd`) is used. Three question types: `noul` (yes/no), `choice`
+(pick one of `criteria`'s keys), `score` (an index into `criteria`'s
+levels, lowest first).
+
+```bash
+PORT=$(jinn remote instances | awk 'NR==2{print $2}')
+
+curl -s -X POST http://127.0.0.1:$PORT/decide \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "state": "My checkout page shows a blank screen after I click Pay.",
+    "questions": {
+      "is_bug": { "type": "noul", "instructions": "Is the customer reporting a software defect?" },
+      "team":   { "type": "choice", "instructions": "Which team should own this ticket?",
+                  "criteria": { "account": "Login or profile", "payments": "Checkout or billing" } }
+    }
+  }'
+# → {"answers":{"is_bug":{"type":"noul","noul":0.96,"confidence":0.9},
+#               "team":{"type":"choice","choice":"payments","probabilities":{"account":0.07,"payments":0.93}}},
+#    "model":"typesafe/jev-1.14"}
+```
+
+The reply's `model` is the model as OpenRouter names it — the slug without
+jinn's `provider/` prefix. A `model` you send is in `provider/model` form
+(the picker's shape); the route looks it up and sends OpenRouter the slug.
+The chat model reaches the same wire through the `decide` tool.
+
+A question the provider declined comes back as `{"type":"refusal"}` under
+its key — never as a number, so never read a refusal as `0.0`. The same
+`ErrorBody` shape `/run` uses carries every refusal:
+
+| Case                                   | Status | `error`                                          |
+| -------------------------------------- | ------ | ------------------------------------------------ |
+| No `model`, none picked                | 400    | the help sentence, naming `<leader>sd`            |
+| `model` unknown to the registry        | 400    | `unknown model \`…\`: …`                       |
+| `model` not on OpenRouter              | 400    | says decision calls are served by OpenRouter      |
+| The OpenRouter provider has no API key | 400 | names the env var the key is read from           |
+| The provider fails                     | 502    | the upstream's sentence                           |
 
 The bind lives in `jinn.toml` (see `configuration.md` for the path and
 the reload categories; a bind edit takes effect at once):

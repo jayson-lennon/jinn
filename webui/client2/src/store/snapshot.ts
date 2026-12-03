@@ -25,7 +25,7 @@ import { resetDash } from '../dash/dash';
 import { resetCwd } from '../cwd/cwd_state';
 import type { ServerMsg } from '../protocol/protocol';
 import { reloadIfStale } from '../protocol/protocol_version';
-import { markSeenOnSnapshot, saveLastSeen } from '../rail/last_seen';
+import { viewedRowIsReadOnly, markSeenOnSnapshot, saveLastSeen } from '../rail/last_seen';
 
 /** The session the most recent `session_meta` named, as that frame saw it.
  *
@@ -67,6 +67,13 @@ export function applySessionMeta(
   viewedSession = msg.session_id;
   store.set((s) => {
     s.sessionId = msg.session_id;
+    // The rows arrived in the `sessions` frame before this one, when no
+    // session was viewed yet; the viewed session's read-only fact is read
+    // off them here, inside the setter, against the rows as the store
+    // now holds them.
+    s.sessionReadOnly =
+      msg.session_id !== null &&
+      viewedRowIsReadOnly(msg.session_id, s.sessions, s.library);
     s.phase = msg.phase.phase;
     s.queueLen = msg.phase.queue_len;
     s.modelLabel = msg.model_label;

@@ -27,7 +27,9 @@ use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
 use jinn_kernel::common::state::State;
 use jinn_provider_config::ModelCache;
 use jinn_provider_config::ProviderRegistry;
-use jinn_provider_config::{InputModalities, Modality, ModelInfo, ProvidersConfig};
+use jinn_provider_config::{
+    InputModalities, Modality, ModelInfo, OutputModalities, ProvidersConfig,
+};
 use jinn_provider_selection_msg::endpoint::EndpointEntry;
 use jinn_provider_selection_msg::{
     LoadEndpointPickerEntries, LoadProviderPickerEntries, ModelCacheLoaded, ModelCacheStored,
@@ -198,6 +200,7 @@ impl MsgHandler<ProviderSwitch> for ProviderActor {
 impl MsgHandler<LoadProviderPickerEntries> for ProviderActor {
     async fn handle(&mut self, _msg: &LoadProviderPickerEntries, _ctx: &mut MsgCtx<'_>) {
         self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
     }
 }
 
@@ -256,6 +259,42 @@ impl ProviderActor {
 
     /// LoadProviderPickerEntries: reload the provider picker entries from
     /// the current model cache + registry.
+    /// Re-seeds the decision-model picker's rows from the current cache
+    /// and pick, keeping any filter the user has typed — so a picker left
+    /// open through a `<c-r>` refresh fills in place.
+    ///
+    /// The cell is resolved from the registry rather than carried as a
+    /// dep: the decision picker activates on its own, and this actor
+    /// must not depend on that call's order. With the cell absent (a test
+    /// registry), this is a no-op.
+    fn handle_reload_decision_picker(&self) {
+        let Some(cell) = self
+            .deps
+            .services
+            .slices
+            .reader::<jinn_provider_selection_msg::decision::DecisionPickerState>(
+            &jinn_provider_selection_msg::decision::decision_picker_slot(),
+        ) else {
+            return;
+        };
+        let (theme, active) = {
+            let s = self.state.read();
+            (
+                s.frontend.theme.clone(),
+                s.frontend.app_state.decision_model.clone(),
+            )
+        };
+        let cache = self.model_cache();
+        cell.update(|picker| {
+            crate::decision_picker_actions::refresh(
+                picker,
+                cache.as_ref(),
+                active.as_deref(),
+                &theme,
+            );
+        });
+    }
+
     fn handle_load_provider_picker_entries(&self) {
         let (model_cache, theme, model_selection, alloy_mode) = {
             let s = self.state.read();
@@ -304,6 +343,7 @@ impl ProviderActor {
         self.deps.services.provider_registry.merge_cache(&cache);
         self.store_model_cache(cache);
         self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&event.session_id);
             session.push_entry(jinn_core_types::ChatEntry::transient(
@@ -338,6 +378,7 @@ impl ProviderActor {
         self.deps.services.provider_registry.merge_cache(&cache);
         self.store_model_cache(cache);
         self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
         // Same post-write ordering as the refresh path: the web UI's
         // push must not precede the cell write it answers.
         self.publish_after_cache_write().await;
@@ -655,6 +696,7 @@ fn apply_config_overrides(cache: &mut ModelCache, config: &ProvidersConfig) {
                         context_length: block_ctx,
                         input_modalities: parse_modalities(info.input_modalities.as_deref())
                             .unwrap_or_else(InputModalities::text),
+                        output_modalities: OutputModalities::text(),
                     });
                 }
             }
@@ -687,6 +729,7 @@ fn inject_block_level_static_models(
                 id: id.clone(),
                 context_length: entry.context_length,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             });
         }
     }
@@ -730,8 +773,8 @@ mod tests {
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_kernel::common::state::State;
     use jinn_provider_config::{
-        InputModalities, Modality, ModelCache, ModelInfo, ProviderEntry, ProviderRegistry,
-        ProvidersConfig,
+        InputModalities, Modality, ModelCache, ModelInfo, OutputModalities, ProviderEntry,
+        ProviderRegistry, ProvidersConfig,
     };
     use jinn_provider_selection_msg::{ProviderCell, provider_state_slot};
     use jinn_testutil::bus_harness::{Recorder, TestHarness, await_recorded};
@@ -881,6 +924,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: ctx,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -926,6 +970,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1032,6 +1077,7 @@ mod tests {
                 id: "zai-1.5".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1072,6 +1118,7 @@ mod tests {
                     id: "llama3".to_owned(),
                     context_length: Some(8192),
                     input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
                 }],
             )]),
             errors: std::collections::HashMap::new(),
@@ -1138,6 +1185,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: Some(8192),
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1167,6 +1215,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1196,6 +1245,7 @@ mod tests {
                 id: "llama3".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let event = ModelsRefreshed {
@@ -1248,6 +1298,7 @@ mod tests {
                 id: "zai-1.5".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -1411,6 +1462,7 @@ mod tests {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -1467,6 +1519,7 @@ mod tests {
                 id: "mistral".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.last_updated_at = Some(jiff::Timestamp::now());
@@ -1519,6 +1572,7 @@ mod tests {
                 id: "glm-5.1".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1545,6 +1599,7 @@ mod tests {
                 id: "gpt-4o".to_owned(),
                 context_length: Some(100_000),
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1571,6 +1626,7 @@ mod tests {
                 id: "my-custom-llama".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1596,6 +1652,7 @@ mod tests {
                 id: model_id.to_owned(),
                 context_length,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         )
     }
@@ -1651,6 +1708,7 @@ mod tests {
                 id: "glm-5.1".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         cache.entries.insert(
@@ -1659,6 +1717,7 @@ mod tests {
                 id: "claude-sonnet-4-20250514".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
 
@@ -1690,6 +1749,7 @@ mod tests {
                 id: "xiaomi/mimo-v2.5".to_owned(),
                 context_length: None,
                 input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
             }],
         );
         let mut models_dev = jinn_provider_config::ModelsDevData::new();

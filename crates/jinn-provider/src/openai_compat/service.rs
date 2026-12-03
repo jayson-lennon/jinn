@@ -105,6 +105,31 @@ impl OpenAiCompatibleService {
         .await
     }
 
+    /// [`Self::list_models`] with `query` appended to the listing URL.
+    ///
+    /// Discovery uses this for OpenRouter's decision models, which the
+    /// default listing omits: `("output_modalities", "decisions")` asks for
+    /// them, and each returned entry is stamped with its listing's
+    /// `architecture.output_modalities`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LlmServiceError::Provider`] on HTTP or parse errors.
+    pub async fn list_models_with_query(
+        &self,
+        query: &[(&str, &str)],
+    ) -> Result<Vec<ModelInfo>, Report<LlmServiceError>> {
+        models::list_models_with_query(
+            &self.client,
+            &self.base_url,
+            self.config.models_endpoint,
+            &self.api_key,
+            &self.config.custom_headers,
+            query,
+        )
+        .await
+    }
+
     /// Build and send a streaming chat completion request, returning the raw response.
     async fn send_streaming_request(
         &self,

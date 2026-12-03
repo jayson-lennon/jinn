@@ -4100,6 +4100,7 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-provider",
  "jinn-session-history-msg",
+ "jinn-session-msg",
  "jinn-session-state",
  "jinn-session-store-msg",
  "jinn-skills",
@@ -4374,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "jinn-discord-msg"
-version = "0.0.0"
+version = "1.36.0"
 dependencies = [
  "jinn-core-types",
  "jinn-slices",
@@ -5138,6 +5139,7 @@ dependencies = [
 name = "jinn-remote"
 version = "1.36.0"
 dependencies = [
+ "async-trait",
  "axum",
  "ctor 0.8.0",
  "error-stack",
@@ -5152,6 +5154,7 @@ dependencies = [
  "jinn-mcp-msg",
  "jinn-persona-msg",
  "jinn-preferences-config",
+ "jinn-provider",
  "jinn-provider-config",
  "jinn-remote-msg",
  "jinn-session-init-msg",
@@ -5163,6 +5166,7 @@ dependencies = [
  "jinn-slices",
  "jinn-testutil",
  "marked-path",
+ "mockito",
  "parking_lot",
  "reqwest 0.12.28",
  "rstest",
@@ -5692,6 +5696,7 @@ dependencies = [
  "jinn-cwd-msg",
  "jinn-kernel",
  "jinn-provider-config",
+ "jinn-session-msg",
  "jinn-session-state",
  "jinn-slices",
  "jinn-status-bar-msg",
@@ -5714,6 +5719,7 @@ dependencies = [
  "jinn-core-types",
  "jinn-provider-config",
  "jinn-provider-selection-msg",
+ "jinn-session-msg",
  "jinn-session-state",
  "jinn-slices",
  "jinn-token-count-msg",

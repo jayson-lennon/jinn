@@ -13,6 +13,8 @@ pub mod directory_lister_actor;
 pub mod element;
 pub mod intent;
 pub mod key_hook;
+#[cfg(test)]
+mod read_only_tests;
 pub mod routes;
 pub(crate) mod token;
 pub mod validator;

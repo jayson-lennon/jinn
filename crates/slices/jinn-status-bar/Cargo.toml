@@ -26,6 +26,7 @@ marked-path.workspace = true
 rstest = { workspace = true }
 tokio = { workspace = true }
 jinn-testutil = { workspace = true }
+jinn-session-msg = { workspace = true }
 dirs = { workspace = true }
 # The render tests derive their cwd fixture from a tempdir, so no absolute
 # path literal ships in test code.

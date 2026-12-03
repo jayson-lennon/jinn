@@ -7,10 +7,10 @@ use crate::tool_types::ToolContext;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition};
 
 use super::{
-    BoxedToolFuture, bash, bot_tools, canvas, capabilities, edit, get_time, grep, interactive_term,
-    interactive_term_kill, interactive_term_send, load_bot, read, read_image, restart_mcp,
-    run_lifecycle, save_plan, session_fetch, session_search, skill, spawn_subagent, tell_session,
-    write,
+    BoxedToolFuture, bash, bot_tools, canvas, capabilities, decide, edit, get_time, grep,
+    interactive_term, interactive_term_kill, interactive_term_send, load_bot, read, read_image,
+    restart_mcp, run_lifecycle, save_plan, session_fetch, session_search, skill, spawn_subagent,
+    tell_session, write,
 };
 
 /// A built-in tool entry: its definition paired with its execute function,
@@ -68,6 +68,11 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
         (
             get_time::definition(),
             get_time::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
+            false,
+        ),
+        (
+            decide::definition(),
+            decide::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
         (
@@ -276,6 +281,7 @@ mod tests {
         );
         for required in [
             "get_time",
+            "decide",
             "bash",
             "read",
             "read_image",

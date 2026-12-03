@@ -134,6 +134,10 @@ export interface SessionRow {
    *  per level under a listed parent. Always 0 for a library row — that
    *  list is flat. An older server omits it, so read it as `?? 0`. */
   depth: number;
+  /** Whether the session is a record the user opens to read and never
+   *  types into — the record of a decision call. The page disables the
+   *  composer for it. An older server omits it, so read it as `?? false`. */
+  read_only?: boolean;
 }
 
 /** The kind of session a row is, as the core's origin spells it. */
@@ -325,6 +329,10 @@ export interface TreeStats {
 /** Every figure the terminal status bar shows for the session, pre-formatted.
  *  The wire frame adds `session_id`; the page keeps only the figures. */
 export interface SessionStats {
+  /** `true` for a decision record: the page shows only the tokens, the
+   *  cost and the model, the terminal bar's own rule. Absent from an older
+   *  server's frame, which reads as a conversation. */
+  is_record?: boolean;
   cwd: string;
   cache_hit_percent: number | null;
   tokens_sent: string;

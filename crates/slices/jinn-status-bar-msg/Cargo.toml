@@ -22,6 +22,8 @@ serde = { workspace = true }
 [dev-dependencies]
 # The figure's tests stamp a token record with a real timestamp.
 rstest = { workspace = true }
+# The tree tests build a decision record, whose origin lives here.
+jinn-session-msg = { workspace = true }
 
 [lints]
 workspace = true

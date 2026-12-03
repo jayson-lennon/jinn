@@ -114,8 +114,13 @@ pub struct TreeAggregateStats {
     pub total_cost: f64,
     /// Total turns across all sessions in the tree.
     pub total_turns: u32,
-    /// Number of sessions in the tree.
+    /// Number of sessions in the tree. A decision record is not a session
+    /// and is not tallied here, though it is a member (see `member_count`).
     pub session_count: usize,
+    /// Number of members in the tree: every session plus every decision
+    /// record. This is whether there is a tree to aggregate at all;
+    /// `session_count` is how many of its members are sessions.
+    pub member_count: usize,
     /// Effective sent total (provider-reported prompt_tokens else estimate).
     pub effective_sent: u64,
     /// Sum of provider-reported prompt_tokens over measured turns.

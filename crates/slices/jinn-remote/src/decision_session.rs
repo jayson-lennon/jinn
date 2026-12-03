@@ -1,0 +1,148 @@
+//! Seeding a decision call as a session node — the one place a call
+//! becomes a thing a user can open.
+//!
+//! A decision call has no conversation in it, but it has a request, an
+//! answer, a model, a latency, and a cost, and those are worth reading.
+//! The node reuses the model jinn already has for script-fired,
+//! non-chattable work: an [`SessionOrigin::Automated`] session nested under
+//! its caller — the chat session whose `decide` tool ran, the session a
+//! script's `X-Jinn-Session` header names, or top-level for a bare
+//! `/decide`. Its transcript is the request and the reply as a
+//! `ToolCall`/`ToolResult` pair, and its cost is one ledger row on the
+//! node, so it rolls into the caller's and the tree's totals through the
+//! existing summing without a second aggregation path.
+//!
+//! The insert happens before `SessionCreated` is published, every time —
+//! the same ordering `spawn_subagent` follows, because an event that
+//! expects the node must never arrive before the node exists. The node
+//! takes no turn, and a turn's end is what persists a session, so the seed
+//! publishes `PersistSession` itself.
+
+use jinn_core_types::SessionProfile;
+use jinn_core_types::chat_entry::ChatEntry;
+use jinn_core_types::decision::{DecisionCall, DecisionCallSource, render_answers};
+use jinn_core_types::{SessionId, ToolCallId, ToolResultStatus};
+use jinn_kernel::State;
+use jinn_session_lifecycle_msg::SessionCreated;
+use jinn_session_msg::SessionOrigin;
+use jinn_session_state::ChatSessionState;
+use jinn_session_store_msg::PersistSession;
+use jinn_slices::bus::BusService;
+use marked_path::Absolute;
+use marked_path::MarkedPathBuf;
+
+/// The name on the node's `ToolCall` and `ToolResult` entries — the tool
+/// the chat model called, or the capability a script invoked.
+pub const DECISION_ENTRY_NAME: &str = "decide";
+
+/// The request half of the transcript, as the caller wrote it.
+fn request_text(call: &DecisionCall) -> String {
+    serde_json::json!({ "state": call.state, "questions": call.questions }).to_string()
+}
+
+/// The reply half of the transcript: the answers, and nothing else. The
+/// call's model, tokens and cost are the status bar's to show, from the
+/// ledger row — a transcript entry carries no per-entry cost.
+fn reply_text(call: &DecisionCall) -> String {
+    render_answers(&call.answers)
+}
+
+/// Builds the node: automated, nested under `caller`, titled after its
+/// first question, holding the request and the reply as its two entries,
+/// and the call's cost as a ledger row.
+fn build_node(
+    cwd: &MarkedPathBuf<Absolute>,
+    call: &DecisionCall,
+    caller: Option<SessionId>,
+) -> ChatSessionState {
+    let mut node = ChatSessionState::new_with_profile(SessionProfile::default());
+    node.set_origin(SessionOrigin::Automated);
+    if let Some(parent) = caller {
+        node.set_parent_session(parent);
+    }
+    node.set_bare_system_prompt(true);
+    node.set_title(title_for(call));
+    node.set_cwd(cwd.clone());
+    node.mark_interacted();
+    let id = ToolCallId::new(format!("decide_{}", node.session_id()));
+    node.push_entry(ChatEntry::tool_call(
+        id.clone(),
+        DECISION_ENTRY_NAME,
+        request_text(call),
+    ));
+    node.push_entry(ChatEntry::tool_result(
+        id,
+        DECISION_ENTRY_NAME,
+        reply_text(call),
+        ToolResultStatus::Success,
+    ));
+    node.push_decision_cost(call.usage.clone(), &call.served_model);
+    node
+}
+
+/// The node's title: its first question key. The model that served the
+/// call is the status bar's to name, from the ledger row — not the title's.
+fn title_for(call: &DecisionCall) -> String {
+    let key = call
+        .questions
+        .keys()
+        .next()
+        .map_or_else(|| "decision".to_owned(), Clone::clone);
+    format!("decide: {key}")
+}
+
+/// Links the caller to the node. Only a `Tool` call touches the caller:
+/// it is linked, by `tool_call_id`, to the `ToolCall` entry the orchestrator
+/// already recorded there — the node is where that call's child lives.
+/// A `Script` or `Route` call writes nothing to the caller's transcript: it
+/// was not the model's tool use, so it is not a transcript event. The node
+/// still hangs under the caller in the tree, which is where it is found.
+fn link_caller(
+    map: &mut jinn_session_state::SessionMap,
+    call: &DecisionCall,
+    caller: Option<&SessionId>,
+    tool_call_id: Option<&ToolCallId>,
+    node_id: &SessionId,
+) {
+    let Some(parent) = caller.and_then(|id| map.get_mut(id)) else {
+        return;
+    };
+    if call.source == DecisionCallSource::Tool
+        && let Some(tool_call_id) = tool_call_id
+    {
+        parent.link_child_to_tool_call(tool_call_id, node_id);
+    }
+}
+
+/// Builds the node for `call`, nests it under `caller` (top-level when
+/// `None`), links the caller to it, announces it, and returns its id.
+pub async fn seed_decision_session(
+    state: &State,
+    bus: &BusService,
+    cwd: &MarkedPathBuf<Absolute>,
+    call: &DecisionCall,
+    caller: Option<SessionId>,
+    tool_call_id: Option<&ToolCallId>,
+) -> SessionId {
+    let node = build_node(cwd, call, caller.clone());
+    let node_id = node.session_id().clone();
+    state.with_session(|view| {
+        let map = view.session.map();
+        map.insert(node);
+        link_caller(map, call, caller.as_ref(), tool_call_id, &node_id);
+    });
+
+    bus.publish(SessionCreated {
+        session_id: node_id.clone(),
+        cwd: cwd.clone(),
+    })
+    .await;
+    // A node takes no turn, and a turn's end is what persists a session —
+    // so the seed persists it itself, or a restart would lose the record.
+    bus.publish(PersistSession {
+        session_id: node_id.clone(),
+    })
+    .await;
+
+    node_id
+}

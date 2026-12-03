@@ -25,6 +25,10 @@ pub mod tell_session;
 mod bot_tools_tests;
 
 #[cfg(test)]
+#[path = "decide_tests.rs"]
+mod decide_tests;
+
+#[cfg(test)]
 #[path = "load_bot_tests.rs"]
 mod load_bot_tests;
 
@@ -36,6 +40,7 @@ mod run_lifecycle_tests;
 #[path = "tell_session_tests.rs"]
 mod tell_session_tests;
 
+pub mod decide;
 pub mod edit;
 pub(crate) mod file_locks;
 pub mod get_time;
