@@ -848,7 +848,14 @@ fn apply_completion_entries(
 /// Puts history back when a provider error refused an adopted Freehand
 /// transcript edit, and re-writes the file to the last export. Pure on the
 /// session, so it runs under the completion fold's write lock.
+///
+/// Only an error that says the request itself was refused counts. An auth
+/// or quota failure is about the account, not the edit: reverting there
+/// would throw away a valid edit and still leave the session stuck.
 fn revert_rejected_transcript_edit(session: &mut ChatSessionState) {
+    if !request_was_refused(session) {
+        return;
+    }
     let Some(pre_edit) = session.transcript_mut().take_pre_edit() else {
         return;
     };
@@ -862,6 +869,33 @@ fn revert_rejected_transcript_edit(session: &mut ChatSessionState) {
         path.as_ref().map(marked_path::MarkedPathBuf::as_ref),
     );
 }
+
+/// Whether the last history entry is an error that blames the request —
+/// the two deterministic refusals the transcript protocol reverts on: a
+/// malformed message array, or one too long for the model's context. Every
+/// other error (auth, quota, an unreachable provider) leaves an adopted
+/// edit alone.
+fn request_was_refused(session: &ChatSessionState) -> bool {
+    let Some(last) = session.history().last() else {
+        return false;
+    };
+    let ChatEntryKind::Error(text) = &last.kind else {
+        return false;
+    };
+    REQUEST_REFUSED_MARKERS
+        .iter()
+        .any(|marker| text.contains(marker))
+}
+
+/// Substrings of an error entry that mean the provider refused the request
+/// body: the in-stream error types the OpenAI-compatible dialect reports as
+/// deterministic, and the HTTP statuses jinn's own classifier attaches.
+const REQUEST_REFUSED_MARKERS: &[&str] = &[
+    "invalid_request_error",
+    "context_length_exceeded",
+    "HTTP 400",
+    "HTTP 413",
+];
 
 /// Derives a turn's outcome from the session's last history entry.
 ///

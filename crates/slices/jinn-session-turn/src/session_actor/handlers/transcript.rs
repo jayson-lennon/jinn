@@ -533,6 +533,16 @@ mod tests {
         }
     }
 
+    /// Pushes the error entry the inference actor pushes before a
+    /// `StreamCompleted(Error)`: the gate reads this text.
+    fn push_provider_error(state: &State, text: &str) {
+        let session_id = state.read().session.active_session_id().clone();
+        state.with_session(|view| {
+            let session = view.session.map().get_or_create(&session_id);
+            session.push_entry(ChatEntry::error(text));
+        });
+    }
+
     /// Drives the session to a streaming turn whose file carries an adopted
     /// edit (the tool result shortened to "short"), with the pre-edit
     /// history held. Returns the session id, the file path, and the
@@ -579,6 +589,10 @@ mod tests {
         // Given a Freehand session whose adopted edit the provider refused.
         let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
         let (session_id, _path, before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
+        push_provider_error(
+            &state,
+            "LLM stream error: Provider… test HTTP 400… bad tool_call_id",
+        );
         let event = completion(
             &actor,
             &session_id,
@@ -589,12 +603,14 @@ mod tests {
         // When the non-retryable error settles.
         actor.on_stream_completed(&event).await;
 
-        // Then history is the pre-edit history again, above the revert's
-        // error entry. (The provider's own error entry is the inference
-        // actor's push, upstream of this handler, and is not seeded here.)
+        // Then history is the pre-edit history, above the revert's error
+        // entry. The provider's own error entry sat after the exported span,
+        // so the restore replaces it too: the model reads one line, the
+        // revert's, which says what happened.
         let history = state.read().session.active_session().history().to_vec();
         let tail = history.len() - 1;
         assert_eq!(texts(&history[..tail]), before, "{history:?}");
+        assert_eq!(history.len(), before.len() + 1, "{history:?}");
         assert!(
             matches!(&history[history.len() - 1].kind, ChatEntryKind::Error(text) if text.contains("rejected by the provider"))
         );
@@ -624,6 +640,7 @@ mod tests {
             .last_export
             .clone()
             .expect("an export was recorded");
+        push_provider_error(&state, "LLM stream error: context_length_exceeded");
         let event = completion(
             &actor,
             &session_id,
@@ -667,6 +684,50 @@ mod tests {
                 .transcript()
                 .pre_edit
                 .is_none()
+        );
+    }
+
+    #[rstest::rstest]
+    #[case("LLM stream error: Provider… test HTTP 401… invalid_api_key")]
+    #[case("LLM stream error: insufficient_quota")]
+    #[case("LLM stream error: test HTTP 404… model not found")]
+    #[case("LLM stream error: LLM provider error")]
+    #[tokio::test]
+    async fn an_account_or_transport_error_leaves_the_adopted_edit_alone(#[case] error: &str) {
+        // Given a Freehand session whose adopted edit is awaiting the verdict.
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, path, _before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
+        let edited_file = std::fs::read_to_string(&path).expect("file");
+        push_provider_error(&state, error);
+        let event = completion(
+            &actor,
+            &session_id,
+            jinn_inference_msg::StreamCompletedReason::Error,
+            false,
+        );
+
+        // When the non-retryable error settles.
+        actor.on_stream_completed(&event).await;
+
+        // Then the edit stands: history still edited, file untouched, no revert entry.
+        let state = state.read();
+        let session = state.session.active_session();
+        assert!(
+            texts(session.history()).iter().any(|t| t == "short"),
+            "{:?}",
+            texts(session.history())
+        );
+        assert!(
+            !std::fs::read_to_string(&path)
+                .expect("file")
+                .ne(&edited_file)
+        );
+        assert!(
+            !texts(session.history())
+                .iter()
+                .any(|t| t.contains("rejected by the provider")),
+            "no revert entry: {:?}",
+            texts(session.history())
         );
     }
 
