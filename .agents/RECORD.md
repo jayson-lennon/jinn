@@ -23,20 +23,25 @@ Read this file before you propose work on a task.
 - **Factual.** Say how things are _now_. Never future intent ("we will...", "should..."). Each line is the _current state_ of the application.
 - **Durable.** Every line must survive a routine change. Apply the **rename test**: if the codebase renamed this thing tomorrow (a config key, a crate, a type, an actor, an event, a schema version), would the line be false? If yes, it describes today's source tree, not the application. Delete it.
 - **Scoped.** Name what each line applies to: the repo, the app, the frontend, or a named subsystem. An unscoped fact ("uses Fossil") is ambiguous. Is that the repo, or the app's supported VCS list? Always disambiguate.
-- **High-level.** One or two sentences at most. Capture the decisions and facts a reader needs, not implementation details.
+- **High-level.** Capture the decision or fact a reader needs, not implementation details.
 - **Single tag.** Each line starts with exactly one subsystem tag: `- (tools) The bash tool runs...`. One line, one tag. This keeps the tag count meaningful: a tag that grows large is over-specified, or should be split. If you cannot decide between two tags, that is a signal to **re-evaluate the line**, not to assign both. Use `(tag)` rather than `[tag]` so the line does not read as a task checkbox.
 - **Tag subsystem scope.** The right tag is not always obvious. Pick from the existing tags, or from a related subsystem. When a tag grows large, decide from its content whether it should be a new subsystem. Subsystems often form after the fact, so re-tagging existing lines is fine.
-- **Singular concept.** One line, one sentence, one concept. Prefer more lines over one crowded line.
-- **Because.** Every line ends with `BECAUSE: <one sentence>`: why the fact holds, from the dialogue that established it. Not history. The because clause is exempt from the one-sentence budget. The fact before it is not.
+- **ONE LINE, ONE FACT.** An entry states one thing. A line that needs "and", "while", or "which" to carry a second fact is two entries. Write both.
+- **THE FACT IS AT MOST 20 WORDS.** The fact is the text between the tag and `BECAUSE:`. A word is a whitespace-separated token; a hyphenated or `snake_case` form is one word. If the fact does not fit in 20 words, it is more than one fact: split it.
+- **THE BECAUSE IS AT MOST 20 WORDS.** The because is the text after `BECAUSE:`, and it is one sentence. It states the reason the fact holds, settled in the dialogue that produced the entry. It is never history ("we originally used X") and never a restatement of the fact.
+- **NO PACKING TRICKS.** A semicolon, an em dash, a parenthetical, or a comma-separated list inside a fact is a second fact wearing a disguise. Each becomes its own line. A fact is read in one breath; a because is read in one breath.
+- **Every line carries its why.** The entry is `<fact>. BECAUSE: <why>.` A line written before this rule has no because and keeps none; never invent one for it.
 
 ## Templates
 
 | Pattern     | Form                                                                             | Example                                                                                                                                                                              |
 | ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| State       | `[Scope] currently [does X / is Y]. BECAUSE: <why>.`                             | "(TUI) The TUI's first screen at startup is the chat screen. BECAUSE: startup always resumes or creates a session, so no landing screen is needed."                                  |
-| Persistence | `[Scope] persists [what] to [where]. BECAUSE: <why>.`                            | "(sessions) Sessions persist to SQLite. BECAUSE: one embedded file, no server, transactional."                                                                                       |
-| Flow        | `[Input/event] is handled by [actor/subsystem], which [action]. BECAUSE: <why>.` | "(tools) File edits route through the `edit` tool, which requires a unique match or `replace_all`. BECAUSE: a non-unique match must fail loudly, not edit an arbitrary occurrence."  |
-| Boundary    | `[Scope] is bounded by [constraint]. BECAUSE: <why>.`                            | "(projects) Project discovery walks ancestors until a VCS root or `$HOME`, whichever comes first. BECAUSE: a repo under `$HOME` must not swallow the home directory as one project." |
+| State       | `[Scope] currently [does X / is Y]. BECAUSE: <why>.`                             | "(TUI) The TUI's first screen at startup is the chat screen, never a landing page. BECAUSE: startup always resumes or creates a session, so no landing screen is ever needed."         |
+| Persistence | `[Scope] persists [what] to [where]. BECAUSE: <why>.`                            | "(sessions) Sessions and chat history persist to one SQLite database under the user's data directory. BECAUSE: one embedded file needs no server and makes every save transactional for free." |
+| Flow        | `[Input/event] is handled by [actor/subsystem], which [action]. BECAUSE: <why>.` | "(tools) File edits route through the `edit` tool, which requires a unique match or `replace_all`. BECAUSE: a non-unique match must fail loudly rather than edit an occurrence nobody chose." |
+| Boundary    | `[Scope] is bounded by [constraint]. BECAUSE: <why>.`                            | "(projects) Project discovery walks ancestors until a VCS root or `$HOME`, whichever comes first. BECAUSE: a repo under `$HOME` must not swallow the whole home directory as one project." |
+
+Every example fits the rule: fact at most 20 words, because at most 20 words. Read one aloud; that is the length.
 
 ## Absence
 
@@ -47,995 +52,1518 @@ A missing record, or an area with no line, means the list has nothing there yet.
 Entries are added or amended **only with human approval**, and a plan or contract that a human approved, and that lists them, is that approval. Write them when the work is done.
 
 ---
-
-- (context) Outgoing context assembly converts history entries to messages directly; a final tripwire validator drops any invalid tool loop with a tracing warning instead of sending invalid sequencing.
-- (arch) All actors run on the trouper runtime, and schema-id-tagged messages route through BusService on trouper topics without bridge relays.
-- (slices) Slice integration uses each slice's activation function from composition, with activation owning the slice's actors, routes, and views.
-- (slices) Slice activation crates and their paired `-msg` contract crates live under `crates/slices/`; shared and kernel-adjacent crates live under `crates/`.
-- (slices) A slice reads its `jinn.toml` section through the configuration layer via its own Configurable impl; defaults are supplied by the slice type, and an absent section reads as its Default.
-- (arch) The `IntentHandler` mutates `AppState` directly and returns commands; it never touches external services or emits events.
-- (arch) User input flows through a `Keymap` that produces an `Intent`; the `IntentHandler` handles intents synchronously, dispatching slice-owned dynamic intents to their registered route rows and its match block to the remaining kernel intents.
-- (arch) `AppState` is the shared state; the frontend writes user input, domain actors write their owned fields, and the TUI renderer reads it on each tick.
-- (context) jinn has no memory subsystem by decision: durable cross-session facts are carried by AGENTS.md/CLAUDE.md files, personas, and skills; cross-session recall is via the `session_search` and `session_fetch` tools; planning state is carried by pinned plan files.
-- (context) A forced system-prompt override replaces all generated system sections; pinned history entries remain conversation messages regardless of override.
-- (context) Context assembly builds the system prompt from dedicated per-section builders in fixed order: the static `_static.md` section, persona body, project context files, tool context, skills block, then current date and working directory unless the session omits env chrome; empty sections are omitted, and a session that omits env chrome with nothing else assembles an empty system prompt. BECAUSE: every section is content-driven except the two harness-authored tail lines, and the flag is the one way to ask for a literally empty prompt.
-- (context) A session's `bare_system_prompt` flag is persisted with the session, so a reloaded session assembles the same system prompt it was built with. BECAUSE: a prompt-affecting property that lived only in memory would silently change the prompt on reload.
-- (context) The assembled system prompt travels as an explicit field through dispatch and provider requests; the message array carries only chat history, and provider request builders never extract content from it.
-- (context) System-kind chat entries ride in LLM context as `[System]`-prefixed `User` messages in conversation order (when pinned or forced-include), never inside the system prompt.
-- (context) Context assembly partitions history into top, bottom, and working outgoing groups while preserving assistant tool-call/tool-result loops as atomic units.
+- (context) Context assembly converts entries to messages, then a tripwire validator drops invalid tool loops with a warning.
+- (arch) All actors run on the trouper runtime.
+- (arch) Schema-id-tagged messages route through BusService on trouper topics without bridge relays.
+- (slices) Slice integration uses each slice's composition-sourced activation, which owns the slice's actors, routes, and views.
+- (slices) Slice activation and `-msg` contract crates live under `crates/slices/`, shared and kernel-adjacent crates under `crates/`.
+- (slices) Slices read `jinn.toml` sections through configuration via Configurable, absent sections default to slice type Default.
+- (arch) `IntentHandler` directly mutates `AppState` and returns commands, never touching external services or emitting events.
+- (arch) `Keymap` maps user input to `Intent`, `IntentHandler` synchronously dispatches dynamic intents to route rows and kernel intents via match block.
+- (arch) `AppState` is shared state: frontend writes user input, domain actors write owned fields, TUI renderer reads it each tick.
+- (context) jinn has no memory subsystem by decision.
+- (context) jinn carries durable cross-session facts in AGENTS.md and CLAUDE.md files, personas, and skills.
+- (context) jinn uses `session_search` and `session_fetch` tools for cross-session recall.
+- (context) jinn carries planning state in pinned plan files.
+- (context) A forced system-prompt override replaces all generated system sections.
+- (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
+- (context) Context assembly builds the system prompt from ordered per-section builders, omitting empty sections.
+- (context) The assembled system prompt travels as an explicit field through dispatch and provider requests.
+- (context) Message array carries only chat history, and provider request builders never extract content from it.
+- (context) System-kind chat entries ride in context as `[System]`-prefixed `User` messages in order when pinned or forced-included, never in system prompt.
+- (context) Context assembly partitions history into top, bottom, and working groups, preserving tool-call/result loops atomically.
 - (context) Task-list tool results include the next-step line.
-- (context) Context assembly inserts only pin and working-history messages; there is no synthetic task-list snapshot injection.
-- (attachments) `@path` image resolution degrades on missing-file or non-image outcomes (token stays literal, turn dispatches); only a recognizable image failing conversion hard-blocks.
-- (attachments) A user entry carrying attachments is blocked unless the active model is confirmed image-capable via the model cache, models.dev, or an explicit [[providers.model_info]] input_modalities declaration — unknown models are blocked, not allowed.
-- (attachments) `@path` tokens in user entries are colored by resolution outcome in the chat render: green when attached as an image, red when degraded (missing file or not an image).
-- (attachments) The attachment gate honors an image modality declared via [[providers.model_info]] input_modalities even when no model cache exists yet. BECAUSE: the gate's blocked-entry text names providers.toml as the lever, so the lever must work before the first model refresh seeds the cache.
-- (context) `#name` prompt-template tokens in user text expand to the template body; both token kinds are consumed in a second expansion pass.
-- (context) `@path` tokens resolve to `file://` URIs against cwd/home when the file is a readable image; otherwise the token is left as literal text.
-- (dashboard) The dashboard tab renders each actor's runtime lifecycle as its own State word (running/idle/escalated/crashed), removing the row on a `Normal` or `Shutdown` stop.
-- (dashboard) The runtime's actor-census announcement is the only writer of a dashboard row's State; a feature publishing `ServiceStatusUpdate` cannot set a lifecycle, so no feature can contradict the runtime's verdict on whether an actor is alive.
-- (dashboard) The dashboard's row order is sorted by lifecycle severity then note tone, worst first, and the cursor is a clamped positional index into that order.
-- (dashboard) The dashboard's scroll offset is derived per frame from the cursor and viewport height, placing the cursor at the viewport centre rather than nudging it into view.
-- (dashboard) The Notes column renders only the owning feature's status message; a feature colours it through `ServiceStatusUpdate::note_tone`, which the view maps to a theme token.
-- (slices) Render slices live in per-slice typed cells behind the `Slices` facade; the owning actor, renderer, and intent router share typed handles to the registered cell.
-- (pickers) Each picker is owned by the slice that owns its domain; the picker's state lives in a slice cell, not in AppState.
-- (pickers) Picker scopes are dynamic slice scopes, so the kernel holds no per-picker scope variant, picker kind, spec, or registry.
-- (pickers) A picker measures its own results viewport in its render pass and publishes it into its cell; the kernel measures nothing. The measurement comes from the widget's returned `PickerLayout` (`jinn_selection_widget`) — `inner.height` is the visible row count for every widget — and the 16 per-slice `*_viewport.rs` measurement modules are deleted.
-- (pickers) A slice picker resets its per-open state — filter text, highlight, and rows — each time its dynamic scope is entered, so every opener shows the same fresh menu.
-- (pickers) A picker's popup rect is computed once per frame by its slice's overlay geometry function and centered on the terminal on both axes; the selection widgets render into the rect they are handed rather than recomputing it.
-- (pickers) A tree-mode picker with an active filter orders whole trees by their best fuzzy-match score, strongest first, keeping each tree's nesting intact; an empty filter keeps recency DFS order.
-- (picker-viewport) `PickerLayout.inner.height` may legitimately be 0 for degenerate frames; picker navigation is 0-safe by construction (`ensure_visible` guards `max_visible > 0`), so new picker code must not re-add a `max(1)` clamp on the reported viewport.
-- (pickers) The preview widget's pane geometry rides its own report channel (`PreviewPaneReport`) alongside `PickerLayout`, which stays result-rows-only; the widget display-clamps `preview_scroll` at the content's end regardless of what the slice stores.
+- (context) Context assembly inserts only pin and working-history messages.
+- (context) Context assembly does not inject a synthetic task-list snapshot.
+- (attachments) `@path` image resolution degrades on missing-file or non-image outcomes, keeping token literal and dispatching turn.
+- (attachments) Only a recognizable image failing conversion hard-blocks.
+- (attachments) Attachment entries need an image-capable model via cache, models.dev, or input_modalities else unknown models blocked.
+- (attachments) @path tokens are colored by resolution: green if image, red if missing file or non-image.
+- (attachments) The attachment gate honors image modality from [[providers.model_info]] input_modalities before any model cache. BECAUSE: Blocked-entry text names providers.toml as lever, so it must work before model refresh seeds cache.
+- (context) `#name` prompt-template tokens in user text expand to the template body.
+- (context) Two prompt-template token kinds are consumed in a second expansion pass.
+- (context) Readable image `@path` tokens resolve to `file://` URIs against cwd/home, otherwise remain literal text.
+- (dashboard) Dashboard tab renders per-actor lifecycle as a State word, dropping row on `Normal` or `Shutdown`.
+- (dashboard) Runtime's actor-census announcement solely writes a dashboard row's State, and `ServiceStatusUpdate` cannot set lifecycle, so features cannot contradict actor liveness.
+- (dashboard) Rows sort by lifecycle severity then note tone, worst first.
+- (dashboard) The cursor is a clamped positional index into the sorted row order.
+- (dashboard) Dashboard scroll offset per frame derives from cursor and viewport height, centring rather than nudging.
+- (dashboard) The Notes column renders only the owning feature's status message.
+- (dashboard) A feature colours the status message in the Notes column via `ServiceStatusUpdate::note_tone`, which the view maps to a theme token.
+- (slices) Per-slice typed cells behind `Slices` hold render slices: actor, renderer, intent router share cell handles.
+- (pickers) Each picker belongs to the slice that owns its domain and stores state in a slice cell, not in AppState.
+- (pickers) Picker scopes are dynamic slice scopes. BECAUSE: the kernel holds no per-picker scope variant, picker kind, spec, or registry.
+- (pickers) A picker measures and publishes its results viewport during render, while the kernel measures nothing.
+- (pickers) `jinn_selection_widget` returns `PickerLayout` whose `inner.height` gives every widget's visible rows, replacing 16 per-slice `*_viewport.rs` modules.
+- (pickers) A slice picker resets filter text, highlight, and rows on dynamic scope entry, so every opener shows a fresh menu.
+- (pickers) Picker slice's overlay geometry computes terminal-centered popup rects per frame, and selection widgets render into those rects, not recompute.
+- (pickers) Active-filter tree-mode picker orders whole trees by best fuzzy-match score, strongest first, preserving nesting.
+- (pickers) Empty-filter tree-mode picker keeps recency DFS order.
+- (picker-viewport) `PickerLayout.inner.height` can be 0, navigation is 0-safe, so new code must not force height positive.
+- (pickers) The preview widget's pane geometry rides `PreviewPaneReport`, while `PickerLayout` stays result-rows-only.
+- (pickers) The preview widget display-clamps `preview_scroll` at the content's end regardless of what the slice stores.
 - (keybinds) Picker keybinds are route rows owned by the slice that owns the picker.
-- (keybinds) Feature keybinds are route rows carrying scope and key; keymap bindings are generated from registered rows at launch; dynamic intents and scope ids are data-carried, so an unregistered slice leaves no keymap, scope, or intent residue.
-- (keybinds) The terminal overlay's keybinds are term-slice route rows binding the dynamic scopes term:view and term:control; no static terminal scope or terminal intent variants exist in the kernel.
-- (keybinds) A slice key hook registers a per-scope catch-all returning a byte-carrying dynamic intent; key-hook and modal scopes are excluded from the GlobalToggle spread and the typing carve-out so capture mode stays hermetic.
-- (keybinds) A slice can declare a dynamic scope modal through the route table; while a modal scope is on top, other slices' GlobalToggle rows and the typing carve-out do not pierce it — the scope's keys come from its own rows and hooks.
-- (keybinds) Route row actions are `ActionFn` closures that receive an `ActionCtx` (`&mut AppState`, `&Slices`) lent by the intent handler at dispatch; state outside the slice's cells is reached only through the lent context.
-- (discovery) VCS roots are detected by marker files (`.git`, `.hg`, `.fslckout`, `.fossil`, `.jj`), not by shelling out to a VCS CLI.
-- (discovery) The skills, prompt-template, and context-file scans run per session inside the session-init slice's keyed discovery worker.
-- (discovery) Prompts-dir resources are loaded into memory and re-scanned live: the config-watch pipeline publishes `ResourcesChanged` on a directory fingerprint change, session-init's supervisor re-runs discovery, and the results land in session state — edits apply on the next turn with no restart and no per-dispatch file reads.
-- (discovery) Project-resource discovery runs on new session, first load from disk, cwd change, watcher-detected resource edits, and the manual `gcr` refresh; switching to an already-live session never triggers it. BECAUSE: a live session's discovered sets are already in memory, so re-running discovery there costs a full scan to reproduce a result that already exists.
-- (history) Auto-prune respects a minimum entry age: entries at or below the age boundary are protected from pruning.
-- (history) Auto-prune skips entries that are already excluded/forced (no duplicate mutations), and a user force-include overrides a worker force-exclude.
-- (history) Auto-prune strategies exclude stale/redundant entries from LLM context; the wired strategies are `anchored_assistant`, `broken_edit`, `consecutive_reads`, `double_edit`, `edit_read`, `read_edit`, `regex`, `todo_prune`, `tool_age_window`, `trivial_assistant`. `min_age` is not a strategy — it is a shared helper (`is_within_min_age`) giving individual workers an age floor.
-- (history) History workers are limited to compaction and auto-prune strategies; no auto-steer worker exists.
-- (history) There is a per-session steering buffer for mid-turn message injection; drained steering entries become normal User entries with the default context override and are never pinned.
-- (history) Chat history is written only through the history editor API, which treats assistant tool-call/result loops as atomic chunks; entry-keyed operations expand to whole chunks with pin > user > worker precedence.
-- (history) The `x` context toggle and pinning apply to a tool loop as a unit — a pinned or toggled member carries its whole loop.
-- (identity) **This repository** uses Fossil for version control (the app supports git/hg/jj/fossil via marker detection).
-- (identity) **jinn** is a terminal-based agent harness written in Rust (edition 2024).
+- (keybinds) Feature keybinds are route rows carrying scope and key.
+- (keybinds) Keymap bindings are generated from registered rows at launch.
+- (keybinds) Dynamic intents and scope ids are data-carried, so an unregistered slice leaves no keymap, scope, or intent residue.
+- (keybinds) Terminal overlay keybinds are term-slice route rows binding dynamic term:view and term:control scopes.
+- (keybinds) No static terminal scope or terminal intent variants exist in the kernel.
+- (keybinds) A slice key hook registers a per-scope catch-all returning a byte-carrying dynamic intent.
+- (keybinds) GlobalToggle spread and typing carve-out exclude key-hook and modal scopes, keeping capture mode hermetic.
+- (keybinds) A slice declares a dynamic scope modal through the route table.
+- (keybinds) A modal scope on top blocks other slices' GlobalToggle and typing carve-out with keys from its own rows and hooks.
+- (keybinds) Route row `ActionFn` closures receive dispatch-lent `ActionCtx` for AppState/Slices, and `ActionCtx` alone reaches non-slice state.
+- (discovery) VCS roots use marker files .git, .hg, .fslckout, .fossil, .jj, not a VCS CLI.
+- (discovery) Skills, prompt-template, and context-file scans run per session in the session-init slice's keyed discovery worker.
+- (discovery) Prompts-dir resources reload live via config-watch fingerprint changes, with session-init rerunning discovery into session state for next-turn edits without restart.
+- (discovery) Resource discovery triggers on new session, disk load, cwd change, resource edits, and manual `gcr`, but live sessions are exempt. BECAUSE: Live sessions already hold discovered sets, so rerunning discovery scans to reproduce existing results.
+- (history) Auto-prune protects entries at or below the minimum age boundary.
+- (history) Auto-prune skips entries that are already excluded or forced, avoiding duplicate mutations.
+- (history) A user force-include overrides a worker force-exclude.
+- (history) Auto-prune strategies exclude stale or redundant entries from LLM context.
+- (history) Wired strategies are `anchored_assistant`, `broken_edit`, `consecutive_reads`, `double_edit`, `edit_read`, `read_edit`, `regex`, `todo_prune`, `tool_age_window`, `trivial_assistant`.
+- (history) `min_age` isn't a strategy, but a shared helper `is_within_min_age` gives individual workers an age floor.
+- (history) History workers are limited to compaction and auto-prune strategies, with no auto-steer worker.
+- (history) A per-session steering buffer exists for mid-turn message injection.
+- (history) Drained steering entries become normal User entries with default context override and are never pinned.
+- (history) Only history editor API writes chat history, chunks assistant tool-call/result loops atomically, expands entry-keyed operations to whole chunks with pin>user>worker-precedence.
+- (history) The `x` context toggle or pinning on a member applies to its whole tool loop.
+- (identity) **This repository** uses Fossil for version control.
+- (identity) The app supports git, hg, jj, and fossil via marker detection.
+- (identity) **jinn** is a terminal-based agent harness written in Rust, edition 2024.
 - (keybinds) Bare letters in pickers route to the filter input.
-- (keybinds) In the skill scope, `PgUp` pages the picker list, not the preview, so list paging and preview scrolling are separate bindings.
-- (keybinds) In the skill scope, `Ctrl+L` loads the highlighted skill into context as a pinned ToolResult paired with a synthetic ToolCall (the same on-disk shape the `skill` tool produces); the picker stays open so several skills can be loaded in one visit.
+- (keybinds) Skill scope `PgUp` pages picker list, not preview, keeping list paging and preview scrolling separate.
+- (keybinds) In skill scope, `Ctrl+L` loads the highlighted skill as a pinned ToolResult plus synthetic ToolCall matching `skill` tool's on-disk shape.
+- (keybinds) The picker stays open so several skills load in one visit.
 - (keybinds) `Ctrl+L` in the skill scope auto-enables a disabled skill before loading it.
-- (keybinds) In the skill scope, `Tab` cannot disable a skill already loaded into context — disabling would imply an unload that does not happen (the body stays pinned until it is unpinned and pruned). `Tab` is a no-op for a loaded skill.
-- (keybinds) Leader-chord keybinds resolve multi-key sequences: `<leader>se` opens the persona picker, `<leader>sr` opens the reasoning-effort picker, and `<leader>[p]` jumps to pinned intents — chords that don't complete (e.g. `[c` in input scope) don't resolve.
-- (keybinds) Picker scopes bind `PgUp`/`PgDn` to page-up/page-down of the picker list; in the skill and task-list scopes these also scroll a preview pane (`Ctrl+D`/`Ctrl+U` for the skill preview).
-- (keybinds) The sidebar sessions scope has no `p` prefix group; the Normal-scope `p` pin binding is still guarded against Leaf→Branch keymap promotion by a dedicated regression test.
-- (keybinds) `Alt+Q` in input scope toggles input mode; `Alt+S` focuses the sidebar sessions section from both input and normal scopes.
+- (keybinds) In the skill scope, `Tab` cannot disable a loaded skill since its body stays pinned until unpinned and pruned.
+- (keybinds) `Tab` is a no-op for a loaded skill.
+- (keybinds) Leader-chord keybinds resolve multi-key sequences, while incomplete chords like `[c` in input scope don't resolve.
+- (keybinds) `<leader>se` opens the persona picker.
+- (keybinds) `<leader>sr` opens the reasoning-effort picker.
+- (keybinds) `<leader>[p]` jumps to pinned intents.
+- (keybinds) Picker scopes bind `PgUp`/`PgDn` to picker list page-up/page-down.
+- (keybinds) In skill and task-list scopes, `PgUp`/`PgDn` scroll a preview pane.
+- (keybinds) `Ctrl+D`/`Ctrl+U` scroll the skill preview.
+- (keybinds) The sidebar sessions scope has no `p` prefix group.
+- (keybinds) A dedicated regression test guards the Normal-scope `p` pin binding against Leaf->Branch keymap promotion.
+- (keybinds) `Alt+Q` in input scope toggles input mode.
+- (keybinds) `Alt+S` focuses the sidebar sessions section from both input and normal scopes.
 - (keybinds) `s` in the sidebar task-list section opens the task-list picker.
-- (keybinds) In the sidebar's sessions, bots, and library scopes, G runs a bot, R resets the highlighted session's context without dispatching (any session, not only a bot), and L toggles library membership. BECAUSE: force-excluding every non-pinned entry is a general context action, and R publishes the same `ResetSessionContext` the web UI does.
-- (keybinds) `c` in the sidebar's sessions, bots, and library scopes resumes the session under the cursor without injecting a new user message; an archived library member is not resumed until it is loaded.
-- (keybinds) `gci` in normal scope isolates the highlighted entry's tool loop: it force-includes that loop and user-force-excludes every other non-pinned entry. A pinned highlight is accepted — the other non-pinned entries are still excluded, and the pinned loop stays in context via its pin.
-- (keybinds) `gcr` refreshes all project resources (skills, prompt templates, context files, workflows) for the active session through the same discovery run the watcher uses, with a transient note. BECAUSE: one manual refresh should cover everything discovery loads, and one run gives it the same settled summary as the automatic triggers.
-- (mcp) jinn is an MCP client: one `McpActor` per (session × enabled server) owns a connection to an MCP server over stdio, local_http (jinn-managed child process), or remote_http (externally-managed, no process management).
+- (keybinds) In sidebar's sessions, bots, and library scopes, G runs a bot.
+- (keybinds) In sidebar's sessions, bots, and library scopes, R resets any highlighted session's context without dispatching. BECAUSE: force-excluding non-pinned entries is a general context action, and R publishes the web UI's `ResetSessionContext`.
+- (keybinds) In sidebar's sessions, bots, and library scopes, L toggles library membership.
+- (keybinds) `c` in sidebar's sessions, bots, and library scopes resumes cursor's session without injecting user message.
+- (keybinds) An archived library member is not resumed until loaded.
+- (keybinds) `gci` in normal scope force-includes the highlighted entry's tool loop and user-force-excludes other non-pinned entries.
+- (keybinds) `gci` accepts a pinned highlight, still excludes other non-pinned entries, and keeps the pinned loop in context via the pin.
+- (keybinds) `gcr` refreshes skills, prompt-templates, context-files, workflows for active-session via same watcher discovery-run, with transient note. BECAUSE: one manual refresh covers discovery loads and gives the same settled summary as automatic triggers.
+- (mcp) jinn is an MCP client with one `McpActor` per session and enabled server pair.
+- (mcp) Each `McpActor` owns an MCP server connection over stdio, local_http as jinn-managed child process, or remote_http externally-managed, no process management.
 - (mcp) MCP tools are namespaced `mcp__<server>__<tool>` and registered per-session via `RegisterTools { session_id: Some(_) }`.
-- (mcp) MCP server enablement is per-session, persisted in `SessionCore`, off by default; enabling spawns the actor+process, disabling kills both.
-- (mcp) Each `[mcp.<name>]` block in `jinn.toml` accepts `auto_enable = true` to start that server already enabled in newly created sessions; the MCP coordinator reconciles `SessionCreated` against the session's actual enabled set.
+- (mcp) MCP server enablement is per-session, persists in `SessionCore`, and is off by default.
+- (mcp) Enabling an MCP server spawns an actor and a process, disabling kills both.
+- (mcp) Each `[mcp.<name>]` block in `jinn.toml` accepts `auto_enable = true` to pre-enable servers in new sessions.
+- (mcp) The MCP coordinator reconciles `SessionCreated` against the session's actual enabled set.
 - (mcp) MCP servers are configured in `jinn.toml` under `[mcp.<name>]`.
-- (mcp) MCP server child processes have piped stderr captured to a bounded ring buffer owned by each `McpActor`; stderr never reaches jinn's terminal.
-- (mcp) Per-session MCP server status is owned by `McpCoordinatorActor`, driven by `McpServerStatus` events; it is surfaced in the sidebar, not the dashboard.
-- (mcp) `McpActor` republishes its captured stderr tail via `McpServerLog` on a debounce while Running; `McpCoordinatorActor` owns the per-session tails alongside status.
-- (mcp) MCP server restart is dispatched through a handle trait in jinn-slices rather than a typed actor reference; the coordinator actor type is private to the slice.
-- (mcp) The MCP server picker (`<leader>sM`) is a multipane inspector: a server list with a preview pane that toggles (Ctrl-prefixed) between a live stderr-tail/status view and the server's tool list.
-- (mcp) For local_http servers, jinn parses the bind address from the server's `url` host, allocates a free port via bind-and-release, and injects both into the server's args via `<ip>`/`<port>` replacement tokens; the `<port>` token is also expanded in the `url` itself.
-- (mcp) HTTP connect has no wall-clock timeout: a server stays `Starting` until the HTTP endpoint is reachable, and is marked `Dead` only when the child process exits (captured stdout/stderr explain why).
-- (mcp) A `remote_http` server (transport = "remote_http") connects to an externally-managed HTTP server at the configured `url` with no process management; `command` is optional (unused for remote_http).
-- (mcp) MCP connections are monitored post-connect: a liveness watcher polls for transport closure and publishes `Dead` when the connection drops, uniformly across stdio, local_http, and remote_http transports.
-- (mcp) The `restart_mcp_server` built-in tool lets the model restart a dead MCP server by name (or by stripping a `mcp__<server>__<tool>` namespace).
-- (mcp) The MCP coordinator skips the runtime-status clear on SessionLoadCompleted when the session's connections are still live. BECAUSE: clearing would blank running badges and reconcile's duplicate guard would leave nothing to republish.
-- (mcp) MCP server entries accept a `headers` map; values support `${VAR}` env-var token expansion anywhere in the string, applied to both `local_http` and `remote_http` connections and ignored on stdio.
-- (mcp) MCP header variables are resolved once at startup into the shared key store alongside provider keys; an unset or empty variable prevents connection with an error naming the variable, and header values are never logged or rendered.
-- (mcp) MCP child processes (stdio and local_http) spawn terminal-isolated, like tool children.
-- (paths) Config lives at `~/.config/jinn` (providers, prompts, personas, themes, `jinn.toml`).
-- (paths) Data lives at `~/.local/share/jinn` (`sessions.db`).
-- (paths) State/logs live at `~/.local/state/jinn` (`jinn.log`), falling back to the data dir on platforms without a state dir.
-- (persona) Personas are markdown templates with TOML frontmatter; the persona picker (`<leader>se`) switches the active session persona.
+- (mcp) MCP server child processes' stderr is captured in a bounded per-McpActor ring buffer, so stderr never reaches jinn's terminal.
+- (mcp) Per-session MCP server status is owned by `McpCoordinatorActor`, driven by `McpServerStatus` events, and surfaced in the sidebar, not the dashboard.
+- (mcp) `McpActor` republishes captured stderr tail via `McpServerLog` on a debounce while Running.
+- (mcp) `McpCoordinatorActor` owns per-session tails alongside status.
+- (mcp) MCP server restart uses a jinn-slices handle trait rather than a typed actor reference, and coordinator actor type is slice-private.
+- (mcp) The `<leader>sM` MCP picker is multipane inspector with server list and Ctrl-prefixed preview toggling between live stderr-tail/status and tool list.
+- (mcp) local_http: jinn parses bind address from `url` host, allocates free port by bind-and-release, injects both into args via `<ip>`/`<port>` tokens.
+- (mcp) local_http: jinn expands `<port>` in `url`.
+- (mcp) HTTP connect lacks wall-clock timeout: server stays `Starting` until endpoint reachable, `Dead` only on child exit, captured stdout/stderr explain why.
+- (mcp) A `remote_http` server connects to an externally-managed HTTP server at `url`, does no process management, leaves `command` optional and unused.
+- (mcp) A liveness watcher polls transport closure and publishes `Dead` on connection drop across stdio, local_http, and remote_http transports.
+- (mcp) `restart_mcp_server` built-in tool restarts a dead MCP server by name or by stripping `mcp__<server>__<tool>` namespace.
+- (mcp) MCP coordinator skips runtime-status clear on SessionLoadCompleted when session's connections are still live. BECAUSE: clearing would blank running badges and reconcile's duplicate guard would leave nothing to republish.
+- (mcp) MCP server entries accept a `headers` map.
+- (mcp) MCP `headers` values expand `${VAR}` env-var tokens anywhere in strings for `local_http`/`remote_http`, ignored on stdio.
+- (mcp) MCP header variables are resolved once at startup into shared key store alongside provider keys.
+- (mcp) An unset or empty MCP header variable prevents connection with an error naming the variable.
+- (mcp) MCP header values are never logged or rendered.
+- (mcp) MCP child processes using stdio and local_http spawn terminal-isolated like tool children.
+- (paths) Config at `~/.config/jinn` includes providers, prompts, personas, themes, and `jinn.toml`.
+- (paths) Data lives at `~/.local/share/jinn`, including `sessions.db`.
+- (paths) State/logs live at `~/.local/state/jinn` as `jinn.log`, else data dir without state dir.
+- (persona) Personas are markdown templates with TOML frontmatter.
+- (persona) The persona picker <leader>se switches the active session persona.
 - (providers) The provider crate supports three backends: Anthropic, Google, and OpenAI-compatible.
 - (providers) Model output is text-only: the `StreamEvent` pipeline and assistant chat entries carry no image variant.
-- (providers) A `--dump-requests <dir>` CLI flag writes one JSON file per provider generation send (main dispatch and compaction), capturing the full assembled request payload verbatim; off by default.
+- (providers) `--dump-requests <dir>` writes one JSON file per main dispatch and compaction provider generation send, capturing full assembled request payload verbatim.
+- (providers) `--dump-requests <dir>` CLI flag is off by default.
 - (providers) Model metadata precedence is: per-model config > provider-block config > API-discovered cache > models.dev.
-- (providers) `providers.toml` is hand-authored only; discovered models are never written into it.
-- (selection) Chat entry selection applies an accumulated-exclude guard that only takes effect after a threshold, with per-entry forced include/exclude tracked separately.
+- (providers) `providers.toml` is hand-authored only, and discovered models are never written into it.
+- (selection) Chat entry selection applies an accumulated-exclude guard only after a threshold.
+- (selection) Chat entry selection tracks per-entry forced include/exclude separately.
 - (session) A replacement session seeded on archive inherits reasoning effort from the global default.
-- (session) An empty session that was never interacted with is not persisted on archive.
-- (session) Archiving the last active session creates a new one; archiving an empty session removes and archives it; archiving the active session makes the row the sidebar cursor lands on the active session.
-- (session) Library membership is a durable per-session flag, orthogonal to archived/loaded state; library members are hidden from the sidebar Sessions list.
-- (session) A bot with a parent association cannot be moved into the library; all other sessions can.
-- (session) Entry kinds round-trip through serialization; image attachments are allowed only on models confirmed image-capable via models.dev — text-only and unknown models are blocked with an error entry.
-- (session) Model selection supports alloy (multi-provider) configs that round-trip through serde; `as_single` returns `None` for an alloy and the string for a single model.
-- (session) A session can pin one OpenRouter endpoint on its profile; when pinned and the model is served via the OpenRouter backend, dispatch forces that endpoint with `provider.order=[tag]` and `allow_fallbacks:false` for prefix-cache affinity.
-- (session) An endpoint pin applies only to a Single (non-alloy) model served via the OpenRouter backend; it is ignored for alloys and all other backends.
+- (session) An empty session never interacted with is not persisted on archive.
+- (session) Archiving the last active session creates a new session.
+- (session) Archiving an empty session removes and archives that session.
+- (session) Archiving the active session makes the sidebar cursor land on the active session row.
+- (session) Library membership is a durable per-session flag, orthogonal to archived/loaded state.
+- (session) Library members are hidden from the sidebar Sessions list.
+- (session) A parent-associated bot cannot be moved into the library, but all other sessions can.
+- (session) Entry kinds round-trip through serialization.
+- (session) Image attachments require models.dev-confirmed image-capable models while text-only and unknown models get an error entry.
+- (session) Model selection supports multi-provider alloy configs that round-trip through serde.
+- (session) `as_single` returns `None` for an alloy and the string for a single model.
+- (session) Pinning one OpenRouter endpoint on profile makes dispatch force `provider.order=[tag]` and `allow_fallbacks:false` for prefix-cache affinity when OpenRouter backend serves model.
+- (session) Endpoint pin applies only to Single non-alloy OpenRouter backend models, not alloys or other backends.
 - (session) Lifecycle setup/teardown commands spawn terminal-isolated, like tool children.
-- (skills) A project skill overrides a global skill with the same name; the discovery walk collects ancestors least-local-first so most-local-wins is a later-overwrites-earlier pass.
-- (skills) Agent skills are discovered from `~/.agents/skills/*/SKILL.md` and `.agents/skills/*/SKILL.md`; project skills override global skills (most-local-wins).
-- (skills) Prompt templates are markdown files with `+++` TOML frontmatter; `#name` tokens in user text expand to a template body.
-- (skills) Skill scanning discovers an ancestor project skill from a nested cwd, and re-scanning the cwd clears previously discovered skills first.
-- (skills) Skill scanning is triggered on session lifecycle events (created, cwd-changed, setup-completed) and on manual `ScanSkills` commands.
-- (skills) Skill supplementals live in spec-standard scripts/, references/, and assets/ directories beside SKILL.md; the `<available_skills>` block and skill tool result each surface the skill's absolute base_dir so the agent can resolve relative links in a skill body without derivation.
-- (skills) The `skill` tool loads a skill's body by name from the discovered set and returns the body in the tool result; loading an already-loaded skill returns "already loaded" instead of reloading.
-- (skills) A session's skill filter has the same mode-plus-glob shape as its tool filter, and both are configured through one filter type.
-- (skills) The `skill` tool loads project-local skills from their discovered file path and refuses disabled or nonexistent skills.
-- (skills) The skill picker caches rendered previews, so reopening it and paging between skills is instant.
-- (storage) Sessions and chat history persist to a SQLite database (`sessions.db` under the data dir).
-- (storage) User-editable TOML files (`providers.toml`, `jinn.toml`) are written through a comment-preserving `DocumentPatcher`, never via plain serialization.
-- (storage) `jinn.toml` holds slice-owned config sections and is auto-created if missing from a comment-rich embedded template, written as bytes so its comments survive.
-- (config) The `jinn.toml` path is selectable per run via the `--config` flag, which redirects both reads and writes for that run.
-- (config) The config path resolves to the user's default location unless `--config` names one, and a `--config` path that does not exist aborts launch. `jinn config init` is the exception: it honors the override and creates the file there, since creating it is the command's purpose.
-- (storage) Startup fail-fast: whole-file providers.toml/jinn.toml syntax errors abort launch before actor wiring; config sections validate through the configuration layer's launch-time roster, also before actor wiring, which is the fail-fast gate for section-shaped config; recovery via jinn config subcommands stays unguarded.
-- (storage) `state.toml` holds machine-managed runtime state (e.g. last-selected model) and is NOT auto-created.
-- (storage) Schema migrations run atomically in a single transaction; a crash or interrupt mid-migration rolls back to the last-applied version, leaving no partial schema.
-- (theme) Themes are TOML files in `~/.config/jinn/themes/` (ANSI name, ANSI code, hex, RGB formats); the theme slice scans them into its cell at activation and the theme picker reads the cell, not disk.
-- (tokens) The session token ledger stores the pre-send local estimate (`tokens_sent`) alongside provider-reported `prompt_tokens` and `cached_tokens` per request; the estimate is never overwritten.
-- (tokens) The status bar shows a cache-hit percentage (`⬢` glyph, leftmost) for OpenAI-compatible providers when cached prompt tokens are reported, computed over turns that reported usage.
-- (tokens) The status-bar cache-hit percentage is color-banded on its displayed value: >=95% uses theme.success, 90-94% uses theme.warning, below 90% uses theme.error_text.
-- (ui) The minimap arrow shows per-entry o200k token counts summed over in-context entries above and below the cursor.
-- (tools) After a successful edit, a numbered snippet of the changed region is returned so the agent can chain edits without re-reading.
-- (tools) The `grep` tool wraps ripgrep; it supports `--glob`, `--file-type`, and `--path`, and reports errors on invalid patterns.
-- (tools) Programmatic image files a tool writes (`.png`, `.svg`, charts) are artifacts of the existing file-tool pipeline, not a model image-output capability.
-- (ui) Scope transitions are driven by keybinds that emit routing intents; leaving a scope pops back to the prior one (e.g. picker/skill/task-list scopes return to normal on `Esc`).
-- (ui) The TUI tracks focus as a scope stack (`FocusScope`); keys resolve differently per scope, and the active scope determines which bindings are available (e.g. the dashboard scope has no chat-history or sidebar bindings).
-- (ui) The chat input popup narrows rows by typed prefix and renders directory entries with trailing slashes, plus empty/loading states.
-- (ui) The sidebar has seven sections — Persona, Bots, Pins, TaskList, McpServers, Library, Sessions — with cyclic navigation.
-- (session) The sidebar Library section renders from a cell the session-store actor refreshes at startup, on membership/archive/load writes, and when the section is entered.
-- (session) The library-members query reads only scalar columns — a persisted `is_bot` column projects the metadata blob's `origin == Bot` so the Library tints bot members without parsing blobs.
-- (citations) Citable web sources detected in tool calls and results render as a Sources footer when a turn reaches a final assistant answer.
-- (workflow) Commits use `just commit '<message>'`, which runs `fossil addremove --dotfiles` so dot-directories like `.agents/` are included.
-- (workflow) The workspace is checked with `just check` (compile), `just test` (tests), and `just lint` (lints); all tests must pass before committing.
-- (citations) The citations detector accepts `link` as a synonym for `url`, so Z.ai-shaped search results surface citations.
-- (discord) Unauthorized slash-command use gets an ephemeral refusal; unauthorized plain messages are silently dropped.
-- (subagents) Subagents are regular sessions spawned by the `spawn_subagent` tool: fresh history and an empty task list, linked to the parent, inheriting the parent's model, cwd, tools, skills, and MCP servers; they appear in the sidebar as children marked with a subagent symbol.
-- (subagents) A subagent does not inherit the parent's task list — a copied list is context it did not ask for and cannot act on, so its whole assignment must arrive in the prompt. A subagent's own todo mutations never propagate to the parent's list.
-- (subagents) The `spawn_subagent` tool blocks until the child session reaches Idle and forwards the child's last chat entry as its tool result; cancellations forward the cancel entry as a failure.
-- (subagents) Subagent spawn withholds the `spawn_subagent` tool through the child's tool filter, so it suppresses like any user-withheld tool and the tool picker reflects it; re-enabling it via the tool picker lets a subagent spawn subagents, and a session spawned by a re-enabled subagent starts suppressed again. The withhold goes through the filter rather than by inserting a name, so it reads correctly whichever mode the parent carried — inserting into an allow list would strip the child of that one tool while leaving everything else permitted.
-- (subagents) Forking permits the `spawn_subagent` tool through the fork's tool filter, so a fork of a subagent session always has the `spawn_subagent` tool enabled.
-- (session) Sessions carry no automation flag; identity is a persisted origin enum (user, fork, subagent, bot, automated), and tree structure is linked via `parent_session`. BECAUSE: a `/run` spawned from a script inside a session is neither a user session nor a bot, and it needs its own kind so every kind-marking surface can show it.
-- (session) An `automated` session is provenance only: its completion is reported to the caller that awaited the `/run`, never to the parent session. BECAUSE: bots are the parent-interaction primitive, and a one-shot provider call has nothing to say to a session.
-- (subagents) A spawned subagent's first dispatch waits for its discovery settle gate (project context files, skills, enabled MCP servers), bounded by an internal settle budget, so the first prompt includes MCP tools and project context; the message is sent regardless once the budget expires.
-- (subagents) The sidebar's subagent marking reflects the session's origin, not the parent link; forks always get fork origin — even forks of subagent sessions.
+- (skills) Project skills override same-named global skills, the discovery walk collects ancestors least-local-first, most-local-wins is a later-overwrites-earlier pass.
+- (skills) Agent skills are discovered from `~/.agents/skills/*/SKILL.md` and `.agents/skills/*/SKILL.md`.
+- (skills) Project skills override global skills, most-local-wins.
+- (skills) Prompt templates are markdown files with `+++` TOML frontmatter.
+- (skills) `#name` tokens in user text expand to a prompt template body.
+- (skills) Skill scanning discovers an ancestor project skill from a nested cwd.
+- (skills) Re-scanning the cwd clears previously discovered skills first.
+- (skills) Skill scanning is triggered by session lifecycle events: created, cwd-changed, setup-completed, and manual `ScanSkills` commands.
+- (skills) Skill supplementals live in spec-standard scripts/, references/, and assets/ directories beside SKILL.md.
+- (skills) The `<available_skills>` block and skill tool result surface each skill's absolute base_dir, so relative links resolve without derivation.
+- (skills) The `skill` tool loads skill bodies by name from the discovered set, returning them or "already loaded" rather than reloading.
+- (skills) Session skill filter and tool filter share one mode-plus-glob filter type.
+- (skills) `skill` tool loads project-local skills from discovered file paths and refuses disabled or nonexistent skills.
+- (skills) The skill picker caches rendered previews, so reopening and paging between skills is instant.
+- (storage) Sessions and chat history persist to SQLite database `sessions.db` in the data dir.
+- (storage) User-editable TOML files `providers.toml` and `jinn.toml` are written through comment-preserving `DocumentPatcher`, never via plain serialization.
+- (storage) `jinn.toml` holds slice-owned config sections and is auto-created if missing from comment-rich embedded template, written as bytes so comments survive.
+- (config) `--config` selects the `jinn.toml` path and redirects reads and writes per run.
+- (config) The config path resolves to the user's default location unless `--config` names a path.
+- (config) A `--config` path that does not exist aborts launch.
+- (config) `jinn config init` honors `--config`, creating the missing file at that path as its purpose.
+- (storage) Startup fail-fast means whole-file providers.toml/jinn.toml syntax errors abort launch before actor wiring.
+- (storage) Config sections validate via configuration layer's launch-time roster before actor wiring, section-shaped config's fail-fast gate.
+- (storage) Recovery via jinn config subcommands stays unguarded.
+- (storage) `state.toml` holds machine-managed runtime state such as last-selected model and is not auto-created.
+- (storage) Schema migrations run in one transaction, so mid-migration crashes or interrupts roll back to last applied version without partial schema.
+- (theme) Themes are TOML files in `~/.config/jinn/themes/` with ANSI name, ANSI code, hex, and RGB formats.
+- (theme) The theme slice scans TOML themes into its cell at activation, and the theme picker reads that cell not disk.
+- (tokens) Session token ledger stores `tokens_sent` with provider `prompt_tokens` and `cached_tokens` per request, never overwriting estimate.
+- (tokens) Status bar displays `⬢` leftmost cache-hit% for OpenAI-compatible providers' usage-reporting turns with cached prompt tokens.
+- (tokens) Status-bar's displayed cache-hit percentage maps >=95% to theme.success, 90-94% to theme.warning, below 90% to theme.error_text.
+- (ui) Minimap arrow shows per-entry o200k token counts summed over in-context entries above and below cursor.
+- (tools) After a successful edit, a numbered snippet of the changed region is returned, letting the agent chain edits without re-reading.
+- (tools) The `grep` tool wraps ripgrep.
+- (tools) The `grep` tool supports `--glob`, `--file-type`, and `--path`.
+- (tools) The `grep` tool reports errors on invalid patterns.
+- (tools) Tool-written programmatic image files `.png`, `.svg`, charts are file-tool pipeline artifacts, not model image-output capability.
+- (ui) Keybinds emit routing intents that drive scope transitions.
+- (ui) Leaving a scope pops to prior scope, and picker/skill/task-list scopes return to normal on `Esc`.
+- (ui) TUI focus uses `FocusScope` stack, active scope selects bindings, dashboard lacks chat-history or sidebar bindings.
+- (ui) The chat input popup narrows rows by typed prefix.
+- (ui) The chat input popup renders directory entries with trailing slashes plus empty and loading states.
+- (ui) Sidebar has seven sections: Persona, Bots, Pins, TaskList, McpServers, Library, Sessions with cyclic navigation.
+- (session) Sidebar Library renders from session-store actor cell refreshed on startup, membership/archive/load writes, and section entry.
+- (session) Library-members query is scalar-only, persisted `is_bot` projects metadata blob's `origin == Bot`, so Library tints bot members without parsing blobs.
+- (citations) Citable web sources in tool calls/results render as a Sources footer at final assistant answer.
+- (workflow) Commits use `just commit '<message>'` which runs `fossil addremove --dotfiles` to include dot-directories like `.agents/`.
+- (workflow) The workspace is checked with `just check` for compile, `just test` for tests, and `just lint` for lints.
+- (workflow) All tests must pass before committing.
+- (citations) Citations detector accepts `link` as a synonym for `url`, so Z.ai-shaped search results surface citations.
+- (discord) Unauthorized slash-command use gets an ephemeral refusal.
+- (discord) Unauthorized plain messages are silently dropped.
+- (subagents) Subagents are regular sessions spawned by the `spawn_subagent` tool.
+- (subagents) Subagents start with fresh history and an empty task list.
+- (subagents) Subagents link to the parent and inherit its model, cwd, tools, skills, and MCP servers.
+- (subagents) Subagents appear in the sidebar as children marked with a subagent symbol.
+- (subagents) A subagent does not inherit the parent's task list, so its whole assignment must arrive in the prompt.
+- (subagents) A subagent's own todo mutations never propagate to the parent's list.
+- (subagents) `spawn_subagent` blocks until child session reaches Idle, forwards child's last chat entry as tool result.
+- (subagents) A cancelled `spawn_subagent` forwards the cancel entry as a failure.
+- (subagents) Subagent spawn withholds `spawn_subagent` via child's filter, so it is suppressed like user-withheld tools and the tool picker shows it.
+- (subagents) Re-enabling `spawn_subagent` in the tool picker lets a subagent spawn subagents, and sessions spawned by re-enabled subagents start suppressed again.
+- (subagents) Filter withholding works in any parent mode, while an allow-list insert strips the child of `spawn_subagent` and leaves rest permitted.
+- (subagents) Forking permits `spawn_subagent` via the fork's tool filter, so forked subagent sessions have `spawn_subagent` enabled.
+- (session) Sessions carry no automation flag.
+- (session) Session identity is a persisted origin enum: user, fork, subagent, bot.
+- (session) Session tree structure is linked via `parent_session`.
+- (subagents) A subagent's first dispatch waits for its discovery settle gate, so its first prompt includes MCP tools and project context.
+- (subagents) The discovery settle gate covers project context files, skills, and enabled MCP servers and has an internal settle budget.
+- (subagents) The spawned subagent's first message is sent regardless once its internal settle budget expires.
+- (subagents) Sidebar's subagent marking reflects the session's origin, not parent link, so forks get fork origin, even forks of subagent sessions.
 - (subagents) A `spawn_subagent` tool-call entry carries an optional persisted link to the child session it spawned.
-- (subagents) Enter on a selected `spawn_subagent` tool call activates its linked child session, loading it from the store if needed; archived children unarchive via the standard load path.
-- (tools) The subagent-spawning tool's name lives in one constant, `jinn_tools_msg::SPAWN_SUBAGENT_TOOL_NAME`; the implementation crate holds no duplicate.
-- (tools) The built-in `interactive_term`, `interactive_term_send`, and `interactive_term_kill` tools are the PTY interactive-terminal interface; each call blocks until screen output settles and returns the rendered screen.
-- (tools) `interactive_term` PTY sessions persist across tool calls in a coordinator actor; the spawned program's lifetime is decoupled from tool calls.
-- (tools) Agent input to an `interactive_term` session fails the tool call with only the wait notice while the user holds control — no screen is returned; that notice appears nowhere else — leaving control never messages the model.
-- (tools) A tool call in flight when the user takes terminal control resolves with the wait notice instead of writing input; the user's keys reach the program through the same actor and the next agent call sees the user-driven screen.
-- (tools) Each chat session has at most one interactive_term terminal: spawning again kills the previous one (reported in the result), and spawning without a chat session is rejected.
+- (subagents) Enter on a selected `spawn_subagent` tool call activates its linked child session, loading it from the store if needed.
+- (subagents) Archived children unarchive via the standard load path.
+- (tools) The subagent-spawning tool's name lives only in `jinn_tools_msg::SPAWN_SUBAGENT_TOOL_NAME`, with no duplicate in the implementation crate.
+- (tools) The built-in `interactive_term`, `interactive_term_send`, and `interactive_term_kill` tools are the PTY interactive-terminal interface.
+- (tools) Calls to the PTY interactive-terminal interface block until output settles and return the rendered screen.
+- (tools) `interactive_term` PTY sessions persist across tool calls in a coordinator actor, with the spawned program's lifetime decoupled from tool calls.
+- (tools) Agent input to `interactive_term` while the user holds control fails the call with only a wait notice and no screen.
+- (tools) The `interactive_term` wait notice appears nowhere else, so leaving control never messages the model.
+- (tools) In-flight tool calls resolve with the wait notice, not writing input, during user terminal control.
+- (tools) User keys reach the program through the tool-call actor, so the next agent call sees the user-driven screen.
+- (tools) Each chat session has at most one interactive_term terminal, and spawning again kills the previous terminal, reported in the result.
+- (tools) Spawning an interactive_term without a chat session is rejected.
 - (ui) The sidebar marks sessions with a live interactive_term terminal with a dedicated symbol.
-- (session) The sidebar `X` key tears down the selected session and, on teardown success, archives the entire visible subtree (root and descendants) behind a press-again confirmation.
-- (session) The stall-retry handler restarts only while the session is active and `stream_dispatched_at` is set; restarts cannot fire while a tool batch is in flight.
-- (session) A session optionally carries a project association (a directory path) stamped only when the user picks a project at creation (the TUI projects UI or Discord /new, both backed by the curated `[[projects]]` list); it persists in the session metadata blob, is inherited by forks and subagents, and never follows cwd changes.
-- (keybinds) `[` / `]` + `s` jumps the selection to the previous/next Sources (annotation) entry in chat history, clamping at the ends without wrapping.
-- (testing) default_providers.toml is independent of code defaults: tests guarantee it parses, documents every config key, contains no dead keys, and its marked examples uncomment into a valid config. default_jinn.toml is documentation rather than authority, checked in one direction only: every key it documents resolves to a section jinn reads.
-- (prompts) Shipped prompts live in `res/prompts` and are embedded at compile time via the `BUNDLED` install catalogue; launch-time reconciliation writes them to the user prompts dir when missing or jinn-owned and stale.
-- (prompts) The static system-prompt section is the content of `_static.md` in the prompts dir: bundled in `res/prompts`, scanned with the prompts discovery (riding the same `ResourcesChanged` re-scan), stored per session, and rendered first in the system prompt under `# jinn`; missing or blank means the section is omitted, never an error.
-- (prompts) `#answer` is a shipped prompt that keeps lookup's search discipline and delivers the result as 1–2 paragraphs in chat, answer first, with numbered footnote citations and no assumptions block, headings, or source-kind labels. BECAUSE: lookup's output shape is built for comprehensiveness, and a question of any size can want a paragraph with the same rigor behind it.
-- (prompts) `#plan` and `#goal` bound their dialogue to seven questions, each one sentence with one-sentence options, and refuse an eighth. BECAUSE: a question is cheap for the agent to ask and expensive for the human to answer, and unbounded dialogues ran to twenty questions of derivable detail.
-- (prompts) `#plan` and `#goal` decide any open question at the cap themselves and mark it `agent` in the Decision Ledger. BECAUSE: the ledger already distinguishes user decisions from agent inferences, so a decision taken at the cap stays visible instead of becoming a hidden assumption.
-- (prompts) A record contradiction is raised in `#plan` and `#goal` regardless of the question budget. BECAUSE: the Record preamble makes a contradiction a stop condition, which outranks the budget.
-- (ui) The quake bar's session section shows both the currently-applied auto-prune token total and the pending accumulation total; the applied total derives from entry context-history at render time, excluding compaction and user-sourced excludes.
-- (preferences) Curated projects live in `jinn.toml` under `[[project.entry]]`, keyed by `path`; the pre-umbrella `projects` and `[[project]]` spellings are not read and are not migrated.
+- (session) The sidebar `X` key tears down selected session, archives visible subtree root and descendants on teardown success and press-again confirmation.
+- (session) The stall-retry handler restarts only while the session is active and `stream_dispatched_at` is set.
+- (session) The stall-retry handler cannot restart while a tool batch is in flight.
+- (session) A session optionally carries a project association as a directory path.
+- (session) The project association is stamped only when the user picks a project at creation.
+- (session) The user picks a project at creation via the TUI projects UI or Discord /new.
+- (session) The TUI projects UI and Discord /new are backed by the curated `[[projects]]` list.
+- (session) The project association persists in the session metadata blob.
+- (session) Forks and subagents inherit the project association.
+- (session) The project association never follows cwd changes.
+- (keybinds) `[`/`]`+`s` jumps to previous/next Sources annotation entry in chat history, clamping at ends without wrapping.
+- (testing) default_providers.toml is independent of code defaults: tests ensure parsing, all config keys documented, no dead keys, marked examples uncomment validly.
+- (testing) default_jinn.toml is documentation rather than authority, checked in one direction: each documented key resolves to a section jinn reads.
+- (prompts) Shipped prompts live in `res/prompts`, embedded at compile time via the `BUNDLED` install catalogue.
+- (prompts) Launch-time reconciliation writes prompts to the user prompts dir when missing or jinn-owned and stale.
+- (prompts) The static system-prompt section is `_static.md` content from the prompts dir, bundled in `res/prompts`.
+- (prompts) The static system-prompt section is re-scanned on `ResourcesChanged`, stored per session, and rendered first.
+- (prompts) A missing or blank static system-prompt section is omitted and never causes an error.
+- (prompts) `#answer` is a shipped prompt that keeps lookup's search discipline.
+- (prompts) `#answer` delivers 1-2 chat paragraphs, answer first, with numbered footnote citations, no assumptions block, headings, or source-kind labels. BECAUSE: lookup's comprehensive output shape suits rigorous paragraph answers at any question size.
+- (ui) The quake bar's session section shows currently applied auto-prune and pending accumulation token totals.
+- (ui) Applied auto-prune total derives from entry context-history at render time, excluding compaction and user-sourced excludes.
+- (preferences) Curated projects live in `jinn.toml` under `[[project.entry]]`, keyed by `path`.
+- (preferences) The pre-umbrella `projects` and `[[project]]` spellings are not read and are not migrated.
 - (history) The anchored-assistant auto-prune worker sources its prune radius from its own `[auto_prune.anchored_assistant]` config.
-- (preferences) Unknown tables in a user `jinn.toml` are inert: the layer reads only registered sections, so an unrecognised key is simply never consulted.
-- (tokens) Per-entry token counts are a persisted, content-derived field on chat entries (entries.token_count column), computed once by the token count actor for entries lacking a count and saved by the regular session-snapshot persist path; no separate frontend token cache exists.
-- (search) Sessions are searchable via an FTS5 index over persisted entry prose (user, assistant, tool_call, tool_result, system, error, compaction — never actor/thinking), keyed by (session_id, entry_id).
-- (search) `session_search` passes queries to FTS5 MATCH unmodified and surfaces SQLite syntax errors verbatim; results are a flat bm25-ranked top-N with per-session rollup counts and no pagination.
-- (search) A failed reindex leaves that session's dirty marker set (durable pending work), logs a warning with the session id, and never blocks the rest of the drain batch; a later drain retries it.
-- (logs) -v controls only the verbosity of jinn\* crates; third-party crates always display WARN and ERROR (ERROR only at -q), and setting RUST_LOG overrides the automatic filter entirely.
-- (logs) Trace colors are opt-in via `--trace-color`; default rendering is plain text (no ANSI escapes) in the trace file.
-- (build) jinn's runtime/target link statically bundles SQLite via rusqlite's `bundled` feature (through daow's default `bundled-sqlite` feature); no system SQLite is used at runtime link time.
+- (preferences) Unknown tables in user `jinn.toml` are inert: only registered sections are read, never unrecognised keys.
+- (tokens) `entries.token_count` is a persisted, content-derived field on chat entries.
+- (tokens) The token count actor computes token counts once for uncounted entries, then the regular session-snapshot persist path saves token counts.
+- (tokens) No separate frontend token cache exists.
+- (search) FTS5 indexes persisted entry prose: user, assistant, tool_call, tool_result, system, error, compaction, never actor/thinking, keyed by session_id and entry_id.
+- (search) `session_search` passes queries to FTS5 MATCH unmodified.
+- (search) `session_search` surfaces SQLite syntax errors verbatim.
+- (search) `session_search` results are a flat bm25-ranked top-N with per-session rollup counts and no pagination.
+- (search) A failed reindex leaves the session's dirty marker set as durable pending work, so a later drain retries it.
+- (search) A failed reindex logs a warning with the session id.
+- (search) A failed reindex never blocks the rest of the drain batch.
+- (logs) -v controls only the verbosity of jinn\* crates.
+- (logs) Third-party crates always show WARN and ERROR, and show only ERROR at -q.
+- (logs) Setting RUST_LOG overrides the automatic filter entirely.
+- (logs) Trace colors are opt-in via `--trace-color`.
+- (logs) Default trace file rendering is plain text without ANSI escapes.
+- (build) jinn's runtime/target link statically bundles SQLite via rusqlite's `bundled` feature through daow's default `bundled-sqlite` feature, with no system SQLite used.
 - (build) Building jinn from source on Windows requires no system SQLite installation.
-- (build) Releases ship two cargo-binstall tarballs per tag: `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` (both cross-built from Linux; the Windows artifact via cargo-xwin).
-- (build) Release binaries are self-contained on both platforms: bundled SQLite in the target graph, no SQLite DLL/import-library requirement.
-- (build) The Windows cross build (cargo-xwin) is wired entirely by env vars in the build-release-tarball recipe; no windows target config exists in .cargo/config.toml.
-- (build) The Windows MSVC cross build suppresses rustc's `linker_messages` lint, because the static MSVC CRT libraries reference Microsoft-internal debug-info PDBs that are never distributed.
-- (build) windows-gnu is not a supported release target; Windows release artifacts use the MSVC target.
-- (release) The `release` recipe verifies both built tarballs and the Windows binary locally — binstall member paths, PE32+ x86-64 structure, and static-CRT imports — before uploading any asset to the GitHub release, so a failed check aborts the upload.
-- (pickers) The theme picker previews the highlighted theme live on cursor movement (invalidating theme caches per move), reverts to the snapshotted theme on ESC, and persists the choice only on confirm.
-- (pickers) The tool picker toggles the highlighted tool with TAB (advancing to the next row), filters to tools available for the session's provider, seeds disabled state from the session profile (config seeds and subagent spawn stamps), and writes the disabled set back to the session only on confirm.
-- (pickers) The session-lifecycle picker starts sessions with a scripted lifecycle from jinn.toml; entries whose setup command has $-parameters hand off to the arg-input popup before setup runs.
-- (pickers) The reasoning-effort picker builds its seven effort entries inline at open and on confirm sets the session's reasoning override, emits MarkSessionInteracted, and seeds the global default via UpdateAppState.
-- (config) The compaction model is configured only by the `model` key of `[context_curation.compaction]` in jinn.toml; the compaction-model picker was removed.
-- (slices) The status-bar slice is a crate owning the status bar element and the status-hint cell; the IntentHandler, the clipboard writer, and slice actions write the hint, and the element renders it.
-- (clipboard) All system-clipboard writes go through the clipboard writer in jinn-tui, behind a clipboard-backend trait with arboard as the production backend.
-- (clipboard) The clipboard writer raises the status hint from its write thread only after the write completes: "copied <label> to the clipboard" on success, "could not copy <label> to the clipboard" on failure.
-- (ui) The status hint renders warning-colored on the status bar's second line in place of the model string and clears on the next intent.
-- (ui) The cancel-stream, close-session, and archive-tree confirm prompts live in FrontendState and render near their invocation areas, outside the status bar.
-- (slices) The scope-focus slice is a crate owning the focus-scope stack, TUI signals, and quit latch behind one cell; the IntentHandler writes through a facade on FrontendState.
-- (slices) FocusScope, ScopeStack, and TuiSignals are shared vocabulary defined in jinn-slices and consumed through jinn-slices' public API.
-- (workflow) `just test` runs the workspace suite once with --no-fail-fast, tees the full cargo output to `target/test-output.log`, and prints a passed/failed summary including failing test names.
+- (build) Each tag ships `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` cargo-binstall tarballs cross-built from Linux with Windows via cargo-xwin.
+- (build) Release binaries bundle SQLite in target graph on both platforms and need no SQLite DLL/import-library.
+- (build) The Windows cargo-xwin cross build uses build-release-tarball recipe env vars, not .cargo/config.toml windows target config.
+- (build) The Windows MSVC cross build suppresses rustc's `linker_messages` lint. BECAUSE: The static MSVC CRT libraries reference Microsoft-internal debug-info PDBs that are never distributed.
+- (build) windows-gnu is not a supported release target.
+- (build) Windows release artifacts use the MSVC target.
+- (release) `release` locally verifies tarballs and the Windows binary: binstall member paths, PE32+ x86-64, static-CRT imports, so failures abort GitHub upload.
+- (pickers) The theme picker previews highlighted theme live per cursor move, invalidating theme caches each move.
+- (pickers) The theme picker reverts to the snapshotted theme on ESC.
+- (pickers) The theme picker persists the choice only on confirm.
+- (pickers) The tool picker toggles the highlighted tool with TAB, advancing to the next row.
+- (pickers) The tool picker filters to tools available for the session's provider.
+- (pickers) Tool picker seeds disabled state from the session profile's config seeds and subagent spawn stamps.
+- (pickers) The tool picker writes the disabled set back to the session only on confirm.
+- (pickers) The session-lifecycle picker starts sessions with a scripted lifecycle from jinn.toml.
+- (pickers) Entries whose setup command has $-parameters hand off to the arg-input popup before setup runs.
+- (pickers) The reasoning-effort picker builds seven effort entries inline at open.
+- (pickers) On confirm the reasoning-effort picker sets the session's reasoning override, emits MarkSessionInteracted, and seeds the global default via UpdateAppState.
+- (config) The compaction model is configured only by the `model` key of `[context_curation.compaction]` in jinn.toml.
+- (config) No compaction-model picker exists.
+- (slices) Status-bar slice crate owns status bar element and status-hint cell: IntentHandler, clipboard writer, slice actions write hint, element renders hint.
+- (clipboard) All system-clipboard writes use jinn-tui's clipboard writer via a clipboard-backend trait with arboard production backend.
+- (clipboard) Clipboard writer's thread raises status hint post-write: "copied <label> to the clipboard" or "could not copy <label> to the clipboard".
+- (ui) The status hint renders warning-colored on the status bar's second line, replacing the model string until the next intent.
+- (ui) FrontendState holds cancel-stream, close-session, and archive-tree confirm prompts, rendered near invocation outside the status bar.
+- (slices) The scope-focus slice owns the focus-scope stack, TUI signals, and quit latch behind one cell.
+- (slices) The IntentHandler writes through a facade on FrontendState.
+- (slices) jinn-slices defines FocusScope, ScopeStack, and TuiSignals as shared vocabulary, consumed via jinn-slices' public API.
+- (workflow) `just test` runs the workspace suite once with `--no-fail-fast`, teeing full cargo output to `target/test-output.log`.
+- (workflow) `just test` prints a passed/failed summary including failing test names.
 - (workflow) `just test-failures` extracts failing test names from `target/test-output.log` without re-running the suite.
 - (workflow) `just test-one <filter>` runs workspace tests matching a name filter as the sanctioned iterate-on-failure path.
-- (todo) The next-task indicator remains derived from list state and renders after every write and in `todo_get_task_list`.
+- (todo) Next-task indicator is derived from list state and renders after every write in `todo_get_task_list`.
 - (slices) The sidebar, token-count, context-assembly, and preferences actors are trouper ServiceActors spawned at slice activation.
 - (slices) The chat input box cannot be remotely locked or disabled.
-- (todo) The todo auto-prune worker force-includes the most recent `todo_*` tool loop and excludes all older ones, so exactly one current task list stays in context; user pins and `x` toggles supersede it.
-- (pickers) The task-list picker browses phases and tasks as a tree, hides postponed tasks, and Enter is a no-op.
-- (skills) jinn ships a bundled `jinn-usage` agent skill whose body routes to per-topic reference files (keybindings, workflows, configuration) installed beside its SKILL.md.
-- (skills) Bundled skill content is compile-time embedded, so reconciled skill docs match the running jinn binary; stale jinn-owned copies refresh at launch, and edited ones reclaim only via `jinn install --builtins`.
-- (slices) The sidebar's section focus is a dynamic scope per section (sidebar/<section>); FocusScope and the TUI Scope have no static sidebar variants.
-- (slices) A sidebar section is derived from the dynamic scope id's name; ScopeStack is_sidebar and sidebar_section match scope ids with the sidebar slice prefix.
-- (tools) interactive_term_send and interactive_term_kill carry the calling chat session id and act only on that session's own terminal; no model-facing terminal id argument exists.
-- (tools) Terminal control (user takeover) is tracked per chat session; a takeover or handback in one session never affects another session's in-flight interactive_term calls.
-- (tools) Closing a session kills its live interactive_term terminal; the coordinator subscribes to SessionClosed.
-- (tools) The interactive_term tool guidance warns models not to append shell redirections, pipes, or grep (the tool returns the rendered screen, so piped output is silently lost) and advertises the no-argument interactive_term_send call as an anytime screen snapshot; the usage footer on every result repeats both.
-- (tools) An agent adjusts its session's own tools, skills, and MCP servers through the `capabilities_query`/`capabilities_apply` built-in tools, which exchange the complete on/off buffer as one atomic set.
-- (tools) A capabilities apply commits deny-list tool and skill filters plus the enabled-server set, demoting any allow-mode filter, and changes MCP servers by publishing `McpEnablementChanged`.
-- (tools) Capability changes an agent makes persist with the session through the same `PersistSession` path picker-made changes use.
+- (todo) The todo auto-prune worker keeps only the latest `todo_*` tool loop, so exactly one current task list stays in context.
+- (todo) User pins and `x` toggles supersede the todo auto-prune selection.
+- (pickers) The task-list picker browses phases and tasks as a tree.
+- (pickers) The task-list picker hides postponed tasks.
+- (pickers) Enter is a no-op in the task-list picker.
+- (skills) jinn ships a `jinn-usage` agent skill whose body routes to reference files for keybindings, workflows and configuration, installed beside SKILL.md.
+- (skills) Bundled skill content is compile-time embedded, so reconciled skill docs match the running jinn binary.
+- (skills) Stale jinn-owned copies refresh at launch.
+- (skills) Edited jinn-owned copies reclaim only via `jinn install --builtins`.
+- (slices) The sidebar's section focus is a dynamic scope per section, sidebar/<section>.
+- (slices) FocusScope and the TUI Scope have no static sidebar variants.
+- (slices) A sidebar section is derived from the dynamic scope id's name.
+- (slices) ScopeStack is_sidebar and sidebar_section match scope ids with the sidebar slice prefix.
+- (tools) interactive_term_send and interactive_term_kill carry the calling chat session id and act only on its terminal.
+- (tools) No model-facing terminal id argument exists for interactive_term_send and interactive_term_kill.
+- (tools) Terminal user takeover is per chat session, takeovers/handbacks never affect other sessions' in-flight interactive_term calls.
+- (tools) Closing a session kills its live interactive_term terminal.
+- (tools) The coordinator subscribes to SessionClosed.
+- (tools) `interactive_term` guidance warns models not to append shell redirections, pipes, or grep because the rendered screen hides piped output.
+- (tools) `interactive_term` guidance advertises the no-argument `interactive_term_send` call as an anytime screen snapshot.
+- (tools) The usage footer on every result repeats the redirection warning and anytime screen snapshot advice.
+- (tools) An agent adjusts its session's tools, skills, and MCP servers via built-in `capabilities_query`/`capabilities_apply`, which exchange the complete on/off buffer atomically.
+- (tools) A capabilities apply commits deny-list tool and skill filters plus enabled-server set, demoting allow-mode filters.
+- (tools) A capabilities apply changes MCP servers by publishing `McpEnablementChanged`.
+- (tools) Agent capability changes persist through the same `PersistSession` path as picker-made changes.
 - (skills) The `jinn-usage` skill's top-level body documents the agent-facing capability adjustment tools.
-- (slices) The theme slice is a kernel-free crate loading theme files from the configured directories at activation into one cell; the theme picker and the app-state actor read the cell.
+- (slices) The theme slice is a kernel-free crate loading theme files from configured directories at activation into one cell.
+- (slices) The theme picker and the app-state actor read the cell populated by the theme slice.
 - (theme) Themes load directly from disk at boot.
-- (theme) The `[automated]` tag and its yellow are a theme key, `automated_fg`, beside `bot_fg` and `subagent_fg`; the TUI sidebar shows the color alone, and the web UI list and both transcript surfaces show the tag, each in its kind's color. BECAUSE: a hard-coded yellow cannot be themed, and the TUI sidebar stays color-only by the same rule that keeps bot and subagent rows clean there, while the web UI list names every kind the same way.
-- (theme) A passivated dashboard actor's State cell uses the `dormant_fg` theme token, distinct from the error colour.
-- (slices) The persona slice is a kernel-free crate parsing persona markdown from the configured directory at activation into one cell; composition publishes the kernel's PersonasLoaded event from that scan after actor spawn, and the session actor consumes it unchanged.
+- (theme) A passivated dashboard actor's State cell uses `dormant_fg` theme token, distinct from error colour.
+- (slices) The persona slice is a kernel-free crate parsing persona markdown from the configured directory at activation into one cell.
+- (slices) Composition publishes the kernel's PersonasLoaded event from the persona markdown scan after actor spawn, which the session actor consumes unchanged.
 - (persona) Personas parse from disk at boot.
-- (slices) The token-count slice is a crate owning the per-session entry token cache cell and both token actors (count fill, cache eviction); the session actor and the prune workers share the cache from the cell.
-- (slices) The preferences slice owns the AppStateActor for state.toml persistence and the pruner accumulation threshold popup; jinn.toml persistence belongs to the configuration layer, so there is no preferences actor.
-- (slices) The project slice owns the project-add popup cell, dynamic scope, route rows, input hook, and overlay rendering.
-- (config) The Configurable trait and the ConfigLayer live in the kernel-free jinn-config crate; every jinn.toml section type lives in the kernel-free jinn-preferences-config crate under src/schemas, one module per section, each declaring its own Configurable or ConfigList impl, and the jinn.toml patcher preserves user comments and key order. The state.toml schema and its storage trait live in jinn-preferences-config.
-- (config) A jinn.toml section's value vocabulary (the payload type a section deserializes into) lives in the same module as the section, even when the type declares no Configurable impl; the behavior that reads a section stays with the feature that runs it.
-- (config) A tool or skill filter is either absent or present, and the two are distinct: an absent filter inherits, while a present filter naming nothing is strict — an allow filter naming nothing permits nothing and a deny filter naming nothing withholds nothing.
-- (config) A user's file does not grow an empty filter table on every save: an absent filter serializes to no key, while a present filter with an empty name list serializes as a present key carrying an empty array.
-- (config) A malformed jinn.toml section aborts launch through the configuration layer's validate, which walks every section registered with it before actor wiring begins; register_all_sections is the single exhaustive roster, called from composition before the check.
-- (config) ConfigList sections are not registered for launch validation — register is bound to Configurable, which supplies from_table — so a malformed list section surfaces at first read rather than at launch.
-- (config) The configuration layer is a ConfigLayer service in Services holding an in-memory snapshot of jinn.toml; every jinn.toml value is read through it and none through AppState.
-- (config) A ConfigLayer is a cheap cloneable handle; consumers read through it at the point of use and never cache a config value.
-- (config) Each jinn.toml section lives under an umbrella named for the feature that runs it (for example `[ui.minimap]`, `[watchdog.stall]`), and is declared in jinn-preferences-config's schemas rather than by the consuming slice.
-- (config) A config section declares its dotted key and its list-of-tables entry key field through the Configurable trait; the layer patches it generically and names no section.
-- (config) A section holding a list-of-tables at the top level (projects, lifecycles, command policies) uses the ConfigList trait so it is written as an array-of-tables rather than a wrapper table.
-- (config) Reading a config section yields a typed value layering the section's present keys over its Default, so a partial section keeps the defaults it omits.
-- (config) Writing a config section patches only that subtree of jinn.toml through the comment-preserving DocumentPatcher and re-snapshots the in-memory document.
+- (slices) Token-count slice crate owns per-session entry token cache cell and count-fill/cache-eviction actors, and session and prune workers share the cache.
+- (slices) The preferences slice owns the AppStateActor for state.toml persistence and the pruner accumulation threshold popup.
+- (slices) jinn.toml persistence belongs to the configuration layer, so there is no preferences actor.
+- (slices) The project slice owns project-add popup cell, dynamic scope, route rows, input hook, overlay rendering.
+- (config) The Configurable trait and the ConfigLayer live in the kernel-free jinn-config crate.
+- (config) Each jinn.toml section type is one module in kernel-free jinn-preferences-config under src/schemas, declaring its own Configurable or ConfigList impl.
+- (config) The jinn.toml patcher preserves user comments and key order.
+- (config) The state.toml schema and state.toml storage trait live in jinn-preferences-config.
+- (config) A jinn.toml section's value vocabulary lives in that section's module even without a Configurable impl.
+- (config) The behavior that reads a section stays with the feature that runs the section.
+- (config) Tool/skill filters are absent or present: absent filters inherit, present-empty filters are strict, allow-empty permits nothing, deny-empty withholds nothing.
+- (config) On save: absent filters serialize to no key, present empty-name-list filters serialize to a key carrying an empty array.
+- (config) A malformed jinn.toml section aborts launch through the configuration layer's validate, which walks every registered section before actor wiring begins.
+- (config) `register_all_sections` is the single exhaustive roster called from composition before configuration validation.
+- (config) ConfigList sections lack launch validation because register binds to Configurable's from_table, so malformed sections surface at first read, not launch.
+- (config) `ConfigLayer`, a service in `Services`, holds an in-memory `jinn.toml` snapshot: all `jinn.toml` values are read through it, not through `AppState`.
+- (config) A ConfigLayer is a cheap cloneable handle that consumers read through at point of use, never caching a config value.
+- (config) Each jinn.toml section lives under a feature-named umbrella, such as `[ui.minimap]` and `[watchdog.stall]`.
+- (config) jinn-preferences-config's schemas declare each jinn.toml section rather than the consuming slice.
+- (config) Config sections declare dotted and list-of-tables entry keys via Configurable trait, so the layer patches generically and names no section.
+- (config) Top-level lists-of-tables for projects, lifecycles, and command policies use ConfigList, producing array-of-tables not wrapper tables.
+- (config) Reading a config section yields a typed value layering present keys over its Default, so omitted keys keep defaults.
+- (config) A config-section write patches only its jinn.toml subtree via comment-preserving DocumentPatcher, then re-snapshots in-memory document.
 - (config) ConfigLayer::reload re-reads jinn.toml from disk and atomically replaces the in-memory snapshot.
-- (config) The RenderCtx carries a ConfigLayer reference so render-path consumers read config the same way every other consumer does.
-- (config) jinn.toml keys are not migrated between layouts; a pre-umbrella document is not read, not translated, and not warned about, so a stale file reads as a fresh install.
-- (slices) The discord slice reads its [discord] section from the configuration layer, and an absent section activates the slice disabled.
-- (config) ModelSelection, AlloyStrategy, and ReasoningEffort live in jinn-core-types; they persist across state.toml, SessionCore, and the SQLite legacy schema.
-- (slices) The entry token cache was pruned-family vocabulary misfiled under auto_prune_worker; it lives in jinn-slices and the prune family consumes it from the token-count slice's cell.
-- (slices) The mcp slice is a crate owning both MCP actors (coordinator and per-connection); its wire contracts live in jinn-mcp-msg and the kernel reaches the coordinator through the McpCoordinatorHandle trait.
-- (slices) Slice vocabulary lives in per-family -msg crates under crates/slices; jinn-slices holds only shared infrastructure and multi-party vocabulary such as the cell registry, routes, focus, render facts, and the persona record.
-- (slices) Cell slot keys are declared beside their payload types in the family's msg crate and registered by the shared cell catalog before any slice activates; the registry resolves them at runtime by name, namespace, and version.
-- (slices) The context-assembly slice is a crate hosting a stateless trouper service at the context-assembly path; callers pass an AssemblyInputs snapshot and receive the assembled prompt as the reply.
-- (slices) Context assembly never reads AppState; the kernel's queue and session-enqueue dispatch paths build the inputs snapshot from their own state guards before asking the service.
-- (slices) The tools registry cell is owned by the jinn-tools slice, which mints it at activation; kernel dispatch snapshots, the session actor, and the TUI read it.
-- (slices) The term slice is a crate owning the PTY actor family, the per-session terminal tab state cell, and the terminal control registry; the tools ask it through a TermHandle trait and the TUI renders the terminal overlay from jinn-term-msg types.
-- (term) The terminal overlay's push-screen key sends the screen text to the agent with the hint "screen queued to agent" and never writes the clipboard.
-- (term) The terminal control toggle is a per-session ownership flip between the user and the agent, resolved through the control registry the term slice mints at spawn.
-- (term) The previous session's terminal control holder is released when the active session changes while the overlay is open.
-- (term) Keys forwarded to a child pty encode to the byte sequences of the `xterm-256color` identity jinn advertises, rather than the alternate CSI forms a real xterm also accepts.
-- (term) The terminal key encoder is a compiled-in table with no runtime terminfo lookup, so a child receives identical key bytes on every platform.
+- (config) RenderCtx carries a ConfigLayer reference so render-path consumers read config like every other consumer.
+- (config) jinn.toml keys stay unmigrated between layouts and pre-umbrella documents stay unread, untranslated, unwarned, so stale files read as fresh installs.
+- (slices) The discord slice reads the [discord] section from the configuration layer.
+- (slices) An absent [discord] section activates the discord slice disabled.
+- (config) ModelSelection, AlloyStrategy, and ReasoningEffort live in jinn-core-types.
+- (config) ModelSelection, AlloyStrategy, and ReasoningEffort persist across state.toml, SessionCore, and the SQLite legacy schema.
+- (slices) The entry token cache is prune-family vocabulary misfiled under auto_prune_worker.
+- (slices) The entry token cache lives in jinn-slices, and the prune family consumes the cache from the token-count slice's cell.
+- (slices) The mcp slice is a crate owning both MCP actors, the coordinator and per-connection actor.
+- (slices) The mcp slice's wire contracts live in jinn-mcp-msg.
+- (slices) The kernel reaches the MCP coordinator through the McpCoordinatorHandle trait.
+- (slices) Slice vocabulary lives in per-family -msg crates under crates/slices.
+- (slices) jinn-slices holds only shared infrastructure and multi-party vocabulary.
+- (slices) The cell registry, routes, focus, render facts, and persona record are multi-party vocabulary in jinn-slices.
+- (slices) Cell slot keys are declared beside payload types in the family's msg crate.
+- (slices) The shared cell catalog registers cell slot keys before any slice activates.
+- (slices) The registry resolves cell slot keys at runtime by name, namespace, and version.
+- (slices) The context-assembly slice is a crate hosting a stateless trouper service at the context-assembly path.
+- (slices) Context-assembly callers pass an AssemblyInputs snapshot and receive the assembled prompt as the reply.
+- (slices) Context assembly never reads AppState, while kernel's queue and session-enqueue dispatch paths build inputs snapshot from state guards before service.
+- (slices) The tools registry cell is owned by the jinn-tools slice, which mints it at activation.
+- (slices) Kernel dispatch snapshots, the session actor, and the TUI read the tools registry cell.
+- (slices) The term slice crate owns the PTY actor family, the per-session terminal tab state cell, and the terminal control registry.
+- (slices) Tools use the TermHandle trait to ask the term slice, and the TUI renders the terminal overlay from jinn-term-msg types.
+- (term) Terminal overlay's push-screen key sends text to agent: "screen queued to agent", never writes clipboard.
+- (term) Terminal control toggle is a per-session user-agent ownership flip via term slice's spawn-minted control registry.
+- (term) The previous session's terminal control holder is released when active session changes with overlay open.
+- (term) Forwarded child-pty keys encode to jinn's advertised `xterm-256color` byte sequences, not xterm's alternate CSI forms.
+- (term) The terminal key encoder is a compiled-in table with no runtime terminfo lookup, so children receive identical key bytes platform-independently.
 - (term) Shift+Tab reaches a child pty as `ESC[Z`, carried as Tab with the shift modifier.
-- (keybinds) Shift+Tab is represented as `Key::Tab` with the shift modifier rather than a distinct key variant, so `<s-tab>` notation and display work through the existing modifier path.
-- (tools) The jinn-tools slice owns the tool orchestrator, the built-in and todo tools, the task subagent machinery, and the tool protocol contracts in jinn-tools-msg; tool nouns (ToolDefinition/ToolCall/ToolResult) live in jinn-core-types.
+- (keybinds) Shift+Tab is `Key::Tab` plus shift modifier, not a distinct key variant, so `<s-tab>` and display use the existing modifier path.
+- (tools) jinn-tools slice owns tool orchestrator, built-in/todo tools, task subagent, tool protocol contracts in jinn-tools-msg.
+- (tools) ToolDefinition, ToolCall, and ToolResult are tool nouns in jinn-core-types.
 - (slices) Kernel feature extraction follows the absorb model: each slice family absorbs its feat/ modules, leaving jinn-kernel as shared multi-slice vocabulary.
-- (slices) The turn-dispatch slice is a crate owning the queue ServiceActor and the enqueue dispatch path; its wire contracts live in jinn-turn-dispatch-msg.
-- (session) Forking a session persists the source session before forking, so the fork always reflects the source's current history and includes the entry it was forked from.
-- (input) In the rename popup, ctrl+c clears the buffer and closes the popup when the buffer is already empty; escape always closes.
-- (session) Pinning or unpinning a chat entry marks the session interacted, so the pin change persists even on a session that was never sent to.
-- (preferences) The app-state actor handles UpdateAppState through its trouper .handles declaration; jinn.toml has no bus command because the configuration layer writes it directly.
-- (boot) The startup tail — the GetEnvironmentConfig ask and the EnvironmentLoaded publish — runs in composition after AllActorsSpawned, not in the slice.
-- (boot) The API-key store is populated by EnvInitActor during the startup tail's GetEnvironmentConfig ask, after every slice activation, so the store is empty throughout the spawn window.
-- (session) Live session state is owned by the `jinn-session-state` crate, which preserves the authoritative atomic session aggregate and runtime turn state.
-- (session) Durable session persistence uses a complete `SessionSnapshot` containing session metadata, history, task state, and token accounting.
-- (session) The session turn reducer is owned by `jinn-session-turn` and coordinates history, phase, streaming, tools, retries, and persistence.
+- (slices) The turn-dispatch slice crate owns the queue ServiceActor and enqueue dispatch path, with wire contracts in jinn-turn-dispatch-msg.
+- (session) Forking a session persists the source session first, so the fork includes the source's current history and the forked-from entry.
+- (input) In the rename popup, ctrl+c clears the buffer.
+- (input) In the rename popup, ctrl+c closes the popup when the buffer is already empty.
+- (input) In the rename popup, escape always closes the popup.
+- (session) Pinning/unpinning a chat entry marks session interacted, so pin changes persist on unsent sessions.
+- (preferences) The app-state actor handles UpdateAppState through its trouper .handles declaration.
+- (preferences) jinn.toml has no bus command. BECAUSE: the configuration layer writes UpdateAppState directly.
+- (boot) Startup tail's GetEnvironmentConfig ask and EnvironmentLoaded publish run in composition after AllActorsSpawned, not the slice.
+- (boot) EnvInitActor populates the API-key store during startup tail's GetEnvironmentConfig ask after all slice activations, leaving it empty during spawn window.
+- (session) `jinn-session-state` owns live session state, preserving authoritative atomic session aggregate and runtime turn state.
+- (session) Durable session persistence uses a `SessionSnapshot` containing session metadata, history, task state, and token accounting.
+- (session) `jinn-session-turn` owns the session turn reducer, coordinating history, phase, streaming, tools, retries, and persistence.
 - (session) SQLite session persistence commits metadata, history, attachments, and token-ledger changes in one transaction.
-- (ui) The chat log's initial layout pass runs off the main thread, and the session loading indication stays up until it completes.
+- (ui) The chat log's initial layout pass runs off the main thread while the session loading indication stays until layout completion.
 - (ui) The session loading indication is an animated spinner rather than static text.
-- (ui) Activating a sidebar session measures its chat log off the main thread when it has no cached line counts, and otherwise switches immediately.
-- (sessions) Startup hydration reads each unarchived session on a worker pool, so the store actor's mailbox is free while history is still being read.
-- (ui) The sidebar lists each session as its history finishes loading, rather than after all sessions have loaded.
-- (sessions) A session's chat log is shared with the layout workers as a single `Arc` snapshot, so activating a session copies its history once rather than per worker.
-- (chat-log) A session that has not yet rendered a frame records no content width, and a measurement of such a session is applied rather than treated as stale.
-- (chat-log) The chat log's line counts are keyed to the width each entry was measured at, so a resize invalidates only the counts taken at the old width.
-- (chat-log) The session loading guard is released only by the session that holds it, so a deadline armed for a session the user has left cannot end another session's load.
-- (preview) The sidebar session preview renders its entry lines on the layout worker pool, not the render thread, and shows a spinner until they return.
-- (preview) The session preview renders settled messages: a chat entry still accumulating tokens is shown as a bounded continuation marker built from its last rendered columns, and its own text is never previewed.
-- (preview) The session preview keeps its previously rendered lines on screen across a content or width change, showing a loading indicator only for a session it has never drawn.
-- (preview) The session preview cache is keyed by session, so moving the cursor between sessions serves a preview from memory rather than re-rendering it.
-- (preview) A session preview render is abandoned on its deadline but a late result is still cached; a result is discarded only when a newer request for the same session supersedes it.
+- (ui) Sidebar session activation measures chat logs off-thread without cached line counts, else switches immediately.
+- (sessions) Startup hydration reads each unarchived session on a worker pool, so the store actor's mailbox stays free during history reads.
+- (ui) The sidebar lists each session as its history finishes loading, not after all sessions load.
+- (sessions) A session's chat log is one `Arc` snapshot shared with layout workers, so activation copies history once, not per worker.
+- (chat-log) An unrendered session records no content width, so its measurement is applied rather than treated as stale.
+- (chat-log) Chat log line counts key to entry measurement width, so resizing invalidates only old-width counts.
+- (chat-log) A session loading guard is released only by its owner, so deadlines for abandoned sessions cannot end another session's load.
+- (preview) Sidebar session preview renders entry lines on layout worker pool, not render thread, showing a spinner until lines return.
+- (preview) Session preview renders settled messages: token-accumulating chat entries show bounded continuation markers from last rendered columns, never previewing their text.
+- (preview) Session preview keeps rendered lines across content/width changes, showing loading only for never-drawn sessions.
+- (preview) The session preview cache is session-keyed, so cursor moves serve previews from memory, not re-rendering.
+- (preview) A session preview render abandoned at its deadline caches late results, discarded only when a newer same-session request supersedes them.
 - (preview) A preview request identical to one already in flight is not republished.
-- (preview) The session preview runs at most one render in flight per session, and a result superseded by newer content is dropped rather than cached.
-- (preview) The session preview bounds each entry's previewed text to its last 4096 bytes, because a preview displays at most its last 20 rows.
-- (preview) The session preview popup has a fixed height, derived from the preview's line budget rather than from how many lines its content happens to render to.
-- (preview) The session preview popup is omitted entirely when the cursor row leaves less than its minimum height of space above it, rather than being drawn over the cursor row.
-- (preview) Session preview content is anchored to the bottom of the popup's content area, with overflow dropped from the front, so the newest entry is always the last visible row.
-- (preview) The session preview popup draws its loading indicator on the last row of its content area, horizontally centred, matching the chat log's session-load line.
-- (preview) A background session's context usage in the sidebar session preview derives from its last token-ledger record's per-dispatch sent estimate; the cached assembled size exists only for sessions the context-size actor has recalculated (the active one).
-- (session) Session activation is one command: the session store actor skips the disk read for a session already in memory and measures its chat log instead, so the sidebar, the session picker, and subagent entry all behave alike.
-- (session) SessionLoadCompleted is published only when a session is read into live state (disk load, tree member restore, hydration), never on an activation of a session already in memory. BECAUSE: the discovery supervisor re-runs project-resource discovery on that event, so publishing it on a live switch re-scanned and re-announced resources on every switch to a changing session.
-- (ui) The spinner animation interval is a single shared constant, but the animation _state_ is per widget: the three loading indicators render through `throbber-widgets-tui`'s stateful widget, and only the session preview derives its glyph from elapsed time, because it is a bare paragraph with no widget to hold state.
-- (slices) The chat input box is owned by the `jinn-chat-input` slice: its element, validation, autocomplete rendering, directory-lister actor, and keybinds.
-- (keybinds) Chat input keys are declared by the slice as route rows and a printable-character catch-all; the keymap generates them from the registered rows.
-- (arch) A slice with input capture binds a key hook on its own scope, and returns nothing for keys it does not own so they fall through to other binds.
-- (slices) A slice that draws a UI element exposes a `register` function that composition calls, because the kernel's element registry cannot reference slice crates.
-- (arch) The kernel crate holds shared cross-slice vocabulary only; each feature component lives in the slice that owns it, and a component whose only callers are kernel dispatch code stays in the kernel as a top-level module.
-- (arch) A slice-owned feature whose actors are reached only by the kernel stays in the kernel's top-level module tree rather than moving to its slice, because the kernel is the crate that cannot depend on a slice implementation — not because the slice cannot depend on the kernel.
-- (arch) AppState is composed of a session map and a frontend state struct defined outside any feature module, so the shared state carries no dependency on a standalone UI component.
-- (arch) The shared application state is defined in a kernel-adjacent shared crate beneath the kernel, so slices reach it without depending on the kernel itself.
-- (slices) Session creation from a lifecycle is reached through a shared state layer rather than a kernel-resident handler.
+- (preview) The session preview runs at most one render in flight per session.
+- (preview) A result superseded by newer content is dropped, not cached.
+- (preview) The session preview bounds each entry's previewed text to its last 4096 bytes. BECAUSE: A preview displays at most its last 20 rows.
+- (preview) The session preview popup's fixed height comes from its line budget, not rendered line count.
+- (preview) The session preview popup is omitted when the cursor row lacks minimum-height space above rather than drawn over it.
+- (preview) Session preview content anchors to popup content area bottom, overflow drops from front, so newest entry is last visible row.
+- (preview) Session preview popup centres loading indicator on last content row, matching chat log's session-load line.
+- (preview) Background session context usage in sidebar preview derives from last token-ledger record's per-dispatch sent estimate.
+- (preview) Cached assembled size exists only for sessions the context-size actor recalculates, the active session.
+- (session) Session activation is one command.
+- (session) Session store actor skips disk reads for in-memory sessions, measures chat logs, so sidebar, session picker, and subagent entry align.
+- (session) SessionLoadCompleted is published only on disk load, tree member restore, or hydration, never on activating an in-memory session. BECAUSE: Discovery supervisor re-runs project-resource discovery on that event, so changing-session switches re-scan and re-announce resources.
+- (ui) The spinner animation interval is a single shared constant.
+- (ui) The animation state is per widget: the three loading indicators render through `throbber-widgets-tui`'s stateful widget.
+- (ui) Only the session preview derives its glyph from elapsed time. BECAUSE: The session preview is a bare paragraph with no widget to hold state.
+- (slices) The `jinn-chat-input` slice owns the input box element, validation, autocomplete rendering, directory-lister actor, and keybinds.
+- (keybinds) The slice declares chat input keys as route rows and a printable-character catch-all, which the keymap generates from registered rows.
+- (arch) An input-capturing slice binds a key hook on its own scope and lets unowned keys fall through to other binds.
+- (slices) A slice that draws a UI element exposes a `register` function that composition calls. BECAUSE: the kernel's element registry cannot reference slice crates.
+- (arch) The kernel crate holds only shared cross-slice vocabulary.
+- (arch) Each feature component lives in the slice that owns the component.
+- (arch) Components called only by kernel dispatch code stay in the kernel as top-level modules.
+- (arch) Slice-owned features with kernel-only actors stay in the kernel's top-level module tree, not in slices. BECAUSE: the kernel cannot depend on a slice implementation, not the reverse.
+- (arch) AppState has a session map and a frontend state struct defined outside any feature module. BECAUSE: so the shared state carries no dependency on a standalone UI component.
+- (arch) Shared application state lives in a kernel-adjacent shared crate beneath the kernel so slices do not depend on the kernel.
+- (slices) Session creation from a lifecycle uses a shared state layer, not a kernel-resident handler.
 - (slices) The theme slice and the persona slice carry no dependency on the kernel.
-- (slices) The kernel manifest names no slice implementation crate; every slice reference from the kernel is a `-msg` contract crate or a kernel-free shared crate.
-- (arch) No crate outside the kernel names a jinn_kernel feature path; the kernel's feature modules are reached only from within the kernel.
-- (slices) A message crate never depends on another message crate; a type two message crates both need is shared vocabulary and lives in a common or kernel crate.
-- (testing) The bus test harness lives in jinn-testutil and is available to every crate without a feature flag.
-- (arch) Displayed UI elements are registered by composition in `jinn_tui::ui_elements::build_ui_registry`, because the kernel's element registry cannot reference slice crates; the binary's bootstrap re-exports it, and the TUI test builder calls the same function so an element registered for the app is registered for its tests.
-- (slices) A slice's draw function and per-frame bookkeeping reach the screen through registries the slice populates at activation; the TUI layer calls no slice implementation on a frame path.
-- (slices) A slice declares its per-scope render hints (chrome accent, overlay suppression) at activation; the TUI chrome reads those hints instead of matching a slice's scope name.
-- (arch) A per-frame write pass acquires the shared state write-lock once and invokes the registered slice hooks under it.
-- (slices) The chat-log slice owns the chat log's user actions as route rows — scrolling, cursor selection, pinning, forking, yanking, entry context toggles, and the audit popup — with the kernel holding no chat-log intent variant.
+- (slices) The kernel manifest names no slice implementation crate.
+- (slices) Every slice reference from the kernel is a `-msg` contract crate or kernel-free shared crate.
+- (arch) No crate outside the kernel names a jinn_kernel feature path.
+- (arch) The jinn_kernel feature modules are reached only from within the kernel.
+- (slices) A message crate never depends on another message crate.
+- (slices) Shared vocabulary needed by two message crates lives in a common or kernel crate.
+- (testing) The bus test harness in jinn-testutil is available to every crate without a feature flag.
+- (arch) Displayed UI elements are registered by composition in `jinn_tui::ui_elements::build_ui_registry`. BECAUSE: the kernel's element registry cannot reference slice crates.
+- (arch) The binary's bootstrap re-exports `jinn_tui::ui_elements::build_ui_registry`.
+- (arch) The TUI test builder calls `jinn_tui::ui_elements::build_ui_registry` so an element registered for the app is registered for TUI tests.
+- (slices) Slice draw and per-frame bookkeeping reach the screen via activation registries, so TUI makes no slice calls on frame paths.
+- (slices) Slice declares per-scope render hints, chrome accent and overlay suppression, at activation, and TUI reads hints instead of scope names.
+- (arch) A per-frame write pass acquires the shared state write-lock once and invokes registered slice hooks under it.
+- (slices) The chat-log slice owns user actions as route rows: scroll/cursor-select/pin/fork/yank, entry context toggles, audit popup, kernel lacks chat-log intent variant.
 - (slices) The audit popup's visibility is a chat-log slice cell, not a frontend state field.
-- (keybinds) Mouse-wheel scrolling of the chat log resolves through the kernel's crossterm mouse handler, which the route table cannot express.
-- (keybinds) The Normal-scope p pin binding remains guarded against Leaf-to-Branch keymap promotion by a composition-level test over the chat log's rows.
-- (keybinds) Which-key group labels belong to the keymap, not to route rows: a chord prefix derived from a slice-owned row is labeled with that slice's feature string rather than a human label, so a chord's wording is declared where the chords are declared and only its leaves migrate into the slice.
-- (slices) A kernel-side dispatcher that must recognize a specific slice action compares the action name from that family's -msg crate rather than calling into the slice, because the kernel may not name a slice implementation symbol.
-- (testing) The TUI test app builder does not run slice activation, so a cell that a TUI render adapter reads must also be registered in the builder or the adapter silently renders nothing while its tests still pass green.
-- (slices) The slice registries the render pass reads — draw functions, per-scope render hints, and pre-render hooks — are cell payloads whose collections are guarded by the cell alone, reached through Slices methods rather than through a handle a caller can hold.
-- (slices) The @path file popup's directory listing is a jinn-chat-input cell, written only by the directory-lister actor and by the request-id stamp the intent handler emits.
-- (slices) A cell that the TUI renders from is registered by the shared cell catalog, which both production boot and the TUI test app builder call, so a rendered cell cannot exist in one and not the other.
-- (slices) A slice activation resolves its own popup cells from the catalog by name and fails fast if absent; only a boot-shaped test (real catalog, real activation) catches a missing slot, because slice-level tests resolve cells directly and never walk that path.
-- (storage) A session's snapshot revision is seeded from the store's per-session last-accepted revision when the session is loaded, so post-reload writes are never refused as stale; a core rebuilt from storage otherwise restarts its capture counter at zero.
-- (storage) The store's stale-write guard refuses a save by skipping it and refuses an archive by returning an error, so a failed archive surfaces a status-bar hint naming the session.
-- (session) An archive-tree action archives members that are persisted but absent from the live session map, numbering each one above the store's last-accepted revision rather than a fixed 1.
-- (slices) Cell registration happens in one catalog function shared by production boot and every test harness; a slice's activation registers no cell itself.
-- (slices) The chat input draft for a session is served from the chat-input slice's cell rather than from the session struct.
-- (chat-log-view) The chat log's per-entry line cache lives in a jinn-chat-log-view cell, invalidated when the theme changes.
-- (slices) A cell's payload type lives in the slice's `-msg` crate, so a catalog depending on it pulls in no slice implementation.
-- (bot) A bot is a session that may reference a parent without inheriting its conversation; an attached bot may re-run when its parent's turn completes successfully.
-- (bot) A parent bot's default seed template is one line naming <parent_id> and <prior_report>; a standalone bot's default is empty.
-- (bot) A parentless bot is standalone: its trigger is fixed to manual and the notify_parent tool is withheld while conclude is kept.
-- (bot) Bots spawn from the Sessions section (`b` attaches to the highlighted session, `B` spawns standalone) and from the saved-bots picker (`<enter>` attaches to the active session, `<c-enter>` spawns standalone); `N` is unbound.
-- (config) Bots persist as `[[bot.entry]]` in jinn.toml, and `[[attendant.entry]]` entries still load, read as bots.
-- (bot) The word attendant survives in the codebase only as the pre-rename jinn.toml key spelling (bot.entry's legacy key, the SessionOrigin serde alias, and the bot seed parser's legacy document shape), which still loads.
-- (bot) A bot's run parameters and its append-only report log persist in the session metadata blob, so adding them required no schema migration.
-- (bot) A bot in prep mode has user submissions pinned into its context without dispatching them, and its trigger is inert.
-- (bot) Bot run configuration is a trigger, a behavior, and a prep mode: prep mode composes without firing, reset rebuilds context from pins alone, preserve appends.
+- (keybinds) Mouse-wheel chat-log scrolling uses kernel's crossterm mouse handler, which the route table cannot express.
+- (keybinds) Composition-level test over chat log rows guards Normal-scope p pin binding against Leaf-to-Branch keymap promotion.
+- (keybinds) Keymap owns Which-key labels, not route rows: slice-owned prefixes use feature strings, so wording stays local and only leaves migrate.
+- (slices) The kernel dispatcher matches action names from the family's -msg crate and never names a slice implementation symbol.
+- (testing) TUI test builder skips slice activation, so register TUI-render-adapter-read cells in builder or tests pass green while adapter renders nothing.
+- (slices) The render pass reads slice registries for draw functions, per-scope render hints, and pre-render hooks.
+- (slices) The slice registries are cell payloads whose collections the cell alone guards, reached through Slices methods, not through caller-held handles.
+- (slices) The @path file popup's directory listing is a jinn-chat-input cell written only by directory-lister actor and intent handler's request-id stamp.
+- (slices) Production boot and TUI test app builder call shared cell catalog, which registers TUI source cells so neither misses one.
+- (slices) Slice activation resolves popup cells from the catalog by name and fails fast if absent.
+- (slices) Only a boot-shaped test with real catalog and activation catches a missing slot. BECAUSE: Slice-level tests resolve cells directly and never walk the activation path.
+- (storage) The loaded session's snapshot revision is seeded from store's per-session last-accepted revision, so post-reload writes are never refused as stale.
+- (storage) A core rebuilt from storage restarts its capture counter at zero.
+- (storage) The store's stale-write guard skips stale saves and errors stale archives, so a failed archive shows a session-naming status-bar hint.
+- (session) Archive-tree action archives persisted members absent from the live session map, numbering above the store's last-accepted revision rather than 1.
+- (slices) One catalog function shared by production boot and test harnesses registers cells, not slice activation.
+- (slices) A session's chat input draft comes from the chat-input slice's cell not the session struct.
+- (chat-log-view) The chat log's per-entry line cache lives in a jinn-chat-log-view cell, invalidated on theme change.
+- (slices) Cell payload types live in per-slice `-msg` crates, so catalogs pull in no slice implementation.
+- (bot) A bot is a session that may reference a parent without inheriting the parent's conversation.
+- (bot) An attached bot may re-run when the parent's turn completes successfully.
+- (bot) A parent bot's default seed template is one line naming <parent_id> and <prior_report>.
+- (bot) A standalone bot's default seed template is empty.
+- (bot) A parentless bot is standalone, has a fixed manual trigger, withholds notify_parent, and keeps conclude.
+- (bot) Bots spawn from the Sessions section: `b` attaches to the highlighted session, `B` spawns standalone.
+- (bot) Bots spawn from the saved-bots picker: `<enter>` attaches to the active session, `<c-enter>` spawns standalone.
+- (bot) `N` is unbound.
+- (config) Bots persist as `[[bot.entry]]` in jinn.toml.
+- (config) `[[attendant.entry]]` entries still load and are read as bots.
+- (bot) `attendant` survives as pre-rename `jinn.toml` key spelling in `bot.entry`, `SessionOrigin` serde alias, and bot seed parser's shape, which still loads.
+- (bot) A bot's run parameters and append-only report log persist in session metadata blob, so adding both requires no schema migration.
+- (bot) In prep mode, a bot pins user submissions into its context without dispatching them.
+- (bot) In prep mode, a bot's trigger is inert.
+- (bot) Bot run configuration has a trigger, behavior, and prep mode.
+- (bot) Prep mode composes without firing.
+- (bot) Reset mode rebuilds context from pins alone.
+- (bot) Preserve mode appends.
 - (bot) A bot reaches its parent through two separate tools: `report` records for the user, `notify_parent` starts a parent turn.
-- (bot) The harness places no bound on how often a bot may notify its parent; loop termination is the agent's decision.
-- (bot) A bot's report goes stale when its parent resumes work and clears only on that bot's own next report.
-- (bot) A bot's identity in the sidebar is its session name; it has no separate label field.
-- (bot) Turn completion is published as `TurnCompleted`, with its outcome derived from the session's last history entry rather than the provider's stop reason.
-- (bot) A turn that completes after the user already cancelled resolves as cancelled, so a cancelled turn never fires a bot.
-- (bot) Bot rows in the session tree use a dedicated theme token distinct from the error colour.
-- (tools) Cancelling a session stops every subagent, bot, or automated session beneath it, recursively; a fork is a boundary whose own descendants are never cancelled. The same walk backs a manual bot re-run, and the automatic trigger deliberately does not use it.
-- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and the Luau host's `http` capability stamps it on every request as `X-Jinn-Session`. BECAUSE: a script has no way to learn its own session, and an automatic header keeps the script body free of a flag the agent would forget.
-- (tools) The bash tool also exports the launching instance's remote listener port as `JINN_PORT`, and the Luau host's `http` capability resolves a bare-path url (`"/run"`) against it; with no port — a bare terminal — a bare path is a script error naming the fix, never a guess at "the newest instance". BECAUSE: a script cannot learn its own instance any other way, and with two instances running the registry's newest row is wrong half the time, so the default must be exact or refuse.
-- (tools) The Luau host's `jinn.llm.request` makes a provider request through the launching instance's `/run`, raising on every failure shape and returning the reply text and the run's session id; every `/run` knob passes through unchanged. BECAUSE: the host already knows the instance and the session, so the HTTP ceremony is repetition a script should never repeat, and one failure model means a caught call is a reply.
-- (tools) `jinn.http.request` carries a per-request timeout, default 120 seconds, with `0` disabling it; the script-wide `--timeout` remains the outer watchdog. BECAUSE: a network wait is not script compute, and a single slow request must not die at a budget meant for a loop.
-- (tools) A Luau script's `--timeout` budget counts compute only: time spent inside a blocking `http.request` or `jinn.llm.request` extends the deadline by the wait, so a slow reply is never lost to the clock, and compute after it still counts. BECAUSE: the watchdog is a VM instruction interrupt that cannot reach a blocking call, so without the extension the script would die on the very next instruction after a reply it waited for.
-- (tools) A single Escape cancels nothing — it arms the cancel confirmation; the cascade rides the confirmed second Escape.
-- (tools) The cancel confirmation arms when the active session or any cancellable descendant beneath it has running work, so a session whose own turn has finished still offers the cascade over its running descendants.
-- (tools) Confirming the cancel on an idle session stops its running descendants without sending a cancel for the idle session itself: an idle session has no live generation, so its `CancelTurn` would be refused at admission and would report a settle for a turn that never was.
-- (tools) Whether anything is cancellable is answered by one kernel predicate shared by the arming path, the prompt-dismissal interceptor, and the renderer's prompt bar, so the bar cannot appear over a session the kernel will not cancel.
-- (tools) The in-flight task-spawn registry exposes both a presence check and a child-list reader, and is the only live source of a session's running subagents.
-- (bot) The bot properties popup navigates vim-style: j/k moves between fields and h/l picks a choice in place, with no per-field confirm.
-- (bot) The properties panel buffers every field until commit — `<enter>` applies and closes, `<c-s>` saves and stays, and `<esc>`/`<c-c>` restore the values the session had at open.
-- (bot) A bot's tool set and skill set are each Live or Frozen: a Live set admits newly discovered tools and skills automatically, while a Frozen set restricts the bot to what it had when it was frozen and refuses anything that arrives afterward. Both rows are choice rows, showing `live / frozen` the way the trigger and behavior rows do, and `h`/`l` walk them rather than toggling — `l` moves from live to frozen and `h` back, and each key is a no-op at the end of the row it points at.
-- (bot) Freezing a bot's tool or skill set is recorded in jinn.toml as an allow-list of the names that resource currently permits, so the bot keeps exactly its present capabilities rather than growing with the user's configuration.
-- (bot) Freezing preserves the effective set exactly, so no row in either picker changes its mark; only names that arrive afterward appear unchecked, and those are refused at dispatch.
-- (bot) Thawing a set row makes the bot's filter absent, releasing the allow list it was holding. The row's mode is read back from that filter, so a thaw that left it in place kept the bot refusing everything outside the old allow list while the panel claimed the set was live — and the next open of the panel read Frozen again. Only a row the user actually moved writes: opening and saving or applying an untouched panel over a hand-written blocklist leaves that blocklist exactly as it was.
-- (bot) A filter pattern is preserved across a mode change only when the mode does not change; freezing a bot drops glob patterns from its filter, because a pattern means the opposite thing in an allow list than in a blocklist.
-- (bot) A freeze that captures no names is written as an allow filter naming nothing, so the bot is recorded as having no tools or no skills rather than as unconfigured.
-- (bot) A created bot inherits its parent's session profile but not its discovered skills, so it starts with the parent's tool and skill filters and none of the parent's discovered resources.
-- (bot) The seed template edits through a rename-style popup sharing the rename popup's capabilities — enter keeps, escape restores, ctrl-c clears or leaves.
-- (ui) The selected option in a bot properties choice row uses a dedicated bot-option theme key, distinct from the focus accent.
-- (bot) A bot is an ordinary session for storage: it is created with the persist flag set, so it is saved on creation and on every turn, exactly like a subagent's child; `is_persistable` checks the flag before any other clause, so a false there would be terminal for the session's life.
-- (bot) SqliteSessionStore::save returns Ok for a non-persistable snapshot, so a swallowed save is indistinguishable from success — proof that a session reached a store must assert on store contents, never on the return value.
-- (bot) The manual re-run (R) and the trigger fire are separate run preparations, not one function with a mode flag: R always seeds through the template and cascades a cancel, while a trigger respects the mode and cancels only the bot's own turn.
-- (bot) A bot in prep mode is marked paused in the sidebar and cannot be run; the ⏸ marker means prep mode and nothing else.
+- (bot) The harness places no bound on how often a bot may notify its parent.
+- (bot) Loop termination is the agent's decision.
+- (bot) A bot's report goes stale on parent resume, clearing only on the bot's next report.
+- (bot) A bot's sidebar identity is its session name with no separate label field.
+- (bot) Turn completion publishes `TurnCompleted`: outcome derives from session's last history entry, not provider's stop reason.
+- (bot) A turn completing after the user cancels resolves as cancelled and never fires a bot.
+- (bot) Bot rows in session tree use a dedicated theme token distinct from error colour.
+- (tools) Cancelling a session recursively stops all descendant subagents, bots, and automated sessions, but a fork boundary's descendants are never cancelled.
+- (tools) The recursive cancellation walk backs a manual bot re-run, but the automatic trigger deliberately does not use that walk.
+- (tools) One Escape cancels nothing but arms cancel confirmation, and the cascade uses confirmed second Escape.
+- (tools) Cancel confirmation arms on running work in active session or cancellable descendant, so finished-turn session offers cascade over running descendants.
+- (tools) Confirming an idle session's cancel stops its running descendants without sending an idle session cancel. BECAUSE: No live generation, so `CancelTurn` is refused at admission and reports a nonexistent-turn settle.
+- (tools) A cancellability kernel predicate spans arming path, prompt-dismissal interceptor, and renderer's prompt bar, so it cannot appear over uncancellable sessions.
+- (tools) The in-flight task-spawn registry exposes a presence check and a child-list reader.
+- (tools) The in-flight task-spawn registry is the only live source of a session's running subagents.
+- (bot) Bot properties popup navigates vim-style: j/k moves between fields and h/l picks choices in place, with no per-field confirm.
+- (bot) The properties panel buffers every field until commit.
+- (bot) `<enter>` applies the properties panel's buffered fields and closes the properties panel.
+- (bot) `<c-s>` saves the properties panel's buffered fields and keeps the properties panel open.
+- (bot) `<esc>` and `<c-c>` restore the properties panel's values to what the session had at open.
+- (bot) A bot's tool set and skill set are each Live or Frozen.
+- (bot) A bot's Live set admits newly discovered tools and skills automatically.
+- (bot) A bot's Frozen set restricts that bot to its frozen contents and refuses later arrivals.
+- (bot) The tool-set and skill-set rows are choice rows showing `live / frozen` like trigger and behavior rows.
+- (bot) `h` and `l` walk the tool and skill rows rather than toggling.
+- (bot) `l` moves a row live to frozen and `h` moves frozen to live.
+- (bot) Each key is a no-op at the end of the row it points at.
+- (bot) Freezing a bot's tool or skill set records a jinn.toml allow-list so the bot keeps current capabilities, not user configuration.
+- (bot) Freezing preserves the effective set, so picker marks stay, and only later names appear unchecked and are refused at dispatch.
+- (bot) Thawing a set row makes the bot's filter absent, releasing the allow list the filter held.
+- (bot) The row's mode is read back from the bot's filter.
+- (bot) A thaw leaving the bot's filter in place keeps the bot refusing everything outside the old allow list.
+- (bot) The panel claims the set is live while the bot's filter remains in place.
+- (bot) The next open of the panel reads Frozen again.
+- (bot) Only a row the user actually moved performs a write.
+- (bot) Opening, saving, or applying an untouched panel over a hand-written blocklist leaves the blocklist unchanged.
+- (bot) Filter patterns persist across a mode change only when the mode is unchanged.
+- (bot) Freezing a bot drops glob patterns from the bot's filter. BECAUSE: A pattern means opposite things in allow lists and blocklists.
+- (bot) A nameless freeze maps to an allow filter naming nothing, so the bot has no tools or skills, not unconfigured.
+- (bot) Created bot inherits parent session profile, not discovered skills, so gets parent tool and skill filters and no discovered resources.
+- (bot) Seed template edits through a rename-style popup sharing the rename popup's capabilities: enter keeps, escape restores, ctrl-c clears or leaves.
+- (ui) Selected option in bot properties choice row uses dedicated bot-option theme key, not focus accent.
+- (bot) A bot is an ordinary session for storage.
+- (bot) A bot created with the persist flag set is saved on creation and each turn like a subagent's child.
+- (bot) `is_persistable` checks the persist flag before any other clause so a false flag is terminal for the session's life.
+- (bot) SqliteSessionStore::save returns Ok for a non-persistable snapshot, so swallowed saves look successful.
+- (bot) Proving a session reached a store requires asserting store contents, never the return value.
+- (bot) Manual re-run R and trigger fire are separate run preparations, not one mode-flagged function.
+- (bot) Manual re-run R seeds through the template and cascades a cancel.
+- (bot) A trigger fire respects the mode and cancels only the bot's own turn.
+- (bot) A bot in prep mode is marked paused in the sidebar and cannot be run.
+- (bot) The ⏸ marker means prep mode and nothing else.
 - (bot) A bot whose trigger is parent-completed is marked in the sidebar with ⇉.
-- (bot) The properties panel cages the cursor on the two rows above the prep row while prep mode is on, because a row that governs nothing is one the cursor has no business resting on; the rows below it are never caged, since a bot being composed still has a tool and skill budget.
-- (bot) The properties panel's popup height is derived from the field list, so adding a row cannot leave the height disagreeing with the rows the view draws.
-- (bot) A manual re-run must drive its own session phase to Idle before dispatching, because the enqueue handler queues any user message arriving while a session is Sending or Streaming.
-- (bot) A manual re-run cancels via cancel_streaming rather than cancel_stream_and_drain, because the drain would steer the aborted partial into the input box.
-- (bot) A reset-mode run writes its forced-exclusions to the store; without that, a restarted bot would silently regain its full history.
-- (bot) The seed template's prior-report placeholder is replaced with a first-run sentence when no report exists, so no run ever dispatches a raw template token.
-- (bot) The bots sidebar section is scoped to the active session's parent context, so a parent shows its own bots and a bot shows its siblings.
-- (bot) Field movement in the properties popup clamps at both ends rather than wrapping, so the cursor never silently teleports to the opposite edge.
-- (bot) Bot run configuration is three facts: a trigger (manual or parent-completed), a behavior (reset or preserve), and prep mode. A newly created bot is in prep mode.
-- (bot) The default seed template describes the situation rather than prescribing a kind of work, so it reads sensibly for a bot that is not inspecting code; existing bots keep their stored template, since the default only fills an absent key.
-- (bot) The properties popup's default field focus is the first one, so every field stays reachable under clamping navigation.
-- (bot) The parent-completed trigger fires every bot in the subtree under the completed session, not just its direct children: a bot created under another bot is still under the parent the user asked.
-- (kernel) Every bus message is published through its own spawned task, so a Vec of messages is not an ordered sequence; two messages that depend on each other (push then pin) must be one message, because the second silently no-ops when it arrives first.
-- (sidebar) The sidebar's section order is stated in three places — the nav chain, the layout's registration table, and the live registration — and a test pins all three to the same order, since nothing stops them drifting apart otherwise.
-- (bot) The parent-completed trigger never cancels a running bot: a busy bot's in-flight turn is real work, so the trigger's seeded turn queues behind it. Cancelling there aborted a turn the user was waiting on and left a "Cancelled" entry behind.
-- (turn-ledger) A message enqueued while a session is busy waits in its turn queue, and an ESC-ESC cancel drains the queue and the steering buffer into the input box as editable draft text — a message that was meant to run can surface as a draft the user never sent.
-- (turn-ledger) The ESC-ESC cancel dumps the session's steering buffer and turn queue into the input box as one editable draft, steered fragments first.
-- (cancel) A cancel from any publisher other than ESC-ESC leaves buffered steering and queue work in place to re-dispatch after the settle.
-- (bot) A bot's seed is its template with <prior_report> and <parent_id> tokens substituted; the renderer appends nothing and an empty template still dispatches a run.
-- (bot) A bot's <parent_id> token substitutes the parent's id, or "unavailable" when the bot has no parent.
-- (bot) A bot's behavior governs context only: reset force-excludes every non-pinned entry so the run sees pins alone, preserve appends to the conversation as it stands. A behavior never decides whether a run happens.
-- (bot) A parent-completed trigger fires in preserve mode. Suppressing the dispatch there, on the theory that an unattended run should not inject a message, left such a bot permanently inert with nothing on screen saying why — the template is the user's own statement of the bot's purpose.
-- (tools) session_fetch prints each line as `#N (entry-id) role: text`. The bracketed position it used to print looked pasteable but is a display label that shifts as a session grows, so passing one as `entry_id` resolved to some other entry — often in a different session. A bare integer `entry_id` is now rejected with an error naming the confusion.
-- (tools) The `report` and `notify_parent` tools are offered only to bot sessions; every other session's tool list omits them, the same per-session filter server tools get per provider. A non-bot has no conclusions to report and no parent to wake, so a visible tool there is one that can only fail.
-- (bot) The tool a bot calls to record its result is `conclude`, not `report`. A run concludes once, so the terminal name stops an agent calling it repeatedly to build a wall of text; only the most recent entry seeds the next run, so extra calls are dropped anyway. The log it writes to is still a report.
-- (tools) A tool's declared parameter list must match the arguments its executor actually reads. A schema naming a property the executor ignores accepts a valid-looking call and then rejects it for a missing argument, which reads to the agent as a broken tool.
-- (tools) "May this session use this tool" has three gates — the session's tool filter, the provider gate for server tools, and the bot gate for the bot-only family — and one predicate decides all three. The prompt assembler and the tool dispatcher both call it; deciding the gates at separate call sites is what let the picker list tools the prompt hid.
-- (tools) A tool withheld from a session's prompt is refused at dispatch, by its own rejection rather than the unknown-tool one: the tool exists and is registered, so "unknown" would be false and would send the model hunting for a spelling instead of telling it the tool is out of scope. A session absent from state withholds nothing — defaulting to withheld there refuses every tool for a session the actor has not seen.
-- (tools) A session's tool filter is a mode plus glob patterns and supports an allow list as well as a deny list; a deny list is the former blocklist. An allow list is absolute, so it withholds MCP tools it does not name — the case a blocklist cannot express, since there is no entry to remove. The mode governs an empty name list as strictly as a populated one.
-- (tools) An allow list is absolute including when empty: it withholds every name it does not name, and an allow list naming nothing withholds every name.
-- (tools) A tool filter entry is a glob over the tool's namespaced name, so `mcp__<server>__*` covers a whole MCP server without enumerating its tools, and a bare tool name is matched exactly.
-- (tools) The bot-only tool filter is a subtraction, never a substitution: a bot keeps every ordinary tool and gains its own two. Filtering _to_ the bot tools leaves one that cannot read, search or edit.
-- (bot) A bot in prep mode is the only kind marked with a pause glyph beside its title; the predicate lives on the session, so no renderer re-derives it.
-- (bot) A saved bot persists its instructions as a role and a text only; entry ids, timestamps, token counts, and pin positions are derived at creation or deliberately left out. A persisted token count is the one that was actively wrong: `fill_missing_token_counts` skips any entry that already carries one, so a saved count was never recomputed and stayed stale forever.
-- (bot) A saved instruction's role is required, not defaulted: a user instruction and an agent result with identical text are different messages to the model, and nothing in the text tells them apart. Defaulting a missing role to `user` would restore a bot's own prior turns as facts it was told.
-- (bot) A saved bot carries only user and assistant instructions, the kinds `entries_to_messages` turns into a message. A tool result is a snapshot of a file as it was, so re-injecting it into a newly spawned bot asserts stale contents as current fact.
-- (bot) A saved bot's `pins` renders inline as one `key = value` on its entry, alongside `model`, so a bot is a single readable block rather than a block trailed by sub-tables that read as further bots.
-- (config) A bot restored from a saved entry pins each instruction as relative, and the session store owns a pin's position from then on. Re-saving returns every pin to relative, which is the cost of not storing the position; a relative pin is what survives a reset run, because reset force-excludes everything unpinned.
-- (config) A multi-segment list key's leaf is the segment after the last dot and its parent path is everything before. Naming those two halves backwards sent the resolver walking to the leaf, and because the resolver creates the tables it passes through, every save grew a stray table named after the leaf at the document root.
-- (config) A value nested inside a list entry renders inline as `key = value`, never as a sub-table or sub-list. A nested `[[entry.sub]]` header is a _sibling_ of its entry in TOML's grammar, not a child: it reads as the next entry, and whether it binds to the right one came down to field sort order.
-- (config) Whether a nested value renders as a table is declared, not inferred from its shape. The patcher is handed a list of _sections_; an unregistered table is by definition a value and renders inline. Inferring from "is it all tables?" made the same value render two different ways depending on which save path reached it.
-- (config) A value's rendered form must not depend on whether its key already existed in the document. When it did, one path rewrote it inline and another rewrote it as a header, so re-saving an unchanged bot moved the user's own file. The byte-identical-save invariant held only for entries with no nested values, because an empty array already rendered inline and never reached the disagreement.
-- (config) The top-level entry list stays a header-form array-of-tables. That form is what lets the patcher match entries by key and rewrite one without disturbing its siblings; only values _inside_ an entry render inline.
-- (bot) Bot sessions render in hot pink (RGB 255, 105, 180), distinct from the purple that marks subagent sessions. The previous dusty rose passed the theme's minimum distance gate by a hair (d² 2772 of 1500) yet still read as the same color; hot pink sits at d² 11922.
-- (session) The chat pane's indicator row names the active session's kind when it is a subagent or a bot, as a right-aligned bracketed label in that kind's color, shown in every phase including idle. The chat pane has no title bar, so the session list's colors — the only other signal — are off-screen exactly when the user is reading; an idle session is the case that most needed naming and the one the row's "not busy, draw nothing" early return had been silently suppressing.
-- (session) The session preview popup's border carries the previewed session's kind color — bot pink or subagent purple — and the ordinary unfocused border color for every other kind. The popup answers what a session _is_ before it is opened, and for these two kinds that is the one question its title cannot carry. Origin is the discriminator throughout, so a fork of a bot conversation is an ordinary session again and reads as one.
-- (ui) The bots sidebar section binds the same activation keys as the sessions section, so a bot's conversation can be opened from either list. Opening one previously required routing through the sessions list, even though the bots section already had the highlighted session in hand.
-- (session) A session's kind label survives beside the busy indicator rather than replacing it, because the spinner cannot remain a widget: a widget takes the whole area it is handed and there is no way to hold a second element at its right edge. The throbber becomes a `Line` via `to_line`, which reads the same `ThrobberState` — and still needs normalizing before the read, or the stored step drifts out of range across an idle stretch and the widget has to clamp it back.
-- (session) Advancing the busy indicator's animation step is gated on a spinner actually being drawn. Once a kind label alone can get the row past the early return, an idle bot session draws every frame, and an ungated step would spend that idle time spinning up a spinner it never shows.
-- (sidebar) Removing a session leaves the sessions cursor on the row it occupied, clamped to the new last row.
-- (sidebar) The bots cursor returns to the bot it was on when that bot is removed, clamped to the new last one.
-- (watchdog) The stall watchdog's restart budget counts consecutive silent stalls between completed provider generations, so a stream that emits tokens before dying still escalates. Activity resets the silence clock but not the count: a retry that connects and then dies again is the same fault recurring, not a recovery. The budget is restored by a completed generation — `Finished` or a `ToolUse` boundary — or by surrender; an exhausted budget belongs to the turn that gave up, not to the next one the user starts. It deliberately survives the dispatch that a stall retry issues, since that re-arm is the same code path as any dispatch and clearing there would restart every retry at attempt 1.
-- (watchdog) A stall retry excludes the partial entries from context rather than removing them, so a discarded attempt stays visible in the chat log where the user watched it appear. Removal made the stall invisible exactly when it mattered most; exclusion gives the same valid prompt without deleting evidence. Exclusion alone was not sufficient — the chat log collapses any contiguous run of `!is_in_context()` entries at or past the collapse threshold and further than the proximity window from the tail, and it cannot tell a discarded stall from a block the user chose to ignore, so the attempt was registered as an expanded ignored block as well. The retry also rewinds `Streaming` back to `Sending`, since staying in `Streaming` made the retried dispatch's first token an illegal transition.
-- (session) A tool result is created in whichever busy phase the session is in, so a tool call and its result stay adjacent in history. Results arrive in `Sending` — the stream ended in `ToolUse` before the batch ran — so gating on `Streaming` dropped every one of them and left the finalized result pushed detached at the end of history.
-- (rules) Stream rules live in `jinn.toml` as `[[stream_rules.entry]]`, each pairing regex `conditions` and stream `scopes` with the markdown `body` the rule injects when it fires. They are the only rule kind that observes output as the model produces it, which `[[context_curation.auto_prune.regex.rules]]` (history pruning) cannot do. They are not limited to the streaming moment either: a rule scoped to `tool:<name>` matches that call's arguments as they arrive, and interrupting that call is what stops it running, so this one section covers both catching a model mid-sentence and blocking a call before it executes.
-- (rules) A stream rule is tested against the accumulated buffer of one stream only — assistant prose, reasoning, or a single tool call's serialized arguments are buffered separately — so a rule scoped to tool arguments cannot fire on prose that merely mentions the same text. A `tool:<name>(<glob>)` scope filters which calls the rule applies to and never what the condition reads: an admitted call hands the whole argument buffer to the regex, content included. Path-like values for the glob are scanned out of that buffer rather than parsed, because tool arguments arrive as partial JSON that is frequently unparseable — and scanning is what lets such a rule fire from the first delta that names the file.
-- (rules) A stream rule's matching happens before the offending delta is published, so no token of an intercepted output reaches the chat log. The intercept then ends the response with a reason distinct from a user cancel, because the two abort for opposite reasons and every consumer must be able to tell them apart.
-- (rules) A stream-rule intercept sends the inference actor its own abort command rather than a cancel. A stream task cannot abort itself, so it returns a verdict and the actor performs the teardown — and reusing the cancel path would have the actor emit a second, cancelling completion that races the intercept's own, pushing a `Cancelled` entry into an interrupted turn's history. The abort carries the generation it stopped, because the resume arms a new dispatch before the bus delivers it and an unstamped abort would tear down the replacement instead of the attempt it ended. It is published last, since the abort cancels the very task that issued it.
-- (rules) An interrupted turn excludes its partial output from the resumed request rather than removing it, so the interrupted text stays visible in the chat log where the user watched it appear. The exception is a tool call the rule caught, which is retained alongside its synthetic result. The resume dispatches as a user-originated send so the inference actor treats it as a genuine turn rather than a tool-loop continuation.
-- (rules) A stream rule that fails to compile, names no reachable stream, or carries an empty `body` is dropped with a warning rather than failing the turn. A session may be interrupted up to the watchdog's configured maximum before the stream is cancelled, which bounds a rule whose condition matches the guidance it injects without disarming a rule the model ignored once.
-- (rules) A stream rule is matched against the _accumulated_ buffer of one stream, never against a single delta, so whether a rule fires is a function of the output and not of how the provider chunked it. Proven by tests that drive identical content as one delta, as many, and one character at a time, and assert the same rule fires each time.
-- (rules) The stream_rules `project` key is a glob matched against the session's whole working directory, read live at dispatch; the project association is not consulted for rule scoping.
+- (bot) The properties panel cages the cursor two rows above the prep row in prep mode because those rows govern nothing.
+- (bot) The properties panel never cages rows below the prep row because a composed bot has a tool and skill budget.
+- (bot) The properties panel's popup height derives from the field list, so adding a row keeps it aligned with view-drawn rows.
+- (bot) A manual re-run must drive its own session phase to Idle before dispatching. BECAUSE: the enqueue handler queues any user message arriving while a session is Sending or Streaming.
+- (bot) A manual re-run cancels via cancel_streaming rather than cancel_stream_and_drain. BECAUSE: the drain would steer the aborted partial into the input box.
+- (bot) Reset-mode runs write forced-exclusions to the store, preventing a restarted bot from regaining full history.
+- (bot) Seed template's prior-report placeholder becomes a first-run sentence when no report exists, so no run dispatches a raw template token.
+- (bot) Bots sidebar scopes to active session's parent context, so a parent shows its bots and a bot shows its siblings.
+- (bot) Field movement in properties popup clamps at both ends rather than wrapping, so cursor never silently teleports to opposite edge.
+- (bot) Bot run config has trigger manual or parent-completed, behavior reset or preserve, and prep mode.
+- (bot) A newly created bot is in prep mode.
+- (bot) Default seed template describes situation, not work, so bots not inspecting code read it sensibly.
+- (bot) Existing bots keep their stored template, since the default only fills an absent key.
+- (bot) The properties popup defaults focus to the first field, so clamping navigation reaches every field.
+- (bot) The parent-completed trigger fires every bot in the completed session's subtree, including nested bots.
+- (kernel) Each bus message is spawned separately, making a message Vec unordered, so dependent push then pin must be one message. BECAUSE: the second silently no-ops when it arrives first.
+- (sidebar) Sidebar order appears in nav chain, layout's registration table, and live registration while a test pins three to same order. BECAUSE: nothing stops them drifting apart otherwise.
+- (bot) The parent-completed trigger never cancels a running bot, so its seeded turn queues behind a busy bot's real in-flight turn.
+- (bot) Cancelling a running bot aborts the user's turn and leaves a "Cancelled" entry.
+- (turn-ledger) Busy-session turn queues hold messages, ESC-ESC cancel drains queue and steering buffer to editable input draft so unsent messages surface.
+- (turn-ledger) ESC-ESC cancel dumps steering buffer and turn queue into editable input-box draft, steered fragments first.
+- (cancel) Cancels other than ESC-ESC leave buffered steering and queue work for re-dispatch after settle.
+- (bot) A bot's seed is its template with <prior_report> and <parent_id> tokens substituted.
+- (bot) The renderer appends nothing to a bot's seed.
+- (bot) An empty template still dispatches a run.
+- (bot) A bot's <parent_id> token substitutes its parent's id or "unavailable" when it has no parent.
+- (bot) A bot's behavior governs context only and never decides whether a run happens.
+- (bot) A reset behavior force-excludes every non-pinned entry so the run sees pins alone.
+- (bot) A preserve behavior appends to the conversation as it stands.
+- (bot) A parent-completed trigger fires in preserve mode.
+- (bot) Suppressing dispatch for unattended message-free runs leaves parent-completed preserve-mode bots permanently inert with no explanation.
+- (bot) The template is the user's own statement of the bot's purpose.
+- (tools) session_fetch prints each line as `#N (entry-id) role: text`.
+- (tools) A bracketed position is a shifting display label, so passing one as `entry_id` selects another entry often in another session.
+- (tools) A bare integer `entry_id` is rejected with an error naming the confusion.
+- (tools) Tools `report` and `notify_parent` are bot-only, using the per-session filter server tools get per provider. BECAUSE: Non-bots lack conclusions to report or parents to wake, so visible tools can only fail.
+- (bot) The tool a bot calls to record its result is `conclude`, not `report`.
+- (bot) A run concludes once, so the terminal name stops an agent calling `conclude` repeatedly to build a wall of text.
+- (bot) Only the most recent entry seeds the next run, so extra calls are dropped anyway.
+- (bot) The log `conclude` writes to is still a report.
+- (tools) A tool's declared parameter list must match the arguments its executor actually reads.
+- (tools) A schema with properties its executor ignores accepts valid-looking calls then rejects them for missing arguments, appearing broken to agents.
+- (tools) "May this session use this tool" checks the session filter, server-tools provider gate, and bot-only gate via one predicate.
+- (tools) Prompt assembler and tool dispatcher call one predicate, so separate gate decisions let the picker list tools the prompt hides.
+- (tools) A registered tool withheld from a session's prompt is refused at dispatch as out of scope, not unknown.
+- (tools) A session absent from state withholds nothing, so defaulting to withheld refuses every tool for an unseen session.
+- (tools) A session's tool filter has a mode, glob patterns, and allow and deny lists.
+- (tools) A deny list is the former blocklist.
+- (tools) An absolute allow list withholds unnamed MCP tools, a case a blocklist cannot express without an entry to remove.
+- (tools) The mode governs an empty name list as strictly as a populated one.
+- (tools) An allow list withholds every name it does not name, including all names when empty.
+- (tools) A tool filter entry globs namespaced names: `mcp__<server>__*` covers an MCP server without enumerating tools, and bare names match exactly.
+- (tools) The bot-only tool filter subtracts, not substitutes: bots keep ordinary tools plus two bot tools.
+- (tools) Filtering to the bot tools alone leaves a bot unable to read, search, or edit.
+- (bot) Only prep-mode bots get a pause glyph beside title, the session owns the predicate, so renderers do not re-derive it.
+- (bot) A saved bot persists its instructions as a role and a text only.
+- (bot) A saved bot's entry ids, timestamps, token counts, and pin positions are derived at creation or deliberately omitted.
+- (bot) A persisted token count is wrong because `fill_missing_token_counts` skips entries that already carry one, so saved counts stay stale.
+- (bot) Instruction roles are required, not defaulted: identical user and agent-result text form different indistinguishable messages.
+- (bot) Defaulting missing role to `user` restores bot's own prior turns as told facts.
+- (bot) A saved bot carries only user and assistant instructions that `entries_to_messages` turns into messages.
+- (bot) Tool results are prior file-content snapshots, so re-injecting one into a newly spawned bot asserts stale contents as current fact.
+- (bot) `pins` renders inline as one `key = value` beside `model`, so a saved bot is one block, not bot-like sub-tables.
+- (config) Saved-entry bots pin instructions as relative and the session store owns pin positions.
+- (config) Re-saving returns every pin to relative because positions are not stored.
+- (config) A relative pin survives a reset run because reset force-excludes everything unpinned.
+- (config) A multi-segment list key's leaf is after the last dot and parent path comes before. BECAUSE: Backwards naming makes resolver create tables it traverses, so saves leave stray leaf-named root tables.
+- (config) Values inside list entries render inline as `key = value`, never as sub-tables or sub-lists.
+- (config) Nested `[[entry.sub]]` headers are siblings of entries, not children, and read as next entry: binding depends on field sort order.
+- (config) Whether a nested value renders as a table is declared, not inferred from its shape.
+- (config) The patcher receives a list of `_sections_`.
+- (config) A table unregistered in `_sections_` is by definition a value and renders inline.
+- (config) Inferring from 'is it all tables?' makes the same value render differently by save path.
+- (config) A value's rendered form must not depend on key existence in the document.
+- (config) If a key existed, one path rewrote value inline and another as header, so resaving unchanged bot moved user's file.
+- (config) The byte-identical-save invariant holds only for entries without nested values because empty arrays render inline and never reach the disagreement.
+- (config) The top-level entry list stays a header-form array-of-tables, letting the patcher rewrite one entry by key without disturbing siblings.
+- (config) Only values inside an entry render inline.
+- (bot) Bot sessions render in hot pink RGB 255, 105, 180, distinct from purple subagent sessions.
+- (bot) Previous dusty rose passed minimum d² gate at 2772 of 1500 yet looked identical whereas hot pink has d² 11922.
+- (session) Chat pane indicator row labels active subagent or bot sessions with right-aligned bracketed kind-colored tags in every phase, including idle.
+- (session) Chat pane has no title bar, so session-list colors provide the only other session-kind signal and are off-screen when reading.
+- (session) Chat pane indicator row's "not busy, draw nothing" early return suppresses naming for the idle session that most needs naming.
+- (session) Session preview popup border uses bot pink, subagent purple, else ordinary unfocused color.
+- (session) Session preview popup shows session identity before opening, unlike bot and subagent titles.
+- (session) Origin is the discriminator, so a fork of a bot conversation is an ordinary session again and reads as one.
+- (ui) The bots sidebar section binds the same activation keys as the sessions section, so bot conversations open from either list.
+- (session) A session's kind label survives beside the busy indicator rather than replacing it. BECAUSE: a widget fills its area and cannot hold a second element at its right edge.
+- (session) The throbber becomes a `Line` via `to_line`, which reads the same `ThrobberState`.
+- (session) `to_line` normalizes before reading `ThrobberState`, or idle drift pushes the stored step out of range and the widget clamps it.
+- (session) Advancing the busy indicator's animation step is gated on a spinner actually being drawn.
+- (session) A kind label alone gets a row past the early return, so an idle bot session draws every frame.
+- (session) An ungated step spends idle time spinning up an unseen spinner.
+- (sidebar) Removing a session leaves the sessions cursor on its row, clamped to the last row.
+- (sidebar) The bots cursor returns to its previous bot on removal, clamped to the new last.
+- (watchdog) Watchdog restart budget counts consecutive silent stalls between completed provider generations, so token-emitting deaths escalate.
+- (watchdog) Activity resets silence clock, not count: a retry connecting then dying is same recurring fault.
+- (watchdog) Watchdog restart budget is restored by a completed generation, `Finished` or `ToolUse` boundary, or surrender.
+- (watchdog) An exhausted budget belongs to the turn that gave up, not the user's next turn.
+- (watchdog) The restart budget survives a stall retry's dispatch, so a clear there would reset retries to attempt 1.
+- (watchdog) A stall retry excludes partial entries from context instead of removal, so discarded attempts stay visible in the chat log.
+- (watchdog) Exclusion gives the same valid prompt without deleting evidence, unlike removal, which hides the stall when visibility matters most.
+- (watchdog) Exclusion alone is insufficient.
+- (watchdog) The chat log collapses contiguous `!is_in_context()` runs at or past the collapse threshold and beyond the proximity window from tail.
+- (watchdog) The chat log cannot distinguish discarded stalls from user-ignored blocks, so a stall retry registers attempts as expanded ignored blocks.
+- (watchdog) A stall retry rewinds `Streaming` to `Sending`, since staying in `Streaming` makes the retried dispatch's first token an illegal transition.
+- (session) A tool result is created in the session's current busy phase, so tool call and result stay adjacent in history.
+- (session) Results arrive in `Sending` because the stream ends in `ToolUse` before the batch runs.
+- (session) Gating on `Streaming` drops results that arrive in `Sending` and leaves the finalized result detached at history's end.
+- (rules) Stream rules live in `jinn.toml` as `[[stream_rules.entry]]`.
+- (rules) `[[stream_rules.entry]]` pairs regex `conditions` and stream `scopes` with markdown `body` injected when the rule fires.
+- (rules) Stream rules alone observe model output as the model produces it, unlike history-pruning `[[context_curation.auto_prune.regex.rules]]`.
+- (rules) Stream rules are not limited to the streaming moment.
+- (rules) A `tool:<name>`-scoped rule matches arriving call arguments, and interrupting the call stops it running.
+- (rules) Stream rules cover catching a model mid-sentence and blocking a call before execution.
+- (rules) Assistant prose, reasoning, and a single tool call's serialized arguments are buffered separately.
+- (rules) A stream rule tests one stream's accumulated buffer, so a tool-argument rule cannot fire on prose mentioning the argument text.
+- (rules) A `tool:<name>(<glob>)` scope filters calls, not regex input, and admitted calls pass the whole argument buffer to the regex.
+- (rules) Path-like glob values are scanned from the buffer, not parsed, because tool arguments are often partial unparseable JSON.
+- (rules) Scanning lets a tool-argument rule fire from the first delta that names the file.
+- (rules) A stream rule matches before the offending delta is published, so intercepted output never reaches the chat log.
+- (rules) The intercept ends the response with a reason unlike user cancel because both abort oppositely and consumers must distinguish them.
+- (rules) A stream-rule intercept sends the inference actor its own abort command rather than a cancel.
+- (rules) A stream task cannot abort itself, so it returns a verdict and the inference actor performs the teardown.
+- (rules) Reusing the cancel path makes the inference actor emit a second cancelling completion that races the intercept's own.
+- (rules) A race between duplicate completions pushes a `Cancelled` entry into an interrupted turn's history.
+- (rules) The abort carries the generation it stopped because the resume arms a new dispatch before the bus delivers it.
+- (rules) An unstamped abort tears down the replacement instead of the attempt it ended.
+- (rules) The abort is published last because it cancels the task that issued it.
+- (rules) An interrupted turn excludes, not removes, partial output from the resumed request, keeping user-watched text visible in the chat log.
+- (rules) A tool call caught by a rule is retained alongside its synthetic result.
+- (rules) The resume dispatches as user-originated so the inference actor treats it as a genuine turn, not a tool-loop continuation.
+- (rules) Compile-failing, no-reachable-stream, or empty-`body` stream rules are dropped with a warning, not failing the turn.
+- (rules) Sessions may be interrupted up to the watchdog-configured maximum before cancellation, bounding rules matching injected guidance without disarming once-ignored rules.
+- (rules) A stream rule matches one stream's _accumulated_ buffer, never a delta, so firing depends on output, not provider chunking.
+- (rules) Tests drive identical content as one delta, many deltas, and per-character deltas, and assert the same rule fires each time.
+- (rules) stream_rules `project` key is a glob matched live at dispatch against session's whole working directory.
+- (rules) The project association is not consulted for rule scoping.
 - (rules) An unreadable session cwd runs global stream rules only.
-- (rules) A stream rule's project candidates are the normalized cwd and the cwd with a trailing slash, so a `/**` suffix matches the project directory itself and everything below it.
-- (rules) A project glob that cannot anchor to an absolute path — one starting with neither `**/`, an absolute `/`, nor a Windows drive prefix — stops jinn at startup with an error naming the rule.
-- (rules) A stream-rule matcher refresh whose new set fails the project-glob check is refused, and the previously installed matcher stays live.
-- (rules) `InferenceActor::resolve_rule_session` is the only production site that narrows the installed stream-rule set to a project and mints a per-response rule session; every dispatch path (interrupt resumes, stall retries included) re-enters it.
-- (rules) `[[tools.bash_command_policy]]` and `[[project.entry]].command_policy` are removed. Their rules are read at load time and converted to stream rules scoped to `tool:bash`, with the pattern and message preserved. The conversion is at read time on purpose: rewriting the user's file would discard the comments explaining why each pattern is shaped the way it is, and this project preserves comments on save for the same reason.
-- (comments) A source comment asserts why the code is shaped as it is, not the process that produced it: no pointers to planning documents, no numbered acceptance criteria, no migration narrative. The standing exception is `default_jinn.toml`, whose `gap-check` bot prompt tells the agent to search transcripts for the strings "acceptance criteria" and "AC1" — there those tokens are product behavior, and a sweep that removes them deletes a shipped feature. A sweep must exclude it by path, not by pattern.
-- (sessions) Tool-call and tool-result index tracking lives on the session phase machine rather than on an individual phase, because a tool call's arguments stream in across the whole provider burst — which spans both busy phases — and the burst's first prose token drives the `Sending → Streaming` edge, so a per-phase copy is discarded by a transition that happens mid-arguments.
-- (sessions) Tool-call tracking is cleared where the streaming turn ends rather than as a side effect of leaving a phase: a finished, errored, or cancelled stream, a stall-retry rewind, and the tool-use handoff that closes a burst whose calls have already been finalized.
-- (sessions) Registering a tool call or tool result checks the session phase rather than the availability of a tracking map, because the maps are machine-level and always present. A result arriving with no turn in flight is refused before its entry is pushed, so a cancelled session accumulates no orphan entries.
-- (rules) A stream rule has one behaviour: a match interrupts the turn and resumes it with the rule body as guidance. There is no second outcome to configure. A rule scoped to `tool:<name>` matches that call's arguments as they accumulate, and interrupting the call is what stops it running, so blocking a call is the same mechanism as catching a model mid-sentence.
-- (rules) An interrupted tool call is paired with a synthetic tool result carrying the error and the truncated arguments, so the model reads its own failed attempt in the resumed request. Without it the model resumes blind and re-emits the identical call, and the request is one every provider rejects.
-- (rules) The synthetic result rides in the tool result's content rather than the call's arguments: arguments are parsed as JSON by every provider and a truncated fragment is not JSON, so Google degrades one to `{}` silently. Result content is free text on all three providers.
-- (rules) An interrupted tool call is retained in the model's context rather than force-excluded, because the synthetic result completes the call. The assistant entry that introduced it is retained with it: the request assembler attaches a call to the nearest preceding assistant message and synthesizes an empty one when there is none, so keeping the call without its host silently drops the model's own preamble while the message still looks well-formed. The exclusion is narrowed by the pairing, not by dropping it: an unanswered call is still swept, and the dangling-call sweep for cancels is untouched.
+- (rules) Stream rule project candidates are normalized cwd and cwd with trailing slash, so `/**` matches the directory and everything below.
+- (rules) Project globs not starting with `**/`, `/`, or a Windows drive prefix stop jinn at startup with a rule-naming error.
+- (rules) A stream-rule matcher refresh whose new set fails the project-glob check is refused, so the previously installed matcher stays live.
+- (rules) `InferenceActor::resolve_rule_session` is the only production site narrowing the installed stream-rule set to a project and minting a per-response rule session.
+- (rules) Every dispatch path, including interrupt resumes and stall retries, re-enters `InferenceActor::resolve_rule_session`.
+- (rules) `[[tools.bash_command_policy]]` and `[[project.entry]].command_policy` are removed and their rules become stream rules scoped to `tool:bash` at load, preserving pattern and message.
+- (rules) Read-time policy conversion avoids rewriting the user's file so pattern-explaining comments survive, and saving preserves comments for the same reason.
+- (comments) Source comments assert code rationale, not process, omitting planning docs, numbered acceptance criteria, migration narrative.
+- (comments) `default_jinn.toml` is exceptional: the `gap-check` prompt searches transcripts for "acceptance criteria" and "AC1", product behavior whose removal deletes a feature.
+- (comments) A sweep must exclude `default_jinn.toml` by path, not pattern.
+- (sessions) Tool-call and tool-result index tracking lives on the session phase machine, not individual phases. BECAUSE: arguments stream across both busy phases, so `Sending → Streaming` transition discards per-phase copies mid-arguments.
+- (sessions) Tool-call tracking clears at streaming turn end, not phase exit: finished/errored/cancelled, stall-retry rewind, tool-use handoff closing burst of finalized calls.
+- (sessions) Registering tool calls or tool results checks the session phase rather than tracking map availability. BECAUSE: the maps are machine-level and always present.
+- (sessions) A result with no turn in flight is refused before pushing the entry, so cancelled sessions accumulate no orphan entries.
+- (rules) A stream rule has one behaviour: a match interrupts the turn and resumes it with the rule body as guidance.
+- (rules) A stream rule has no second outcome to configure.
+- (rules) A `tool:<name>` rule matches the tool call's arguments as they accumulate.
+- (rules) Interrupting a tool call stops it running, so blocking that call is the same mechanism as catching a model mid-sentence.
+- (rules) Interrupted tool calls get synthetic results with the error and truncated arguments, so models read their failed attempt on resume.
+- (rules) Without the synthetic result, the model resumes blind, re-emits the identical tool call, and every provider rejects the request.
+- (rules) Synthetic result rides in tool-result content, not arguments: providers parse arguments as JSON, so Google degrades truncated ones to `{}`.
+- (rules) Result content is free text on all three providers.
+- (rules) Interrupted tool calls stay in the model's context, not force-excluded. BECAUSE: The synthetic result completes the call.
+- (rules) The assistant entry introducing an interrupted call is retained with that call.
+- (rules) The request assembler attaches a call to the nearest preceding assistant message and synthesizes an empty one when none exists.
+- (rules) Hostless calls drop the model's preamble though messages look well-formed, so pairing calls with hosts, not dropping, narrows the exclusion.
+- (rules) An unanswered call is still swept.
+- (rules) The dangling-call sweep for cancels is untouched.
 - (rules) `RuleInterrupt` is a tool-loop interstitial, so guidance sitting between a call and its synthetic result does not split the pair.
-- (rules) Stream-rule interrupts are monitored by a watchdog actor in the watchdog slice, which counts consecutive interrupts per session and cancels the stream when the count exceeds the configured maximum.
-- (rules) The stream-rule watchdog is configured at `[watchdog.stream_rules]` `max_failures`, default 4, and a value below 1 is treated as 1.
-- (rules) The rule matcher holds no interrupt count and decides nothing about cancelling; a match is a fired rule, and whether the session is cancelled is the watchdog's decision.
-- (session) A turn ends by reporting a single `StreamCompleted(Canceled)`, which is what writes the `Cancelled` history entry; the phase settles when the phase actor applies the cancel, so an already-ended turn reports nothing and a caller cannot double-settle it.
-- (cancel) `AbortStream` stops a stream without ending the turn and is deliberately distinct from `CancelTurn`; merging them would end every intercepted turn, defeating stream rules entirely.
-- (watchdog) A watchdog disarms on `TurnCompleted`, not on `StreamCompleted`. A cancel can end a turn with no stream completion to hear about -- when the cancelled dispatch was already dropped downstream -- so the stream-level event misses exactly the terminations a watchdog most needs to see.
-- (watchdog) `TurnCompleted` also carries `TurnOutcome::RuleIntercepted`, which is not a turn ending: the turn is rewound and re-dispatched. Anything reacting to a turn ending must check `TurnOutcome::is_terminal`, and the decision methods take the outcome rather than trusting the caller to filter. Clearing on an intercept is silent and total -- a watchdog disarms mid-turn, and a bounded count can never accumulate at all.
-- (session) A dedicated phase actor owns every session phase transition; no other component writes the phase, the in-flight-stream guard, or a turn's terminal state.
-- (session) Phase changes reach the phase actor through one message enum; each variant names the event that causes the transition.
-- (session) Whether a stream may start is decided by a per-session monotonic generation: a stream whose generation is at or below the generation a preceding cancel recorded is not started.
-- (session) A cancel ends the turn for every component observing it, so a watchdog, a resumed dispatch, and a phase read cannot each reach a different conclusion about a cancelled turn.
-- (cancel) The inference actor keeps no per-session cancellation state; a cancel names a generation, and the inference actor acts only on streams it is currently running.
-- (session) "Working" is answered by the phase alone; the separate busy counter that disagreed with it is gone.
-- (config) An MCP server config may declare `singleton = true`, and a singleton server spawns once per app run rather than once per session.
-- (config) An MCP server's config schema (`McpServerConfig`, `TransportKind`) lives in jinn-preferences-config's schemas, not in jinn-mcp-msg.
-- (mcp) A singleton MCP server's tools register globally, so every session whose enablement admits the server dispatches to the one shared process.
+- (rules) Watchdog actor in watchdog slice monitors Stream-rule interrupts, counts consecutive interrupts per session, and cancels streams past configured maximum.
+- (rules) The stream-rule watchdog uses `[watchdog.stream_rules]` `max_failures`, default 4, and clamps values below 1 to 1.
+- (rules) The rule matcher holds no interrupt count and leaves session cancellation to the watchdog.
+- (rules) A match is a fired rule.
+- (session) A turn ends by reporting a single `StreamCompleted(Canceled)`, which writes the `Cancelled` history entry.
+- (session) The phase settles when the phase actor applies the cancel, so ended turns report nothing and callers cannot double-settle them.
+- (cancel) `AbortStream` stops streams without ending turns and is distinct from `CancelTurn`, so merging ends every intercepted turn, defeating stream rules.
+- (watchdog) A watchdog disarms on `TurnCompleted`, not on `StreamCompleted`, since cancelled dispatches dropped downstream can end turns without stream completion.
+- (watchdog) `TurnCompleted` also carries `TurnOutcome::RuleIntercepted`, a non-terminal outcome that rewinds and re-dispatches the turn.
+- (watchdog) Anything reacting to a turn ending must check `TurnOutcome::is_terminal`.
+- (watchdog) Decision methods take the outcome rather than trusting the caller to filter.
+- (watchdog) Clearing on an intercept is silent and total, so watchdogs disarm mid-turn and bounded counts can never accumulate at all.
+- (session) Dedicated phase actor exclusively owns session phase transitions, phase, in-flight-stream guard, and turn terminal state.
+- (session) Phase changes reach the phase actor through one message enum, each variant naming its trigger.
+- (session) Per-session monotonic generation blocks streams with generation at or below a preceding cancel's recorded generation.
+- (session) A cancel ends the turn for every observing component, so watchdog, resumed dispatch, and phase read cannot disagree about cancellation.
+- (cancel) The inference actor keeps no per-session cancellation state: cancels name generations, and the actor acts only on currently-running streams.
+- (session) "Working" is answered by the phase alone, not by a separate busy counter.
+- (config) An MCP server with `singleton = true` spawns once per app run, not per session.
+- (config) MCP server config schema (`McpServerConfig`, `TransportKind`) lives in jinn-preferences-config's schemas, not in jinn-mcp-msg.
+- (mcp) A singleton MCP server's tools register globally, so enabling sessions dispatch to one shared process.
 - (mcp) A singleton MCP server survives session close, archive, and teardown, and stops only at app exit or an explicit restart.
-- (mcp) A singleton MCP server's global registration is per-session withdrawable: disabling it in one session hides its tools there while other sessions keep them.
-- (mcp) jinn bundles the overgraph embedded graph database as a builtin MCP server, spawned as a stdio child process through the jinn mcp overgraph subcommand.
-- (mcp) The builtin overgraph server ships as an active entry in default_jinn.toml with singleton = true and auto_enable = false.
-- (mcp) The smolvm MCP server is jinn's second bundled server: `jinn mcp smolvm` boots one ephemeral per-session microVM through the smolmachines SDK, mounts the enabling session's working directory read-write at /workspace, and serves the vm_run and vm_info tools. BECAUSE: agents need a disposable Linux environment pinned to the session's tree, and the session boundary is the sandbox lifetime.
-- (mcp) The smolvm server refuses to start without its manifest file on disk, resolving the jinn-managed seed by default and `--smolfile <path>` for alternates. BECAUSE: VMs are never launched from in-memory config — the file must always exist on disk.
-- (mcp) The singleton MCP flag spawns one shared connection regardless of transport; stdio and HTTP servers both honor it.
-- (mcp) A <jinn> replacement token in an MCP server's command or args expands to the running jinn executable at spawn, so bundled-server entries work without jinn being on PATH.
-- (mcp) Bundled MCP servers are intercepted during config prepare, so a server child runs without opening the session store or reading the user's jinn.toml.
-- (graph) The overgraph server's database directory defaults to a jinn-managed AppPaths location and is overridden per entry with a --db argument, so each [mcp.<name>] entry is its own graph database.
-- (graph) The overgraph server exposes six tools: graph_query (GQL), graph_upsert_node, graph_upsert_edge, graph_vector_search, graph_ingest_file, and graph_docs (bundled GQL reference).
-- (graph) The overgraph server vendors overgraph's gql-subset.md verbatim from the pinned upstream source and serves it through the graph_docs tool, refreshed only when the overgraph pin is bumped.
-- (graph) The overgraph server opens its database with dense vector configuration derived from its embedder, and a database's dimension and metric lock permanently at the first open carrying them.
-- (graph) The overgraph server opens its database with edge_uniqueness enabled, so repeated (from, to, label) edge upserts update the existing edge instead of creating parallel ones — the basis of graph_upsert_edge's and graph_ingest_file's re-run safety.
-- (graph) The graph_ingest_file tool reads a self-describing JSONL batch file where each line carries either a node or an edge with Label:key endpoint references.
+- (mcp) A singleton MCP server's global registration is per-session withdrawable: disabling it hides tools only there.
+- (mcp) jinn bundles overgraph embedded graph database as builtin MCP server, spawned as stdio child process through jinn mcp overgraph subcommand.
+- (mcp) The builtin overgraph server is active in default_jinn.toml, singleton = true, auto_enable = false.
+- (mcp) The smolvm MCP server is jinn's second bundled server. BECAUSE: Agents need a disposable Linux environment pinned to the session's tree.
+- (mcp) `jinn mcp smolvm` boots one ephemeral per-session microVM via smolmachines SDK, mounts session's workdir read-write at /workspace, serves vm_run, vm_info. BECAUSE: The session boundary is the sandbox lifetime.
+- (mcp) The smolvm server requires an on-disk manifest, defaulting to the jinn-managed seed or `--smolfile <path>`. BECAUSE: VMs never launch from in-memory config, so the file must always exist on disk.
+- (mcp) The singleton MCP flag spawns one shared connection regardless of transport.
+- (mcp) Stdio and HTTP servers both honor the singleton MCP flag.
+- (mcp) A `<jinn>` token in MCP server command/args expands to the running executable at spawn, so bundled servers need no PATH.
+- (mcp) Config prepare intercepts bundled MCP servers, so a server child avoids opening the session store and reading user's jinn.toml.
+- (graph) Overgraph server's database directory defaults to jinn-managed AppPaths, `--db` overrides per `[mcp.<name>]` entry, making each entry its own graph database.
+- (graph) overgraph exposes six tools: graph_query for GQL, graph_upsert_node, graph_upsert_edge, graph_vector_search, graph_ingest_file, graph_docs, bundled GQL reference.
+- (graph) The overgraph server vendors gql-subset.md verbatim from pinned upstream and serves it via graph_docs, refreshing only when overgraph pin changes.
+- (graph) The overgraph server opens its database with dense vector configuration derived from its embedder.
+- (graph) A database's dimension and metric lock permanently at the first open carrying them.
+- (graph) Overgraph opens the database with edge_uniqueness enabled, so from,to,label edge upserts update existing edges, underpinning graph_upsert_edge and graph_ingest_file re-run safety.
+- (graph) The graph_ingest_file tool reads self-describing JSONL batches of node or edge lines with Label:key endpoints.
 - (graph) The graph_ingest_file tool upserts all nodes in the batch file before resolving any edge endpoint.
-- (graph) The graph_ingest_file tool aborts the entire file before any write when an edge names an endpoint that resolves to no node, reporting the offending line.
-- (graph) The graph_ingest_file tool embeds node embed_text values with the resident embedder, chunked into engine-sized WAL batches.
+- (graph) graph_ingest_file aborts the entire file before any write when an edge endpoint resolves to no node, reporting the offending line.
+- (graph) graph_ingest_file tool embeds node embed_text values with resident embedder in engine-sized WAL batches.
 - (graph) The graph_ingest_file tool returns upsert and embed counts plus timing, never node ids.
-- (graph) The overgraph server embeds node text locally via fastembed with bge-small-en-v1.5 on CPU; the model loads at first embed and stays resident until the server process exits.
-- (graph) The embedder model downloads from HuggingFace on first use into a jinn-managed cache directory, is announced on the server's stderr, and is pre-fetchable headlessly via jinn mcp overgraph --fetch-model.
-- (graph) graph_upsert_node embeds only when the caller passes embed_text; graph_vector_search embeds its query text server-side.
-- (workflows) Workflow definitions are authored by convention under the config dir's workflows folder: one directory per workflow holding a workflow.md flow description and per-step prompt files.
-- (skills) The bundled workflows skill teaches running workflows on the session task list: stamping steps as task entries, dispatching each step to a subagent as an orchestrator, and materializing loop iterations by adding task entries.
-- (skills) The bundled workflows skill gates authoring on a user-approved preview: orient with searches on unmapped or fast-moving domains, one batched question round for structural forks and environment prerequisites and steps the user did not name, then nothing is written to disk until the user approves the preview; an explicit pre-approval collapses the gates.
-- (workflows) The `<leader>sw` workflows picker loads the highlighted workflow into the current session on `<enter>` (enqueue only; the picker pops) and starts a new session on `<c-enter>`; the launch message in both cases is a user entry reading `start <name> workflow`, enqueued to the target session.
-- (workflows) A workflow's workflow.md begins with +++ TOML frontmatter naming the workflow and describing it; discovery skips a workflow.md without valid frontmatter and falls back to the directory name when the name field is absent.
-- (workflows) A session's workflow list is discovered by the session-init discovery run alongside skills, prompt templates, and context files.
-- (sessions) No session opens with a session-ID entry; models obtain session ids through tools and users yank one via `y` on the sidebar.
-- (tools) A session can message any session by stable id: an idle manual bot starts a run seeded from its template plus the message text, a busy target queues the message without cancelling its run, a plain session receives the message as a display-only intersession entry, and an unknown id fails the tool call naming the target.
-- (tools) An agent can load a bot through `load_bot` from a workflow-local TOML file (`path`) or from the call's `toml` argument; the tool takes exactly one of the two. The loaded bot is stamped with its source (its file path, or `inline` for the toml form) and refuses to save into jinn.toml with a refusal naming that source.
-- (chat-log) An intersession message renders in the transcript carrying both the source and target session identities, and is excluded from LLM context and from search indexing.
-- (workflows) The autodev workflow ships under res/workflows/autodev and reaches the config dir's workflows folder through launch-time reconciliation and just install-defaults; the repo tracks no project-local .config tree.
-- (resources) jinn reconciles the bundled res/ families (themes, personas, prompts, skills, workflows, smolvm) to user directories on every launch, before actor wiring; resource loaders read only the filesystem.
-- (resources) Bundled-resource reconciliation compares three hashes per file — disk, the state-dir manifest (bundled-files.toml), and the binary's embedded bytes — and writes only files that are missing or jinn-owned and stale.
-- (resources) A bundled file whose content matches no manifest entry is user-owned: the reconciler never writes or deletes it, and jinn install --builtins is the only command that reclaims it.
-- (resources) The res/smolvm resource family seeds lowercase-named machine manifests into ~/.config/jinn/smolvm on launch under the standard bundled-family reconciliation rules. BECAUSE: multiple machine profiles are expected and real lowercase filenames replace the Smolfile convention.
-- (cli) jinn install writes only jinn.toml, providers.toml, and stream_rules.toml, each only when missing; jinn install --builtins force-restores the bundled resources, and --force no longer exists.
-- (workflows) Autocoder stage-worktree deletion is protected: an agent-supplied path reaches the filesystem only through a double-gated move into `.jinn-autocoder-trash/` (open checkout of this repo, under `worktrees/`), and the sole recursive delete is the placeholder-free `autocoder-trash-purge` entry, invoked only at the start of a run.
-- (input) The terminal reports a newline byte as Ctrl+J: raw mode makes crossterm parse 0x0A as Char('j') with ctrl rather than Enter.
-- (input) The chat input's Input-scope catch-all declines every ctrl- or alt-modified character, so a pasted newline (reported as Ctrl+J) inserts nothing.
-- (ui) Resuming from a terminal suspension re-enables bracketed paste along with raw mode, the alternate screen, the kitty keyboard flags, and mouse capture.
-- (tools) The task tool accepts a `model` argument naming an expanded provider/model id or a configured alias, validated against the provider registry before the child session is created; an unknown name fails the call without spawning.
-- (tools) A task-tool subagent spawned without `model` inherits the parent's whole ModelSelection, alloy included; a valid `model` becomes Single on the child.
-- (config) A provider alias resolves through one registry resolver to its target expanded id, an expanded id resolves to itself, and a name that is both resolves as the expanded id.
-- (tools) The `run_lifecycle` tool runs a lifecycle script by name from jinn.toml or, given a `path`, from that exact file with the name selecting the entry inside it; the two sources are never combined, and supplying neither is a tool error.
-- (sessions) A session run through a workflow-local lifecycle file persists that file and entry name, so teardown re-reads the file on close from any close path; a missing or unparseable file at teardown time fails visibly naming the file.
+- (graph) The overgraph server embeds node text locally via fastembed with bge-small-en-v1.5 on CPU.
+- (graph) The fastembed model loads at first embed and stays resident until the server process exits.
+- (graph) The embedder model downloads from HuggingFace on first use into a jinn-managed cache directory.
+- (graph) The embedder model download is announced on the server's stderr.
+- (graph) The embedder model download is pre-fetchable headlessly via jinn mcp overgraph --fetch-model.
+- (graph) graph_upsert_node embeds only when the caller passes embed_text.
+- (graph) graph_vector_search embeds its query text server-side.
+- (workflows) Workflow definitions are conventionally authored under config dir's workflows folder, one directory per workflow with workflow.md and per-step prompt files.
+- (skills) The bundled workflows skill runs workflows on the session task list.
+- (skills) The bundled workflows skill stamps workflow steps as task entries.
+- (skills) The bundled workflows skill dispatches each step to a subagent as an orchestrator.
+- (skills) The bundled workflows skill materializes loop iterations by adding task entries.
+- (skills) The bundled workflows skill gates authoring on user-approved preview, with no disk writes before approval.
+- (skills) The bundled workflows skill orients with searches on unmapped or fast-moving domains.
+- (skills) The bundled workflows skill asks one batched round covering structural forks, environment prerequisites, unnamed steps.
+- (skills) An explicit pre-approval collapses the gates.
+- (workflows) The `<leader>sw` picker on `<enter>` enqueues the highlighted workflow to the current session, then pops.
+- (workflows) The `<leader>sw` picker starts a new session on `<c-enter>`.
+- (workflows) Both launch messages are user entries reading `start <name> workflow` enqueued to the target session.
+- (workflows) A workflow's workflow.md begins with +++ TOML frontmatter that names and describes the workflow.
+- (workflows) Discovery skips workflow.md without valid frontmatter and falls back to the directory name when the name field is missing.
+- (workflows) The session-init discovery run finds a session's workflows alongside skills, prompt templates, and context files.
+- (sessions) No session opens with a session-ID entry.
+- (sessions) Models obtain session ids through tools.
+- (sessions) Users yank a session id via `y` on the sidebar.
+- (tools) A session can message any session by stable id.
+- (tools) A stable-id message makes an idle manual bot start a template-seeded run with message text.
+- (tools) A stable-id message to a busy target queues the message without cancelling the target's run.
+- (tools) A plain session receives a stable-id message as a display-only intersession entry.
+- (tools) An unknown stable id fails the tool call naming the target.
+- (tools) `load_bot` loads a bot from workflow-local TOML `path` or call's `toml` argument, taking exactly one.
+- (tools) Loaded bots record source file path or `inline` TOML and refuse jinn.toml saves, naming source.
+- (chat-log) An intersession message renders in the transcript carrying both source and target session identities.
+- (chat-log) An intersession message is excluded from LLM context and from search indexing.
+- (workflows) Autodev workflow ships under res/workflows/autodev, reaching config dir's workflows through launch-time reconciliation and just install-defaults.
+- (workflows) The repo tracks no project-local .config tree.
+- (resources) jinn reconciles bundled res/ families, including themes, personas, prompts, skills, workflows, smolvm, to user directories every launch before actor wiring.
+- (resources) resource loaders read only the filesystem.
+- (resources) Bundled-resource reconciliation compares three per-file hashes: disk, state-dir manifest `bundled-files.toml`, binary's embedded bytes, writing only missing or jinn-owned stale files.
+- (resources) A bundled file matching no manifest entry is user-owned: the reconciler never writes/deletes it, only `jinn install --builtins` reclaims it.
+- (resources) res/smolvm resource family seeds lowercase-named machine manifests into ~/.config/jinn/smolvm on launch via bundled-family reconciliation rules. BECAUSE: multiple machine profiles are expected and real lowercase filenames replace the Smolfile convention.
+- (cli) jinn install writes only jinn.toml, providers.toml, and stream_rules.toml, each only when missing.
+- (cli) jinn install --builtins force-restores the bundled resources.
+- (cli) jinn install --force no longer exists.
+- (workflows) Autocoder stage-worktree deletion is protected: an agent-supplied path reaches the filesystem only through a double-gated move into `.jinn-autocoder-trash/`.
+- (workflows) The `.jinn-autocoder-trash/` path is an open checkout under `worktrees/` in the repository.
+- (workflows) The sole recursive delete is the placeholder-free `autocoder-trash-purge` entry, invoked only at the start of a run.
+- (input) Raw mode makes crossterm parse 0x0A as Char('j') with ctrl rather than Enter, so the terminal reports 0x0A as Ctrl+J.
+- (input) Chat input's Input-scope catch-all declines ctrl- or alt-modified characters, so pasted Ctrl+J newlines insert nothing.
+- (ui) Resuming terminal suspension re-enables bracketed paste, raw mode, alternate screen, kitty keyboard flags, mouse capture.
+- (tools) The task tool's `model` argument names an expanded provider/model id or a configured alias.
+- (tools) The task tool validates `model` against provider registry before child session creation, so unknown names fail the call without spawning.
+- (tools) A task-tool subagent spawned without `model` inherits the parent's whole ModelSelection, alloy included.
+- (tools) A valid `model` becomes Single on the task-tool subagent child.
+- (config) One registry resolver maps a provider alias to its target expanded id.
+- (config) One registry resolver maps an expanded id to itself.
+- (config) One registry resolver resolves a name that's both provider alias and expanded id as itself.
+- (tools) `run_lifecycle` runs a named lifecycle script from jinn.toml or a named entry in the file at `path`, never combining sources.
+- (tools) For `run_lifecycle`, supplying neither a name from jinn.toml nor a `path` is a tool error.
+- (sessions) A session persists its workflow-local lifecycle file and entry name, so teardown re-reads the file on any close path.
+- (sessions) A missing or unparseable lifecycle file at teardown fails visibly, naming the file.
 - (rules) A stream rule cannot fire on a match that ends at the still-growing buffer's edge.
-- (rules) A match held at the buffer's edge becomes eligible when the next delta arrives or when the stream finalizes.
-- (rules) A stream-rule session finalizes when the stream completes, re-testing every open buffer without edge suppression; cancelled, errored, and aborted streams never finalize.
-- (rules) Shipped `tool:bash` conditions delimit a command with real boundary bytes — the envelope's closing quote or shell delimiters — never the end of the accumulated buffer.
-- (lifecycle) Teardown replay renders recorded lifecycle arguments by placeholder name, not position; placeholder order between a script's setup and teardown commands is irrelevant.
-- (lifecycle) A session's lifecycle arguments persist as ordered name–value pairs, and a legacy bare-string array loads as positional `$n` pairs rendered positionally.
-- (lifecycle) Placeholder substitution shell-quotes in one pass, so a lifecycle template must not place a placeholder inside a quoted region of its own command.
-- (lifecycle) The lifecycle actor announces `SessionTeardownStarted` at every point a teardown command is spawned — teardown-only, close, and tree. BECAUSE: only the finish was announced, so no observer could show a teardown in progress.
-- (sidebar) A per-section navigate fn's contract is to report `SectionNavResult::Exhausted` at its list edges without mutating its cursor; `navigate_sidebar` (`sections/sidebar.rs`) owns all section-crossing, walking `prev_section`/`next_section` past empty sections via `section_has_content`.
-- (arch) All application filesystem paths derive from AppPaths, whose default constructor is the only configuration-source reader of dirs::\* and honors a JINN_PATHS_ROOT env override read once at startup; the remaining dirs readers are display-layer home lookups (path tilde compression) that take an injected home.
-- (windows) Canonicalized paths are stripped of Windows verbatim \?\ prefixes by one shared helper before they are stored, compared, or displayed.
-- (windows) Shell resolution on Windows prefers Git Bash and never falls back to the WSL `bash.exe` launcher, so every command jinn runs stays native to the user's platform.
-- (shell) The `[shell]` section in `jinn.toml` configures the POSIX shell and the PowerShell executable, each as an absolute path; an unset key is auto-detected and a configured path that does not resolve to an existing file on the running machine stops the launch, with no cross-platform exception.
-- (shell) A live `[shell]` edit re-resolves the shells and swaps them without a restart; a resolution that fails keeps the previous shell live and reports the refusal. BECAUSE: a running jinn must not lose a working shell because of one bad edit.
-- (tools) A `powershell` built-in tool runs commands through PowerShell on Windows; it is not registered on Linux or macOS.
+- (rules) A buffer-edge match becomes eligible when a delta arrives or the stream finalizes.
+- (rules) A stream-rule session finalizes when the stream completes, re-testing every open buffer without edge suppression.
+- (rules) Cancelled, errored, and aborted streams never finalize.
+- (rules) `tool:bash` conditions delimit commands at envelope closing quotes or shell delimiters, not accumulated buffer end.
+- (lifecycle) Teardown replay renders recorded lifecycle arguments by placeholder name, not position, making setup/teardown order irrelevant.
+- (lifecycle) A session's lifecycle arguments persist as ordered name-value pairs.
+- (lifecycle) A legacy bare-string array loads as positional `$n` pairs rendered positionally.
+- (lifecycle) Placeholder substitution shell-quotes in one pass, so lifecycle templates must not place placeholders inside their command's quoted region.
+- (lifecycle) The lifecycle actor announces `SessionTeardownStarted` whenever a teardown-only, close, or tree command is spawned. BECAUSE: only the finish event is announced, so no observer can show teardown in progress.
+- (sidebar) A per-section navigate fn reports `SectionNavResult::Exhausted` at list edges without mutating its cursor.
+- (sidebar) `navigate_sidebar` in `sections/sidebar.rs` owns all section-crossing, walking `prev_section`/`next_section` past empty sections via `section_has_content`.
+- (arch) All application filesystem paths derive from AppPaths, whose default constructor alone reads dirs::* config and JINN_PATHS_ROOT env override at startup.
+- (arch) Non-configuration dirs::* readers are display-layer home lookups for path tilde compression, taking an injected home.
+- (windows) Shared helper strips Windows verbatim \?\ prefixes from canonicalized paths before storage, comparison, or display.
+- (windows) Shell resolution on Windows prefers Git Bash, never falls back to WSL `bash.exe` launcher, so jinn commands stay platform-native.
+- (shell) The `[shell]` section in `jinn.toml` configures the POSIX shell and PowerShell executable as absolute paths.
+- (shell) An unset key in `[shell]` is auto-detected.
+- (shell) A configured `[shell]` path not resolving to an existing file on the running machine stops launching with no cross-platform exception.
+- (shell) A live `[shell]` edit re-resolves and swaps shells without restart, keeps the previous shell live on failure, and reports refusal. BECAUSE: a running jinn must not lose a working shell because of one bad edit.
+- (tools) The `powershell` built-in tool runs commands through PowerShell on Windows.
+- (tools) The `powershell` built-in tool is not registered on Linux or macOS.
 - (arch) `marked-path` is a production dependency of `jinn-common`, so path separator normalization has one implementation in the workspace.
-- (term) PTY liveness on Windows is driven by observed child exit, not read-EOF: ConPTY's master read never returns EOF while the master handle is alive, so the ExitWatcher publishes child death and the screen task drains one quiet tick before finishing; Unix still settles on EOF first.
-- (testing) The workspace test suite is expected to pass on both Windows and Linux; tests requiring Unix process semantics are cfg(unix)-gated, and PTY tests run a portable Windows subset. The Windows gate in CI-less development is the cross-compile check (just check-windows), which type-checks every target for Windows but never runs the suite there, so runtime-only Windows defects are caught by review rather than by execution.
-- (testing) Integration tests that spawn the jinn binary point it at a temp root through JINN_PATHS_ROOT, so no test writes to the real user config, data, or home directories.
-- (sessions) Working-time intervals live only in the work-time slice's cell; the session-store actor reads them to stamp durable copies at persist and archive and never writes the cell.
-- (sessions) A session loaded from storage returns its recorded working time to the monitor via a RestoreWorkingTime publish, which closes an interval the previous process left open at the snapshot's last-update time.
-- (sessions) The session-turn actor's save path stores session snapshots on turn events (enqueue, stream completion, tool calls, pins, task lists, steering) directly, without a PersistSession command.
-- (sessions) Every durable session save funnels through one kernel-module stamped-save flow (touch, capture, stamp from the work-time cell or an explicit override, write), shared by the session-store and session-turn actors.
-- (sessions) The tree aggregate's wall-clock total is the union of member intervals across live and frozen members, joined from the work-time cell for live members and the frozen node's carried copy for archived ones; it is pinned by aggregate-level behavior tests.
-- (testing) A flip-check on an RwLock-release test must hold the WRITE guard across the guarded region and capture through it — a held read guard blocks no readers, and nesting read-inside-write deadlocks parking_lot on the same thread.
-- (arch) Core id newtypes reject unparseable strings through try_from and never fabricate an id from a parse failure.
-- (testing) Test scratch files and directories are created only through the jinn-testutil temp wrappers (jinn_testutil::tempdir, tempdir_in, tempdir_with_prefix, builder), which prefix every path jinn-test-; no test builds paths from "/tmp" or "/home" literals or from std::env::temp_dir. The convention is not machine-enforced, so a new test must follow it by hand.
-- (testing) Test path construction uses the marked-path crate's absolute and relative types (re-exported from jinn-testutil), so a drive-relative path (C:foo), a mixed-separator path, or an absolute path where a relative one belongs cannot be built by a test; marked-path's Relative constructor normalizes separators to the platform's and rejects a Windows drive prefix on every platform.
-- (testing) Services test fixtures' temp roots are retained for the process lifetime by spawned actors (trouper pins ActorDeps), so Drop never runs; jinn_testutil::retained_tempdir creates them kept and registers their exact paths, and a ctor exit destructor in jinn-testutil removes them when the test binary exits.
-- (testing) A test that asserts an event did not occur must first wait on a positive signal that the work completed — a sleep can never prove an absence, and a sleep-then-assert-absence site passes vacuously on a slow host. The two-phase primitive is jinn_testutil::wait::await_completion_then_assert_absent, and the barrier handshake (jinn_testutil::barrier) lets an actor under test confirm it processed the work.
-- (testing) A fixed sleep in test code is a synchronization race unless it is a poll-loop backoff or a genuine wall-clock dependency (a render interval, a spinner animation, an open-interval billing); the suite's remaining sleeps are the latter, each marked with a wall-clock-under-test comment.
-- (testing) Cross-platform test invariants are enforced by a Windows cross-compile check (just check-windows), which type-checks every target for Windows, and by review. No lint or source-scanning test guards them: a scan over source text matches patterns rather than resolved symbols, so an aliased or fully-qualified call slips past it while the guard still reports clean.
-- (graph) The overgraph server embeds text locally via candle, pure Rust; no ONNX runtime or other native ML library is linked.
-- (graph) The overgraph server's bge-small-en-v1.5 embeddings are CLS-token pooled and L2 normalized, verified against fastembed reference vectors by the feature-gated embedding-parity test.
-- (model-market) A model-market refresh publishes one command (`RefreshAll`, handled by the models actor) that ends by emitting `MarketModelsRefreshed`; the epoch actor subscribes to that event and forces its own refresh, so no message in the refresh path is declared by two actors.
-- (model-market) The model market popup displays no em-dash; empty cells render as a plain hyphen.
-- (arch) API keys are read from the store at request time; no component snapshots a key into a field at spawn.
-- (arch) A schema's declared kind decides its transport on the erased publish path (a route action's closure): an Event broadcasts to every declarant, a Command routes to one handler and rotates between them when a second actor declares the same schema; a direct typed publish always broadcasts, so the two paths disagree only for a Command with more than one declarant.
-- (tools) The `read_image` built-in tool attaches a local image file to its own tool result, so a model sees a picture mid-tool-loop without a user send.
-- (tools) A `read_image` call under a model not confirmed vision-capable succeeds with text-only guidance instead of attaching.
-- (tools) Tool-result images ride provider-specific transports: Anthropic nests image blocks in the `tool_result`, and every other backend receives a synthesized user message carrying the image, both built at request time from provider-neutral stored data.
+- (term) Windows PTY liveness uses child exit, not read-EOF, since ConPTY master read never returns EOF while the master handle lives.
+- (term) ExitWatcher publishes child death, then the screen task drains one quiet tick before finishing.
+- (term) Unix PTY liveness settles on EOF first.
+- (testing) The workspace test suite is expected to pass on both Windows and Linux.
+- (testing) Tests requiring Unix process semantics are gated by `cfg(unix)`.
+- (testing) PTY tests run a portable Windows subset.
+- (testing) The CI-less Windows cross-compile gate `just check-windows` type-checks Windows targets but never runs tests, so review catches runtime-only Windows defects.
+- (testing) Integration tests spawn jinn with JINN_PATHS_ROOT as temp root, so no test writes to real user config, data, home directories.
+- (sessions) Working-time intervals live only in work-time slice's cell: session-store actor reads them, stamps durable copies at persist/archive, never writes cell.
+- (sessions) A restored session returns working time to the monitor via RestoreWorkingTime, closing an interval left open at snapshot's last-update time.
+- (sessions) session-turn actor's save path stores snapshots on turn events: enqueue, stream completion, tool calls, pins, task lists, steering, without PersistSession.
+- (sessions) Every durable session save uses one kernel-module stamped-save flow shared by session-store and session-turn actors.
+- (sessions) The kernel-module stamped-save flow touches, captures, stamps from work-time cell or explicit override, and writes.
+- (sessions) Tree aggregate's wall-clock total unions intervals from live work-time cells and archived frozen-node carried copies.
+- (sessions) Tree aggregate's wall-clock total is pinned by aggregate-level behavior tests.
+- (testing) A flip-check on an RwLock-release test must hold the WRITE guard across the guarded region and capture through it.
+- (testing) A held read guard does not block other readers.
+- (testing) Nesting a read lock inside a write lock deadlocks parking_lot on one thread.
+- (arch) Core id newtypes reject unparseable strings via try_from and never fabricate ids from parse failures.
+- (testing) Test scratch files and directories are created only through jinn-testutil temp wrappers, which prefix every path with jinn-test-.
+- (testing) The jinn-testutil temp wrappers are jinn_testutil::tempdir, tempdir_in, tempdir_with_prefix, and builder.
+- (testing) No test builds paths from "/tmp" or "/home" literals or from std::env::temp_dir.
+- (testing) The jinn-testutil temp wrapper convention is not machine-enforced, so a new test must follow the convention by hand.
+- (testing) Test paths use marked-path's absolute/relative types re-exported from jinn-testutil, so tests cannot build drive-relative C:foo, mixed-separator, or absolute-as-relative paths.
+- (testing) marked-path's Relative constructor normalizes separators to platform style and rejects Windows drive prefixes everywhere.
+- (testing) `trouper` pins `ActorDeps` for spawned actors, retaining services test fixtures' temp roots for process lifetime, so `Drop` never runs.
+- (testing) `jinn_testutil::retained_tempdir` creates retained temp roots, registers exact paths, and a ctor exit destructor in `jinn-testutil` removes them at test-binary exit.
+- (testing) A test asserting an absence must first wait for a positive completion signal.
+- (testing) A sleep cannot prove absence, so a sleep-then-assert-absence site passes vacuously on a slow host.
+- (testing) The two-phase primitive is `jinn_testutil::wait::await_completion_then_assert_absent`.
+- (testing) The `jinn_testutil::barrier` handshake lets an actor under test confirm it processed the work.
+- (testing) Fixed test sleeps are synchronization races unless a poll-loop backoff or a genuine wall-clock dependency.
+- (testing) Genuine wall-clock dependencies include render intervals, spinner animations, and open-interval billing.
+- (testing) The suite's remaining sleeps are genuine wall-clock dependencies, each marked with a wall-clock-under-test comment.
+- (testing) Cross-platform test invariants are enforced by review and Windows cross-compile check just check-windows, which type-checks every Windows target.
+- (testing) No lint or source-scanning guards cross-platform invariants: scans match patterns not resolved symbols, so aliased or fully-qualified calls pass clean.
+- (graph) The overgraph server embeds text locally via candle, a pure Rust library.
+- (graph) The overgraph server links no ONNX runtime or other native ML library.
+- (graph) The overgraph server's bge-small-en-v1.5 embeddings are CLS-token pooled and L2 normalized, verified against fastembed reference vectors by feature-gated embedding-parity test.
+- (model-market) Model-market refresh publishes `RefreshAll` via models actor, emits `MarketModelsRefreshed`, epoch actor subscribes and refreshes, so no message has two declarations.
+- (model-market) Model market popup displays no em dash and renders empty cells as a plain hyphen.
+- (arch) API keys are read from the store at request time.
+- (arch) No component snapshots an API key into a field at spawn.
+- (arch) A schema's declared kind decides transport on the erased publish path, a route action's closure.
+- (arch) An Event broadcasts to every declarant.
+- (arch) A Command routes to one handler and rotates between handlers when two actors declare one schema.
+- (arch) A direct typed publish always broadcasts, so erased and typed publish paths disagree only for a Command with multiple declarants.
+- (tools) `read_image` attaches a local image file to its own tool result, so models see it mid-tool-loop without a user send.
+- (tools) A `read_image` call for a model not confirmed vision-capable succeeds with text-only guidance, not attaching.
+- (tools) Anthropic nests tool-result images in `tool_result`, and other backends get synthesized image messages at request time from stored provider-neutral data.
 - (storage) Tool-result attachments persist in `entry_blobs` like user attachments and are rehydrated on load.
-- (arch) AppPaths carries no system-wide data dir; themes, prompts, skills, personas, and the models.dev cache are read from user directories alone.
-- (testing) An absolute test fixture path is built by joining bare names onto jinn-testutil's volume root, never from a path literal or the platform separator.
-- (paths) The file picker resolves a filter absolute when MarkedPathBuf<Absolute> accepts it on the running platform, and joins it against the session cwd otherwise.
-- (paths) Production canonicalization goes through fs_paths::canonicalize_display, which strips the Windows verbatim prefix; raw std::fs::canonicalize never crosses a published path.
-- (testing) The test suite requires a POSIX shell and ripgrep; dependency-absent tests fail loudly naming the dependency — there are no skips.
-- (sidebar) The pins sidebar renders one row per tool result of a pinned tool loop, one row per tool call without a completed result, and the loop opener only for a standalone pinned non-loop entry; pin state itself still applies to the whole loop.
-- (provider) The OpenAI-compat stream parser captures the `model` field providers echo on SSE chunks and reports it on the terminal Done event.
-- (session) Every provider-produced chat entry carries the concrete model that produced it, stamped from the dispatching generation's request and overridden by the response-reported model when the stream completes normally.
-- (chat-log-view) The audit popup derives a tool result's model from its paired tool call rather than storing one on the result.
-- (pickers) The tool, skill, and MCP picker footers carry a context-cost figure counted with the prompt assembler's own builders and the o200k_base counter, reflecting the picker's pending state rather than the committed session filter.
-- (skills) The skill picker's footer splits its cost into a list term over the enabled skills and a loaded term over pinned skill bodies.
-- (skills) A loaded skill that is disabled keeps its body cost in the loaded term until it is unloaded from context.
-- (mcp) The MCP inspector's footer counts the registered tool definitions of enabled servers only, so a disabled server contributes zero.
-- (chat-log-view) The audit popup's context section header names the entry's context override, not its computed inclusion state.
-- (chat-log-view) The audit popup's metadata block reports an entry's context cost as tokens currently included over the entry's total token count.
+- (arch) AppPaths carries no system-wide data dir.
+- (arch) Themes, prompts, skills, personas, and the models.dev cache are read from user directories alone.
+- (testing) An absolute test fixture path is bare names joined onto jinn-testutil's volume root, never from path literals or platform separators.
+- (paths) File picker resolves filter absolute when MarkedPathBuf<Absolute> accepts it, otherwise joins it to session cwd.
+- (paths) Production canonicalization goes through fs_paths::canonicalize_display, which strips the Windows verbatim prefix.
+- (paths) Raw std::fs::canonicalize never crosses a published path.
+- (testing) The test suite requires a POSIX shell and ripgrep.
+- (testing) Dependency-absent tests fail loudly naming the dependency and never skip.
+- (sidebar) The pins sidebar renders one row per tool result of a pinned tool loop.
+- (sidebar) The pins sidebar renders one row per tool call without a completed result.
+- (sidebar) The pins sidebar renders the loop opener only for a standalone pinned non-loop entry.
+- (sidebar) Pin state applies to the whole pinned tool loop.
+- (provider) The OpenAI-compat stream parser captures provider-echoed `model` fields from SSE chunks and reports them on the terminal Done event.
+- (session) Provider-produced chat entries carry the concrete model from the dispatching generation's request, overridden by response-reported model on normal stream completion.
+- (chat-log-view) Audit popup derives tool result's model from paired tool call, not storing one on result.
+- (pickers) Tool, skill, and MCP picker footers show context costs via prompt assembler builders and o200k_base.
+- (pickers) Tool, skill, and MCP picker context costs reflect pending picker state, not committed session filter.
+- (skills) The skill picker's footer splits cost into list term over enabled skills and loaded term over pinned skill bodies.
+- (skills) A disabled loaded skill retains body cost in the loaded term until unloaded from context.
+- (mcp) MCP inspector's footer counts registered tool definitions of enabled servers, so disabled servers contribute zero.
+- (chat-log-view) The audit popup's context header names the entry's context override, not its computed inclusion.
+- (chat-log-view) Audit popup's metadata block shows an entry's context cost as tokens included over total tokens.
 - (storage) The sessions database runs incremental auto-vacuum, converted from none by migration v32's full VACUUM.
-- (storage) The `[maintenance]` section in jinn.toml carries session retention; an absent retention means the maintenance actor never deletes.
-- (storage) The database maintenance actor deletes whole session trees whose members are all archived, outside the Library, and idle past the retention threshold.
-- (storage) The maintenance actor returns freed pages to the filesystem with a bounded incremental vacuum after each prune sweep.
+- (storage) `[maintenance]` in jinn.toml carries session retention: no retention means the maintenance actor never deletes.
+- (storage) The database maintenance actor deletes session trees with all-archived members, outside Library, idle past retention.
+- (storage) Maintenance actor returns freed pages to the filesystem via bounded incremental vacuum per prune sweep.
 - (logging) Startup truncates jinn.log to its last 10,000 lines before opening the append handle.
-- (rules) Every shipped tool:bash condition that anchors on a compound separator requires whitespace after it, so a shell metacharacter inside quoted script content — a grep alternation, an awk program — is never read as a command separator.
-- (storage) The session prune actor (`session_prune_actor`) drains stale trees in short transactions — one session per 2-second tick, each chunk followed by a bounded incremental vacuum — and idles at an hourly sweep once drained, so an in-flight chunk never holds the write lock long enough to outlast graceful shutdown's deadline; a crash mid-drain re-finds the remainder because the selection is idempotent.
-- (dashboard) The session prune actor publishes its drain progress to its `session-prune` dashboard row via `ServiceStatusUpdate` — "N sessions pending" before each chunk, "prune up to date" once the queue reads empty — the same row name the runtime's lifecycle announcement carries. The actor was formerly `db_maintenance_actor`/`DbMaintenanceActor` at row `db-maintenance`; the `[maintenance]` config section name is unchanged and remains the home for future maintenance settings.
-- (turn-ledger) Turn admission is adjudicated solely by the turn ledger, a mutex'd map of live turns keyed by session; no entry means Idle.
-- (turn-ledger) The ledger registers each tool call at dispatch and retires it when its result arrives, so message arrival order never decides admission.
-- (turn-ledger) A turn entry carries the in-flight stream id, the open tool-call set, and what happens when the work set empties: continue, end, or cancel.
-- (turn-ledger) Phase is derived from the turn ledger for display and guards; the phase actor and phase machine no longer exist.
-- (tools) The tools orchestrator synthesizes a cancelled completion for every open call at cancel time, so the drain never waits on an unabortable call.
-- (cancel) A cancelled turn settles only when its work set empties, emits its cancellation once, and sweeps still-Pending tool results to Failure.
+- (rules) Shipped tool:bash compound-separator conditions require whitespace, so shell metacharacters in quoted scripts are never command separators.
+- (storage) `session_prune_actor` drains stale trees in short transactions: one session per 2-second tick, bounded incremental vacuum after each chunk. BECAUSE: in-flight chunks never hold the write lock past graceful shutdown's deadline.
+- (storage) `session_prune_actor` idles at an hourly sweep once drained.
+- (storage) After a crash mid-drain, `session_prune_actor` re-finds the remaining stale trees. BECAUSE: stale-tree selection is idempotent.
+- (dashboard) The session prune actor publishes drain progress via `ServiceStatusUpdate` to its `session-prune` dashboard row.
+- (dashboard) The `session-prune` row name matches the runtime lifecycle announcement's row name.
+- (dashboard) The session prune actor reports "N sessions pending" before each chunk.
+- (dashboard) The session prune actor reports "prune up to date" once the queue reads empty.
+- (dashboard) The session prune actor has former names `db_maintenance_actor`/`DbMaintenanceActor` at row `db-maintenance`.
+- (dashboard) The `[maintenance]` config section name is unchanged and remains home for future maintenance settings.
+- (turn-ledger) The turn ledger, a mutex'd map of live turns keyed by session, solely adjudicates admission.
+- (turn-ledger) A missing ledger entry means Idle.
+- (turn-ledger) Ledger registers tool calls at dispatch, retires on result, so arrival order never decides admission.
+- (turn-ledger) Turn entries carry in-flight stream id, open tool-call set, and work-set-empty action: continue, end, cancel.
+- (turn-ledger) Phase is derived from the turn ledger for display and guards.
+- (turn-ledger) The phase actor and phase machine do not exist.
+- (tools) The tools orchestrator synthesizes cancelled completions for every open call at cancel time so drain never waits on unabortable calls.
+- (cancel) A cancelled turn settles only when its work set empties, emits cancellation once, and sweeps still-Pending tool results to Failure.
 - (sessions) A session load sweeps stored Pending tool results to Failure.
-- (cli) A relative `--log-file`, `--db-path`, or `--dump-requests` value resolves against the process cwd at the CLI boundary, with a leading `~` expanding against the user's home.
-- (inference) A provider stream error carries the turn and stream identity its dispatch minted, so the session actor's ledger admission adjudicates it against the live turn rather than as a straggler. BECAUSE: the identity pair is what makes a mid-turn error settle its own session and leave every other session alone.
-- (turn-ledger) Turn identity has no legacy sentinel: the ledger admits solely by token equality, and the zero turn/stream value is only the unset serde default on bus events.
-- (sidebar) The `y` key yanks the highlighted session's id in the sessions, bots, and library sections, through one shared handler that resolves whichever cursor belongs to the focused section.
-- (sidebar) A library member's session id is yanked from its cursor alone, so an archived member yanks without being loaded or unarchived.
-- (sidebar) Session-ID yank's only confirmation is the status-bar hint; no yank banner renders in the sidebar.
+- (cli) Relative `--log-file`, `--db-path`, and `--dump-requests` values resolve against process cwd at CLI boundary, while leading `~` expands to user's home.
+- (inference) Provider stream errors carry dispatch-minted turn and stream identity, so session actor's ledger admission adjudicates them against the live turn. BECAUSE: the identity pair lets a mid-turn error settle its own session and not other sessions.
+- (turn-ledger) Turn identity has no legacy sentinel, so the ledger admits solely by token equality.
+- (turn-ledger) The zero turn/stream value is only the unset serde default on bus events.
+- (sidebar) `y` key yanks highlighted session's id in sessions, bots, and library sections via one shared handler resolving focused section's cursor.
+- (sidebar) Library member's session id is yanked from its cursor alone, so an archived member yanks without being loaded or unarchived.
+- (sidebar) A session-ID yank shows only a status-bar hint, with no sidebar yank banner.
 - (sidebar) The close-session and archive-tree prompts render only for the sessions section and anchor to the sessions cursor row.
-- (sidebar) The library section binds `i` to the shared activate-and-insert handler, landing in Input over a Normal base like the sessions and bots sections.
-- (canvas) The canvas HTTP server runs inside the running jinn instance on the canvas actor, bound lazily on the first `canvas` tool call; no detached canvas process exists, and pages die with the session.
-- (canvas) The `canvas` tool serves an artifact file and its result text carries the bind URL for the agent to echo to the user; a second serve swaps the served file on the live listener at the same URL, so at most one canvas server exists per jinn instance.
-- (canvas) The canvas actor publishes its dashboard row status as `server offline` when idle and `http://<bind> (<path>)` when serving; a refused serve lands as an error-toned note on the same row.
-- (canvas) Editing the served file or any file in its directory hot-reloads connected browsers over WebSocket; the watcher filters to write-shaped filesystem events so the server's own file reads never trigger a reload loop.
-- (canvas) Charting, diagram, math, physics, and widget JavaScript libraries are embedded pre-gzipped in the jinn binary and served from `/vendor/`, so canvas artifacts render with no network access.
-- (canvas) The canvas reload script is injected into the served artifact's HTML response only; artifact files on disk are never modified by the server.
+- (sidebar) The library section binds `i` to shared activate-and-insert handler, landing in Input over Normal base like sessions and bots sections.
+- (canvas) The canvas HTTP server runs inside the running jinn instance on the canvas actor.
+- (canvas) The canvas HTTP server is bound lazily on the first `canvas` tool call.
+- (canvas) No detached canvas process exists.
+- (canvas) Canvas pages die with the session.
+- (canvas) The `canvas` tool serves an artifact file.
+- (canvas) The `canvas` result carries the bind URL for the agent to echo to the user.
+- (canvas) A second serve swaps the served file on the live listener at the bind URL.
+- (canvas) At most one canvas server exists per jinn instance.
+- (canvas) The canvas actor publishes dashboard row status as `server offline` when idle.
+- (canvas) The canvas actor publishes dashboard row status as `http://<bind> (<path>)` when serving.
+- (canvas) A refused serve lands as an error-toned note on the canvas actor's dashboard row.
+- (canvas) Editing the served file or any file in its directory hot-reloads connected browsers over WebSocket.
+- (canvas) The watcher filters for write-shaped filesystem events so server file reads never cause reload loops.
+- (canvas) Charting, diagram, math, physics, widget JavaScript libraries are pre-gzipped in jinn binary, served from `/vendor/`, so canvas artifacts render offline.
+- (canvas) Server injects canvas reload script only into served artifact's HTML, never modifying on-disk artifact files.
 - (canvas) The artifact skeleton ships inside the canvas skill's references, not in the binary.
-- (config) The `[canvas]` config section ships active in `default_jinn.toml` with bind defaulting to `127.0.0.1:0` (OS-assigned per instance); an explicit value wins.
-- (skills) The canvas skill teaches the write-serve-edit workflow (file tools, then the `canvas` tool, then free editing) and which vendored library fits a given visual.
-- (tools) The `canvas` tool is a built-in that reaches the canvas actor through a handle stored in `Services.canvas_server`; the actor answers the serve ask with the resolved URL, and a missing path resolves against the session's working directory.
-- (arch) A slice is an integration unit with an activate or actor-install invoked by composition, and every slice implementation crate lives under crates/slices/\*.
-- (arch) jinn-cli, jinn-install, jinn-luau, jinn-mcp-overgraph, jinn-mcp-smolvm, jinn-mcp-browser, jinn-tui, and jinn-browser are entrypoint infrastructure at the crates/\* level, not slices: composition never integrates them. BECAUSE: bundled MCP servers are child-process programs that touch nothing from the parent's runtime, and jinn-luau joins the same shape — a subcommand runtime with no cell, routes, or view.
-- (arch) jinn-session-history is shared library code at the crates/\* level: HistoryEditor has no actor, cell, or activate, and jinn-session-state imports it directly.
-- (arch) Every production lock is a parking_lot primitive; std::sync::{RwLock, Mutex} survive only in test code.
-- (canvas) Canvas artifact paths are canonicalized through `server::canonical_artifact` (marked-path's `CanonicalPath`), so the canvas tool result and dashboard row never carry a Windows verbatim prefix and always agree.
-- (testing) Timing-sensitive tests wait by polling jinn_testutil::wait with an explicit budget; a single read after an action is a latency race, not an assertion.
-- (build) Raw `std::path::PathBuf` and the `Path`/`std::fs`/`tokio::fs` canonicalize family are denied workspace-wide by clippy (configured in `clippy.toml` at the repo root), with reasoned `#[expect]` carve-outs confined to infra seams: argv/OsString boundaries, env-var and PATH scanning, TOML schema compat, cargo env plumbing, and raw-std test oracles.
-- (build) `just lint-path-guard` fails on resource-kind path literals (`themes`, `personas`, `prompts`, `workflows`, `skills`) in string lookup/comparison positions and on backslash-spelled kind paths; literals fed to marked-path constructors and `include_dir`'s `get_file`/`get_entry` lookups stay legal.
-- (canvas) The canvas server accepts POST /metrics carrying any JSON object and accumulates events in a bounded, oldest-dropping buffer owned by the canvas actor.
-- (canvas) The served artifact response injects an authored vendor telemetry script (canvas-telemetry.js) alongside the reload snippet; artifact files on disk are never modified.
-- (canvas) The canvas stylesheet carries the web UI's two palettes, and the page root's theme attribute selects light, dark, or system, with system following the OS setting. BECAUSE: the user wants canvas pages and the web UI to share one look in both themes.
-- (canvas) The theme toggle is a snippet the agent pastes into an artifact, never something the canvas server injects. BECAUSE: the agent must be able to read and change the control when a page needs more than the default.
-- (canvas) The theme choice is saved in the browser as a host-scoped cookie, so one choice covers every canvas page and applet. BECAUSE: the canvas and applets servers bind different ports, and a storage key is per port while a cookie is not.
+- (config) The `[canvas]` config section ships active in `default_jinn.toml`.
+- (config) The `[canvas]` bind defaults to `127.0.0.1:0`, an OS-assigned port per instance, and explicit values win.
+- (skills) The canvas skill teaches write-serve-edit using file tools, then the `canvas` tool, then free editing.
+- (skills) The canvas skill teaches which vendored library fits a given visual.
+- (tools) The `canvas` tool is built-in.
+- (tools) The `canvas` tool reaches the canvas actor via the `Services.canvas_server` handle, which answers the serve ask with the resolved URL.
+- (tools) A missing path resolves against the session's working directory.
+- (arch) A slice is an integration unit with an activate or actor-install invoked by composition.
+- (arch) Every slice implementation crate lives under crates/slices/\*.
+- (arch) jinn-cli, jinn-install, jinn-luau, jinn-mcp-overgraph, jinn-mcp-smolvm, jinn-mcp-browser, jinn-tui, jinn-browser are crates/\* level entrypoint infrastructure, not slices, and composition never integrates them. BECAUSE: MCP child processes are isolated, and jinn-luau is a subcommand runtime without cell, routes, view.
+- (arch) jinn-session-history is shared library code at crates/\* level: HistoryEditor has no actor, cell, or activate, and jinn-session-state imports it directly.
+- (arch) Every production lock is a parking_lot primitive.
+- (arch) std::sync::{RwLock, Mutex} survive only in test code.
+- (canvas) Canvas artifact paths use `server::canonical_artifact`, marked-path's `CanonicalPath`, so canvas tool result and dashboard row lack Windows verbatim prefix and agree.
+- (testing) Timing-sensitive tests poll jinn_testutil::wait with explicit budget, not single reads after an action, which are latency races, not assertions.
+- (build) Raw `std::path::PathBuf` and the `Path`/`std::fs`/`tokio::fs` canonicalize family are denied workspace-wide by clippy via repo-root `clippy.toml`.
+- (build) Reasoned clippy `#[expect]` carve-outs are confined to infra seams: argv/OsString, env/PATH, TOML schema, cargo env, raw-std test oracles.
+- (build) `just lint-path-guard` fails on resource-kind path literals `themes`, `personas`, and `prompts` in string lookup/comparison positions.
+- (build) `just lint-path-guard` fails on resource-kind path literals `workflows` and `skills` in string lookup/comparison positions.
+- (build) `just lint-path-guard` fails on backslash-spelled kind paths.
+- (build) Resource-kind literals fed to marked-path constructors and `include_dir`'s `get_file`/`get_entry` lookups stay legal.
+- (canvas) The canvas server accepts POST /metrics with any JSON object and buffers events in the canvas actor's bounded oldest-dropping buffer.
+- (canvas) The served artifact response injects vendor telemetry script `canvas-telemetry.js` with the reload snippet, never modifying artifact files on disk.
+- (canvas) The canvas stylesheet carries the web UI's two palettes. BECAUSE: the user wants canvas pages and web UI to share a look in both themes.
+- (canvas) Page root's theme attribute selects light, dark, or system, with system following the OS setting. BECAUSE: the user wants canvas pages and web UI to share a look in both themes.
+- (canvas) The theme toggle is an agent-pasted artifact snippet, not a canvas server injection. BECAUSE: the agent must read and change the control when pages need more than the default.
+- (canvas) A browser host-scoped theme cookie ensures one choice covers all canvas pages and applets. BECAUSE: Canvas/applet servers bind different ports, so storage keys are per-port but cookies are not.
 - (applets) A saved applet reports no clicks. BECAUSE: the applets server injects no tracker and has no route to receive a report.
-- (chat) The first user message after canvas activity carries the accumulated canvas metrics as a canvas-metrics XML block prepended by the session-turn enqueue path, which drains and clears the buffer.
-- (chat) User entries in the chat-log view render through an ordered display-formatter registry tried before the markdown path, matching on the display text itself.
-- (chat) The canvas-metrics block inside a user entry renders in the terminal verbatim — tags, numbering, and props — in the theme's metrics foreground, and in the web UI as a collapsed disclosure summarizing the event count and artifact, with any text after the block rendered as markdown on both surfaces. BECAUSE: the block is jinn-authored bookkeeping and must stay quiet next to the user's own words on every surface.
-- (tools) The tell_session tool takes an optional mode parameter of queue or interrupt and resolves an absent mode to queue.
-- (tools) A tell_session interrupt to a busy target lands as an attribution-prefixed steering fragment at the target's next prompt-assembly boundary and never cancels in-flight work.
-- (tools) A tell_session interrupt to an idle target falls back to the ordinary delivery — a seeded bot run or an intersession user turn.
-- (persona) The active session's profile persona is the single persona authority: the sidebar, the persona picker's pre-selection, and context assembly all read it.
-- (persona) Confirming the persona picker binds the active session only and persists the choice as the startup-session seed; no global active-persona selection exists.
-- (persona) A session whose stored persona name is absent from the scanned catalog is rewritten to the default persona when the catalog lands or the session hydrates, with the first available persona as the backstop.
-- (persona) The shipped `empty` persona is frontmatter and a one-line `<compaction>` block, so a session bound to it carries no `<persona>` block and compacts with a generic summary instruction: "no persona" is a name you select, not a state to configure. BECAUSE: the persona name is the one persona authority, so a bodyless file is the only way to ask for the bare model without a second code path — and a non-empty block means no special case for an empty one.
-- (session) New sessions inherit the active session's persona, the same way they inherit its working directory.
-- (session) A session may opt out of environment discovery, in which case session-init writes neither `_static.md` nor the context files (the cwd's `AGENTS.md` among them) into it. BECAUSE: a provider call the caller built from scratch must not pick up the instance's project context, and the opt-out belongs to the session so the one worker decides for both writes.
-- (remote) A running jinn instance serves an unauthenticated loopback HTTP control surface bound per the `[remote]` config section, defaulting to 127.0.0.1:0.
-- (remote) Each instance registers its pid, port, and cwd in a registry file under the AppPaths state dir, and instance discovery reads that registry.
-- (remote) The remote slice's `/send` is strictly delivery into a live session and refuses bot targets; `/run` is the one external path that creates a session — built from the request's profile, never active, archived on completion. BECAUSE: `/send` must not bypass tell_session's bot composition, while a full provider request needs the session as its primitive and must not disturb what the user is looking at.
-- (remote) A `POST /run` request requires `prompt` and `model` and inherits nothing else: absent tools, skills, MCP servers, persona, `_static.md`, and context files each mean none, and the session omits env chrome so date and cwd are left out too. The run's cwd is its `cwd` knob when given, else the parent session's cwd when the request names a parent, else the instance's own; its endpoint is the `endpoint` knob when given, else the model's pin. BECAUSE: a run is a provider call the caller builds up knob by knob, so the instance's defaults, the active session's settings, and harness chrome would be parts the caller never asked for — except the directory the caller is already in and the route the model already takes, which are the two things a run needs and cannot otherwise name.
-- (session) A session's endpoint is the model's pinned default unless the session carries an endpoint override, which is persisted with the session and wins for every turn it runs. BECAUSE: the pin is a per-model default, and a session that asked for a route must not be re-routed by a reload or a config change underneath it.
-- (remote) A `POST /run` whose `endpoint` is not among the model's endpoints is refused with a 400 that names the tag and lists the known ones; a model whose provider has no endpoints refuses the knob outright. BECAUSE: a routing tag is OpenRouter's vocabulary, so the only honest validation is against the live list, and a silent fall to the pin would send a request where the caller did not ask.
-- (remote) `jinn remote endpoints <model>` lists a model's routing tags one per line with the pinned one marked, from the same endpoint list `/run` validates against. BECAUSE: a tag can only be learned from the live list, and an agent writing a script needs a command, not a visual picker.
-- (remote) A `POST /run` session is an `automated` session whose `parent_session` is the session the request's `X-Jinn-Session` header names, or none when the header is absent. BECAUSE: the calling session is transport metadata the host knows and the script cannot, so provenance rides the request rather than the script's body.
-- (remote) A `POST /run` whose persona carries no `<compaction>` block is refused with a 400 naming the persona. BECAUSE: a run has no user watching to catch the fallback, so a blockless persona is a blocker rather than a silent downgrade.
-- (remote) A `POST /run` request's tool and skill sets are `NameFilter` mode+globs, and `conclude`, `notify_parent`, `spawn_subagent`, and `load_bot` are withheld regardless of the requested mode. BECAUSE: the request is a provider call, not an agent in a session tree, and the four tools only mean something inside one.
-- (remote) A `/run` reply is the last history entry's text at the terminal `TurnCompleted`, with the outcome; a timeout cancels the turn and answers 504 with the partial text. BECAUSE: the session actor is the one authority on how a turn ended, and a script holding a connection needs a bounded wait.
-- (remote) A steer aimed at an idle session falls back to ordinary queue delivery, the same rule the tell_session tool applies.
-- (dictation) Voice input is delivered by the jinn-dictation slice: one actor owns the backend lifecycle (Offline, Fetching, Loading, Ready, Arming, Recording, Error), self-inits at startup, and reports state through the dictation cell.
-- (dictation) The DictationBackend trait in jinn-dictation-backend defines model_name, is_cached, is_loaded, fetch, load, feed, and flush; every backend owns its own utterance endpointing and returns closed utterances from feed.
-- (dictation) The real Parakeet backend is a linux-and-windows target-scoped dependency outside the workspace member globs; every other platform runs NullBackend with the full lifecycle intact.
-- (dictation) alt-i toggles dictation from any scope: state-reporting hints while fetching, loading, or arming, arm on Ready, disarm with a force-finalized trailing utterance on Recording.
-- (dictation) Committed utterances append to the focused chat input through a shared paste-append helper in jinn-chat-input-msg, one implementation also serving the bracketed-paste intent path.
-- (dictation) The volume meter owns the minimap column from the streaming-indicator row to the terminal bottom: idle it paints dotted cells in the inactive border color with a constant hotkey-accent i at the bottom cell; while arming it paints the dotted strip in the warning color; recording it paints cyan bars (the streaming color) capped by a partial block at the live level over a dark-red meter_bg background — the hint cell keeps a reset background in every phase, and the bars appear only once the capture stream actually plays.
-- (dictation) Utterances the backend closes during recording queue in the capture arm's shared slot and the actor's level-sync tick commits each to the focused chat input as it closes; alt-i flushes the trailing fragment on disarm, and a capture loss commits whatever decoded before the device vanished.
-- (dictation) The capture pipeline de-interleaves each device callback's frames and averages the channels to one mono sample before the denoiser, resampler, and backend — a stereo device fed straight through reads as interleaved noise the VAD never hears speech in.
-- (dictation) The backend's endpointing and decode knobs — vad_threshold, the three speech durations, decoding_method, max_active_paths, blank_penalty, num_threads, hotwords_file, hotwords_score, rule_fsts — are [dictation] keys defaulting to the shipped behavior, carried as pure-data BackendOptions from the config schema through the platform factory into the Parakeet graph build; they apply at the next dictation arm, so a live config edit never requires a restart.
-- (theme) The recording meter's background is the meter_bg theme key (default Rgb(138, 31, 31)), chosen to read as hot-mic while letting the cyan streaming bars contrast.
-- (dictation) The meter's geometry is composition-owned: AppLayout carries a meter_strip rect, the dispatch hands it to the painter, and full-width tabs never dispatch the region at all.
-- (dictation) alt-i arming passes through Arming: the device open runs while the meter shows yellow dots, a refusal reverts to Ready with the reason on the dashboard row ("ready (model) — refusal"), and Recording is written only after the stream starts.
-- (dashboard) The dictation row's note republishes on every lifecycle phase transition, so offline, downloading, loading, arming, ready, and failed all appear without a fold-shaped gap.
-- (config) The [dictation] section carries enabled (default false), device, model, and noise_reduction (default true); disabled keeps the actor Offline and the meter hidden.
-- (app) Quit runs a bounded runtime shutdown: in-flight blocking tasks such as a model download are abandoned after ~2s and die with the process, and the fetch backend resumes on the next launch.
-- (dictation) The dictation model cache lives in a jinn-managed AppPaths directory; hf-hub's default cache location is overridden.
-- (dictation) The capture arm's device open is injected through the CaptureOpener trait carried in DictationActorDeps beside the boxed DictationBackend. BECAUSE: the device open was the dictation integration's only un-seamed external dependency.
-- (dictation) No workspace test opens a real capture device; dictation actor tests inject a scripted CaptureOpener fake. BECAUSE: a test-suite run on a mic-equipped host opened the user's input device.
-- (cli) jinn fetch downloads the configured dictation model into the jinn-managed cache and exits non-zero on platforms without a real backend.
-- (cli) jinn dictation list-devices prints the capture input devices one per line, marking the system default; the printed names are exactly what a [dictation] device value must equal, and the command exits non-zero on platforms without a real backend or with no devices.
-- (luau) jinn embeds the Luau VM (mlua's vendored C++ build) and exposes it as the `jinn luau` subcommand family. BECAUSE: the feature exists for hosts lacking any scripting runtime, so the interpreter must ride in the binary.
-- (luau) `jinn luau` runs with no config, no session store, and no running instance, intercepted before any config read like `jinn remote`. BECAUSE: a lean-host scripting fallback must not depend on jinn's own configuration.
-- (luau) Scripts reach capabilities only through the injected `jinn` table (fs, env, http, process, stdio, json, toml, sleep, exit) plus file-based require rooted at the script's directory. BECAUSE: maximum capability was chosen deliberately, and explicit injection keeps the surface auditable without pretending to be a sandbox.
-- (luau) `jinn luau check` syntax-checks scripts through the vendored Luau compiler without executing them. BECAUSE: the agent's write-check-run loop needs a fail-fast gate, and the Luau type checker (Analysis library) is deferred out of this feature.
-- (luau) Luau scripts run under a default wall-clock timeout and a fixed memory cap, present only as hang/crash guardrails. BECAUSE: they kill agent-written runaway scripts, not untrusted code — no security boundary was wanted.
-- (build) Native dictation dependencies compile only inside the parakeet backend crate and the slice's linux+windows target tables; exactly one cfg module pair in jinn-dictation holds the platform split.
-- (build) The Windows release binary statically links the CRT (crt-static via RUSTFLAGS in the build-release-tarball recipe), matching the /MT sherpa-onnx prebuilt libraries; jinn.exe needs no VC++ redistributable.
-- (dictation) Voice-activity state resets at every dictation session boundary, on arm and on disarm, so no VAD counters survive between recording sessions.
-- (dictation) Degenerate VAD segments are dropped before decode, and recognizer input is typed: feed takes a DecodableAudio newtype whose construction guarantees at least one feature frame, so the recognizer never receives audio too short to yield one.
-- (chat-log-view) The minimap token indicator — the cursor glyph and its before/after/current counts — renders only in the Normal focus scope and draws nothing over the chat log in any other scope, the minimap strip aside. BECAUSE: the indicator overlays the log's right-edge text and obscures it exactly while the user is typing over that area.
-- (watchdog) A repetition-loop detector runs inside the inference actor's stream loop over the three stream buffers and ends the stream with a RepetitionLoop completion; the text itself never reaches the bus. BECAUSE: the buffers already exist in-actor and per-delta bus traffic for content was rejected with the rule matcher.
-- (watchdog) The repeat-tool-call watchdog nudges a turn once when a session re-issues a tool call with identical arguments and an identical result `max_repeats` times, and cancels the turn if the repeat recurs after the nudge. BECAUSE: byte-identical call-and-result pairs are unambiguous evidence of no progress, so the exact match earns a low threshold.
-- (watchdog) The fuzzy-tool-call watchdog applies the same nudge-then-cancel policy to tool calls whose arguments and result are ≥ the configured Levenshtein similarity, skipping calls whose arguments exceed `max_argument_chars`. BECAUSE: a model in a drift loop varies each call slightly, and a long argument is usually a script rather than a stuck call.
-- (watchdog) Each cross-call watchdog compares against the previous two completed calls with a +1/−1 accumulator and compares results, so a deliberate poll (same call, changing result) never trips it. BECAUSE: an agent that sleeps and re-checks on purpose must keep working.
-- (watchdog) A cross-call watchdog's nudge rides as a `RuleInterrupt` entry pushed into the live turn, and the cancel is gated on that entry being present in history. BECAUSE: the watchdog and the session actor consume tool completions concurrently, so the next request may leave before the nudge lands.
-- (watchdog) The watchdog slice's cross-call watchdogs observe tool-call arguments through the `ToolCallsDispatched` event the tools orchestrator publishes on batch accept. BECAUSE: arguments ride the `ExecuteToolBatch` command, and a second handler would rotate batches away from the orchestrator.
-- (watchdog) The stuck-loop watchdog retries a loop-detected stream silently up to [watchdog.stuck_loop] max_failures (default 3, floored at 1) — visible out-of-context markers only — then cancels the turn; a clean response debits the count and a terminal turn clears it. BECAUSE: telling the model it is looping cannot help it and poisons the retry, while the tool-call windowing bounds an unfixable fault.
-- (watchdog) A loop retry excludes its partial entries from context while keeping them visible, reusing the stall-retry rewind and re-dispatch core. BECAUSE: the discarded attempt is evidence the user watched stream, but re-sending it would re-seed the loop.
-- (watchdog) The provider-error watchdog retries a turn whose stream ended in a retryable provider error on an escalating wait schedule, re-dispatching through the stall-retry path, and surrenders to the ordinary error settle when the schedule is exhausted. BECAUSE: transient provider failures ended turns permanently, forcing the user to re-send by hand.
-- (provider) Each provider backend classifies its mid-stream error events against its own deny-list of deterministic error types, with unknown types classified retryable. BECAUSE: error-type names are provider dialect, and a deny-list miss costs one wasted schedule while an allow-list miss silently disables the retry.
-- (session) A retryable provider error defers the turn's error settle — no queue drain, no Idle, no TurnCompleted — until the provider-error watchdog surrenders or the user cancels. BECAUSE: the turn must stay live across the retry waits for the re-dispatch path to join it.
-- (session) The give-up settle publishes `TurnOutcome::Error` explicitly instead of deriving it from the history tail. BECAUSE: by give-up time the tail is the provider-error watchdog's own retry markers, and a tail-derived outcome reports `Succeeded` for a failed turn.
-- (config) A config-watch slice watches the jinn.toml the run resolved — the `--config` override when given, the default preferences path otherwise — plus providers.toml, stream_rules.toml, and the resource dirs, reloading through a validate-gated swap and publishing past-tense change events on the bus; every configuration struct declares one of three behaviors (Snapshot Read, Event-Dependent, Frozen), and no config change requires a jinn restart. BECAUSE: the layer is already a live read-through handle, per-domain re-resolution already had the stream-rules refresh as its pattern, and this entry's earlier blanket claim hid that the watcher itself was pinned to the default path while the layer honored `--config`.
-- (config) A reload that fails TOML parsing or section validation keeps the previously installed snapshot live and reports the refusal on the config dashboard row and as a chat entry. BECAUSE: a silently ignored edit reads exactly like a bug from the user's chair.
-- (config) Picker-backed session fields — `session.tool_filter`, `session.skill_filter`, the session's enabled MCP set — are Frozen: stamped from the config at session creation and never re-seeded into a live session; the pickers are their live-session control, and a session created after an edit carries the edit. BECAUSE: once the session is made, those specific configs must not be updated for that particular session — the user does not want things moving under someone's feet.
-- (mcp) An edit to a running MCP server's config entry auto-restarts that server's actor(s) — once per holding session for non-singletons — with the restart summarized on the dashboard row; a restart whose probe fails keeps the old process running and notes the failure once with the Error tone, no retry loop. BECAUSE: a stopped-but-configured server the user just edited should come back on the new command, and the entry-hash diff against what the process was spawned under is the only honest signal of "this entry changed".
-- (mcp) Deleting a running MCP server's config entry leaves the live connection running until session end; a re-added identical entry does not count as an edit. BECAUSE: removing the config must not kill a working connection, and the entry-hash row tracks what the running process was started with, so it survives the deletion.
-- (config) jinn's own jinn.toml writes pass through the same dedupe-and-reload path as external edits, and a write that changes no content publishes nothing. BECAUSE: readers cannot and should not distinguish who wrote the file.
-- (boot) A providers.toml change rebuilds the provider registry, re-resolves API keys from scratch, re-merges the model cache, and refreshes the picker, while in-flight streams keep their already-created factory. BECAUSE: stale keys made availability checks lie, and a live stream holds its own service.
+- (chat) First user message after canvas activity carries canvas-metrics XML block prepended by session-turn enqueue path, which drains and clears buffer.
+- (chat) User entries in chat-log view render via ordered display-formatter registry before markdown, matching display text.
+- (chat) Terminal renders user-entry canvas-metrics blocks verbatim in theme's metrics foreground with tags, numbering, and props. BECAUSE: Canvas-metrics blocks are jinn-authored bookkeeping and stay quiet beside the user's words on every surface.
+- (chat) User-entry canvas-metrics blocks render in web UI as collapsed disclosures summarizing event counts and artifacts. BECAUSE: Canvas-metrics blocks are jinn-authored bookkeeping and stay quiet beside the user's words on every surface.
+- (chat) Text after user-entry canvas-metrics blocks renders as markdown in the terminal and the web UI. BECAUSE: Canvas-metrics blocks are jinn-authored bookkeeping and stay quiet beside the user's words on every surface.
+- (tools) tell_session tool takes optional mode parameter of queue or interrupt, defaulting absent mode to queue.
+- (tools) tell_session interrupt to a busy target becomes an attribution-prefixed steering fragment at next prompt-assembly boundary and never cancels in-flight work.
+- (tools) tell_session idle-target interrupt falls back to ordinary delivery: seeded bot run or intersession user turn.
+- (persona) Active session's profile persona is the authority for sidebar, persona picker's pre-selection, and context assembly.
+- (persona) The persona picker binds only the active session and persists the choice as startup-session seed.
+- (persona) No global active-persona selection exists.
+- (persona) Sessions with stored scanned-catalog-absent personas are rewritten to default persona on catalog load or hydration, backstopped by first available persona.
+- (persona) A persona may carry one `<compaction>` body block whose text replaces the handoff recap prompt. BECAUSE: personas process compaction in their own way.
+- (persona) A missing/malformed `<compaction>` block emits an error chat entry at persona switch/session load, falling back to shipped handoff prompt. BECAUSE: a missing block must be loud rather than silently tolerated.
+- (session) New sessions inherit the active session's persona and working directory.
+- (remote) A jinn serves an unauthenticated loopback HTTP control surface per `[remote]` config, defaulting to 127.0.0.1:0.
+- (remote) Each instance registers pid, port, and cwd in a registry file under AppPaths state dir, and discovery reads that registry.
+- (remote) An external send delivers only to an existing live session.
+- (remote) No external path creates a session.
+- (remote) A steer to an idle session falls back to ordinary queue delivery, as tell_session does.
+- (dictation) jinn-dictation delivers voice input: one actor owns lifecycle Offline/Fetching/Loading/Ready/Arming/Recording/Error and self-inits at startup and reports state through dictation cell.
+- (dictation) The DictationBackend trait in jinn-dictation-backend defines model_name, is_cached, is_loaded, fetch, load, feed, and flush.
+- (dictation) Each DictationBackend implementation owns utterance endpointing and returns closed utterances from feed.
+- (dictation) The real Parakeet backend is a linux/windows target-scoped dependency outside workspace member globs.
+- (dictation) Platforms other than linux and windows run NullBackend with the full lifecycle intact.
+- (dictation) alt-i toggles dictation from any scope: state-reporting hints while fetching/loading/arming, arms on Ready, disarms on Recording with force-finalized trailing utterance.
+- (dictation) Committed utterances append to focused chat input via shared paste-append helper in jinn-chat-input-msg, which also serves bracketed-paste intent path.
+- (dictation) The volume meter owns the minimap column from the streaming-indicator row to the terminal bottom.
+- (dictation) When idle, the volume meter paints dotted cells in the inactive border color.
+- (dictation) When idle, the volume meter's minimap column bottom cell shows a constant hotkey-accent i.
+- (dictation) While arming, the volume meter paints the minimap column's dotted strip in the warning color.
+- (dictation) The volume meter uses cyan as the streaming color.
+- (dictation) While recording, the volume meter paints cyan bars capped by a partial block at the live level over dark-red meter_bg.
+- (dictation) The volume meter's hint cell keeps a reset background in every phase.
+- (dictation) The volume meter's cyan bars appear only once the capture stream actually plays.
+- (dictation) Backend-closed utterances queue in capture arm's shared slot, then actor's level-sync tick commits them to focused chat input on close.
+- (dictation) alt-i flushes trailing fragment on disarm.
+- (dictation) A capture loss commits whatever decoded before the device vanished.
+- (dictation) Capture pipeline de-interleaves callback frames, averages channels to mono before denoiser, resampler, backend, else stereo noise hides speech from VAD.
+- (dictation) Endpointing/decode [dictation] keys `vad_threshold`, `decoding_method`, `max_active_paths`, `blank_penalty`, and `num_threads` default to shipped behavior.
+- (dictation) Endpointing/decode [dictation] keys `hotwords_file`, `hotwords_score`, `rule_fsts`, and the three speech durations default to shipped behavior.
+- (dictation) Endpointing/decode [dictation] keys are pure-data `BackendOptions` from schema via platform factory to Parakeet graph, applying at next arm without restart.
+- (theme) Recording meter background is meter_bg theme key, default `Rgb(138, 31, 31)`, chosen to read hot-mic and contrast cyan streaming bars.
+- (dictation) Meter's geometry is composition-owned: AppLayout carries meter_strip rect, dispatch hands it to the painter, full-width tabs never dispatch the region.
+- (dictation) alt-i arming traverses Arming: device open runs during yellow dots, refusal reverts to Ready with dashboard reason, Recording starts post-stream.
+- (dashboard) The dictation row's note republishes on lifecycle phase transitions, so offline, downloading, loading, arming, ready, failed appear without fold-shaped gap.
+- (config) [dictation] section holds enabled, device, model, and noise_reduction. Enabled defaults false and noise_reduction defaults true.
+- (config) When dictation is disabled, the actor stays Offline and the meter stays hidden.
+- (app) Quit runs a bounded runtime shutdown: blocking tasks abandoned after ~2s die with process, then fetch backend resumes next launch.
+- (dictation) The dictation model cache lives in a jinn-managed AppPaths directory, overriding hf-hub's default cache location.
+- (dictation) The capture arm's device open is injected via CaptureOpener trait in DictationActorDeps beside boxed DictationBackend. BECAUSE: the device open is the dictation integration's only un-seamed external dependency.
+- (dictation) No workspace test opens real capture devices, so dictation actor tests inject scripted CaptureOpener fakes. BECAUSE: a test-suite run on a mic-equipped host can open the user's input device.
+- (cli) jinn fetch downloads the configured dictation model into the jinn-managed cache.
+- (cli) jinn fetch exits non-zero on platforms without a real backend.
+- (cli) jinn dictation list-devices prints the capture input devices one per line, marking the system default.
+- (cli) Each name printed by jinn dictation list-devices must exactly equal a [dictation] device value.
+- (cli) jinn dictation list-devices exits non-zero on platforms without a real backend or with no devices.
+- (luau) jinn embeds the Luau VM via mlua's vendored C++ build and exposes it as the `jinn luau` subcommand family. BECAUSE: hosts lacking any scripting runtime need the interpreter in the binary.
+- (luau) `jinn luau` runs without config, session store, or running instance, intercepted before config reads like `jinn remote`. BECAUSE: a lean-host scripting fallback must not depend on jinn's own configuration.
+- (luau) Scripts reach capabilities only through the injected `jinn` table and file-based require rooted at the script's directory. BECAUSE: Maximum capability is deliberate, and explicit injection keeps the surface auditable, not sandboxed.
+- (luau) The injected `jinn` table exposes fs, env, http, process, stdio, json, toml, sleep, and exit. BECAUSE: Maximum capability is deliberate, and explicit injection keeps the surface auditable, not sandboxed.
+- (luau) `jinn luau check` syntax-checks scripts through the vendored Luau compiler without executing them. BECAUSE: the agent's write-check-run loop needs a fail-fast gate and Luau Analysis type checking is deferred.
+- (luau) Luau scripts run under default wall-clock timeout and fixed memory cap, only as hang/crash guardrails. BECAUSE: they kill agent-written runaway scripts, not untrusted code. No security boundary wanted.
+- (build) Native dictation dependencies compile only inside parakeet backend crate and the slice's linux+windows target tables.
+- (build) Exactly one cfg module pair in jinn-dictation holds the linux+windows platform split.
+- (build) The Windows release binary statically links the CRT via crt-static RUSTFLAGS in the build-release-tarball recipe.
+- (build) The static CRT matches the /MT sherpa-onnx prebuilt libraries, so jinn.exe needs no VC++ redistributable.
+- (dictation) Voice-activity state resets on arm and disarm at every dictation session boundary, so no VAD counters survive between recording sessions.
+- (dictation) Degenerate VAD segments are dropped before decode.
+- (dictation) Recognizer input is a `DecodableAudio` newtype whose construction guarantees at least one feature frame, so recognizer never receives too-short audio.
+- (chat-log-view) Minimap token indicator shows cursor-glyph and before/after/current counts in Normal focus scope, draws nothing over chat-log elsewhere except minimap strip. BECAUSE: the indicator overlays the log's right-edge text and obscures it while the user types there.
+- (watchdog) The inference actor's repetition-loop detector scans three stream buffers, ends the stream with RepetitionLoop, and keeps text off the bus. BECAUSE: buffers exist in-actor and per-delta bus traffic for content was rejected by the rule matcher.
+- (watchdog) Repeat-tool-call watchdog nudges once after identical call/result repeats `max_repeats` times, cancelling on recurrence after nudge. BECAUSE: byte-identical call/result pairs prove no progress, so exact matches earn a low threshold.
+- (watchdog) The fuzzy-tool-call watchdog nudge-then-cancels calls with arguments and result meeting configured Levenshtein similarity, skipping calls with arguments over `max_argument_chars`. BECAUSE: A drift-loop model varies calls slightly, and long arguments are usually scripts, not stuck calls.
+- (watchdog) Cross-call watchdogs compare the previous two completed calls with a +1/-1 accumulator, so deliberate same-call changing-result polls never trip them. BECAUSE: An agent that sleeps and re-checks on purpose must keep working.
+- (watchdog) A cross-call watchdog's nudge enters the live turn as a `RuleInterrupt` entry that gates cancel when present in history. BECAUSE: Watchdog and session actor consume tool completions concurrently, so requests leave before the nudge lands.
+- (watchdog) Cross-call watchdogs observe tool-call arguments via `ToolCallsDispatched` which the tools orchestrator publishes on batch accept. BECAUSE: Arguments ride `ExecuteToolBatch`, and a second handler would rotate batches away from the orchestrator.
+- (watchdog) Stuck-loop watchdog silently retries a loop-detected stream up to [watchdog.stuck_loop] max_failures, default 3, floored at 1, then cancels the turn. BECAUSE: Telling the model it loops poisons the retry. Tool-call windowing bounds unfixable faults.
+- (watchdog) Retries show visible out-of-context markers only.
+- (watchdog) A clean response debits the retry count and a terminal turn clears the retry count.
+- (watchdog) A loop retry excludes its partial entries from context but keeps them visible, reusing the stall-retry rewind and re-dispatch core. BECAUSE: the discarded attempt shows the user watched the stream, but re-sending would re-seed the loop.
+- (watchdog) Provider-error watchdog retries retryable errors on escalating wait schedule via stall-retry path and surrenders to ordinary error settle when exhausted. BECAUSE: transient provider failures end turns permanently, forcing the user to re-send by hand.
+- (provider) Provider backends classify mid-stream errors against their deterministic error-type deny-lists, treating unknown types as retryable. BECAUSE: Provider-specific error names mean deny-list misses waste one schedule while allow-list misses silently disable retries.
+- (session) A retryable provider error defers turn's error-settle: no queue drain, Idle, or TurnCompleted until provider-error watchdog surrenders or user cancels. BECAUSE: the turn must stay live across retry waits for the re-dispatch path to join it.
+- (session) The give-up settle publishes `TurnOutcome::Error` explicitly instead of deriving it from the history tail. BECAUSE: Give-up tail is provider-error watchdog's retry markers, so tail-derived outcomes report `Succeeded` for failed turns.
+- (config) The run resolves jinn.toml from `--config` when given, and from the default preferences path otherwise. BECAUSE: the watcher must honor `--config`, not just the default preferences path.
+- (config) Config-watch slice watches resolved jinn.toml, providers.toml, stream_rules.toml, resource dirs, reloads via validate-gated swap, publishes past-tense change events on the bus. BECAUSE: per-domain re-resolution already follows the stream-rules refresh pattern.
+- (config) Every configuration struct declares one of three behaviors: Snapshot Read, Event-Dependent, or Frozen.
+- (config) No config change requires a jinn restart. BECAUSE: the layer is already a live read-through handle.
+- (config) Reload failing TOML parsing or section validation keeps installed snapshot live and reports refusal on dashboard row and chat entry. BECAUSE: a silently ignored edit reads exactly like a bug from the user's chair.
+- (config) `session.tool_filter`, `session.skill_filter`, session's enabled MCP set are Frozen at creation from config, never re-seeded, while pickers control live session fields. BECAUSE: Once a session is made, its configs must not update, so nothing moves underfoot.
+- (config) A session created after a config edit carries that edit. BECAUSE: Once a session is made, its configs must not update, so nothing moves underfoot.
+- (mcp) Editing a running MCP server's config entry auto-restarts actors once per holding session for non-singletons. BECAUSE: Edited stopped configured server returns on new command, spawn-entry hash diff is only change signal.
+- (mcp) Restarts are summarized on the dashboard row.
+- (mcp) A failed restart probe keeps the old process running, notes the failure once with Error tone, and does not retry.
+- (mcp) Deleting a running MCP server's config entry leaves the live connection running until session end. BECAUSE: removing the config must not kill a working connection.
+- (mcp) Re-adding an identical entry for a running MCP server does not count as an edit. BECAUSE: the entry-hash row tracks what the running process was started with.
+- (config) jinn's own jinn.toml writes pass through the same dedupe-and-reload path as external edits. BECAUSE: readers cannot and should not distinguish the file's writer.
+- (config) A write that changes no content publishes nothing.
+- (boot) A providers.toml change rebuilds the provider registry, re-resolves API keys from scratch, re-merges the model cache, and refreshes the picker. BECAUSE: stale keys make availability checks lie.
+- (boot) In-flight streams keep their already-created factory. BECAUSE: a live stream holds its own service.
 - (dictation) Dictation applies [dictation] config changes at the next arm, never mid-recording. BECAUSE: tearing down a live capture and model mid-utterance loses the user's speech.
-- (discord) Discord enablement changes apply at the gateway's idle boundary, with the pending change named on the dashboard row until applied. BECAUSE: a live conversation must not be interrupted by a config edit.
-- (canvas) The canvas HTTP server binds whatever interface the `[canvas]` bind config names, with no address-class restriction; endpoint security is the operator's responsibility. BECAUSE: the user's VPN-assigned bind address is a legitimate, already-secured endpoint, so the old loopback refusal was policy the app should not hold.
-- (applets) The saved-applet server binds whatever interface the `[applets]` bind config names, with no address-class restriction; endpoint security is the operator's responsibility. BECAUSE: the user's VPN-assigned bind address is a legitimate, already-secured endpoint, so the old loopback refusal was policy the app should not hold.
-- (skills) The bundled jinn-usage skill answers "what is this on screen / where is feature" questions through a ui-map reference that indexes every on-screen surface by name, position, keys, and owning reference. BECAUSE: the skill's other references answer only "how do I", leaving UI-identification asks unroutable.
-- (skills) The `jinn-usage` skill description names luau scripts, Lua, batch processing, automation, and `POST /run` as triggers. BECAUSE: the description is the only text the skill surfacing shows, so an ask that never matches it never loads the skill.
-- (skills) A change that introduces, changes, or removes user-facing behavior is checked for jinn-usage skill staleness before merging. BECAUSE: a stale keybind or UI reference costs the user more than an "I don't know".
-- (tools) A bot run reaches its parent only when the bot's pins instruct it to call `notify_parent`; nothing else wires a run's completion to the parent, so a bot seeded without those instructions finishes silently. BECAUSE: the report loop is prompt content carried by the seed, not a mechanism.
-- (tools) The `load_bot` tool description embeds a ready-to-run background-worker seed — preserve behavior, manual trigger, prep off, report-back pins. BECAUSE: the prep-mode serde default and a hand-written TOML are the two traps that make an agent's first bot fail silently.
-- (tools) The `load_bot` and `spawn_subagent` descriptions teach the split: a subagent blocks its caller until done, while a bot runs in the background and reports via `notify_parent`, and the caller orchestrates with `tell_session`, never waiting via bash sleep. BECAUSE: training bias makes agents reach for the subagent tool, and the descriptions decide which shape work takes.
-- (tools) A tool call carrying a dump_to_path path argument has its successful text result written to that path with parent directories created first, and the model receives a stub naming the path and a head preview. BECAUSE: agents opt in per call, and re-writing large results from context to disk wastes tokens.
-- (tools) The dump_to_path intercept applies on both producer paths, the builtin dispatch task and the MCP actor, before the result enters context, using full_content as the original when the tool already truncated. BECAUSE: one shared helper beside the truncation utilities keeps the two paths agreeing.
-- (tools) Every published tool definition carries a one-line dump_to_path schema property and the tool-context block documents the pass-a-path-or-omit contract once. BECAUSE: the model discovers the field where it looks without repeating full semantics in every schema.
-- (tools) A tool call whose dump_to_path value is a true/false spelling or a discard-sink spelling (/dev/null, /dev/zero, nul, null, none, any case) is rejected before execution with a corrective result naming the pass-a-path-or-omit contract. BECAUSE: models treat the field as a boolean flag or a discard sink, and either misfire silently destroys the model's own tool output.
+- (discord) Discord enablement applies at gateway's idle boundary and dashboard row names pending change until applied. BECAUSE: a live conversation must not be interrupted by a config edit.
+- (canvas) Canvas HTTP server binds whatever interface `[canvas]` bind config names without address-class restriction. BECAUSE: User VPN-assigned bind addresses are legitimate and secured, so the app should not refuse loopback.
+- (canvas) Canvas endpoint security is the operator's responsibility.
+- (applets) The saved-applet server binds whatever interface the `[applets]` bind config names without address-class restriction, leaving endpoint security to the operator. BECAUSE: user's VPN-assigned bind address is legitimate and secured, so loopback refusal is not app policy.
+- (skills) Bundled jinn-usage skill routes screen and feature questions through ui-map's name, position, keys, owning-reference index. BECAUSE: the skill's other references answer only "how do I", leaving UI-identification asks unroutable.
+- (skills) Changes introducing, changing, or removing user-facing behavior are checked for jinn-usage skill staleness before merge. BECAUSE: a stale keybind or UI reference costs the user more than an "I don't know".
+- (tools) A run reaches its parent only if bot's pins tell it to call `notify_parent`, otherwise runs lacking instructions finish silently. BECAUSE: the report loop is prompt content carried by the seed, not a mechanism.
+- (tools) `load_bot` description embeds a ready-to-run background-worker seed: preserve behavior, manual trigger, prep off, report-back pins. BECAUSE: prep-mode serde default and hand-written TOML silently break an agent's first bot.
+- (tools) `load_bot` and `spawn_subagent` descriptions teach the split: subagent blocks caller until done, bot runs in background and reports via `notify_parent`. BECAUSE: Training bias makes agents reach for subagents, and descriptions decide which shape work takes.
+- (tools) The caller orchestrates with `tell_session`, never waiting via bash sleep.
+- (tools) dump_to_path creates parents, writes successful text results to path, and gives the model a stub naming path and head preview. BECAUSE: agents opt in per call, and re-writing large results from context to disk wastes tokens.
+- (tools) dump_to_path intercept applies on builtin dispatch task and MCP actor paths before context, using full_content as original for already-truncated tools. BECAUSE: one shared helper beside the truncation utilities keeps the two paths agreeing.
+- (tools) Tool schemas carry a one-line dump_to_path property and the tool-context block documents pass-a-path-or-omit contract once. BECAUSE: the model discovers the field where it looks without repeating full semantics in every schema.
+- (tools) dump_to_path set to true/false, /dev/null, /dev/zero, nul, null, none is rejected case-insensitively before execution with corrective result naming pass-a-path-or-omit contract. BECAUSE: Models treat dump_to_path as a flag or discard sink, so silent misfires destroy tool output.
 - (citations) Citation detection reads a tool result's full_content when present, falling back to content. BECAUSE: truncated and dumped results would otherwise contribute no citations.
-- (mcp) An MCP server entry may declare an env map applied additively over jinn's inherited environment at child spawn, with ${VAR} tokens expanded like header values. BECAUSE: the env block is the de-facto standard MCP config shape and secrets must stay out of jinn.toml.
-- (mcp) A <session_cwd> token in an MCP entry's env values or args expands to the enabling session's working directory at each spawn. BECAUSE: cwd-sensitive servers need per-worktree pinning without per-project config edits.
-- (mcp) A singleton MCP server entry referencing <session_cwd> refuses to spawn with an error naming the conflict. BECAUSE: one shared process cannot answer which session's directory.
-- (compaction) The system prompt carries no compaction instructions; the model's recap rides back into the post-fold context wrapped in a fixed frame — "Your context was just compacted and includes a summary and permanently pinned chat entries. Continue the session." BECAUSE: compaction guidance is per-fold and persona-neutral, so it belongs on the one message the fold keeps, and the persona's `<compaction>` block is the only source of recap instructions.
-- (compaction) Handoff compaction is opt-in via [context_curation.handoff_compaction], configured as a single work-token fire line (workset_trigger_tokens), and fires at every model-request boundary per session. BECAUSE: the trigger bounds each session's accumulated work explicitly, and jinn's sessions are the reference implementation's conversations.
-- (compaction) Handoff compaction is jinn's only compaction; the manual /compact surface, [context_curation.compaction], and the background compaction worker are removed. BECAUSE: the worker's only production caller was /compact and handoff supersedes both.
-- (config) Launching with handoff compaction enabled and workset_trigger_tokens at or below auto_prune.accumulation_threshold_tokens aborts jinn; the same cross-section check refuses a live reload and the pruner-accumulation popup refuses the write. BECAUSE: a trigger at or below the accumulation threshold silently disables every auto-pruner.
-- (compaction) A handoff request keeps the session's tool definitions and system prompt but sends tool_choice none, and the fold after it excludes everything except pins and the recap. BECAUSE: the fresh context must be system prompt + pins + recap — user and intersession history being part of the swept set — tool_choice none forbids calls without breaking the request-prefix cache, and the recap must be authored with full context in-frame.
-- (compaction) Handoff compaction excludes User and Intersession entries with the rest of the conversation; pins are the only content kept verbatim and the recap is the sole task carrier across cycles. BECAUSE: accumulating every past user turn verbatim is the bloat the fold exists to sweep, and the user directed that user and intersession messages join the swept set.
-- (compaction) The handoff nudge and the raw handoff response persist as visible entries excluded from LLM context. BECAUSE: the transcript stays auditable while the context carries only the recap.
-- (compaction) A handoff fired mid-loop keeps the turn live: the recap's successful completion acks the ledger `Continue`, the fold runs in the loop-continue path, and the post-fold continuation dispatches within the same turn with no `Idle` transition or `TurnCompleted`. At an idle-direct boundary the recap turn legitimately ends and the held entry starts the next turn through the ordinary idle drain. BECAUSE: a turn is the tool loop until `Idle`, and compaction is a mid-loop event, not a turn boundary.
-- (compaction) Canceling a mid-handoff recap cancels the turn with no handoff-specific path: the cancel sweep clears both handoff fields (pending + continuation-owed), applies no fold, and an idle-direct fire's held entry survives at the queue front. BECAUSE: canceling cancels the turn; resuming resumes the turn.
-- (compaction) The handoff gate fires on work size — assembled tokens minus the constant floor (system prompt, skills, shipped tool schemas), i.e. conversation content only — against the single workset_trigger_tokens value; the model-reported context limit plays no part in the decision. BECAUSE: schemas riding in work let a fixed floor sit at the fire line and fire on an empty workset.
-- (compaction) Applying compaction-sourced history mutations invalidates the session's cached context and system sizes until the next honest size recalc lands. BECAUSE: a gate reading a pre-compaction size re-fires on the fresh history — the paired-compaction race.
-- (compaction) The handoff gate refuses a second fold until a new User or Intersession entry arrives: the fold arms a flag, the next such entry clears it. BECAUSE: a fold with nothing new to summarize would loop on the recap itself.
-- (session) The derived turn counter treats an assistant response immediately following a RuleInterrupt as the same turn, not a new one. BECAUSE: harness steering — the handoff recap included — is same-turn work; the agent never gave up control.
-- (cwd) The `<leader>cd` popup ghosts a fuzzy-matched subdirectory completion after the cursor in muted_text, ranked by SkimMatcherV2 score with shorter-then-alphabetical tiebreaks, and reads exactly one directory per suggestion -- never recursing. BECAUSE: blind path typing pushed users to the external fzf flow, and unbounded search would make keystrokes hit the disk recursively.
-- (cwd) The cwd popup's suggestion requests ride a CwdSuggestActor through a Command carrying a monotonic request_id, and the actor writes the ghost only when the id still matches the cell's expected id. BECAUSE: disk reads must stay off the key thread and a slow reply must not overwrite a newer request.
-- (cwd) CwdInputState carries the popup's resolve base beside the input text, stamped at open, so the popup's input hook can mint suggestion requests without kernel state access. BECAUSE: input hooks receive only their cell, and the opener action is the one point holding SliceActionState.
-- (cwd) Tab in the cwd popup accepts the ghost (append the remainder, or replace the cursor segment on a type-over) while Enter still commits only the typed text. BECAUSE: the ghost is a suggestion, and silently committing a path the user never confirmed would change what Enter means.
-- (model-market) The market popup's scroll window derives each frame as offset = selection − viewport/2 clamped to the row count, with no stored scroll state, in both table and detail mode. BECAUSE: ratatui's minimal auto-scroll pinned the cursor at the window's bottom edge on the way back up, and per-frame centering is stateless like the sidebar's layout.
-- (applets) The applet picker's `<c-enter>` opens the applet in a kiosk window: a built-in Chromium-family launcher (PATH-first detection, platform install paths as fallback) by default, fully replaced by the `[applets] kiosk_command` template when set. BECAUSE: kiosk must work zero-config on every platform while non-standard setups like Firefox need full launch control.
-- (applets) `[applets] kiosk_command` is substituted with {url}, {profile}, {id}, and {title} verbatim and run through the platform shell; quoting is the template author's, demonstrated by the shipped example. BECAUSE: jinn cannot know whether a placeholder sits inside user-written quotes, and the example carries the correct quoting.
-- (applets) Kiosk launches receive a jinn-managed persistent kiosk profile directory and a ?kiosk=1-marked URL. BECAUSE: Chromium ignores --kiosk when the profile is already in use, and pages adapt to kiosk via the marker.
-- (applets) An applet exports as one standalone HTML that opens from `file://` with no server, produced by the agent from the applets skill's instructions rather than a built-in command. BECAUSE: the user wanted the agent to carry out a rare task from worked examples, not a picker key that would need maintaining for something done occasionally.
-- (applets) A standalone export inlines every vendored library and font the page uses, including three.js, which is rewritten from ES modules into one classic script over a global `THREE`. BECAUSE: `/vendor/` paths resolve only while the applets server runs, so a file that still references one is not standalone.
-- (applets) A standalone export is written to the session's working directory as `<id>.html` and overwrites a previous export of the same applet. BECAUSE: the user chose cwd as the destination and silent overwrite, since an applet's id is stable and a stale copy is the worse outcome.
-- (applets) The agent verifies a standalone export by opening it from `file://` in a browser and confirming no network requests and no console errors before reporting the path. BECAUSE: an export that silently fails to render reads as a broken feature, and the browser is the only place the result is observable.
-- (browser) A single browser daemon process (`jinn browser daemon`) owns the lone headed Chrome instance through the vendored chaser-oxide fork and serves a loopback HTTP control API, registering pid/port in a state-dir registry whose readers prune by TCP port probe. BECAUSE: one owner process is the only shape where live jinn, luau scripts, and every session share one window across restarts.
-- (browser) Every browser tool and capability names a tab id explicitly; nothing acts on a live tab. BECAUSE: blind interaction on whatever tab happens to be open was excluded by design.
-- (browser) Browser clients auto-start the daemon when the registry shows none live; it outlives jinn instances until stopped explicitly. BECAUSE: the single window must persist across jinn restarts without babysitting.
-- (mcp) The bundled browser MCP server is a thin stdio client of the browser daemon and holds no Chrome connection. BECAUSE: the config-edit server restart must never recycle the browser.
-- (luau) The `jinn.browser` capability family drives the browser daemon over HTTP using the same API as the MCP tools. BECAUSE: agent-written scripts should not hand-roll transport and registry discovery.
-- (browser) The `[browser]` config section names the browser binary as an absolute path or falls back to auto-detection (PATH first, then platform install paths, branded Chrome preferred, Chromium fallback), resolved at daemon startup no matter which client spawned it; a configured path that does not resolve refuses the daemon start. BECAUSE: the daemon is the only process that launches Chrome, so the setting belongs to its startup rather than to any one client.
-- (browser) Browser tools expose `click_at` for viewport-coordinate clicks (trusted input, clamped to the viewport) and frame-prefixed refs for iframe content in snapshots — `f<k>:e<n>` walks same-origin frames through the parent document, `g<k>:e<n>` attaches to cross-origin (OOPIF) frames as their own CDP targets and dispatches trusted input on the iframe's session; every iframe also appears as a non-clickable placeholder row and shadow-DOM content is walked as ordinary refs. BECAUSE: consent banners and embedded widgets live outside the main frame, and top-frame mouse dispatch does not route into a cross-origin frame's process, so only target-session attachment reaches it.
-- (browser) The browser `evaluate` tool passes through scripts that already end in an IIFE call (a trailing `})()` / `)()` tail outside string literals) unwrapped, and wraps only genuinely statement-shaped scripts in an IIFE; a script's return value is its completion value — the last top-level expression. BECAUSE: wrapping an agent-written IIFE in another function discarded its inner value as null, which read as a broken tool and cost a session several evaluate retries.
-- (browser) Mouse input never waits on a hover-move ack: humanized mouse arcs queue their bezier points without awaiting, and the trailing press/release (which always ack immediately) flush the pipeline. BECAUSE: windowed Chromium acks each hover move only at its deferred hover-pipeline flush — observed as exactly 5s per move on a KWin/Wayland desktop regardless of focus, ozone backend, or occlusion flags — which previously wedged every click past the 10s command timeout.
-- (config) Each jinn.toml section schema's serde defaults mirror the shipped default_jinn.toml, so a section absent from a user file reads as the shipped experience. BECAUSE: the shipped file was declared the authoritative intended defaults when the two sides drifted.
-- (config) The shipped [skills] filter is a deny-mode filter with an empty names array, present so a user has a starting point to fill in. BECAUSE: the three task-loop skills consolidated into one wanted skill, leaving nothing to deny by default.
-- (browser) The daemon's headed Chrome launches without `--disable-extensions`, so extensions installed from the webstore in the shared window persist in the daemon profile. BECAUSE: a missing extension surface is itself a bot tell (fork V1 rationale), and the user curates extensions manually in that window.
+- (mcp) MCP env maps add to jinn's inherited env at child spawn, expanding ${VAR} like headers. BECAUSE: The env block is standard MCP config and secrets must stay out of jinn.toml.
+- (mcp) An MCP entry's env/args <session_cwd> token expands to enabling session's working directory on each spawn. BECAUSE: cwd-sensitive servers need per-worktree pinning without per-project config edits.
+- (mcp) A singleton MCP server entry references <session_cwd> and refuses to spawn, naming the conflict. BECAUSE: one shared process cannot answer which session's directory.
+- (compaction) Handoff compaction is opt-in via [context_curation.handoff_compaction], with workset_trigger_tokens as the single work-token fire line at every model-request boundary per session. BECAUSE: the trigger bounds each session's accumulated work, and jinn's sessions are the reference implementation's conversations.
+- (compaction) Handoff compaction is jinn's only compaction. Manual /compact, [context_curation.compaction], and background compaction worker are removed. BECAUSE: the worker's only production caller was /compact and handoff supersedes both.
+- (config) Launching with handoff compaction enabled aborts jinn when workset_trigger_tokens is at or below auto_prune.accumulation_threshold_tokens. BECAUSE: a trigger at or below the accumulation threshold silently disables every auto-pruner.
+- (config) The cross-section check refuses a live reload when workset_trigger_tokens is at or below auto_prune.accumulation_threshold_tokens. BECAUSE: a trigger at or below the accumulation threshold silently disables every auto-pruner.
+- (config) The pruner-accumulation popup refuses the write when workset_trigger_tokens is at or below auto_prune.accumulation_threshold_tokens. BECAUSE: a trigger at or below the accumulation threshold silently disables every auto-pruner.
+- (compaction) A handoff request keeps the session's tool definitions and system prompt but sends tool_choice none. BECAUSE: tool_choice none forbids calls without breaking the request-prefix cache, and recap needs full context in-frame.
+- (compaction) The fold after a handoff excludes everything except pins and the recap. BECAUSE: Fresh context must be system prompt, pins, and recap, with user and intersession history swept.
+- (compaction) Handoff compaction excludes User and Intersession entries: only pins are kept verbatim, and the recap solely carries tasks across cycles. BECAUSE: The user directed user and intersession messages into the swept set, avoiding user-turn bloat.
+- (compaction) The handoff nudge and raw handoff response persist as visible entries outside LLM context. BECAUSE: the transcript stays auditable while the context carries only the recap.
+- (compaction) Mid-loop handoff keeps the turn live: recap acks ledger `Continue`, fold runs loop-continue, post-fold continuation dispatches without `Idle` or `TurnCompleted`. BECAUSE: turns run the tool loop until `Idle`, and compaction is mid-loop, not a turn boundary.
+- (compaction) At an idle-direct boundary the recap turn ends and the held entry starts the next turn through ordinary idle drain. BECAUSE: turns run the tool loop until `Idle`, and compaction is mid-loop, not a turn boundary.
+- (compaction) Mid-handoff recap cancellation is generic: cancel sweep clears pending/continuation-owed, skips fold, keeps an idle-direct fire's held entry at queue front. BECAUSE: canceling cancels the turn and resuming resumes the turn.
+- (compaction) Handoff gate fires on assembled tokens minus the constant floor against workset_trigger_tokens, not context limit. BECAUSE: Schemas in work put a fixed floor at the trigger, firing on an empty workset.
+- (compaction) Compaction-sourced history mutations invalidate the session's cached context and system sizes until honest size recalculation. BECAUSE: a gate reading a pre-compaction size re-fires on the fresh history, the paired-compaction race.
+- (compaction) The handoff gate refuses a second fold until the next User or Intersession entry clears the first fold's armed flag. BECAUSE: a fold with nothing new to summarize would loop on the recap itself.
+- (session) Derived turn counter treats an immediately post-RuleInterrupt assistant response as the same turn, not new. BECAUSE: Harness steering including the handoff recap is same-turn work, and the agent never yields control.
+- (cwd) The `<leader>cd` popup ghosts a fuzzy-matched subdirectory completion after the cursor in muted_text, ranked by SkimMatcherV2 score with shorter-then-alphabetical tiebreaks. BECAUSE: blind path typing pushed users to the external fzf flow.
+- (cwd) The `<leader>cd` popup reads exactly one directory per suggestion and never recurses. BECAUSE: unbounded search would make keystrokes hit the disk recursively.
+- (cwd) CwdSuggestActor routes cwd popup requests via Command with monotonic request_id, writing a ghost only if id matches cell's expected id. BECAUSE: disk reads stay off the key thread and slow replies must not overwrite newer requests.
+- (cwd) CwdInputState carries popup resolve base with input text at open, so input hook mints suggestion requests without kernel state access. BECAUSE: input hooks receive only their cell, and the opener action is the sole SliceActionState holder.
+- (cwd) cwd popup's Tab accepts the ghost by appending remainder or replacing cursor segment on type-over, while Enter commits typed text. BECAUSE: A ghost is a suggestion, so committing an unconfirmed path would change Enter's meaning.
+- (model-market) The market popup's scroll window computes `offset=selection-viewport/2` clamped to row count, stateless in both modes. BECAUSE: ratatui auto-scroll pinned cursor at bottom edge on return, and stateless centering mirrors the sidebar.
+- (applets) Applet picker `<c-enter>` opens the applet in a kiosk window using the default Chromium-family launcher. BECAUSE: kiosk must work zero-config on every platform while non-standard setups like Firefox need launch control.
+- (applets) The built-in Chromium-family kiosk launcher uses PATH-first detection with platform install paths as fallback. BECAUSE: kiosk must work zero-config on every platform while non-standard setups like Firefox need launch control.
+- (applets) The `[applets] kiosk_command` template fully replaces the built-in kiosk launcher when set. BECAUSE: kiosk must work zero-config on every platform while non-standard setups like Firefox need launch control.
+- (applets) `[applets] kiosk_command` has {url}, {profile}, {id}, and {title} substituted verbatim and runs through platform shell.
+- (applets) `[applets] kiosk_command` quoting is the template author's job, as the shipped example demonstrates. BECAUSE: jinn cannot know whether placeholders sit inside user quotes, so the example shows correct quoting.
+- (applets) Kiosk launches get a jinn-managed persistent kiosk profile directory and a URL marked ?kiosk=1. BECAUSE: Chromium ignores --kiosk when a profile is in use, and pages adapt via the marker.
+- (applets) An applet exports one serverless standalone HTML opening from `file://`, agent-made per the applets skill's instructions, not a built-in command. BECAUSE: Users wanted the agent to use worked examples for rare tasks, not a picker key.
+- (applets) Standalone export inlines every vendored library and font, rewriting three.js from ES modules into a classic script over global `THREE`. BECAUSE: `/vendor/` paths resolve only while applets server runs, so files referencing them are not standalone.
+- (applets) An applet's standalone export writes `<id>.html` to the session cwd and overwrites its previous export. BECAUSE: Stable applet ids make stale copies worse, so the user chose cwd and silent overwrite.
+- (applets) Agent verifies standalone export by opening `file://` in a browser with no network requests or console errors, then reports path. BECAUSE: A silently non-rendering export reads as broken, and only the browser shows the result.
+- (browser) `jinn browser daemon` owns the lone headed Chrome instance through the vendored chaser-oxide fork. BECAUSE: one owner process lets live jinn, luau scripts, and sessions share one window across restarts.
+- (browser) `jinn browser daemon` serves a loopback HTTP control API.
+- (browser) `jinn browser daemon` registers pid/port in a state-dir registry whose readers prune by TCP port probe.
+- (browser) Every browser tool and capability names a tab id explicitly, never acting on live tabs. BECAUSE: Blind interaction with whatever tab is open is excluded by design.
+- (browser) Browser clients auto-start the daemon when the registry shows none live. BECAUSE: the single window must persist across jinn restarts without babysitting.
+- (browser) The daemon outlives jinn instances until stopped explicitly. BECAUSE: the single window must persist across jinn restarts without babysitting.
+- (mcp) The bundled browser MCP server is a thin stdio browser-daemon client with no Chrome connection. BECAUSE: the config-edit server restart must never recycle the browser.
+- (luau) `jinn.browser` drives the browser daemon over HTTP using the MCP tools API. BECAUSE: agent-written scripts should not hand-roll transport and registry discovery.
+- (browser) The `[browser]` config section sets the browser binary by absolute path or auto-detection.
+- (browser) Auto-detection checks PATH, then platform install paths, preferring branded Chrome and falling back to Chromium.
+- (browser) The daemon resolves `[browser]` at startup regardless of the client, and a configured path that fails resolution prevents daemon start. BECAUSE: The daemon alone launches Chrome, so the setting belongs to daemon startup not any client.
+- (browser) Browser tools expose `click_at` for viewport-coordinate clicks with trusted input clamped to the viewport.
+- (browser) Browser tools expose frame-prefixed refs for iframe content in snapshots. BECAUSE: Consent banners and embedded widgets live outside the main frame.
+- (browser) `f<k>:e<n>` walks same-origin frames through the parent document.
+- (browser) `g<k>:e<n>` attaches to cross-origin OOPIF frames as CDP targets, dispatching trusted input on their session. BECAUSE: Top-frame mouse dispatch cannot enter a cross-origin frame's process, so only target-session attachment reaches it.
+- (browser) Every iframe also appears as a non-clickable placeholder row.
+- (browser) Shadow-DOM content is walked as ordinary refs.
+- (browser) The `evaluate` tool passes scripts ending in `})()` or `)()` IIFE tails outside string literals unwrapped, wrapping only statement-shaped scripts. BECAUSE: wrapping an agent-written IIFE nulls its inner value, causing broken-tool results and several evaluate retries.
+- (browser) A script's return value is its completion value, the last top-level expression.
+- (browser) Mouse input never waits on hover-move acks: humanized mouse arcs queue bezier points, and trailing press/release immediately flush the pipeline. BECAUSE: Windowed Chromium acks hover moves at deferred hover-pipeline flush, 5s each, wedging clicks past 10s.
+- (config) Each jinn.toml section schema's serde defaults mirror default_jinn.toml, so absent user sections read as shipped. BECAUSE: the shipped file declares the authoritative intended defaults when the two sides drift.
+- (config) Shipped [skills] filter is deny-mode with an empty names array, giving users a starting point. BECAUSE: the three task-loop skills consolidated into one wanted skill, leaving nothing to deny by default.
+- (browser) Daemon's headed Chrome launches without `--disable-extensions`, so shared-window webstore extensions persist in daemon's profile. BECAUSE: The missing extension surface is a fork V1 bot tell. Users curate extensions manually there.
 - (build) Vendored crates receive in-tree source fixes for clippy warnings rather than lint-table allows. BECAUSE: the fork is jinn-maintained, so hygiene is kept in the sources themselves.
-- (luau) `jinn luau serve <script>` serves the script's `jinn.tool` registrations as MCP tools over stdio until the client disconnects. BECAUSE: one plain Lua file is one MCP server, configured and toggled like any other `<jinn>` server.
-- (luau) In serve mode `print` writes to stderr and `jinn.stdio.read` refuses. BECAUSE: stdout and stdin are the MCP transport, and one stray line corrupts the protocol stream irrecoverably.
+- (luau) `jinn luau serve <script>` serves script's `jinn.tool` registrations as MCP tools over stdio until disconnect. BECAUSE: one plain Lua file is one MCP server, configured and toggled like any `<jinn>` server.
+- (luau) In serve mode `print` writes to stderr and `jinn.stdio.read` refuses. BECAUSE: stdout and stdin are the MCP transport, and one stray line corrupts protocol stream irrecoverably.
 - (luau) `jinn.tool` called under plain `jinn luau run` fails loudly naming the serve subcommand. BECAUSE: a silently dead registration reads exactly like a bug from the tool author's chair.
-- (luau) A served tool call that raises a Lua error is answered as an MCP tool error and the server keeps serving. BECAUSE: tool failures are content the model reads and acts on, the bundled servers' shared rule.
-- (luau) A served tool call runs under a per-call budget — the existing `--timeout` flag defaulting to 60 seconds in serve mode, 0 disabling. BECAUSE: the server process must outlive calls that legitimately exceed a script run's 30-second default.
-- (luau) A served tool call wedged inside a capability past its budget is answered as a tool error and the server then refuses every later call. BECAUSE: the VM interrupt only fires on instruction ticks and cannot unwind a blocked capability call, so the wedged VM must never answer another call.
-- (luau) A `jinn.tool` input map makes every field required, and a table carrying a top-level `type` or `properties` key passes through as a raw JSON schema. BECAUSE: predictable requiredness, with the raw schema as the optional-field escape hatch.
-- (luau) Universal Luau scripts persist loose, or one subdirectory per multi-file script, under the AppPaths data dir's scripts folder — a documentation-taught convention nothing enforces. BECAUSE: serve-mode scripts must outlive the session whose cwd they were written in, and enforcement would have `jinn luau run` policing its own storage.
-- (mcp) An MCP server entry's args and env values expand a `<scripts>` token to that scripts directory at spawn, alongside `<jinn>` and `<session_cwd>`. BECAUSE: a universal script must be referencable without any session's cwd, keeping shared-server entries machine-portable.
-- (pickers) Provider-picker row building — availability, alias resolution, remote merge, sort, active promotion — lives in the provider-selection msg crate and feeds both the TUI popup and the web UI model picker. BECAUSE: one builder cannot drift between the two surfaces.
-- (provider) ProviderActor emits its cache-written event only after the merged cache is stored in the provider cell, and the web UI outbound actor subscribes that event, never raw discovery. BECAUSE: delivery to two subscribers is unordered, and a push rendered from a predating cache would show stale rows.
-- (pickers) The provider filter is one shared fuzzy matcher — SkimMatcherV2, per-term AND, score-descending order — exposed by jinn-selection-widget and used by both the TUI picker and the web UI model picker, which render the match ranges as highlighted runs and highlighted spans respectively. BECAUSE: one filter cannot drift between the surfaces.
-- (provider) Model discovery applies a per-provider timeout so one unreachable endpoint delays but never hangs a refresh. BECAUSE: the web UI model picker's refresh feedback depends on discovery always terminating and publishing.
-- (model-market) The model-market popup's VALS column shows the Vals Index overall accuracy for each joined listing and sorts exactly like the ECI column. BECAUSE: a second, GDP-weighted agentic performance number complements the general-capability ECI scale.
-- (model-market) The model-market popup's FLAGS column carries no missing-score marker; a missing ECI or Vals score shows only as the cell's empty placeholder. BECAUSE: the user can see the empty cell, so a flag restating it is redundant.
-- (model-market) The model-market FLAGS header is clipped to two cells (`FL`) by its column width. BECAUSE: the user accepted the clipped header over a wider column.
-- (model-market) Vals Index data is fetched and cached at runtime only; no vals snapshot ships in the repo, so a first offline run shows an empty VALS column. BECAUSE: the user directed no in-repo copy of vals data.
-- (model-market) ScoreMarketActor is the sole benchmark-score fetcher, refreshing both the Epoch ECI zip and the Vals Index JSON on the same triggers with per-source failure isolation. BECAUSE: one boundary, one actor — a source-subscribing sibling actor is the sync-sibling anti-pattern.
-- (model-market) The Vals fetch derives its data URL at refresh time by fetching the vals.ai leaderboard page and extracting the current hashed `_astro` JSON path. BECAUSE: the data file's name is content-hashed per deploy and no stable alias exists.
+- (luau) A served Lua-error tool call returns an MCP tool error and the server keeps serving. BECAUSE: tool failures are content the model reads and acts on, the bundled servers' shared rule.
+- (luau) A served tool call uses per-call `--timeout`, with a 60-second serve-mode default and 0 disabling. BECAUSE: the server process must outlive calls that legitimately exceed a script run's 30-second default.
+- (luau) A tool call wedged over budget returns a tool error and later calls are refused. BECAUSE: VM interrupt only fires on instruction ticks and cannot unwind blocked capability calls.
+- (luau) `jinn.tool` input maps require every field, while tables with top-level `type` or `properties` keys pass as raw JSON schema. BECAUSE: predictable requiredness, with the raw schema as the optional-field escape hatch.
+- (luau) Universal Luau scripts live in AppPaths data dir's scripts folder.
+- (luau) Luau scripts persist loose or one subdirectory per multi-file script, an unenforced documentation-taught convention. BECAUSE: serve-mode scripts outlive cwd session, and enforcement would have `jinn luau run` police its storage.
+- (mcp) MCP server entry's args/env expand `<scripts>` to scripts directory at spawn alongside `<jinn>` and `<session_cwd>`. BECAUSE: a universal script must be referencable without any session's cwd, keeping shared-server entries machine-portable.
+- (pickers) Provider-picker row building handles availability, alias resolution, remote merge, sort, and active promotion.
+- (pickers) Provider-picker row building lives in the provider-selection msg crate and feeds TUI popup and web UI model picker. BECAUSE: one builder cannot drift between the two surfaces.
+- (provider) ProviderActor emits cache-written event after merged cache stored in provider cell, and web UI outbound actor subscribes, never raw discovery. BECAUSE: delivery to two subscribers is unordered, so pushes from a predating cache show stale rows.
+- (pickers) The provider filter is one shared SkimMatcherV2 fuzzy matcher with per-term AND and score-descending order. BECAUSE: one filter cannot drift between the surfaces.
+- (pickers) jinn-selection-widget exposes one shared provider filter to the TUI picker and web UI model picker. BECAUSE: one filter cannot drift between the surfaces.
+- (pickers) The TUI picker and the web UI model picker render shared match ranges as highlighted runs and highlighted spans respectively. BECAUSE: one filter cannot drift between the surfaces.
+- (provider) Model discovery applies per-provider timeouts so one unreachable endpoint delays but never hangs a refresh. BECAUSE: the web UI model picker's refresh feedback depends on discovery always terminating and publishing.
+- (model-market) The model-market popup's VALS column shows Vals Index overall accuracy per joined listing and sorts exactly like the ECI column. BECAUSE: a second, GDP-weighted agentic performance number complements the general-capability ECI scale.
+- (model-market) The model-market popup's FLAGS column omits missing-score markers, and missing ECI or Vals scores show empty placeholders. BECAUSE: the empty cell is visible, so a restating flag is redundant.
+- (model-market) The model-market FLAGS header is clipped to two cells `FL` by its column width. BECAUSE: the user accepted the clipped header over a wider column.
+- (model-market) Vals Index data is fetched and cached at runtime with no snapshot, so offline runs show an empty VALS column. BECAUSE: the user directed no in-repo copy of vals data.
+- (model-market) ScoreMarketActor, sole benchmark-score fetcher, refreshes Epoch ECI zip and Vals Index JSON on the same triggers with per-source failure isolation. BECAUSE: One boundary and one actor suffice, since a source-subscribing sibling actor is the sync-sibling anti-pattern.
+- (model-market) Vals fetch derives its data URL at refresh by fetching vals.ai leaderboard and extracting the current hashed `_astro` JSON path. BECAUSE: the data file's name is content-hashed per deploy and no stable alias exists.
 - (paths) AppPaths resolves a scores cache directory holding one subdirectory per benchmark source. BECAUSE: two sources share one TTL discipline under one actor.
-- (model-market) The popup keybind footer renders MARKET_BINDINGS as two rows always, costing one result row of viewport. BECAUSE: the binding set overflows one row at common widths, and deterministic geometry beats conditional layout.
-- (model-market) The market popup's `O` key opens the highlighted model's openrouter.ai page in the OS default browser, and in detail mode opens the pinned model's page. BECAUSE: the user chose the default-browser open and asked for the key to work over the model the popup is currently showing.
-- (model-market) A market-popup page open builds `https://openrouter.ai/` plus the listing id minus its `openrouter/` prefix, variant suffix included. BECAUSE: that remainder is OpenRouter's page path verbatim and variant pages resolve.
-- (model-market) A failed page open publishes a chat error entry into the session stamped into the UI cell at popup open. BECAUSE: the input hook cannot see AppState, and a missing opener must not fail silently in a modal popup.
-- (session-store) The session-store actor publishes ActiveSessionChanged on every activation, the in-memory one included. BECAUSE: the in-memory branch was the only activation that moved the pointer silently, and every open the web UI page follows the active session from that event.
-- (persona) The persona row builder, the fuzzy persona filter, and the block-less warning message live in jinn-persona-msg and feed both the TUI picker and the web UI persona modal. BECAUSE: one builder cannot drift between the two surfaces — the provider-picker precedent.
-- (tools) The bot-only tool gate `bot_sees_tool` lives in jinn-tools-msg as the single production definition, feeding the prompt assembler, the TUI tool picker, and the web tools modal. BECAUSE: the gate was already duplicated in the assembler and the picker, and one definition cannot drift across three consumers.
-- (pickers) The web tool rows are built from a shared seed vocabulary in jinn-tools-msg — the same provider and bot gates and the same sort the TUI picker seeds from — not from a web-private copy. BECAUSE: one builder cannot drift between the surfaces — the persona/provider-picker precedent.
-- (pickers) A web tool row's summary is the tool description's first sentence (UAX#29 boundary via unicode-segmentation), truncated in the shared row builder so both the summary stays scannable and the truncation cannot drift between surfaces. BECAUSE: tool descriptions are long multi-sentence briefs and the full text made the modal hard to read; the name is the toggle identity, so truncation never affects semantics.
-- (skills) A loaded skill's toggle is a silent no-op on both the TUI picker and the web UI skills modal. BECAUSE: a disabled marker would promise an unload that never happens while the body stays pinned in history.
-- (webui2) A web UI cancel publishes CancelTurn with drain_buffers_to_input true — queued and steered work dumps into the TUI input box as one editable draft and leaves the web UI view. BECAUSE: it is the shipped ESC-ESC semantic the keyboard path applies, and one cancel semantic must hold across surfaces.
-- (tests) std::env::temp_dir is banned across the workspace; all temp-path needs go through the tempfile crate (with marked-path where a named path is required). BECAUSE: hand-built shared temp paths collide under parallel test runs and tempfile's TMPDIR-aware paths are the project's single sanctioned source.
-- (mcp) The stdio connect path re-checks the child process after the handshake and fails the connect with the captured stderr tail if it has already exited. BECAUSE: a fast-exiting child could win the connect-success race under load and surface a phantom working server.
-- (boot) ActivateError's slice variants carry the slice's typed Report via plain From impls and every activation call site propagates with bare `?`; the web UI listener raises the bind failure through a typed Report with the io error riding as the report's source. BECAUSE: the old `format!("{report:?}")` smash froze error-stack's ANSI-styled tree into a String that derived Debug then escaped into literal `\u{1b}` soup at the final print, and a typed report renders as a real nested tree with `Address already in use (os error 98)` as its own frame.
-- (skills) The jinn-usage skill covers both jinn surfaces — the TUI and the web UI — with `webui.md` as the single place a web behavior is described and each feature's reference carrying only a pointer that names the control and the section that owns it. BECAUSE: the web passages duplicated across the feature references drifted from the page and from each other, so one description cannot disagree with itself.
-- (skills) `ui-map.md` indexes the web UI's on-screen elements beside the terminal's. BECAUSE: UI-identification asks route to one map regardless of surface, so the user does not need to say which one they are looking at.
-- (skills) The jinn-usage skill documents the features the web UI lacks as a TUI-only list in `webui.md`, each entry naming the TUI surface that has the feature and what the web does instead. BECAUSE: these are the places a TUI user's habits silently produce different results, so one list prevents a wrong answer more than any feature list does.
-- (webui2) The web UI at the web UI mirrors the TUI: it shares the instance's single active session, and every action publishes the same bus messages the TUI publishes. BECAUSE: jinn is a single-user app and the web is a second frontend over one backend, not a client with its own semantics.
-- (webui2) The web UI actor holds no session store: it publishes the terminal's own commands for session activation, archive, teardown, and Library membership, and the store actor is the only reader and writer of sessions. BECAUSE: the web mirrors the TUI, and a handler that read the session from disk to validate an id made every in-memory switch pay a full disk read.
-- (webui2) A web UI session switch is answered only by the outbound actor's `ActiveSessionChanged` snapshot, never by the handler that published the request. BECAUSE: the store actor is the one authority on when a session is loaded, so its event is the one fact a page can follow.
-- (webui2) The web UI browser owns all view state; the server renders no HTML fragments and reads no client state back. BECAUSE: a stateful backend modelling the browser's reactive graph was the source of the sync errors the slice replaces.
-- (webui2) The browser and the web UI server communicate only through one WebSocket carrying two tagged message enums, with one dispatch on each side and no fallback arm. BECAUSE: every message has exactly one handler on each side, so an unhandled kind is a compile error rather than a silent drop.
-- (webui2) A web UI message the server cannot parse is answered with an error frame and leaves the connection open. BECAUSE: one bad frame from a page is not a reason to drop a session the user is looking at.
-- (webui2) On connect the web UI browser sends the newest entry id and the revision it holds; the server streams only what came after when both still match and the gap fits one page, and otherwise resends the newest page. BECAUSE: restarting the server is a normal operation and must never leave the page with a gap, while a whole-transcript reply made every connect parse megabytes before the page was usable.
-- (webui2) The web UI revision is a per-session counter the server bumps on every change to a session's history, so a cursor from before an in-place rewrite can never resume. BECAUSE: entries are rewritten in place — compaction, a cancel's status change — and an id alone cannot see that.
-- (webui2) The web UI keeps no client-side cursor persistence; a fresh page starts from the whole state. BECAUSE: persisted cursors invite sync errors.
-- (webui2) Entry text streams to the web UI as field-targeted deltas for exactly four fields — assistant text, thinking text, tool-call arguments, tool-result output; every other entry change is a whole-entry upsert. BECAUSE: those are the only four fields the session grows incrementally.
-- (webui2) A web UI entry that is about to receive deltas is upserted first, so a delta never names an entry the page has not seen. BECAUSE: streaming entries are created empty on their first token, and the first delta would otherwise arrive ahead of its entry.
-- (webui2) The web composer has no steering: a send while a turn is running is refused and the page offers queue instead. BECAUSE: the user chose queue-only for web UX, and steering is reached by cancelling then sending.
-- (webui2) A web UI queue publishes the same message a send does. BECAUSE: busy-phase queueing is already the session actor's routing decision, so a second message would be the identical command.
-- (webui2) A web UI rename answers the page with the new title at once, ahead of the tick's own title push. BECAUSE: the title is written synchronously on the server and the reply is the one frame that lands in the same round trip.
-- (webui2) The web UI title bar and session rows follow a title change live — a first-message mint or a rename from any surface — through the outbound actor's flush tick, which pushes a `title` frame when a loaded session's title differs from what pages were last told. BECAUSE: the title is written as a plain state change with no bus event, so a tick that reads state is the one path that sees every writer.
-- (webui2) An idle the web UI connection is sent a heartbeat, and a connection that stays silent past a deadline is closed by the page and treated as dropped. BECAUSE: a browser cannot see a connection drop on its own — a lost socket stays open until a send fails, and an idle page never sends.
-- (webui2) A dropped the web UI connection shows a reconnect overlay and retries with backoff, and the backoff resets only when `hello` is answered — by missed entries, a snapshot, or an explicit "current" frame when the page missed nothing; the page retries indefinitely. BECAUSE: a reload would discard the user's draft and view state, resetting on socket-open let a stalled first frame retry every 250 ms forever, and an empty reply to `hello` made a page that missed nothing close its own healthy socket every ten seconds.
-- (webui2) A reconnecting the web UI page that missed nothing is answered with an explicit "current" frame rather than silence. BECAUSE: the page cannot tell an empty answer from a server that never answered, so silence tripped its handshake timeout and looped the reconnect.
-- (webui2) Every open the web UI page follows the instance's active session and receives new sessions, library membership changes, and model discovery results without a reload; a theme change is the one fact other pages do not receive live. BECAUSE: the session is single-user and each page is a view of one backend, while the theme is applied on connect and a live push for it was never built.
-- (webui2) A web UI session row is unread when the session's most recent settle to Idle is newer than the page's last-seen time for it. BECAUSE: a turn is not-idle to idle, and only a landed Idle asks for the user's attention.
-- (webui2) A web UI page clears a session's unread mark when it views the session, whether by its own click or by following the instance's active session. BECAUSE: viewing is the "the user looked" signal.
-- (webui2) The web UI last-seen times live in the browser and persist to localStorage, so each browser keeps its own unread marks. BECAUSE: the browser owns all view state, and a TUI switch must not clear a phone's mark.
-- (webui2) The web UI server keeps each non-subagent session's last settle-to-Idle time in memory for the process lifetime and ships it on every session row; it is never persisted. BECAUSE: a page never receives another session's entries, and an unviewed mark is a within-run signal.
-- (webui2) The web UI phone `#` button shows the number of unread sessions across both sidebar lists, and each Sessions|Library tab holding an unread session is marked. BECAUSE: a count with no marked row in the visible list reads as a wrong number.
-- (webui2) The web UI tools modal commits a row click at once as a deny filter over the disabled rows and dismissal only closes; there is no revert. BECAUSE: the user chose commit-at-once over carrying an open-time snapshot the server would have to read back.
-- (webui2) The web UI MCP modal pushes fresh rows on every `McpRuntimeStored` event in the filter the page last asked, reading the runtime cell's effective status projection. BECAUSE: the stored event lands strictly after the cell write, and a singleton's status lives outside the per-session bucket.
-- (webui2) The web UI persona modal closes on a pick, writes the session's persona synchronously, and publishes the TUI confirm's `UpdateAppState(SetPersona)` then `MarkSessionInteracted`; a block-less persona appends the shared error entry and the page receives it in the reply. BECAUSE: nothing pushes an idle-time history append to the page, so the reply is the only delivery path.
-- (webui2) The web UI's picker rows for tools, MCP servers, and personas are built by the shared contract-crate builders and filters, never by a web UI-private copy. BECAUSE: one builder cannot drift across the TUI and the web UI.
-- (webui2) The web UI has an applets picker: an always-listed menu item opens a filterable modal over the saved-app catalog, each row a new-tab link to `http://<bind>/applets/<id>/` while the applets server is serving and a disabled line while it is offline. BECAUSE: the catalog is instance-wide, so the picker depends on no session, and the link is the whole open gesture — the user already reached the machine the bind serves.
-- (webui2) An open the web UI applets modal receives fresh rows when the catalog or the applets server's serving phase changes, filtered from the event's own payload rather than the cells. BECAUSE: the applets slice's republisher is a second subscriber writing those cells, and delivery to two subscribers is unordered.
-- (webui2) LLM output rendered in the web UI passes through a raw-HTML-disabled markdown renderer and a sanitizer before insertion. BECAUSE: model output is untrusted and the browser, not the server, renders it.
-- (webui2) The web UI client bundle is built by the slice's `build.rs` on every cargo compile and embedded from `OUT_DIR`; nothing of it is committed. BECAUSE: a bundle always built from the sources being compiled cannot be stale, and a committed artifact conflicts on every merge.
-- (webui2) The web UI page shell names each client asset by the sha256 of its built bytes and serves it `immutable` only at that hashed path; an unhashed or stale-hashed path is a 404. BECAUSE: a fixed URL served immutable let a browser keep running the previous bundle against a new server, and nothing on the client checked the protocol version.
-- (webui2) The web UI binds its own config section and port, read once at activation. BECAUSE: a browser surface with its own listener is the one place a fixed URL is bookmarkable from phones.
-- (webui2) The web UI has a new-session surface through the one shared creation path the TUI pickers and Discord `/new` use, and a page always follows the instance's active session, leaving any unsent draft and pending images in place across the switch. BECAUSE: creation that left the page where it was reads as a dead button, and a draft belongs to the user rather than to the session, so following must neither be blocked by it nor lose it.
-- (webui2) The web UI's composer is one row — the draft, an attach control, and the buttons stretched to the draft's height — with pending image chips above it, and a send accepts a paste, a picked file, or an https image URL in the text, all ingested on the server with a 5 MB cap and PNG transcode. BECAUSE: boundary feedback naming the refused image beats a failed turn.
-- (webui2) The web UI below 768px replaces its two-column grid with a single column and an off-canvas session drawer opened by a `#` button in the title bar, which is hidden at wider viewports, and every width decision is a CSS media query. BECAUSE: a 260px rail beside the transcript leaves a phone nothing to read, and the browser already knows the width.
-- (webui2) The web UI uses two palettes — sonokai dark and one-light light, plus a system mode — with every painted colour a token from that set, and the choice persists to state.toml through `UpdateAppState(SetWebTheme)` and is applied before the transcript's first paint. BECAUSE: the user chose those palettes for the web, and a light-mode user must not see a dark flash on load.
-- (webui2) The web UI's light text tokens take one-light's own hues deepened one step where the pure value falls under the 4.5:1 text floor on the near-white page — the accent and ok greens are the source's hues one shade darker, the unread mark one shade lighter. BECAUSE: the pure values were tuned for syntax on a mid-grey editor, and the page's body text has a floor the editor's highlights do not.
-- (webui2) The web UI model picker has a Refresh models button that publishes the existing `RefreshModels` command and stays busy until `ModelCacheStored` lands, when an open picker receives fresh rows in its last-asked filter. BECAUSE: discovery's completion is already announced by that event, so the picker needs no private completion path.
-- (webui2) A web UI user entry renders its image attachments through a route on the web UI's own listener that resolves the bytes from live state only, under a bounded wait, and answers 404 when the entry never lands. BECAUSE: a session the page views is in memory and the listener holds no session store, while the bounded wait tolerates a just-sent entry still crossing the bus.
-- (webui2) The web UI sidebar shows one session list at a time, chosen by a Sessions|Library segmented control, and each row's `⋮` menu carries extended session functionality — adding or removing it from the library by publishing the store's `SetSessionLibrary`, archiving it, or closing it with the TUI's `CloseSession` to run its teardown then archive it, falling back to a plain archive when nothing is due; and two tree items — archiving the subtree with the store's `ArchiveSessionTree`, or tearing down the root then archiving the subtree with the TUI's `TeardownSessionTree` — each armed by a first tap into a confirm line naming the count of loaded subtree sessions and run by a second, with no server pre-check. BECAUSE: the store actor is the only writer of the membership flag, the lifecycle actor owns the fallback and the tree-wide busy guard, and a one-tap subtree disposal on a phone is too easy to hit by accident.
-- (webui2) A failed teardown reaching the web UI outbound actor is shown to every page as an Error toast; a successful one shows nothing. BECAUSE: the actor only cleared the busy mark on that event, so a refused or failed teardown — busy subtree, failing script — left the page with a row that silently stayed.
-- (webui2) The web UI offers **teardown + archive** both in the ☰ menu's session band, for the session in view, and in every session row's `⋮`, with no confirm on either. BECAUSE: the user chose parity with the row menu's unconfirmed twin, so one gesture on two doors cannot drift.
-- (webui2) A web UI session row shows its busy mark while the session's teardown command runs, on every open page and for a teardown started from the TUI too. BECAUSE: a running teardown does not change the session's phase, so the mark needed its own start signal from the lifecycle actor.
-- (webui2) The web UI is served at the root of its own listener, with no path prefix, and no other path serves it. BECAUSE: the listener serves the web UI alone, so a prefix only lengthened the bookmark.
-- (webui2) The web UI's dashboard row's Notes column carries how to reach the running server — `serving on http://<host>:<port>` for a specific bind, and `serving on port <port> on all interfaces (http://<your-ip>:<port>)` for a wildcard bind — published once at bind through a `ServiceStatusUpdate` named for the listener's actor. BECAUSE: the bind is frozen for the process lifetime and a wildcard address is not a destination, so the row gives the user the port without inventing an address the machine may not have.
-- (webui2) The web UI transcript follows a live stream only while the reader is at its bottom edge, and offers right-aligned jump-to-end and jump-to-start buttons over the transcript's bottom-right and top-right corners whenever the view is off that end by the same measure. BECAUSE: one threshold drives both the follow rule and the buttons, so a hidden jump-to-end always means the stream keeps the reader at the end.
-- (webui2) A web UI request refused or failed on the server reaches the page as one Error frame, which the page shows as a toast that auto-dismisses and dismisses on tap. BECAUSE: a click that silently does nothing reads as a bug, and one refusal surface cannot disagree with itself.
-- (webui2) Every the web UI transcript entry carries a bottom-right `⋮` that opens the session-row-style popup; it is always visible at every viewport width and adds no line or column to the entry. BECAUSE: the user wanted a generic per-entry menu that is mobile-friendly, and hover-reveal does not exist on touch.
-- (webui2) The web UI entry menu's Pin publishes the TUI's `PinChatEntry` at `Relative`, and the item becomes Unpin once the entry is pinned. BECAUSE: one pin semantic must hold across surfaces, and the TUI's `p` is the tested path.
-- (webui2) A pinned the web UI entry shows a pin emoji overlaid on its left edge at its first line, with no reserved gutter. BECAUSE: the user rejected any gutter, and the existing left padding holds the mark without reflow.
-- (webui2) The web UI outbound actor pushes entry upserts on `ChatEntryPinChanged`, so a pin made in the TUI appears without waiting for a turn to settle. BECAUSE: a rewrite-in-place is otherwise invisible until the next reconcile, and the user chose live.
-- (webui2) The web UI entry menu's context item publishes `SetEntryContextOverride`, and the item reads **Exclude from context** or **Include in context** by the entry's effective state. BECAUSE: the user chose a strict two-way force toggle, and the label names the action it will take.
+- (model-market) The popup keybind footer always renders MARKET_BINDINGS as two rows, costing one viewport result row. BECAUSE: the binding set overflows one row at common widths, and deterministic geometry beats conditional layout.
+- (model-market) Market popup's `O` opens highlighted model's openrouter.ai page in the OS default browser, or pinned model's page in detail mode. BECAUSE: The user chose default-browser open and asked `O` to target the popup's current model.
+- (model-market) Opening a market-popup page builds `https://openrouter.ai/` plus listing id without `openrouter/` prefix, variant suffix included. BECAUSE: that remainder is OpenRouter's page path verbatim and variant pages resolve.
+- (model-market) A failed page open publishes a chat error entry into the popup-open UI cell session. BECAUSE: Input hook cannot see AppState, so missing opener must not fail silently in modal popup.
+- (session-store) The session-store actor publishes ActiveSessionChanged on every activation, including in-memory. BECAUSE: Only in-memory activation moved the pointer silently, and web UI pages follow the active session.
+- (persona) Persona row builder, fuzzy filter, and block-less warning message live in jinn-persona-msg and feed TUI picker and web persona modal. BECAUSE: one builder cannot drift between the two surfaces, following the provider-picker precedent.
+- (tools) jinn-tools-msg defines sole production bot-only `bot_sees_tool` gate for prompt assembler, TUI tool picker, web tools modal. BECAUSE: The assembler and picker duplicate the gate, so one definition cannot drift across three consumers.
+- (pickers) Web tool rows use jinn-tools-msg seed vocabulary, provider/bot gates, TUI picker sort, not web-private copy. BECAUSE: one builder cannot drift between surfaces, per the persona/provider-picker precedent.
+- (pickers) Row summary is the description's first UAX#29 unicode-segmentation sentence, truncated in the shared row builder. BECAUSE: Long descriptions made the modal hard to read, and the name is the toggle identity.
+- (skills) A loaded skill's toggle silently no-ops in the TUI picker and web UI skills modal. BECAUSE: A disabled marker promises an unload that never occurs, keeping the body pinned in history.
+- (webui2) WebUI cancel publishes CancelTurn with drain_buffers_to_input true, dumps queued/steered work to one editable TUI input draft and exits web UI. BECAUSE: The keyboard path's shipped ESC-ESC semantic applies, and one cancel semantic must hold across surfaces.
+- (tests) std::env::temp_dir is banned workspace-wide, so temp paths use tempfile, with marked-path for named paths. BECAUSE: hand-built temp paths collide in parallel tests, so TMPDIR-aware paths are the sole sanctioned source.
+- (mcp) The stdio connect path re-checks the child after handshake and fails the connect with captured stderr tail if already exited. BECAUSE: Fast-exiting children can win connect-success races under load and surface phantom working servers.
+- (boot) ActivateError's slice variants carry the slice's typed Report via plain From impls. BECAUSE: Debug `format!("{report:?}")` freezes error-stack's ANSI tree into `\u{1b}` soup, while typed reports render nested trees.
+- (boot) All activation call sites propagate errors with bare `?`. BECAUSE: Debug `format!("{report:?}")` freezes error-stack's ANSI tree into `\u{1b}` soup, while typed reports render nested trees.
+- (boot) Web UI listener raises bind failure via typed Report with the io error as source. BECAUSE: Debug `format!("{report:?}")` freezes error-stack's ANSI tree into `\u{1b}` soup, while typed reports render nested trees.
+- (skills) jinn-usage skill covers TUI and web UI, and `webui.md` alone describes web behavior: feature references name control and owning section. BECAUSE: passages drift from the page and each other, so one description cannot disagree with itself.
+- (skills) `ui-map.md` indexes the web UI's on-screen elements beside the terminal's. BECAUSE: UI-identification requests route to one map across surfaces, so users need not name the surface.
+- (skills) The jinn-usage skill lists features the web UI lacks as TUI-only in `webui.md`, naming each TUI surface and web alternative. BECAUSE: TUI user habits silently produce different results, so one list prevents wrong answers.
+- (webui2) The web UI mirrors the TUI, sharing the instance's single active session and publishing identical bus messages on every action. BECAUSE: jinn is single-user, so the web is another frontend, not a client with separate semantics.
+- (webui2) Web UI holds no session store: it publishes commands for activation, archive, teardown, Library membership, store actor alone owns sessions. BECAUSE: Web mirrors TUI: disk session id checks make in-memory switches pay full disk reads.
+- (webui2) Only the outbound actor's `ActiveSessionChanged` snapshot answers web UI session switches, not the publishing handler. BECAUSE: the store actor is the sole authority on session loads, and pages follow its event.
+- (webui2) Web UI browser owns all view state: server renders no HTML, reads no client state. BECAUSE: a stateful backend modelling the browser's reactive graph causes the sync errors this slice replaces.
+- (webui2) Browser and web UI server communicate over WebSocket with two tagged message enums, one dispatch per side, no fallback arm. BECAUSE: Every message has exactly one handler per side, so unhandled kinds fail compilation, not silently.
+- (webui2) Server answers unparseable web UI messages with an error frame and keeps the connection open. BECAUSE: one bad frame from a page should not drop a session the user is viewing.
+- (webui2) The browser sends id and revision. Server streams delta if both match and gap fits a page, else resends latest. BECAUSE: Server restarts must not leave gaps, and full-transcript replies make connects parse megabytes before use.
+- (webui2) The server bumps a per-session web UI revision counter on session history changes, so pre-rewrite cursors cannot resume. BECAUSE: Compaction and a cancel's status change rewrite entries in place, so an id misses them.
+- (webui2) The web UI keeps no client-side cursor persistence, so a fresh page starts from the whole state. BECAUSE: persisted cursors invite sync errors.
+- (webui2) Entries stream field-targeted deltas for assistant text, thinking text, tool-call arguments, and tool-result output, while other changes are whole-entry upserts. BECAUSE: those are the only four fields the session grows incrementally.
+- (webui2) The web UI upserts an entry before its deltas, so deltas never name unseen entries. BECAUSE: streaming entries start empty on first token, so first delta arrives before its entry.
+- (webui2) The web composer refuses mid-turn sends and offers queue, not steering. BECAUSE: the user chose queue-only web UX, and steering requires cancelling then sending.
+- (webui2) A web UI queue publishes the same message a send does. BECAUSE: busy-phase queueing is the session actor's routing decision, so a second message duplicates the command.
+- (webui2) A web UI rename answers with the new title before the tick's title push. BECAUSE: The server writes title synchronously and the reply frame lands in the same round trip.
+- (webui2) Title bar and session rows reflect first-message mints or renames through the outbound flush tick, emitting `title` on loaded-title mismatch. BECAUSE: titles are plain state changes without bus events, so a state-reading tick sees every writer.
+- (webui2) Idle web UI connections get heartbeats and the page closes and drops silent past-deadline connections. BECAUSE: idle pages never send, and browsers cannot see a dropped socket until a send fails.
+- (webui2) A dropped web UI connection shows a reconnect overlay and retries with backoff indefinitely. BECAUSE: reload discards the user's draft and view state.
+- (webui2) Backoff resets only when `hello` is answered by missed entries, snapshot, or explicit "current" frame when the page missed nothing. BECAUSE: socket-open reset loops stalled retries forever, empty `hello` reply closes healthy sockets every ten seconds.
+- (webui2) A reconnecting web UI page that missed nothing receives an explicit "current" frame, not silence. BECAUSE: it cannot tell an empty answer from no answer, so silence loops the reconnect.
+- (webui2) Open web UI pages follow the instance's active session. BECAUSE: the session is single-user and each page is a view of one backend.
+- (webui2) Web UI pages receive new sessions, library membership changes, and model discovery results without reload. BECAUSE: the session is single-user and each page is a view of one backend.
+- (webui2) Web UI pages do not receive theme changes live. BECAUSE: theme changes are applied on connect and no live push exists.
+- (webui2) A web UI session row is unread if last Idle settle exceeds page's last-seen time. BECAUSE: a turn moves not-idle to Idle and only a landed Idle asks user's attention.
+- (webui2) A web UI page clears a session's unread mark on click or active-session follow. BECAUSE: viewing is the "the user looked" signal.
+- (webui2) Web UI last-seen times live in localStorage, so each browser keeps its own unread marks. BECAUSE: browser owns all view state, so a TUI switch must not clear a phone's mark.
+- (webui2) The web UI server keeps non-subagent sessions' last settle-to-Idle times in process-lifetime memory and ships them per-row, never persisting them. BECAUSE: a page never receives another session's entries, and an unviewed mark is a within-run signal.
+- (webui2) The phone `#` button shows the unread session count across both sidebar lists and marks Sessions|Library tabs holding unread sessions. BECAUSE: a count without a marked row in the visible list reads as a wrong number.
+- (webui2) Tools modal commits row clicks at once as deny filters over disabled rows and dismissal only closes with no revert. BECAUSE: the user chose commit-at-once over an open-time snapshot the server reads back.
+- (webui2) Web UI MCP modal pushes fresh rows per `McpRuntimeStored` event using page's last filter and runtime cell's effective status projection. BECAUSE: The stored event lands after cell write, while a singleton's status lives outside per-session buckets.
+- (webui2) Web UI persona modal closes on pick, writes session persona synchronously, then publishes TUI confirm's `UpdateAppState(SetPersona)` and `MarkSessionInteracted`.
+- (webui2) Block-less persona appends shared error entry and the page receives that entry in the reply. BECAUSE: Nothing pushes idle-time history append to the page, so the reply is only delivery path.
+- (webui2) Shared contract-crate builders and filters build tool, MCP server, persona picker rows, not private copies. BECAUSE: one builder cannot drift across the TUI and the web UI.
+- (webui2) Applets picker is an always-listed menu item opening a filterable modal over the saved-app catalog. BECAUSE: the catalog is instance-wide, so the picker depends on no session.
+- (webui2) Each applet row is a new-tab link to `http://<bind>/applets/<id>/` while applets server is serving and a disabled line while offline. BECAUSE: the link is the open gesture since the user reached the machine the bind serves.
+- (webui2) Open web UI applets modal receives fresh rows on catalog or applets server's serving-phase changes, filtering event's payload, not cells. BECAUSE: applets slice's republisher is a second subscriber writing those cells, so two-subscriber delivery is unordered.
+- (webui2) Web UI renders LLM output through a raw-HTML-disabled markdown renderer and a sanitizer before insertion. BECAUSE: Model output is untrusted and the browser, not the server, renders it.
+- (webui2) Slice's `build.rs` builds and embeds the web UI client bundle from `OUT_DIR` each cargo compile. BECAUSE: A bundle built from the sources being compiled cannot be stale.
+- (webui2) Nothing of the web UI client bundle is committed. BECAUSE: A committed artifact conflicts on every merge.
+- (webui2) Web UI page shell names client assets by built-byte sha256, serves `immutable` only at hashed paths, and 404s unhashed/stale paths. BECAUSE: Immutable fixed URLs let browsers run old bundles against new servers without client protocol checks.
+- (webui2) The web UI binds its own config section and port, read once at activation. BECAUSE: a browser surface with its own listener makes a fixed URL bookmarkable from phones.
+- (webui2) Web UI new-session surface uses the shared creation path of TUI pickers and Discord `/new`. BECAUSE: creation that leaves the page in place reads as a dead button.
+- (webui2) A page always follows the instance's active session without losing unsent drafts or pending images. BECAUSE: a draft belongs to the user, so following must not be blocked or lose drafts.
+- (webui2) Web UI's composer is a row: draft, attach control, buttons stretched to draft height.
+- (webui2) Pending image chips sit above the composer.
+- (webui2) Send accepts paste, picked file, or typed https image URL, then server ingests under 5 MB cap and PNG transcode. BECAUSE: boundary feedback naming the refused image beats a failed turn.
+- (webui2) Below 768px the web UI replaces its two-column grid with a single column. BECAUSE: a 260px rail beside the transcript leaves a phone nothing to read.
+- (webui2) The web UI's `#` title-bar button, hidden at wider viewports, opens an off-canvas session drawer.
+- (webui2) Every width decision is a CSS media query. BECAUSE: the browser already knows the width.
+- (webui2) Web UI uses sonokai dark and one-light palettes plus system mode, tokenizing every painted colour. BECAUSE: the user chose those palettes for the web.
+- (webui2) The web theme persists to `state.toml` via `UpdateAppState(SetWebTheme)` and applies before the transcript's first paint. BECAUSE: a light-mode user must not see a dark flash on load.
+- (webui2) Web UI light text tokens deepen one-light's hues one step under the 4.5:1 floor. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) The accent and ok greens are one shade darker than one-light's hues. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) The unread mark is one shade lighter than one-light's hue. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) Model picker's Refresh models button publishes `RefreshModels` and waits until `ModelCacheStored` delivers fresh rows to the open picker's last-asked filter. BECAUSE: `ModelCacheStored` already announces discovery completion, so the picker needs no private completion path.
+- (webui2) Entry renders image attachments via web UI listener route which resolves live state under bounded wait and 404s when absent. BECAUSE: Session is in memory and listener has no session store, so wait tolerates just-sent entries.
+- (webui2) The web UI sidebar shows one session list selected by a Sessions|Library segmented control.
+- (webui2) The row's `⋮` menu toggles library membership by publishing the store's `SetSessionLibrary`. BECAUSE: the store actor is the only writer of the membership flag.
+- (webui2) The row's `⋮` menu archives a session.
+- (webui2) The TUI's `CloseSession` closes a session by running teardown then archiving, falling back to plain archive when nothing is due. BECAUSE: the lifecycle actor owns the fallback.
+- (webui2) One tree item archives the subtree with the store's `ArchiveSessionTree`.
+- (webui2) Another tree item tears down the root then archives the subtree with the TUI's `TeardownSessionTree`. BECAUSE: the lifecycle actor owns the tree-wide busy guard.
+- (webui2) A first tap arms a tree item with loaded-subtree session count confirmation, then second tap runs it without server pre-check. BECAUSE: a one-tap subtree disposal on a phone is too easy to hit by accident.
+- (webui2) The web UI outbound actor shows failed teardowns as global Error toasts, successes show nothing. BECAUSE: The actor clears only the busy mark, so refused or failed teardowns leave rows stuck.
+- (webui2) Web UI session rows show busy marks during teardown on all pages and TUI-started teardowns. BECAUSE: Running teardown leaves session phase unchanged, so the mark needs a lifecycle actor start signal.
+- (webui2) The web UI is served only at its listener root, with no path prefix. BECAUSE: the listener serves the web UI alone, so a prefix only lengthens the bookmark.
+- (webui2) Specific bind's Notes shows `serving on http://<host>:<port>` from bind-time listener's-actor-named `ServiceStatusUpdate`. BECAUSE: The bind is frozen for the process lifetime.
+- (webui2) Wildcard Notes shows `serving on port <port> on all interfaces (http://<your-ip>:<port>)` from bind-time listener's-actor-named `ServiceStatusUpdate`. BECAUSE: Wildcard address is not a destination, so the row gives the port not an address.
+- (webui2) Transcript follows live stream while reader is at bottom and shows jump-to-end/start buttons at top-right and bottom-right when off end. BECAUSE: one threshold drives both rules, so a hidden jump-to-end means the reader stays at end.
+- (webui2) A web UI request refused or failed server-side reaches the page as one Error frame, an auto-dismissing and tap-dismissing toast. BECAUSE: Silent no-op clicks read as bugs, and one refusal surface cannot disagree with itself.
+- (webui2) Transcript entries show a bottom-right `⋮` opening a session-row-style popup, always visible and layout-neutral. BECAUSE: users wanted a mobile-friendly generic per-entry menu, and touch lacks hover.
+- (webui2) Web UI entry menu Pin publishes TUI's `PinChatEntry` at `Relative` and pinned entry becomes Unpin. BECAUSE: one pin semantic must hold across surfaces, and the TUI's `p` is the tested path.
+- (webui2) Pinned web UI entry shows a pin emoji on first-line left edge, no reserved gutter. BECAUSE: the user rejected any gutter, and the existing left padding holds the mark without reflow.
+- (webui2) Web UI outbound actor pushes entry upserts on `ChatEntryPinChanged`, so a TUI pin appears without waiting for turn settlement. BECAUSE: a rewrite-in-place is otherwise invisible until the next reconcile, and the user chose live.
+- (webui2) The web UI entry menu's context item publishes `SetEntryContextOverride`, reading **Exclude from context** or **Include in context** by effective state. BECAUSE: the user chose a strict two-way force toggle, and the label names the action.
 - (webui2) The web UI entry menu hides its context item on a pinned entry. BECAUSE: a pin overrides exclusion, so the item would silently do nothing.
-- (webui2) The web UI outbound actor pushes entry upserts on `ContextOverrideChanged`, so a context toggle made in the TUI appears without waiting for a turn to settle. BECAUSE: an in-place override rewrite is otherwise invisible until the next reconcile, and the user chose live.
-- (webui2) The web UI browser raises a "Loading session…" overlay locally when it requests an activation, and clears it only when a snapshot naming the requested session lands, an error frame arrives, or thirty seconds elapse without one. BECAUSE: a disk-loaded session's snapshot can trail the click by the store's read time, and the page — not the server — owns view state.
-- (pickers) The web UI model picker's rows come from the shared provider row builder — load, sort, then `filter_entries` — and carry per-field match runs the browser highlights. BECAUSE: a private single-pattern filter dropped every row the moment the filter held a space, and one builder cannot drift across the two surfaces.
-- (webui2) The web UI Archive picker is a tree: the server runs the terminal's own `TreePickerState` and ships each visible row with its depth, ancestors of a match included, strongest tree first, and the browser indents by depth with no connector glyphs. BECAUSE: the picker is a tree in the terminal, and the tree as data keeps the matching and ranking in one implementation while the page owns only the drawing.
-- (webui2) The web UI Archive picker asks for its rows with the terminal's own `LoadSessionPickerEntries` and receives them as a push built from the picker cell once the store actor announces it wrote them. BECAUSE: a publish only enqueues, so the handler cannot read the cell back, and the store actor is the only reader of sessions.
-- (webui2) The web UI Archive picker caps its rows at 50 by taking whole trees in rank order. BECAUSE: a cap that split a tree would leave a parent whose connector promised children that never arrived.
-- (webui2) The web UI Archive picker's rows show the title on the first line and the date and project in a smaller muted font on the second, with archived rows dimmed. BECAUSE: a phone has no horizontal room for the terminal's single-line date-project-title row.
-- (session-store) The tree-aware session order lives in `jinn-session-store-msg` beside `SessionTreeEntry`, and the terminal picker and the web UI consume it from there. BECAUSE: the rule was locked in an implementation crate, so a contract-only consumer had to copy it to honor it.
-- (webui2) The web UI Archive picker reads every session through the one `load_summaries` query. BECAUSE: concatenating the unarchived and archive reads listed every unarchived session twice, since the archive query has no state filter.
-- (webui2) The web UI transcript loads older entries on scroll, a page at a time, with a spinner at the top while a page loads. BECAUSE: the first frame is a bounded tail, so older history must be reachable without putting it on the connect path.
-- (webui2) A tool result's full untruncated output does not cross the web UI socket; the "full output" disclosure fetches it on demand from a route on the web UI's own listener that resolves the text from live state only, with a spinner while it loads. BECAUSE: one result can carry 250 KB the page only shows inside a collapsed disclosure, it was on every connect's critical path, and a session the page views is in memory.
-- (webui2) Image bytes do not cross the web UI socket; the page fetches each image from the attachment route, which resolves the bytes from live state only. BECAUSE: an `<img>` needs an address anyway, raw bytes serialize as a JSON number array that can push one upsert past the browser's 64 MB incoming-message limit, and a session the page views is in memory.
-- (webui2) Each the web UI connection handles inbound messages one at a time in order and writes on its own writer; a write stalled past a budget closes the connection. BECAUSE: a slow handler or a browser that stopped reading must not freeze that page's heartbeat and pushes.
-- (webui2) The dashboard's `webui` row reports open pages and the last `hello` duration and turns to a warning naming a stall. BECAUSE: the row said only "serving on …", so a stuck slice was indistinguishable from a healthy one.
-- (webui2) The web UI links bare http(s) addresses and email addresses in rendered prose through the markdown library's own linkifier, with `ftp:` and protocol-relative addresses disabled, and returns trailing sentence punctuation from an auto-link to the prose. BECAUSE: the user chose the library's own linkifier over porting a private one.
+- (webui2) The web UI outbound actor pushes `ContextOverrideChanged` entry upserts, so TUI context toggles appear immediately. BECAUSE: an in-place override rewrite is invisible until next reconcile, and the user chose live.
+- (webui2) Browser raises local 'Loading session...' overlay on activation request, clearing it on requested-session snapshot, error frame, or after 30s. BECAUSE: Disk-loaded snapshots can lag clicks by store read time, and the page owns view state.
+- (pickers) Web UI model-picker rows come from the shared provider row builder via load, sort, `filter_entries`, carrying browser-highlighted per-field match runs. BECAUSE: A single-pattern filter dropped every row on a space and one builder avoids two-surface drift.
+- (webui2) Archive picker: server's `TreePickerState` ships depth-bearing rows including match ancestors, strongest first, and browser indents by depth without connector glyphs. BECAUSE: terminal picker is a tree, so matching and ranking stay server-side while the page draws.
+- (webui2) Archive picker gets rows via `LoadSessionPickerEntries`, pushed from picker cell after store actor writes them. BECAUSE: Publish only enqueues, so handler cannot read the cell and store actor alone reads sessions.
+- (webui2) The web UI Archive picker caps rows at 50, taking whole trees in rank order. BECAUSE: splitting a tree would leave a parent whose connector promised children that never arrived.
+- (webui2) Archive picker rows show title first and date and project second in smaller muted font. BECAUSE: a phone has no horizontal room for the terminal's single-line date-project-title row.
+- (webui2) Archived rows are dimmed.
+- (session-store) The tree-aware session order lives in `jinn-session-store-msg` beside `SessionTreeEntry`, and the terminal picker and the web UI consume it. BECAUSE: The rule is locked in an implementation crate, so contract-only consumers must copy it.
+- (webui2) The web UI Archive picker reads every session through the one `load_summaries` query. BECAUSE: Concatenating unarchived and archive reads duplicates unarchived sessions because the archive query lacks state filter.
+- (webui2) The web UI transcript loads older entries by page on scroll with a top spinner. BECAUSE: The first frame is a bounded tail, so older history loads off the connect path.
+- (webui2) Full output skips the web UI socket, and disclosure fetches it on demand from a live-state listener route with spinner. BECAUSE: A 250 KB result in a collapsed disclosure burdens every connect's critical path and memory.
+- (webui2) Images come from live state through the attachment route, not the web UI socket. BECAUSE: `<img>` needs address, JSON number array risks 64 MB incoming limit, session stays in memory.
+- (webui2) Each web UI connection serially handles inbound messages, writes on its own writer, and closes after a budget-stalled write. BECAUSE: a slow handler or non-reading browser must not freeze that page's heartbeat and pushes.
+- (webui2) Dashboard's `webui` row reports open pages, last `hello` duration, and a warning naming a stall. BECAUSE: the row's only 'serving on ...' message makes stuck and healthy slices indistinguishable.
+- (webui2) The web UI's markdown linkifier links bare HTTP/HTTPS and email addresses in rendered prose, with `ftp:` and protocol-relative addresses disabled. BECAUSE: the user chose the library's own linkifier over porting a private one.
+- (webui2) The web UI's markdown linkifier returns trailing sentence punctuation from an auto-link to rendered prose. BECAUSE: the user chose the library's own linkifier over porting a private one.
 - (webui2) The web UI links email addresses and keeps the whole of an address containing `_(…)`. BECAUSE: the user chose tap-to-mail and the unbroken address as deliberate improvements.
-- (webui2) The sanitizer keeps `target` on the web UI links, so every external link opens in a new tab; in-page fragment and `mailto:` links carry none. BECAUSE: the sanitizer was stripping `target` from every link, which silently opened them in the same tab.
-- (webui2) The web UI renders footnotes and task lists, with footnote anchors prefixed by the entry id so each entry's notes are distinct on the page. BECAUSE: the plugin's anchors collide across entries, and the reference must jump to its own note.
-- (webui2) A sanitizer hook keeps an `<input>` only when it is a disabled checkbox of the task-list class. BECAUSE: the task list needs its checkboxes, and a blanket allowance would let model-written inputs through.
-- (webui2) A web UI user entry's display text and a transient notice render as markdown; thinking, system, error, actor, and tool bodies stay plain text. BECAUSE: the user chose that split for the browser surface.
-- (webui2) A thinking entry renders collapsed to a "Thinking" header that expands on a click, and the open state lives in the browser. BECAUSE: the user chose collapsed by default, and the open state is view state the browser owns.
-- (webui2) A web UI user entry shows its "expanded" disclosure only when display and expanded differ beyond a leading canvas-metrics block, and shows the expanded text with that block removed. BECAUSE: the block is written into both texts, so a difference that is only the block made the disclosure repeat it.
-- (webui2) A web UI skill tool result renders as a summary naming the loaded skill and a body with the wrapping tag removed, through the same leading-tag rule the terminal's summary label uses. BECAUSE: the pinned XML is prompt machinery, and one parse rule cannot let the two surfaces disagree about what a loaded skill looks like.
-- (webui2) The web UI Sources block is a collapsed `Sources (N)` disclosure whose rows carry a linked title and the URL beside it, and a non-http(s) citation URL never becomes a link. BECAUSE: the user chose the disclosure over a title-only list.
-- (webui2) A web UI fork raises the loading overlay with a sentinel rather than a session id, cleared by the first snapshot naming a session other than the fork's source. BECAUSE: the child's id does not exist until the store creates it, so the page cannot wait on an id it was never told.
-- (webui2) The web UI entry menu offers Fork on every real entry at every time, including mid-turn. BECAUSE: the TUI's `f` has no busy gate and the user chose exact parity.
-- (webui2) The web UI rail shows a loading row — spinner plus "loading sessions…" — while the page holds no snapshot yet, and again while the server's startup hydration of saved sessions is still running. BECAUSE: the rows only arrive in the `hello` reply, and each hydrated session lands as its own push, so without the row a fresh or mid-hydration page looks like an empty instance.
-- (webui2) The web UI rail's hydration spinner is driven by a `hydrating` flag the server ships on every snapshot and session-list frame and clears only when the store publishes that startup hydration has finished. BECAUSE: the page is push-only and cannot poll the state flag the TUI reads every tick, so the end of hydration must be announced to it.
-- (webui2) The web UI rail's hydration spinner has no client-side timeout. BECAUSE: the server's flag is the truth and every exit path announces its end, so a timeout would only ever fire on a wedged server, where the reconnect overlay and the dashboard row already report the stall.
-- (webui2) The web UI session rail lists loaded sessions as a tree — forks, subagents, and bots nested under their loaded parent — built with the same tree order the terminal sidebar uses. BECAUSE: one shared builder keeps the two surfaces from disagreeing about where a child belongs.
-- (webui2) The web UI session rail names a subagent or bot session with a kind line under its title, in the kind's colour, and the session view names it above the composer as a bracketed label. BECAUSE: a machine-spawned session is a conversation the user did not type into, and the page has no other place that says so.
-- (webui2) The web UI session status bar sits under the title bar and shows the active session's persona on the left and its context usage figure on the right, and is not rendered while no session is active. BECAUSE: the user asked for both facts on every session view, and with no session there is nothing to describe.
-- (webui2) Clicking the persona name in the web UI status bar opens the existing persona modal, which switches the session's persona through the same message the menu item uses. BECAUSE: one switch path keeps the bar and the menu from drifting.
-- (webui2) The web UI context usage figure is computed by the terminal status bar's own shared function, so both surfaces show the identical figure for the same session. BECAUSE: the user required the web UI to show whatever the TUI shows.
-- (webui2) The outbound actor's flush tick pushes the persona and context figure only when either changed since the last push, and a model switch pushes the figure at once. BECAUSE: nothing publishes an event after the context size is recalculated, and an idle connection must not receive frames.
-- (webui2) The web UI composer inserts a newline on `Enter` and sends or queues on `Ctrl+Enter` and `Shift+Enter`. BECAUSE: multi-line messages must be typeable without a modifier, and phone users have the Send button.
-- (webui2) The web UI composer opens a prompt-template popup at a `#` the caret sits in at a word boundary, filters the session's templates in the browser, and inserts the bare `#name`; the server is asked nothing per keystroke. BECAUSE: the user directed that the list be shipped to the client so the server is hit only inside a completion context — and with the list local, it is not hit at all.
-- (webui2) The web UI receives each session's prompt templates — name and description, never the body — in every snapshot and in a push when that session's scan finishes, and keeps only the list of the session it is viewing. BECAUSE: templates are discovered per session, so a page must never show another session's list.
-- (webui2) A `#name` sent from the web UI expands at send time through the same site the TUI's messages use. BECAUSE: both surfaces publish one `EnqueueUserMessage`, and the expansion lives in `push_entry` downstream of both.
-- (webui2) The web UI client's unit tests run under Vitest inside the slice's `build.rs` on every cargo compile, so a failing unit test fails the build the way a type error does. BECAUSE: a unit tier only a separate recipe runs rots, and the build already type-checks the client on the same path.
-- (webui2) The web UI ships a web manifest and icon set, with `start_url`, `id`, and `scope` at the root, so the page installs to a phone's home screen as a standalone app. BECAUSE: the old `/web` install set was deleted with its crate and the web UI is bookmarkable from phones.
-- (webui2) The web UI's manifest is rendered once from a committed template at the fixed path `/manifest.webmanifest` and always revalidated, because it names each icon by a hash only the build knows; the icons are served under `/vendor/` at their hashed paths like the bundle. BECAUSE: the served bytes depend on compile-time hashes, so the file on disk cannot hold them, and a document that names hashed assets is revalidated rather than cached, as the page shell is.
-- (webui2) The web UI page shell carries `theme-color`, `viewport-fit=cover`, and the manifest and icon links; the client writes `theme-color` from the page's resolved background at startup and on change, while the manifest's `background_color` stays a fixed dark. BECAUSE: a light-mode page with a dark bar above it reads as a mismatched strip, and the manifest is a static file that cannot follow the theme.
-- (webui2) The web UI document sets `overscroll-behavior-y: contain`, so the browser's pull-to-refresh never fires on the page. BECAUSE: every fact reaches the page over the socket, so a mid-session reload buys nothing and costs the in-memory draft.
-- (webui2) A reconnecting web UI page reloads itself when the server's protocol version differs from the bundle's own. BECAUSE: the hashed asset URLs protect a fresh load, not a tab that was backgrounded across a restart, and without the check such a tab keeps running the previous bundle against a new server.
-- (testing) A web UI rule that a pure function or the store's `apply()` can prove is tested once in the client's unit tier and never again in the e2e tier; the e2e tier keeps only what the page alone can show — a key or click reaching the store, layout and colour, focus, a socket frame, a real server. BECAUSE: every e2e test boots a jinn and a browser, so a duplicated rule costs seconds per run for nothing.
-- (webui2) Clicking the context usage figure in the web UI status bar opens the session dash, a card under the figure that lists the session's statistics, enabled MCP servers, task list, and pinned entries, closed by Escape or a tap outside. BECAUSE: the user asked for the TUI's status statistics, pins, tasks, and MCP servers to be reachable from a phone, where the web UI is mostly used.
-- (webui2) The web UI's session statistics are computed by the shared per-session statistics function in the status-bar contract crate, which the terminal status bar and the sidebar's session preview also call. BECAUSE: one function cannot let the two surfaces disagree.
-- (webui2) The web UI dash's pin rows are built by the shared pin-label function in the session-state crate, the same one the terminal sidebar renders from. BECAUSE: the labels were private to the sidebar crate and a browser copy would drift.
-- (webui2) The web UI dash lists only the session's enabled MCP servers with their live status, and a tap anywhere in that section opens the MCP picker. BECAUSE: the user chose parity with the terminal sidebar over listing disabled servers.
-- (webui2) The web UI task list shows every phase with its tasks beneath it, the active phase highlighted and completed tasks struck through. BECAUSE: the page has room for inline tasks where the terminal sidebar defers them to a preview popup.
-- (webui2) A session switch closes an open web UI dash. BECAUSE: the dash describes one session, and closing keeps one fewer view state consistent across a switch.
-- (webui2) Tapping a pinned entry in the web UI dash raises a full-screen "Navigating" overlay that blocks input until the entry is reached, and its Cancel button closes the overlay and stops the server sending the jump's pages. BECAUSE: a far-back pin can stream many pages, and the reader needs both feedback that it is under way and a way out.
-- (webui2) A pin jump to an entry the page already holds sends nothing from the server, and the page scrolls to it at once. BECAUSE: re-sending a held page would prepend a second copy of every entry in it, and waiting on a page that never comes would leave the overlay up.
-- (webui2) The web UI client's sources are grouped one folder per feature under `src/` — the page shell, the wire protocol and socket, the store and its dispatch, markdown, the transcript, the composer, the pickers, the session rail, the dash, the overlays, and the stylesheets — with each feature's view, state helpers, and unit test beside one another. BECAUSE: the files were split by role into one flat directory, which left a feature's pieces scattered across unrelated neighbours.
-- (webui2) The web UI's title-bar model chip opens a two-item chooser — the OpenRouter model market and the provider model picker — and each row opens its picker. BECAUSE: the user wanted the market one tap away without displacing the configured-provider picker.
-- (webui2) The web UI model market is a two-density table: two lines per row in portrait (name and PROJ, then a fixed-column metric strip) and one line with every column beside the name at 768px and wider, capped at an 860px modal. BECAUSE: comparison needs every metric at the same x-position, and a phone in portrait has half the TUI row's width.
-- (webui2) The web UI market's header is the sort control, on the rows' own grid; a tap sorts by the column in its natural direction and a second tap reverses, with PROJ ascending as the default. BECAUSE: a chip row or tap-any-cell control would not sit over the column it sorts.
-- (webui2) The web UI market remembers sort column, direction, and mix in the browser and clears the filter on every open. BECAUSE: persistence is the web norm and a stale filter reads as missing models.
-- (webui2) A web UI market row's detail page carries the model's endpoints, a popout link, and "Use this model", which on an endpoint row also pins that endpoint. BECAUSE: detail-before-commit avoids accidental switches, and the endpoint pin is the TUI detail mode's reason to exist.
-- (model-market) The model page URL is built by one shared function in the model-market contract crate, used by both the TUI's `O` key and the web UI's popout. BECAUSE: one builder cannot drift between the surfaces.
-- (webui2) The web UI market's rows come from the shared projection in the model-market contract crate — the TUI's filter, sort, and projection — over the slice's data cell. BECAUSE: one projection cannot drift between the two surfaces.
-- (webui2) The web UI market's usage-derived mix reads the session tree's measured token usage through the same aggregate the TUI's render facts seed. BECAUSE: PROJ must rank under the same workload on both surfaces.
-- (webui2) The web UI's dark palette sits on a mid-grey page with every surface a fixed lightness step from it, and no surface below the page. BECAUSE: the page had used the terminal's gutter colour edge to edge, which read near-black on a phone.
-- (webui2) The ink on a filled button is white in light mode and the dark page ink in dark mode. BECAUSE: the light theme's accent is deep, so dark ink on it failed the contrast floor, while on a mid-grey page white ink would.
-- (webui2) Unread rows keep a dark ink on their gold fill in both themes. BECAUSE: dark-on-gold clears the floor and white-on-gold does not.
+- (webui2) The sanitizer keeps `target` on external web UI links for new tabs, while fragment and `mailto:` links lack it. BECAUSE: without `target`, every link opens in the same tab.
+- (webui2) Web UI renders footnotes, task lists, prefixing footnote anchors with entry id for distinct notes. BECAUSE: plugin's anchors collide across entries, and each reference must jump to its own note.
+- (webui2) A sanitizer hook keeps an `<input>` only for disabled task-list checkboxes. BECAUSE: the task list needs its checkboxes, and a blanket allowance would let model-written inputs through.
+- (webui2) User entry's display text and transient notices render markdown, while thinking/system/error/actor/tool bodies render plain text. BECAUSE: the user chose that split for the browser surface.
+- (webui2) A thinking entry renders collapsed to a "Thinking" header. BECAUSE: the user chose collapsed by default.
+- (webui2) A thinking entry's "Thinking" header expands on a click, and the entry's open state lives in the browser. BECAUSE: the open state is view state the browser owns.
+- (webui2) Expanded disclosure omits the leading canvas-metrics block only when display and expanded differ beyond it. BECAUSE: both texts contain the block, so block-only differences make the disclosure repeat it.
+- (webui2) Skill tool results render as skill-named summaries and tag-stripped bodies sharing the terminal's leading-tag rule. BECAUSE: Pinned XML is prompt machinery, so one parse rule keeps surfaces agreeing on loaded skills.
+- (webui2) Sources block is a collapsed `Sources (N)` disclosure: rows link titles to URLs and non-http(s) citation URLs never link. BECAUSE: the user chose the disclosure over a title-only list.
+- (webui2) A web UI fork raises a sentinel loading overlay, not a session id, cleared by first snapshot naming non-source session. BECAUSE: The store creates the child id later, so the page cannot wait on it.
+- (webui2) The web UI entry menu offers Fork on all real entries anytime, including mid-turn. BECAUSE: the TUI's `f` has no busy gate and the user chose exact parity.
+- (webui2) Web UI rail shows spinner plus "loading sessions..." with no snapshot or during startup hydration. BECAUSE: Rows arrive only in `hello`, sessions push individually, so fresh or hydrating pages look empty.
+- (webui2) Web UI rail spinner follows `hydrating`, shipped on every snapshot and session-list frame, cleared when store publishes startup hydration finished. BECAUSE: the push-only page cannot poll the TUI's state flag, so hydration end must be announced.
+- (webui2) The web UI rail's hydration spinner has no client-side timeout. BECAUSE: Server's flag is true, exits announce end, reconnect overlay and dashboard row report wedged stalls.
+- (webui2) Web UI session rail shows loaded sessions as a tree: forks, subagents, bots nest under parents in terminal sidebar's order. BECAUSE: one shared builder keeps the two surfaces from disagreeing about where a child belongs.
+- (webui2) Session rail labels subagent or bot sessions under title with kind line in kind's colour. BECAUSE: a machine-spawned session is a conversation the user did not type into.
+- (webui2) Session view labels subagent or bot session kind above composer as a bracketed label. BECAUSE: the page has no other place that says a session is machine-spawned.
+- (webui2) The session status bar sits under the title bar, showing the active session's persona left and context usage right. BECAUSE: the user asked for both facts on every session view.
+- (webui2) The web UI session status bar is not rendered while no session is active. BECAUSE: with no session there is nothing to describe.
+- (webui2) Status bar persona name opens the persona modal, switching session persona via the same message as the menu item. BECAUSE: one switch path keeps the bar and the menu from drifting.
+- (webui2) Web UI context usage uses terminal status bar's shared function, so both match per session. BECAUSE: the user required the web UI to show whatever the TUI shows.
+- (webui2) The outbound actor's flush tick pushes the persona and context figure only when either changes. BECAUSE: no event is published after context size recalculation, and idle connections must not receive frames.
+- (webui2) A model switch pushes the context figure at once.
+- (webui2) Web UI composer uses `Enter` for newline and `Ctrl+Enter`/`Shift+Enter` for sending or queueing messages. BECAUSE: multi-line messages must be typeable without a modifier, and phone users use the Send button.
+- (webui2) At a word-boundary `#`, composer opens the prompt-template popup, filters session templates browser-side, inserts bare `#name` without per-keystroke server calls. BECAUSE: The user directed client-side templates, so the server is hit only in completion contexts.
+- (webui2) Web UI receives prompt template names and descriptions without bodies in snapshots and scan-finish pushes, keeping only viewed session's list. BECAUSE: Templates are discovered per session, so a page must never show another session's list.
+- (webui2) `#name` from the web UI expands at send time via the site TUI messages use. BECAUSE: both surfaces publish one `EnqueueUserMessage`, and the expansion lives in `push_entry` downstream of both.
+- (webui2) Web UI client's Vitest unit tests run in `build.rs` per cargo compile, so failures fail the build like type errors. BECAUSE: A separate-recipe unit tier rots, and the build type-checks the client on the same path.
+- (webui2) Web manifest and icons with root `start_url`, `id`, and `scope` enable phone home-screen standalone install. BECAUSE: Old `/web` install set and crate are gone, so web UI is bookmarkable from phones.
+- (webui2) The web UI's manifest is rendered once from a committed template at `/manifest.webmanifest` and always revalidated for build-only icon hashes. BECAUSE: disk cannot hold compile-time hashes, so hashed-asset documents revalidate, not cache, like the page shell.
+- (webui2) Icons are served under `/vendor/` at their hashed paths like the bundle. BECAUSE: served bytes depend on compile-time hashes.
+- (webui2) The web UI page shell carries `theme-color`, `viewport-fit=cover`, manifest, and icon links.
+- (webui2) The client writes `theme-color` from the page's resolved background at startup and on change. BECAUSE: a light-mode page with a dark bar above it reads as a mismatched strip.
+- (webui2) The manifest's `background_color` stays a fixed dark. BECAUSE: the manifest is a static file that cannot follow the theme.
+- (webui2) The web UI document sets `overscroll-behavior-y: contain`, so the browser's pull-to-refresh never fires. BECAUSE: Every fact arrives over the socket, so reload buys nothing and loses the in-memory draft.
+- (webui2) A reconnecting web UI page reloads when the server protocol version differs from the bundle's. BECAUSE: Hashed URLs do not protect backgrounded tabs running old bundles after restart against new servers.
+- (testing) Web UI rules provable by pure function or store's `apply()` are tested once in client's unit tier, never in e2e. BECAUSE: Every e2e test boots a jinn and browser, so duplicate rules cost seconds per run.
+- (testing) The e2e tier covers only page-showable cases: key or click reaching the store, layout, colour, focus, socket frame, real server. BECAUSE: Every e2e test boots a jinn and browser, so duplicate rules cost seconds per run.
+- (webui2) The web UI status bar context usage figure opens the session dash card below it.
+- (webui2) The session dash card lists session statistics, enabled MCP servers, task list, and pinned entries. BECAUSE: TUI statistics, pins, tasks, MCP servers should be phone-accessible where web UI is mostly used.
+- (webui2) Escape or an outside tap closes the session dash.
+- (webui2) The status-bar contract crate's shared per-session stats function computes statistics for web UI, terminal status bar, and sidebar preview. BECAUSE: one function keeps these surfaces from disagreeing.
+- (webui2) The web UI dash's pin rows and terminal sidebar labels share session-state's pin-label function. BECAUSE: the labels are private to the sidebar crate and a browser copy would drift.
+- (webui2) The web UI dash lists only the session's enabled MCP servers with live status. BECAUSE: the user chose parity with the terminal sidebar over listing disabled servers.
+- (webui2) A tap anywhere in the MCP servers section opens the MCP picker.
+- (webui2) Web UI task list shows tasks under phases, highlights active phase, strikes through completed tasks. BECAUSE: The page fits inline tasks where the terminal sidebar defers them to the preview popup.
+- (webui2) A session switch closes an open web UI dash. BECAUSE: the dash describes one session, and closing keeps view state consistent across a switch.
+- (webui2) Tapping a pinned UI dash entry raises a full-screen "Navigating" overlay blocking input until reached. BECAUSE: A far-back pin can stream many pages, requiring progress feedback.
+- (webui2) The "Navigating" overlay's Cancel button closes the overlay and stops the server sending jump's pages. BECAUSE: A far-back pin can stream many pages, requiring a way out.
+- (webui2) A pin jump to a held entry sends no server data. BECAUSE: Re-sending a held page prepends a second copy of every entry.
+- (webui2) A pin jump to a held entry scrolls to that entry at once. BECAUSE: Waiting on a page that never comes leaves the overlay up.
+- (webui2) Web UI `src/` feature folders cover page shell, wire protocol/socket, store/dispatch, markdown, transcript, composer, pickers, session rail, dash, overlays, stylesheets. BECAUSE: role-based files sit in one flat directory, scattering feature pieces.
+- (webui2) Each Web UI feature folder holds the view, state helpers, and unit test together. BECAUSE: role-based files sit in one flat directory, scattering feature pieces.
+- (webui2) The title-bar model chip opens a two-item chooser. OpenRouter model market and provider model picker rows each open their pickers. BECAUSE: the user wants the market one tap away without displacing the configured-provider picker.
+- (webui2) UI model market has two densities: portrait uses two lines per row, wide uses one line from 768px, max 860px. BECAUSE: Comparison needs metrics at same x-position, and portrait phones have half the TUI row width.
+- (webui2) The web UI market's header is the sort control on the rows' own grid. BECAUSE: A chip row or tap-any-cell control would not sit over the column it sorts.
+- (webui2) Tapping the market header sorts a column naturally, a second tap reverses, PROJ defaults ascending.
+- (webui2) The web UI market remembers sort column, direction, and mix in the browser. BECAUSE: persistence is the web norm.
+- (webui2) The web UI market clears the filter on every open. BECAUSE: a stale filter reads as missing models.
+- (webui2) Web UI market row detail page carries model endpoints, facts line, and openrouter.ai popout link. BECAUSE: detail-before-commit avoids accidental switches.
+- (webui2) "Use this model" on an endpoint row pins that endpoint. BECAUSE: the endpoint pin is TUI detail mode's reason to exist.
+- (model-market) Model-market contract crate's shared model page URL builder serves TUI `O` key and web popout. BECAUSE: One builder cannot drift between the surfaces.
+- (webui2) Web UI market rows use model-market contract crate's shared projection, TUI's filter, sort, and projection over the slice's data cell. BECAUSE: one projection cannot drift between the two surfaces.
+- (webui2) Web UI market's usage-derived mix reads session-tree's measured token usage through the same aggregate that TUI's render facts seed. BECAUSE: PROJ must rank under the same workload on both surfaces.
+- (webui2) Dark palette sits on a mid-grey page, surfaces one fixed lightness step above, none below. BECAUSE: The page uses terminal's gutter colour edge to edge and reads near-black on a phone.
+- (webui2) Filled buttons use white ink in light mode and dark page ink in dark mode. BECAUSE: Light accent is deep, so dark ink fails contrast, while white works on mid-grey.
+- (webui2) Unread rows use dark ink on their gold fill in both themes. BECAUSE: dark-on-gold clears the floor and white-on-gold does not.
 - (webui2) The reconnect overlay paints light text on the dark scrim in both themes. BECAUSE: it has no card, so the page's foreground landed on a near-black wash.
-- (webui2) A filled button keeps its fill on hover and only lightens it. BECAUSE: the generic hover rule wiped the fill and left dark ink on a dark surface.
+- (webui2) A filled button keeps its fill on hover and only lightens it. BECAUSE: the generic hover rule wipes the fill and leaves dark ink on a dark surface.
 - (webui2) While a session is busy, Q takes the accent fill and Cancel the danger fill. BECAUSE: outline-only controls did not read as buttons.
-- (webui2) The web UI's spinner is three breathing dots and its busy mark a ring with a turning accent arc, both static under reduced motion. BECAUSE: a static dot did not read as busy, and the ring was the only shape at every scale.
-- (webui2) The web UI raises an OS notification when a user or fork session's turn settles while no page of the origin is visible, and shows nothing while one is. BECAUSE: a visible page already shows the gold row, and Safari revokes push permission after pushes that show no notification.
-- (webui2) A subagent, bot, or automated session that lands on Idle records no settle time and pushes no banner, so its row never marks gold. BECAUSE: those origins are automation the user did not type into, and a `parent-completed` bot would otherwise notify on every one of its parent's turns.
+- (webui2) Spinner is three breathing dots, and its busy mark a ring with turning accent arc, both static under reduced motion. BECAUSE: A static dot does not signal busy, and the ring is the only all-scale shape.
+- (webui2) OS notifications fire only for settled user/fork session turns when no origin page is visible. BECAUSE: a visible page shows the gold row, and Safari revokes push permission after silent pushes.
 - (webui2) A notification tap activates the session it names, so the terminal switches to it too. BECAUSE: the user chose activation over view-only, so one tap takes every surface to the message.
-- (webui2) Web Push runs self-hosted: jinn generates its own VAPID keypair at first need and stores it with its push subscriptions in one file in the data dir, keyed by endpoint. BECAUSE: no push service needs registration and the endpoints are bearer secrets.
-- (webui2) The Notifications permission is requested only from the ☰ menu's Notifications item, which reports granted/blocked/unavailable-on-http. BECAUSE: every browser requires a user gesture for the prompt, and http access is still supported.
-- (webui2) A web UI notification is titled "jinn" and its body is "Turn finished: <session title>"; it carries no message content. BECAUSE: the user wants every banner to read as coming from the app at a glance, with the session named in the line, and no model output on a lock screen.
-- (skills) The jinn-usage skill describes jinn as it currently is: every line says what something is or does, and a feature that moves or is removed has its line rewritten or deleted rather than described as absent. BECAUSE: the skill is a user guide an agent consults for a meta question, and a reader asking about the present has no use for a description of what used to be there.
-- (webui2) The web UI session rail carries a square `+` button to the right of its Archive button that opens the New session modal, at every time and at every viewport width; on a phone the drawer closes behind the modal. BECAUSE: session creation depends on no session, and the rail is where the user already looks when they want another session.
-- (webui2) The web UI styles every clickable text as accent-coloured text — the status bar's persona name and context figure, the dash's MCP section title and tree summary — with a hover fill and focus ring on desktop; non-text controls carry a drawn cue instead. BECAUSE: the pointer cursor and hover fill were the only signals, and neither exists on a phone.
-- (webui2) A dash pin row carries a trailing `❯` in accent, and its label stays in page ink. BECAUSE: the label is a sentence or a path, and accenting it would be heavy; the arrow alone names the affordance.
-- (webui2) The status-bar buttons, both kebabs, and the dash pin rows have tap areas of at least 36px on their short side, grown with padding or stretch and never by changing the row's height. BECAUSE: the hit boxes were 21–26px, under the phone norm, and a row that grew would reflow the transcript or rail.
-- (webui2) Tapping the dash's Directory row closes the dash and opens a change-directory modal seeded with the session's cwd, with Accept, Cancel, backdrop-tap, and Escape dismissal. BECAUSE: the dash row was the only place the page named the cwd, and one overlay at a time keeps the two scrims from stacking.
-- (webui2) The change-directory modal's red/green verdict is resolved on the server through the same pure resolver the terminal cwd popup uses, asked 100 ms after the last edit. BECAUSE: a browser cannot probe the server's filesystem, one resolver cannot let the two surfaces disagree about what counts as a directory, and a debounce keeps a fast typer from paying a round trip per keystroke.
-- (webui2) The change-directory modal's Accept is enabled only while the verdict is green and current, and an edit marks the verdict stale while the footer keeps showing it. BECAUSE: the user chose never to offer a stale green, and clearing the footer on every keystroke would blink it.
-- (webui2) The change-directory modal drops a verdict reply whose text is not the input's current text. BECAUSE: two checks can be in flight under a fast typer and an older reply must not overwrite a newer one.
-- (webui2) The web UI server pushes a session cwd change to every page as its own frame, and the dash's Directory row follows it live, including a change made in the TUI. BECAUSE: the event that re-runs discovery is the one fact announcing the write, and nothing else short of a full snapshot carried it to a page.
-- (webui2) A session cwd change from elsewhere leaves an open change-directory modal's text alone. BECAUSE: the user's half-typed path is the user's, and an update it did not ask for would overwrite it.
-- (webui2) A web UI title bar's title is drawn to one line with a CSS ellipsis and the store keeps the full title, so the rename editor always opens on the full text and a cancelled edit never renames. BECAUSE: the user required truncation to be non-destructive, and a string cut in code would have put a literal ellipsis into the saved title.
-- (webui2) The web UI renders every ordered list item with the number that was written for it, as text, on both user and assistant entries, and a copy of a list line carries that number. BECAUSE: the browser's list counter renumbered a list that skipped or went backwards, so a model's out-of-order numbered questions were invisible to the user who had to answer them, and the terminal already keeps each item's written number.
-
-- (webui2) The web UI's socket closes a connection only when no bytes have moved for 15 seconds. BECAUSE: a slow link that is delivering must not be treated as a dead browser.
-- (webui2) A page's first reply arrives as three frames: the session lists, the session header, then the transcript tail. BECAUSE: the sidebar and model label are small and must not wait behind the transcript.
-- (webui2) Only the transcript tail and an older page of entries are bulk frames; every other frame is written ahead of them. BECAUSE: a modal's rows must answer promptly even while a transcript is in flight.
+- (webui2) Web Push is self-hosted: jinn generates VAPID keypair at first need, stores it with subscriptions in one endpoint-keyed data-dir file. BECAUSE: no push service needs registration and endpoints are bearer secrets.
+- (webui2) The Notifications permission is requested only from the ☰ menu's Notifications item, which reports granted/blocked/unavailable-on-http. BECAUSE: browsers require a user gesture for the prompt, and http access remains supported.
+- (webui2) Web UI notification has title "jinn", body "Turn finished: <session title>", and no message content. BECAUSE: users want app-sourced banners naming the session and no model output on lock screens.
+- (skills) The jinn-usage skill describes current jinn, rewriting or deleting lines for moved or removed features rather than calling them absent. BECAUSE: Agents consult this user guide for present-tense meta questions, so past descriptions do not help.
+- (webui2) The session rail's square `+` button right of Archive opens New session modal at every time and viewport width. BECAUSE: The rail is where users look for another session, even with no session open.
+- (webui2) On a phone, the web UI drawer closes behind the New session modal.
+- (webui2) Web UI makes every clickable text accent-coloured with desktop hover fill and focus ring, while non-text controls carry drawn cues. BECAUSE: pointer cursor and hover fill are the only signals, and phones lack both.
+- (webui2) Clickables include status bar persona name, context figure, dash MCP section title, and tree summary.
+- (webui2) A dash pin row has a trailing accent `❯`, with its label in page ink. BECAUSE: Accenting a sentence or path label would be heavy, so the arrow names the affordance.
+- (webui2) Status-bar buttons, both kebabs, and dash pin rows get 36px-or-larger short-side tap areas via padding or stretch, not row height. BECAUSE: 21-26px hit boxes are under phone norm and growing a row reflows transcript or rail.
+- (webui2) Tapping the dash's Directory row closes the dash and opens a change-directory modal seeded with the session's cwd. BECAUSE: the dash row alone named the cwd, and one overlay avoids stacking two scrims.
+- (webui2) A change-directory modal is dismissed by Accept, Cancel, backdrop-tap, or Escape.
+- (webui2) The change-directory modal's red/green verdict resolves server-side via terminal cwd popup's shared pure resolver 100 ms after last edit. BECAUSE: browsers cannot probe server's filesystem, one resolver prevents disagreement, and debounce avoids per-keystroke round trips.
+- (webui2) The change-directory modal's Accept requires a current green verdict, and edits mark it stale while the footer keeps showing it. BECAUSE: offering a stale green was ruled out, and clearing the footer per keystroke blinks.
+- (webui2) The change-directory modal drops a verdict reply whose text is not the input's current text. BECAUSE: a fast typer can run two checks, so older replies must not overwrite newer ones.
+- (webui2) The web UI server pushes session cwd changes to every page as its own frame. BECAUSE: the re-discovery event solely announces the write, otherwise only a full snapshot reaches the page.
+- (webui2) The dash's Directory row follows session cwd changes live, including changes made in the TUI.
+- (webui2) A session cwd change from elsewhere leaves an open change-directory modal's text alone. BECAUSE: the half-typed path belongs to the user, and an unasked update would overwrite it.
+- (webui2) Title bar draws CSS-ellipsized line, store keeps full title, so rename editor opens full text and cancelled edit never renames. BECAUSE: truncation must be non-destructive, and cutting strings in code saves a literal ellipsis.
+- (webui2) Web UI renders ordered list items with written numbers as text on user and assistant entries, and copies keep numbers. BECAUSE: Browser counters renumber skipped or backward lists, hiding out-of-order questions, while terminals keep written numbers.
+- (webui2) The web UI socket closes a connection only after 15 seconds of byte inactivity. BECAUSE: a slow link that is delivering must not be treated as a dead browser.
+- (webui2) A page's first reply arrives in three frames: session lists, session header, transcript tail. BECAUSE: the sidebar and model label are small and must not wait behind the transcript.
+- (webui2) The transcript tail and an older entries page are bulk frames, while every other frame is written ahead of them. BECAUSE: a modal's rows must answer promptly even while a transcript is in flight.
 - (webui2) The page waits 45 seconds for an unanswered hello before reconnecting. BECAUSE: a large reply on a slow link can take longer than the old 10 seconds.
-- (webui2) A request unanswered for 2 seconds shows a slow-link banner under the status bar, which clears when the answer lands. BECAUSE: a skeleton that looks broken gives the user no way to tell a slow link from a dead one.
+- (webui2) After 2 seconds unanswered, requests show a slow-link banner under the status bar until answered. BECAUSE: A broken skeleton leaves users unable to distinguish slow links from dead ones.
 - (webui2) A modal whose rows are pending shows a loading state instead of opening empty. BECAUSE: an empty modal reads as broken rather than as waiting.
-- (skills) The jinn-usage skill lists the web UI's hamburger menu by what it holds, with no item's position or grouping. BECAUSE: the menu's layout had been reordered twice in a week and each reorder made a position-specific description wrong.
-- (webui2) A web UI **Reset context** is published as `ResetSessionContext` from the ☰ menu's session band and from every session row's `⋮`, refused on a busy session with the sentence "session is busy — cancel the turn first". BECAUSE: reset is a general context action rather than a bot one, so the web offers it wherever a session is named.
-- (session) `ResetSessionContext` is handled by the session actor, which refuses a busy session, force-excludes every non-pinned entry, persists, and publishes one `ContextOverrideChanged` per changed entry. BECAUSE: one owner keeps the reset from racing a running turn's writes and announces the in-place rewrite the push-only web page needs.
-- (session) The sidebar's `R` publishes `ResetSessionContext` rather than mutating state directly. BECAUSE: one path keeps the terminal and the web from drifting on the reset's guard and persistence.
+- (skills) jinn-usage skill lists the web UI hamburger menu by contents, not item position or grouping. BECAUSE: menu layout changes twice a week and each reorder makes position-specific descriptions wrong.
+- (webui2) **Reset context** publishes `ResetSessionContext` from the ☰ menu's session band and each session row's `⋮`. BECAUSE: reset is a general context action, not bot-specific, appearing wherever a session is named.
+- (webui2) Busy sessions refuse **Reset context** with "session is busy - cancel the turn first".
+- (session) The session actor handles `ResetSessionContext`, refuses busy sessions, force-excludes non-pinned entries, persists, and publishes `ContextOverrideChanged` per changed entry. BECAUSE: one owner prevents turn-write races and announces the in-place rewrite to the push-only page.
+- (session) The sidebar's `R` publishes `ResetSessionContext` rather than mutating state directly. BECAUSE: one path keeps terminal and web from drifting on reset guard and persistence.
 - (bot) A bot's context is reset through the general `ResetSessionContext`, not a bot-specific action. BECAUSE: force-excluding non-pinned entries is not bot-specific functionality.
-- (webui2) The web UI's hamburger menu and every session-row `⋮` carry a Copy session id item that writes the id to the browser's clipboard through `navigator.clipboard`, falling back to a hidden-textarea `execCommand('copy')` when the API is absent or refuses. BECAUSE: the TUI's yank rides a terminal-only clipboard writer, and a LAN bind over http exposes no `navigator.clipboard`, which is a normal way to reach the web UI.
-- (webui2) A web UI copy of a session id is confirmed by an info toast, and a copy that fails on both paths raises an error toast. BECAUSE: the page has no status-bar hint slot, and a click that visibly does nothing reads as a bug.
-- (webui2) The web UI has a full-screen transcript mode, entered from the ☰ menu's session band and left through one floating button at the transcript's top-right corner or Escape. BECAUSE: the user wanted a phone in landscape to read long text with nothing on screen but the transcript.
-- (webui2) In full-screen transcript mode the rail, title bar, status bar, slow-link banner, session status row, composer, and jump buttons are removed from layout, while toasts, modals, and the reconnect and loading overlays still appear over the transcript. BECAUSE: the user chose a pure transcript over the chrome, a refusal or a dropped connection is information the reader needs, and removing the chrome from layout rather than covering it keeps the transcript at the base layer with no new stacking order.
-- (webui2) Full-screen transcript mode is browser view state: the server is told nothing, it survives a session switch, and a page load starts out of it. BECAUSE: it is a reading posture rather than a session fact, and a page that boots with no chrome reads as broken.
-- (webui2) The web UI's ☰ menu lists a Full screen transcript item while a session is active. BECAUSE: the menu is where the actions on the active session live, and the user chose it over a title-bar icon.
-- (skills) The jinn-usage skill's `webui.md` names the full-screen transcript mode's entry, exit button, and Escape, and `ui-map.md` lists the mode's `✕` beside the two jump buttons. BECAUSE: the user asked for the skill to describe the new control, and `ui-map.md` is where a reader asks what an on-screen element is.
-- (webui2) A tool result carrying image attachments renders a thumbnail per attachment inside its disclosure, created only when the disclosure opens, and a tap opens the picture at natural size in a lightbox over the page. BECAUSE: a `read_image` picture is the one the model saw and the user could not, and gating the fetch on expand keeps a session of closed results at zero image bytes.
-- (webui2) The attachment route serves a tool result's bytes exactly as a user entry's. BECAUSE: both live in `entry_blobs` and cross the wire as the same attachment list, so the route had no reason to look inside user entries alone.
-- (stream-rules) The shipped pipe-to-shell guard fires only when a pipe into `sh`/`bash`/`zsh` comes straight from a network fetcher (`curl`, `wget`, `fetch`, `aria2c`, `http`, `https`) in command position, and an escaped `\|` inside a quoted literal never counts as that pipe. BECAUSE: the guard exists for the accidental `curl … | bash` install habit, and the unanchored form interrupted ordinary greps whose alternation named `bash`.
-- (stream-rules) Every shipped command-word guard (the machine-state and machine-hanger rules) anchors its word to the envelope head or a chain operator, and the pipe in that anchor must be preceded by a non-backslash, non-pipe character, so an escaped `\|` inside a quoted grep or regex alternation is never a command separator. BECAUSE: the earlier `[;&|][ \t]+` anchor matched `\| ` inside script content and interrupted ordinary greps that merely named the guarded word.
-- (sidebar) Every floating surface anchored to a sidebar row (task-list preview, session preview, bot reports, and the close-session and archive-tree banners) resolves its anchor through the one document layout the column paints with, so it stays attached to its row across scrolling. BECAUSE: the column is one scrolling document with per-section hidden rows, and an anchor that recomputes the position any other way drifts off its row by exactly the scroll distance past the section's top.
-- (context) The context-size actor debounces every context-affecting event through a 50 ms window and runs one recalculation per burst, and an event landing during a running recalculation schedules exactly one more. BECAUSE: a prune batch publishes one `ContextOverrideChanged` per changed entry, and one full-context assembly per event queued 131 tiktoken passes in front of the session actor's own dispatch ask on the same FIFO service, wedging every session's input and cancel until the ask timed out.
-- (context) The context-assembly service runs `assemble()` and the prune actor runs each worker's `evaluate` on a blocking thread. BECAUSE: both are CPU-bound tiktoken and regex passes over the full history, and inline they starve the runtime workers every other actor shares.
-- (webui2) Setting a session's endpoint route is TUI-only; the web pins the model's default. BECAUSE: the user chose pin-only for the web.
-- (pickers) The endpoint picker and the market's detail mode share one confirm rule: plain routes the session, modified pins the default and routes the session. BECAUSE: a pin is per-model and a route is per-conversation, and one rule keeps a gesture from meaning two things.
-- (pickers) An endpoint row marks the model's pin and the session's route as two separate markers. BECAUSE: a scripted route must be visible on open, and similar filled glyphs were indistinguishable at small fonts.
-- (session) A session's endpoint route is written through the provider actor, after any model switch the same gesture publishes. BECAUSE: the switch is asynchronous, so a synchronous write lands on the previous model.
-- (skills) The jinn-usage skill lists session endpoint routing as TUI-only and names the two row markers in ui-map.md. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
-- (decisions) A decision model answers typed questions with calibrated probabilities instead of prose. BECAUSE: a decision model cannot complete a prompt, so it cannot serve as a chat model.
-- (decisions) jinn treats a decision model as a model kind separate from a chat model. BECAUSE: a chat model cannot return a calibrated distribution, so one picker serving both would offer a choice that cannot work.
-- (decisions) A decision call speaks OpenRouter's question shape: a map of question keys to `noul`, `choice`, or `score`. BECAUSE: the map shape lets a script read an answer by the key it wrote.
-- (decisions) A decision call hits the decisions endpoint, whose URL is derived from the chat base URL's host. BECAUSE: the endpoint sits under `/api/alpha` beside the chat API's `/api/v1`, so it cannot be appended to the chat path.
-- (decisions) A decision call uses the model it names, else the picked decision model in `state.toml`. BECAUSE: a decision call must never fall back to the session's chat model.
-- (decisions) The named or picked decision model is resolved through the provider registry and sent to OpenRouter as the bare slug. BECAUSE: the registry's prefix is not part of OpenRouter's model id.
-- (decisions) A decision call with no named or picked model fails with the chat path's help sentence naming `<leader>sd`. BECAUSE: the no-model case should teach the one way to fix it.
-- (decisions) A refused, missing, or unparseable decision answer is never read as a probability. BECAUSE: a refusal carries no number, and reading it as zero would turn "not answered" into a confident verdict.
-- (decisions) `jinn.llm.decide` returns a refused, missing, or unparseable answer as `{ type = "refusal" }` rather than raising. BECAUSE: a raise would discard the questions that were answered.
-- (decisions) Discovery marks each cached model's output modality. BECAUSE: OpenRouter hides decision models from its default listing, so their kind must be learned from the cache.
-- (decisions) The chat model picker and the OpenRouter model market exclude decision models. BECAUSE: a decision model picked as a chat model fails with an opaque provider error.
-- (decisions) The only decision-model configuration is the picked model, persisted in `state.toml`. BECAUSE: the pick is the whole of the user's intent, so a `jinn.toml` section would be a second source of truth.
-- (keybinds) `<leader>sd` opens the decision-model picker, which writes the picked decision model. BECAUSE: the pick is a global choice rather than a session's, so it sits with the other `<leader>s` pickers.
-- (decisions) The chat model reaches a decision model through the `decide` tool. BECAUSE: a script and a route cannot help a model that wants a verdict mid-turn.
-- (decisions) The `decide` tool renders each answer as a line of text and never renders a refusal as a number. BECAUSE: prose lines are what a model reads, and a refusal rendered as a number reads as a verdict.
-- (keybinds) `<c-r>` on the decision-model picker refreshes the model cache in place. BECAUSE: a never-refreshed cache opens the picker empty.
-- (keybinds) An open picker reflects a refreshed cache without reopening. BECAUSE: a refresh that lands behind a stale list looks like it did nothing.
-- (decisions) Each decision call leaves an `Automated` session node under its caller — the chat session whose `decide` tool ran, the session a script's header names, or top-level for a bare `/decide` — holding the request and the answers, and nothing else — the model, the tokens and the cost are the status bar's to show from the node's ledger row. BECAUSE: a decision cannot be chatted with but can be inspected, the `Automated` node is already jinn's model for script-fired work a user must be able to open, and jinn has no story for the cost of an individual entry.
-- (decisions) A decision call's cost is one `TokenRecord` on its own node, so it rolls into the caller's and the tree's totals through the existing summing. BECAUSE: every cost figure in jinn is summed from per-session ledgers, and a record on the node needs no new aggregation.
-- (decisions) A reply with no `usage` block shows its cost as unknown, never as zero. BECAUSE: "not reported" and "free" are different facts, and a zero would understate every total it rolls into.
-- (decisions) A decision node opens read-only: its input is disabled and a submit is refused. BECAUSE: the node is a record of a call that has ended, and a conversation with a decision model is not a thing jinn can have.
-- (tools) A `decide` tool call inside a turn seeds its node under the chat session through the same ordering `spawn_subagent` uses. BECAUSE: a child created mid-turn must exist before any event that expects it, and that race is already solved once.
+- (webui2) Hamburger menu and every session-row `⋮` carry Copy session id items copying ids via `navigator.clipboard` with hidden-textarea `execCommand('copy')` fallback. BECAUSE: TUI yank rides a terminal-only clipboard writer, and http LAN lacks `navigator.clipboard` for web UI.
+- (webui2) A web UI session id copy is confirmed by an info toast. BECAUSE: the page has no status-bar hint slot and silent clicks read as bugs.
+- (webui2) A web UI session id copy that fails on both paths raises an error toast. BECAUSE: the page has no status-bar hint slot and silent clicks read as bugs.
+- (webui2) Web UI's full-screen transcript mode opens from ☰ menu's session band and closes via one top-right floating button or Escape. BECAUSE: the user wanted a phone in landscape for long-text reading with only the transcript visible.
+- (webui2) Full-screen transcript mode removes rail, title bar, status bar, slow-link banner, session status row, composer, and jump buttons from layout. BECAUSE: the user chose pure transcript and layout removal keeps the base layer without new stacking.
+- (webui2) Toasts, modals, reconnect overlays, and loading overlays still appear over the transcript in full-screen mode. BECAUSE: a refusal or dropped connection is information the reader needs.
+- (webui2) Full-screen transcript mode is browser view state: server-blind, session-persistent, and off at page load. BECAUSE: It is a reading posture, not a session fact, as a chromeless page looks broken.
+- (webui2) The web UI's hamburger menu lists Full screen transcript item for active sessions. BECAUSE: the menu holds active-session actions and the user chose it over a title-bar icon.
+- (skills) The jinn-usage skill's `webui.md` names the full-screen transcript mode's entry, exit button, and Escape. BECAUSE: the user asked for the skill to describe the new control.
+- (skills) The jinn-usage skill's `ui-map.md` lists the full-screen transcript mode's `✕` beside the two jump buttons. BECAUSE: `ui-map.md` is where a reader asks what an on-screen element is.
+- (webui2) Tool results carrying images render one thumbnail per attachment inside a disclosure, created on open. BECAUSE: gating image fetch on expand keeps closed results at zero image bytes.
+- (webui2) Tapping a thumbnail opens its image at natural size in a lightbox over the page. BECAUSE: the `read_image` picture is what the model saw but the user could not see.
+- (webui2) The attachment route serves a tool result's bytes exactly as a user entry's. BECAUSE: both live in `entry_blobs` and share one attachment list, so no user-only lookup is needed.
+- (stream-rules) Shipped pipe-to-shell guard fires only for command-position network fetcher pipes into `sh`, `bash`, or `zsh`. BECAUSE: The guard targets accidental `curl | bash` installs and unanchored ordinary greps with `bash` alternation.
+- (stream-rules) Network fetchers include `curl`, `wget`, `fetch`, `aria2c`, `http`, and `https`.
+- (stream-rules) An escaped `\|` inside a quoted literal never counts as a pipe.
+- (stream-rules) Every shipped command-word guard anchors its word to an envelope head or chain operator.
+- (stream-rules) Guard pipe anchors require a preceding non-backslash non-pipe character, so escaped `\|` in quoted grep/regex is never a command separator. BECAUSE: An earlier `[;&|][ \t]+` anchor matched `\| ` inside scripts, interrupting ordinary greps naming the guarded word.
+- (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
+
+- (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context, skills block.
+- (context) After the skills block, context assembly adds current date and working directory unless env chrome is omitted.
+- (context) Context assembly omits empty sections. BECAUSE: every section is content-driven except the two harness-authored tail lines.
+- (context) A session that omits env chrome with nothing else assembles an empty system prompt. BECAUSE: the flag is the one way to ask for a literally empty prompt.
+- (context) A session's `bare_system_prompt` flag persists with the session, so reloads assemble the same system prompt. BECAUSE: a prompt-affecting property held only in memory silently changes the prompt on reload.
+- (session) Sessions carry no automation flag.
+- (session) Session identity is a persisted origin enum with values user, fork, subagent, bot, and automated. BECAUSE: a script-spawned `/run` inside a session is neither user nor bot, needing its own kind.
+- (session) Session tree structure is linked via `parent_session`.
+- (session) `automated` sessions are provenance only: completion reports to the `/run` caller, not the parent session. BECAUSE: bots are the parent-interaction primitive and one-shot provider calls say nothing to sessions.
+- (prompts) `#plan` and `#goal` limit dialogue to seven one-sentence questions with one-sentence options, refusing an eighth. BECAUSE: Asking is cheap but answering is costly, while unbounded dialogues reach twenty derivable questions.
+- (prompts) `#plan` and `#goal` decide open questions at the cap, marking them `agent` in Decision Ledger. BECAUSE: the ledger separates user decisions from agent inferences, keeping cap decisions visible, not hidden assumptions.
+- (prompts) A record contradiction is raised in `#plan` and `#goal` regardless of the question budget. BECAUSE: the Record preamble makes a contradiction a stop condition, which outranks the budget.
+- (theme) The `[automated]` tag and its yellow are a theme key, `automated_fg`, beside `bot_fg` and `subagent_fg`. BECAUSE: A hard-coded yellow cannot be themed.
+- (theme) The TUI sidebar shows the color alone. BECAUSE: The TUI sidebar stays color-only by the rule that keeps bot and subagent rows clean.
+- (theme) The web UI list and both transcript surfaces show the tag in each kind's color. BECAUSE: The web UI list names every kind the same way.
+- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Luau `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag agents would forget.
+- (tools) Bash exports the launching instance's remote listener port as `JINN_PORT`, and Luau's `http` resolves bare paths like `"/run"` against `JINN_PORT`. BECAUSE: a script cannot learn its own instance otherwise.
+- (tools) With no port, bare paths are script errors naming the fix, not newest-instance guesses. BECAUSE: two instances make the newest registry row wrong, so default must be exact or refuse.
+- (tools) `jinn.llm.request` makes requests via instance's `/run`, raises on failures, returns reply text and session id, passes all `/run` knobs unchanged. BECAUSE: Host knows instance and session, so HTTP is redundant and one failure model yields replies.
+- (tools) `jinn.http.request` has a default 120-second per-request timeout, `0` disables it, `--timeout` is the outer watchdog. BECAUSE: network waits are not script compute, and slow requests must not hit a loop budget.
+- (tools) A Luau script's `--timeout` counts compute only, while blocking `http.request` or `jinn.llm.request` calls extend the deadline and later compute counts. BECAUSE: Watchdog VM instruction interrupt can't reach blocking calls, so scripts die next instruction after reply.
+- (persona) The shipped `empty` persona is frontmatter and a one-line `<compaction>` block. BECAUSE: The persona name is the authority, so a bodyless file asks for the bare model.
+- (persona) A session bound to `empty` lacks a `<persona>` block and uses generic summary instructions. BECAUSE: A non-empty block means no special case for an empty block.
+- (persona) "no persona" is a name you select, not a state to configure.
+- (session) A session opt-out of environment discovery makes session-init write neither `_static.md` nor context files like cwd's `AGENTS.md` into the session. BECAUSE: from-scratch provider call avoids project context, and session opt-out lets one worker decide both writes.
+- (remote) The remote slice's `/send` is strictly delivery into a live session and refuses bot targets. BECAUSE: `/send` must not bypass tell_session's bot composition.
+- (remote) Remote slice's `/run` is the only external path creating a session from the request profile, never active, archived on completion. BECAUSE: A full provider request needs the session as a primitive without disturbing the user's view.
+- (remote) A `POST /run` request requires `prompt` and `model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) Absent tools, skills, MCP servers, persona, `_static.md`, and context files each mean none. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) The run session omits env chrome, so date and cwd are left out. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
+- (remote) Run cwd resolves to its `cwd` knob, else named parent session's cwd, else instance's own. BECAUSE: a run needs the caller's cwd and cannot otherwise name it.
+- (remote) Run endpoint resolves to the `endpoint` knob, else the model's pin. BECAUSE: a run needs the route the model already takes and cannot otherwise name it.
+- (session) Session endpoint uses the model's pinned default unless a persisted session override wins each turn. BECAUSE: Per-model defaults must not re-route sessions that chose a route on reload or config change.
+- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: Routing tags are OpenRouter's vocabulary, so live-list validation avoids silent pin fallback.
+- (remote) A model whose provider has no endpoints refuses the `endpoint` knob outright. BECAUSE: Only live-list validation is honest, so refuse the knob when no list exists.
+- (remote) `jinn remote endpoints <model>` lists routing tags line-by-line from the same endpoint list `/run` validates against, marking the pinned one. BECAUSE: Tags come only from the live list, and scripts need commands, not visual pickers.
+- (remote) A `POST /run` session is automated with `parent_session` from the `X-Jinn-Session` header's session, or none. BECAUSE: the calling session is transport metadata only the host knows, so provenance rides the request.
+- (remote) `POST /run` by a persona with no `<compaction>` block returns 400 naming the persona. BECAUSE: a run has no user to catch fallback, so blockless personas are blockers not downgrades.
+- (remote) A `POST /run` applies `NameFilter` mode+globs to tools/skills and always withholds `conclude`, `notify_parent`, `spawn_subagent`, `load_bot`. BECAUSE: `POST /run` is a provider call, not an agent, so four tools need session trees.
+- (remote) At terminal `TurnCompleted`, a `/run` reply is the last history entry's text with the outcome. BECAUSE: the session actor is the one authority on how a turn ended.
+- (remote) A `/run` timeout cancels the turn and answers 504 with the partial text. BECAUSE: a script holding a connection needs a bounded wait.
+- (skills) The `jinn-usage` skill description names luau scripts, Lua, batch processing, automation, and `POST /run` as triggers. BECAUSE: skill surfacing shows only this description, so unmatched asks never load the skill.
+- (compaction) The system prompt carries no compaction instructions. BECAUSE: The fold-kept message's persona `<compaction>` block carries per-fold, persona-neutral guidance as the only recap source.
+- (compaction) Model recap rides back after compaction in a fixed frame including summary, permanently pinned chat entries, and a continue-session prompt.
+- (webui2) **Teardown + archive** are unconfirmed in the ☰ menu's current-session band and every row's `⋮`. BECAUSE: Parity with the row menu's unconfirmed twin prevents one gesture on two doors drifting.
+- (webui2) A Web UI market row detail page carries the model's endpoints and a popout link. BECAUSE: Detail-before-commit avoids accidental switches.
+- (webui2) A market row detail page's "Use this model" on an endpoint row pins that endpoint. BECAUSE: The endpoint pin is the TUI detail mode's reason to exist.
+- (webui2) Subagents, bots, or automated sessions on Idle record no settle time and push no banner, so rows never mark gold. BECAUSE: Those origins are automation not user-typed, and `parent-completed` bots would otherwise notify each parent turn.
+- (context) The context-size actor debounces context-affecting events 50 ms, recalculates once per burst, and schedules one extra recalculation per mid-recalculation event. BECAUSE: Prune batches publish per-entry `ContextOverrideChanged`. 131 tiktoken passes queue, wedging input and cancel until timeout.
+- (context) Context-assembly service and prune actor run `assemble()` and each worker's `evaluate`, respectively, on blocking threads. BECAUSE: Both are CPU-bound tiktoken and regex passes over full history, starving shared runtime workers inline.
+- (webui2) Only the TUI sets a session's endpoint route, while the web pins the model's default. BECAUSE: the user chose pin-only for the web.
+- (pickers) Endpoint picker and market's detail mode share one confirm rule: plain routes session, modified pins default and routes session. BECAUSE: pins are per-model, routes per-conversation, so one rule keeps gestures unambiguous.
+- (pickers) An endpoint row marks the model's pin and session's route with two separate markers. BECAUSE: a scripted route must show on open and similar filled glyphs blur at small sizes.
+- (session) The provider actor writes a session's endpoint route after each model switch gesture publishes. BECAUSE: the switch is asynchronous, so a synchronous write lands on the previous model.
+- (skills) The jinn-usage skill lists session endpoint routing as TUI-only. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
+- (skills) The jinn-usage skill names the two row markers in ui-map.md.
