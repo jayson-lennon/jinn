@@ -334,6 +334,12 @@ fn build_child(
         p.tool_filter = Some(child_filter);
         p.skill_filter.clone_from(&profile.skill_filter);
     }
+    // The parent's per-session routing choices travel with the task: a child
+    // spawned from a session that picked its own endpoint or decision model
+    // runs on the same ones, and a parent following the seed leaves the child
+    // following it too.
+    child.set_endpoint_override(parent.endpoint_override().map(ToOwned::to_owned));
+    child.set_decision_model_override(parent.decision_model_override().map(ToOwned::to_owned));
     child.set_cwd(parent.cwd().clone());
     // Subagents inherit the parent's project association (stamped at the
     // parent's creation; the child's cwd may differ but the project does not).

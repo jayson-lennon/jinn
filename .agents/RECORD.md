@@ -1598,4 +1598,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) A new session's persona comes from the seed persona, not the active session's. BECAUSE: inheriting the active session made every per-session persona tweak the next session's start.
 - (session) A session's decision model is its own override when set, else the seed. BECAUSE: a per-session decider must not move every session's decider.
 - (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
+- (session) A subagent or bot copies its parent's endpoint route and decision model override at spawn. BECAUSE: a child runs the parent's task, so it takes the parent's routing choices.
 - (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.
