@@ -11,6 +11,8 @@
 - (webui) Subagents, bots, and scripted `/run` sessions no longer raise notifications or mark their rows gold
 - (decisions) Add decision models: typed yes/no, pick-one, and on-a-scale questions answered with calibrated probabilities, served by OpenRouter.
   - `<leader>sd` picks the default decision model (`<c-r>` refreshes the list in place), `jinn.llm.decide` asks from a script, `POST /decide` asks over curl, and the `decide` tool lets the model ask mid-turn.
+  - Decision model requests are made through `Automated` sessions for auditing purposes.
+- (pickers) Add decision model picker under `<leader>sd`
 
 ## 2026-12-01 v1.36.0
 
