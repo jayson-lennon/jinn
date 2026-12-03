@@ -325,7 +325,8 @@ dashboard row names the new port.
   the `cwd` knob when given, else the parent session's cwd when the
   request names a parent, else the instance's own — because a
   file-reading run needs a directory and cannot otherwise name one.
-  (`model` is the one required field, because there is no "no model".)
+  `model` and `endpoint` are the two it takes from the caller first: the
+  session's own model and route when the request names neither.
 - **A run's tool filter is always concrete.** Even with no `--tools`, the
   run carries an explicit allow-nothing filter holding the four withheld
   names, so the result is the same from every starting point.

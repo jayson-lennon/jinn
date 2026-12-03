@@ -159,11 +159,13 @@ OpenRouter model market, stream rules. One popup each; keys and the full table l
 `pickers-and-search.md`. Picker footers show a context-cost figure where it
 applies.
 
-The endpoint picker's rows — and each endpoint row of the model market's
-detail mode — lead with two markers: a `★` on the model's seeded endpoint and
-a `●` on the endpoint the active session routes through. A row can carry both.
-The endpoint picker's status line names each by name: `Seed:` for the seed,
-`Session:` for the route.
+Every picker's rows — model, persona, reasoning effort, decision model,
+endpoint, and the model market — lead with the same two markers: a `★` on
+the seed (what new sessions start from) and a `●` on the value the active
+session uses. A row can carry both. Each picker's status line names each:
+`Seed:` and `Session:`. In the model market the markers lead the MODEL
+column and sit in the detail page's title beside the model's name; in detail
+mode the ENDPOINT column marks the seeded endpoint and the session's route.
 
 ## Web UI layout
 
@@ -250,6 +252,7 @@ fixed column drawn here, and the `#` button goes away.
 | Session cwd | Status bar, line 1 |
 | "Working…" / queue count / session kind | Streaming indicator row |
 | Which OpenRouter endpoint a session uses / the model's seeded endpoint | The endpoint picker (`<leader>sE`): `★` is the seed, `●` is this session's route; its status line names both (`Seed:`, `Session:`) |
+| Which model / persona / reasoning effort / decision model is the seed, and which this session uses | That picker (`<leader>sm`, `se`, `sr`, `sd`): `★` is the seed, `●` is this session's value; its status line names both (`Seed:`, `Session:`). The model market (`<leader>so`) marks the same two in its MODEL column |
 | Yank / hint messages ("yanked …") | Status bar, line 2 right side |
 | Token-density strip / the `>` arrow | Minimap column |
 | The colored vertical line | Border column (focus accent) |

@@ -622,16 +622,18 @@ UI, say it is TUI-only and name the surface that has it.
 - **Steer mode.** The TUI's `<s-enter>` steers a running turn. On the
   web a send while working queues; to steer, cancel and send.
 - **Routing a session through an OpenRouter endpoint.** The TUI's endpoint
-  picker `<enter>` (and the model market's detail mode) sets a route for this
-  session only. The web's **Use this model** on an endpoint row seeds the
-  model's endpoint for new sessions instead.
+  picker and the model market's detail page set a route for this session
+  (`<enter>`) or seed it for new sessions too (`<c-enter>`). The web's
+  **Use this model** on an endpoint row switches the session and seeds the
+  endpoint; there is no session-only key.
 - **The `@path` and `/command` input tokens.** The TUI's chat input expands
   them. The web composer sends that text verbatim and attaches a file
   through the `+` button. The `#prompt` token works on both — see
   **Prompt templates** above.
 - **Model alloys and the reasoning-effort picker.** The TUI's model picker
   carries them. The web's model market seeds an endpoint: **Use this model**
-  seeds the highlighted one, and the Default row clears the seed.
+  switches the session to the model and seeds the highlighted endpoint, and
+  the Default row clears the seed.
 - **Creating, configuring, saving, and re-running a bot.** The TUI's
   `b`, `B`, `P`, the saved-bots picker, and `G` do them ([bots.md](bots.md)).
   The web shows a bot's row and transcript and resets its context with

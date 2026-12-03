@@ -24,10 +24,14 @@ across launches.
 pricing and performance columns. ECI (Epoch Capabilities Index, from Epoch
 AI — a snapshot bundled at build time) and VALS (Vals Index, from Vals AI —
 fetched live on open and cached on disk) are the performance columns. `l`/`h`
-cycle the sort column, `s` reverses it, `<enter>` switches the session to the
-highlighted model (in detail mode it also routes the session through the
-highlighted endpoint; `<c-enter>` also seeds the model and that endpoint for
-new sessions), `m`
+cycle the sort column, `s` reverses it. On a table row `<enter>` drills into
+the model's detail page, and `<c-enter>` switches the session to it and seeds
+it for new sessions. In detail mode `<enter>` switches the session to the
+model and routes it through the highlighted endpoint, and `<c-enter>` also
+seeds the model and that endpoint. The MODEL column leads with the same two
+markers as the model picker — `★` on the seed model, `●` on the one this
+session uses — and the detail page's title carries them beside the model's
+name. `m`
 toggles the pricing mix, `O` opens the highlighted model's openrouter.ai page
 in your OS default browser (in detail mode it opens the drilled-in model's page),
 `<c-r>` refetches everything, `?` shows the help card.
@@ -41,8 +45,8 @@ columns), one line on a wide screen. The header is the sort control (tap
 to sort, tap again to reverse; PROJ ascending by default), **mix** toggles
 the fixed vs the session tree's measured mix, **⟳** refreshes, and a row's
 detail page carries its endpoints, a ⧉ popout to the model's openrouter.ai
-page, and **Use this model** — which seeds the highlighted endpoint for new
-sessions, as the TUI's detail-mode `<c-enter>` does for the endpoint. See [Web UI](webui.md).
+page, and **Use this model** — which switches the session to the model and
+seeds the highlighted endpoint for new sessions. See [Web UI](webui.md).
 
 ## Reasoning effort
 

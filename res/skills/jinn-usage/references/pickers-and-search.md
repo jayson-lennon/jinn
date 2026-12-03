@@ -59,12 +59,14 @@ highlights:
 - **Model market** (`<leader>so`): searchable table of OpenRouter's catalog
   with per-model performance columns — ECI (Epoch AI, bundled snapshot) and
   VALS (Vals Index, fetched live and cached). Sort with `l`/`h` (cycles
-  PROJ → IN → OUT → CACHE → ECI → VALS → MODEL), reverse with `s`, `<enter>`
-  switches this session in detail mode and routes it, `<enter>` on a table
-  row drills into it, `<c-enter>` in detail mode also seeds the model and
-  endpoint for new sessions, `O` opens the highlighted model's openrouter.ai page
-  in your OS default browser. A row with no score for a column shows `#`
-  there.
+  PROJ → IN → OUT → CACHE → ECI → VALS → MODEL), reverse with `s`. On a table
+  row `<enter>` drills into the model and `<c-enter>` switches to it and seeds
+  it; in detail mode `<enter>` switches this session and routes it, and
+  `<c-enter>` also seeds the model and endpoint for new sessions. The MODEL
+  column leads with `★` on the seed model and `●` on this session's, and the
+  detail page's title carries the same markers. `O` opens the highlighted
+  model's openrouter.ai page in your OS default browser. A row with no score
+  for a column shows `#` there.
 - **Tool / Skill**: `<Tab>` toggles the highlighted entry on/off for this
   session. Toggles are per-session and persist for the session; the
   `tool_filter` / `skill_filter` defaults in `jinn.toml` stay as written.

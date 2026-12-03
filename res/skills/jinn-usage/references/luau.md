@@ -171,7 +171,7 @@ means _none of that thing_.
 
 | Knob               | Adds                                                                                                | Shape                                           |
 | ------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `model`            | **Required.** An expanded `provider/model` id or an alias                                           | `"zai/glm-5.3-flash"`                           |
+| `model`            | This run's model: an expanded `provider/model` id or an alias. Absent = the calling session's model, else the seed | `"zai/glm-5.3-flash"`              |
 | `tools`            | The tools the run may use, as a `[tools.tool_filter]` filter                                        | `{"mode":"allow","names":["read","grep"]}`      |
 | `skills`           | The skills it may load, same shape                                                                  | `{"mode":"allow","names":["rust-programming"]}` |
 | `mcp`              | Configured `[mcp.<name>]` servers to enable                                                         | `["github"]`                                    |
