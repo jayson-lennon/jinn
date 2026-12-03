@@ -2756,6 +2756,7 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
     // Given a dash push carrying every figure, tree included.
     let msg = ServerMsg::SessionStats(Box::new(SessionStatsBody {
         session_id: SessionId::new(),
+        is_record: false,
         cwd: "~/code".to_owned(),
         cache_hit_percent: Some(90),
         tokens_sent: "17.0k".to_owned(),
@@ -2779,6 +2780,7 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
         serde_json::json!({
             "type": "session_stats",
             "session_id": json_of(&back)["session_id"],
+            "is_record": false,
             "cwd": "~/code",
             "cache_hit_percent": 90,
             "tokens_sent": "17.0k",
@@ -2808,6 +2810,7 @@ fn server_session_stats_carries_an_absent_tree_as_null() {
     // Given a dash push for a lone session, with no tree and no cache hits.
     let msg = ServerMsg::SessionStats(Box::new(SessionStatsBody {
         session_id: SessionId::new(),
+        is_record: false,
         cwd: "~/code".to_owned(),
         cache_hit_percent: None,
         tokens_sent: "0".to_owned(),
@@ -2826,6 +2829,61 @@ fn server_session_stats_carries_an_absent_tree_as_null() {
     // Then both absent figures are explicit nulls the page can test.
     assert_eq!(json["tree"], serde_json::Value::Null);
     assert_eq!(json["cache_hit_percent"], serde_json::Value::Null);
+}
+
+#[rstest]
+#[test]
+fn a_decision_records_stats_frame_says_it_is_a_record() {
+    // Given a stats frame for a decision record.
+    let msg = ServerMsg::SessionStats(Box::new(SessionStatsBody {
+        session_id: SessionId::new(),
+        is_record: true,
+        cwd: "~/code".to_owned(),
+        cache_hit_percent: None,
+        tokens_sent: "286".to_owned(),
+        tokens_received: "21".to_owned(),
+        context_label: String::new(),
+        cost: "$0.00001".to_owned(),
+        turn_count: 0,
+        working: "00:00:00".to_owned(),
+        model: "(typesafe)/jev-1.14-20261014 <t>".to_owned(),
+        tree: None,
+    }));
+
+    // When it is serialized.
+    let json = serde_json::to_value(&msg).expect("session stats serialize");
+
+    // Then the frame carries the flag the page branches on.
+    assert_eq!(json["is_record"], serde_json::Value::Bool(true));
+}
+
+#[rstest]
+#[test]
+fn an_older_servers_stats_frame_without_the_flag_reads_as_a_conversation() {
+    // Given a stats frame from a server that predates `is_record`.
+    let json = serde_json::json!({
+        "type": "session_stats",
+        "session_id": SessionId::new(),
+        "cwd": "~/code",
+        "cache_hit_percent": null,
+        "tokens_sent": "17.0k",
+        "tokens_received": "5.0k",
+        "context_label": "50.0%/200k",
+        "cost": "$0.01900",
+        "turn_count": 3,
+        "working": "01:02:03",
+        "model": "(openrouter)/m <t>",
+        "tree": null
+    });
+
+    // When the page reads it.
+    let msg: ServerMsg = serde_json::from_value(json).expect("the frame deserializes");
+
+    // Then it is a conversation: absent means not a record.
+    let ServerMsg::SessionStats(body) = msg else {
+        unreachable!("the frame's own tag names a session_stats message");
+    };
+    assert!(!body.is_record);
 }
 
 #[rstest]

@@ -22,6 +22,7 @@ export function applySessionStats(
 ): void {
   if (!belongsToViewedSession(store, msg.session_id)) return;
   const stats = {
+    is_record: msg.is_record === true,
     cwd: msg.cwd,
     cache_hit_percent: msg.cache_hit_percent,
     tokens_sent: msg.tokens_sent,

@@ -8352,6 +8352,46 @@ fn opening_a_dash_makes_the_next_tick_push_the_full_statistics() {
 
 #[rstest::rstest]
 #[test]
+fn a_decision_records_stats_frame_says_it_is_a_record() {
+    // Given a connected page whose dash opens, with a decision node active.
+    let h = harness();
+    let (mut inbox, _connection) = dash_page(&h);
+    let node = decision_node(&active_id(&h.state));
+    let node_id = node.session_id().clone();
+    h.state.write().session.insert(node);
+    h.state.write().session.set_active(node_id.clone());
+    let _ = actions::dash_open(&h.handle);
+
+    // When a tick runs.
+    crate::outbound::flush(&h.handle);
+
+    // Then the frame describes the node and says it is a record.
+    let frames = drain(&mut inbox);
+    let body = one_stats(&frames).expect("one session_stats frame");
+    assert_eq!(body.session_id, node_id);
+    assert!(body.is_record);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_chat_sessions_stats_frame_is_not_a_record() {
+    // Given a connected page whose dash opens, with a chat session active.
+    let h = harness();
+    let (mut inbox, _connection) = dash_page(&h);
+    push(&h.state, ChatEntry::user("hello"));
+    let _ = actions::dash_open(&h.handle);
+
+    // When a tick runs.
+    crate::outbound::flush(&h.handle);
+
+    // Then the frame says it is a conversation.
+    let frames = drain(&mut inbox);
+    let body = one_stats(&frames).expect("one session_stats frame");
+    assert!(!body.is_record);
+}
+
+#[rstest::rstest]
+#[test]
 fn an_open_dash_is_pushed_again_only_when_a_figure_changed() {
     // Given an open dash that has already received its statistics.
     let h = harness();

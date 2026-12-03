@@ -329,6 +329,10 @@ export interface TreeStats {
 /** Every figure the terminal status bar shows for the session, pre-formatted.
  *  The wire frame adds `session_id`; the page keeps only the figures. */
 export interface SessionStats {
+  /** `true` for a decision record: the page shows only the tokens, the
+   *  cost and the model, the terminal bar's own rule. Absent from an older
+   *  server's frame, which reads as a conversation. */
+  is_record?: boolean;
   cwd: string;
   cache_hit_percent: number | null;
   tokens_sent: string;

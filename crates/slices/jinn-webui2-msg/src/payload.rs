@@ -1095,6 +1095,13 @@ pub struct SessionStatsBody {
     /// The session the figures describe, so a page that has switched
     /// sessions drops a late frame.
     pub session_id: SessionId,
+    /// `true` for a decision record, whose line carries only the tokens,
+    /// the cost and the model — the terminal bar's own rule. A record has
+    /// no context in use, no turns and no working time, so the page hides
+    /// those rows. Serde-defaulted: an older server's frame reads as a
+    /// conversation.
+    #[serde(default)]
+    pub is_record: bool,
     /// The working directory, shortened as the terminal shows it.
     pub cwd: String,
     /// The cache-hit percentage; absent when no measured turn reported a

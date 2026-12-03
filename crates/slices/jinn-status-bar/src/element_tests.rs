@@ -574,6 +574,76 @@ fn render_shows_turn_count_with_history() {
     assert!(row.contains("\u{21BB}4"));
 }
 
+/// A state whose active session is a decision record: automated, its first
+/// entry a `decide` tool call, carrying the call's real ledger row.
+fn state_with_decision_record() -> AppState {
+    let mut state = AppState::default_with_scope_focus();
+    let session = state.active_session_mut();
+    session.set_origin(jinn_session_msg::SessionOrigin::Automated);
+    session.push_entry(jinn_kernel::protocol::ChatEntry::tool_call(
+        "tc_1", "decide", "{}",
+    ));
+    session.push_decision_cost(
+        Some(jinn_core_types::DecisionUsage {
+            input_tokens: 286,
+            output_tokens: 21,
+            cost: Some(0.000_012),
+            upstream_cost: None,
+        }),
+        "typesafe/jev-1.14-20261014",
+    );
+    state
+}
+
+#[rstest::rstest]
+fn render_shows_tokens_and_cost_for_a_decision_record() {
+    // Given a state whose active session is a decision record.
+    let mut element = StatusBarElement;
+    let state = state_with_decision_record();
+
+    // When rendering.
+    let terminal = render_element(&mut element, &state, 80, 2);
+    let buffer = terminal.backend().buffer().clone();
+    let row = buffer_row(&buffer, 1, 80);
+
+    // Then the line carries the call's tokens and cost, and the model.
+    assert!(row.contains("\u{2191}286 \u{2193}21 $0.00001"), "{row:?}");
+    assert!(row.contains("(typesafe)/jev-1.14-20261014"), "{row:?}");
+}
+
+#[rstest::rstest]
+fn render_shows_no_turn_count_for_a_decision_record() {
+    // Given a state whose active session is a decision record.
+    let mut element = StatusBarElement;
+    let state = state_with_decision_record();
+
+    // When rendering.
+    let terminal = render_element(&mut element, &state, 80, 2);
+    let buffer = terminal.backend().buffer().clone();
+    let row = buffer_row(&buffer, 1, 80);
+
+    // Then the line has no turn glyph and no working time: a record takes no turns.
+    assert!(!row.contains('\u{21BB}'), "{row:?}");
+    assert!(!row.contains("00:00"), "{row:?}");
+}
+
+#[rstest::rstest]
+fn render_shows_no_context_figure_for_a_decision_record() {
+    // Given a state whose active session is a decision record.
+    let mut element = StatusBarElement;
+    let state = state_with_decision_record();
+
+    // When rendering.
+    let terminal = render_element(&mut element, &state, 80, 2);
+    let buffer = terminal.backend().buffer().clone();
+    let row = buffer_row(&buffer, 1, 80);
+
+    // Then the line has no context figure: nothing a chat turn would measure.
+    // A figure is `used/max` or `pct%/max`; the model is the only `/` left.
+    assert!(!row.contains("/???"), "{row:?}");
+    assert!(!row.contains('%'), "{row:?}");
+}
+
 #[rstest::rstest]
 fn render_turn_count_skips_tool_loop_intermediates() {
     // Given a state with a tool-loop conversation.
