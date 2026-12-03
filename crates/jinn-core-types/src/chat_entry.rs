@@ -125,6 +125,11 @@ impl AttachmentOutcome {
 }
 
 /// A single entry in the chat history.
+/// The text every Freehand status footer begins with. The footer is the
+/// one line the harness appends per round; it is not a turn, and the
+/// previous one is retired when the next is written.
+pub const STATUS_FOOTER_PREFIX: &str = "[harness] ";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatEntry {
     /// Unique identifier for this entry.
@@ -508,6 +513,15 @@ impl ChatEntry {
     /// Whether this entry is pinned to the context.
     pub fn is_pinned(&self) -> bool {
         self.pin_position.is_some()
+    }
+
+    /// Whether this entry is the harness's Freehand status footer — the one
+    /// status line written after each round, and retired when the next is
+    /// written. It rides as a `User` entry so it reaches the provider and
+    /// the editable transcript, but it is not a turn.
+    #[must_use]
+    pub fn is_status_footer(&self) -> bool {
+        matches!(&self.kind, ChatEntryKind::User { display, .. } if display.starts_with(STATUS_FOOTER_PREFIX))
     }
 
     /// Whether this entry will be included in the assembled LLM prompt.

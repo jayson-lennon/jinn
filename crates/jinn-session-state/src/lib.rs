@@ -50,6 +50,7 @@ pub use fields::{
     SessionLifecycleLocationFields, SessionProfile, SessionStorageFields, default_cwd,
     default_persist, default_prep_mode,
 };
+pub use jinn_core_types::chat_entry::STATUS_FOOTER_PREFIX;
 pub use read_projection::SessionReadProjection;
 pub use runtime::{SessionCoreEphemeral, SessionUi};
 pub use session_map::{SessionLoadGuard, SessionMap};
@@ -58,4 +59,4 @@ pub use snapshot::{SessionRevision, SessionSnapshot, SessionSnapshotMetadata};
 pub use token_stats::aggregate_session_stats;
 pub use tree_aggregate::{FrozenTreeNode, aggregate_tree_stats, find_tree_root};
 pub use tree_projection::{snapshot_frozen_node, snapshot_frozen_node_from_snapshot};
-pub use turn_count::compute_turn_count;
+pub use turn_count::{compute_turn_count, turn_count_excluding_footers};

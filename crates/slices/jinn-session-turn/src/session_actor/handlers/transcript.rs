@@ -121,15 +121,21 @@ impl SessionPersistenceActor {
         super::super::helpers::emit_history_appended(self.bus(), session_id).await;
     }
 
-    /// Appends the one-line status footer for Freehand sessions.
+    /// Writes the one-line status footer for Freehand sessions: the previous
+    /// footer is retired first, so the context carries exactly one — the
+    /// meter's current reading, not a tape of past ones. The turn index
+    /// excludes footers, which are not turns.
     pub(in crate::session_actor) fn append_status_footer(&self, session_id: &SessionId) {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
             if !session.profile().freehand {
                 return;
             }
-            let turn =
-                jinn_session_state::compute_turn_count(session.history(), session.fork_ordinal());
+            let _ = session.edit_history().remove_status_footers();
+            let turn = jinn_session_state::turn_count_excluding_footers(
+                session.history(),
+                session.fork_ordinal(),
+            );
             let context_tokens = session.context_size().unwrap_or_default();
             let totals = TokenTotals::from_ledger(session.token_ledger());
             let elapsed_min = session.token_ledger().first().map_or(0, |record| {
@@ -542,17 +548,47 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn continuation_appends_the_status_footer() {
-        // Given a Freehand session with no edit.
+    async fn continuation_appends_exactly_one_status_footer() {
+        // Given a Freehand session that already carries a stale footer.
         let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
         let (session_id, _path) = seeded(&state, &dir);
+        state.write().active_session_mut().push_entry(ChatEntry::user(
+            "[harness] turn 1 | context 10 tokens | total in 0 (cached 0) out 0 | 0 min elapsed",
+        ));
 
-        // When the continuation runs its adoption step.
+        // When the continuation writes the footer.
         actor.adopt_transcript_edit(&session_id).await;
 
-        // Then the last entry is the one-line footer.
+        // Then exactly one footer is in context — the stale one was retired.
+        let history = state.read().session.active_session().history().to_vec();
+        let footers: Vec<&ChatEntry> = history
+            .iter()
+            .filter(|entry| entry.is_status_footer())
+            .collect();
+        assert_eq!(footers.len(), 1, "got {:?}", texts(&history));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn footer_turn_index_is_not_inflated_by_footers() {
+        // Given a Freehand session with two real user turns and one stale
+        // footer already in context (the seeded tool loop plus a user turn).
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, _path) = seeded(&state, &dir);
+        state.write().active_session_mut().push_entry(ChatEntry::user(
+            "[harness] turn 1 | context 10 tokens | total in 0 (cached 0) out 0 | 0 min elapsed",
+        ));
+        state
+            .write()
+            .active_session_mut()
+            .push_entry(ChatEntry::user("second"));
+
+        // When the continuation writes the footer.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the footer's turn index counts only the real turns.
         let history = state.read().session.active_session().history().to_vec();
         let last = texts(&history).pop().expect("a footer");
-        assert!(last.starts_with("[harness] turn "), "got {last:?}");
+        assert!(last.starts_with("[harness] turn 2 |"), "got {last:?}");
     }
 }
