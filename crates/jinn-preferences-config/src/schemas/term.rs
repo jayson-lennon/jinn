@@ -53,8 +53,9 @@ pub struct InteractiveTermPrefs {
     /// Milliseconds of output silence before a blocking call returns.
     #[serde(default = "default_settle_quiet_ms")]
     pub settle_quiet_ms: u64,
-    /// Hard cap (ms) on any single settle wait, for programs that never
-    /// stop repainting (htop, btop).
+    /// Default cap (ms) on a single settle wait, for programs that never stop
+    /// repainting (htop, btop). Applied when a tool call supplies no
+    /// `settle_time_ms`; a call's own value is honored with no ceiling.
     #[serde(default = "default_settle_max_wait_ms")]
     pub settle_max_wait_ms: u64,
 }

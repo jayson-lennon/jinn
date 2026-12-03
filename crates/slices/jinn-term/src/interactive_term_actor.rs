@@ -137,13 +137,26 @@ impl InteractiveTermActor {
         Duration::from_millis(self.config.read::<InteractiveTermPrefs>().settle_quiet_ms)
     }
 
-    /// The hard cap for a settle wait, read live.
-    fn settle_cap(&self) -> Duration {
+    /// The configured default settle cap, read live.
+    ///
+    /// Used only when an ask arrives without a cap of its own; a caller's
+    /// value is honored as-is, with no ceiling.
+    fn settle_default_cap(&self) -> Duration {
         Duration::from_millis(
             self.config
                 .read::<InteractiveTermPrefs>()
                 .settle_max_wait_ms,
         )
+    }
+
+    /// The cap for one settle wait: the ask's own, or the configured default
+    /// when the ask carries none.
+    fn settle_cap_for(&self, asked: Duration) -> Duration {
+        if asked.is_zero() {
+            self.settle_default_cap()
+        } else {
+            asked
+        }
     }
 }
 
@@ -228,7 +241,7 @@ impl InteractiveTermActor {
 enum SettleReason {
     /// The screen was quiet for the quiet window.
     Quiet,
-    /// The hard cap (or the ask's `max_wait`) elapsed.
+    /// The ask's settle cap elapsed.
     Cap,
     /// The user took control mid-wait.
     UserTookControl,
@@ -334,13 +347,13 @@ impl InteractiveTermActor {
         };
 
         // The screen task owns parsing from spawn on; this ask settles on
-        // the version watch (cap clamped to the ask's max_wait).
+        // the version watch, capped at the ask's own settle cap.
         let _settle = wait_for_settle(
             &pty.screen(),
             &self.controls,
             &msg.chat_session_id,
             self.settle_quiet(),
-            self.settle_cap().min(msg.max_wait),
+            self.settle_cap_for(msg.max_wait),
         )
         .await;
 
@@ -466,7 +479,7 @@ impl InteractiveTermActor {
             &self.controls,
             &chat,
             self.settle_quiet(),
-            self.settle_cap().min(msg.max_wait),
+            self.settle_cap_for(msg.max_wait),
         )
         .await;
 
@@ -2443,5 +2456,99 @@ mod tests {
         // Then the fresh terminal is agent-controlled — a new terminal never
         // inherits the replaced one's takeover.
         assert_eq!(controls.holder_for(&chat_a), ControlHolder::Agent);
+    }
+
+    // -----------------------------------------------------------------------
+    // The ask's own settle cap is honored; the configured cap is only the
+    // default for an ask that carries none.
+    // -----------------------------------------------------------------------
+
+    /// A program that repaints every `gap_ms`, so the screen never stays
+    /// quiet for a 400 ms window; the only way a settle ends is its cap.
+    const TRICKLE: &str = "for i in $(seq 1 100); do echo tick-$i; sleep 0.1; done; cat";
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn ask_cap_above_config_default_is_honored() {
+        // Given a coordinator whose configured cap is 300 ms, and an ask
+        // carrying a 1500 ms cap against a program that never goes quiet.
+        // wall-clock-under-test: the cap is the subject, so the ask's
+        // duration is the observable.
+        let harness = TestHarness::new().await;
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator_with_windows(
+            &harness,
+            TermControls::default(),
+            QUIET,
+            Duration::from_millis(300),
+        )
+        .await;
+        let mut msg = spawn_msg(chat, TRICKLE);
+        msg.max_wait = Duration::from_millis(1500);
+
+        // When the ask runs.
+        let started = Instant::now();
+        let _: SpawnTermOutcome = actor.ask::<_, SpawnTermOutcome>(msg).await;
+        let elapsed = started.elapsed();
+
+        // Then the ask lasted at least the asked cap, not the configured one.
+        assert!(
+            elapsed >= Duration::from_millis(1500),
+            "ask should honor its 1500ms cap over the 300ms config, lasted {elapsed:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn ask_with_zero_max_wait_uses_config_default() {
+        // Given a coordinator whose configured cap is 300 ms, and an ask
+        // carrying no cap (zero) against a program that never goes quiet.
+        // wall-clock-under-test: as above.
+        let harness = TestHarness::new().await;
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator_with_windows(
+            &harness,
+            TermControls::default(),
+            QUIET,
+            Duration::from_millis(300),
+        )
+        .await;
+        let mut msg = spawn_msg(chat, TRICKLE);
+        msg.max_wait = Duration::ZERO;
+
+        // When the ask runs.
+        let started = Instant::now();
+        let _: SpawnTermOutcome = actor.ask::<_, SpawnTermOutcome>(msg).await;
+        let elapsed = started.elapsed();
+
+        // Then the ask ended at about the configured cap, well under a second.
+        assert!(
+            elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(1),
+            "zero cap should fall back to the 300ms config, lasted {elapsed:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn quiet_screen_still_settles_before_cap() {
+        // Given a coordinator and an ask carrying a generous 5 s cap against
+        // a program that prints once and goes idle.
+        // wall-clock-under-test: the early return is the subject.
+        let harness = TestHarness::new().await;
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator(&harness, TermControls::default()).await;
+        let mut msg = spawn_msg(chat, "echo once; cat");
+        msg.max_wait = Duration::from_secs(5);
+
+        // When the ask runs.
+        let started = Instant::now();
+        let _: SpawnTermOutcome = actor.ask::<_, SpawnTermOutcome>(msg).await;
+        let elapsed = started.elapsed();
+
+        // Then the ask returned on the quiet window, long before the cap.
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "quiet screen should settle before the 5s cap, lasted {elapsed:?}"
+        );
     }
 }

@@ -21,14 +21,30 @@ want this call's full result written to disk; the in-context response then becom
 short pointer + preview. It is not a flag and not a discard sink — either spelling is \
 rejected before the tool runs.";
 
+/// The built-in tools that do not honor `dump_to_path`, so its property is
+/// withheld from their schemas rather than advertised and ignored.
+///
+/// The interactive-terminal tools are self-managed: the dispatcher runs them
+/// bare, and the dump intercept lives only on the dispatcher-timed path. A
+/// rendered screen is a few hundred tokens the model can write itself.
+const DUMP_TO_PATH_EXEMPT_TOOLS: [&str; 3] = [
+    "interactive_term",
+    "interactive_term_send",
+    "interactive_term_kill",
+];
+
 /// Adds the reserved `dump_to_path` property to a definition's schema.
 ///
 /// Applied to *copies* at the mirror points (builtin announce, actor-provided
 /// registration) — the stored definitions are the dispatch source of truth
 /// and are never mutated in place. Definitions whose `parameters` is not a
-/// JSON object pass through unchanged.
+/// JSON object pass through unchanged, as do the tools in
+/// [`DUMP_TO_PATH_EXEMPT_TOOLS`], which ignore the argument.
 #[must_use]
 pub fn with_reserved_arguments(mut definition: ToolDefinition) -> ToolDefinition {
+    if DUMP_TO_PATH_EXEMPT_TOOLS.contains(&definition.name.as_str()) {
+        return definition;
+    }
     let Some(properties) = definition
         .parameters
         .get_mut("properties")
@@ -109,7 +125,8 @@ pub fn build_tool_context_block(tools: &BTreeMap<String, ToolDefinition>) -> Opt
 /// The reserved-argument conventions, one bullet per argument.
 fn reserved_argument_lines() -> [&'static str; 2] {
     [
-        "max_duration_secs: per-call timeout override in seconds; 0 disables the timeout.",
+        "max_duration_secs: per-call timeout override in seconds; 0 disables the timeout. \
+         Not accepted by the interactive_term tools; they run until killed.",
         "dump_to_path: HEAVILY OPTIONAL — omit the field entirely unless you deliberately \
          want this one call's ENTIRE tool result written to a file on disk. Do not set it \
          habitually, as a boolean flag, or as a discard sink: setting it replaces the \
@@ -355,6 +372,22 @@ mod tests {
     }
 
     #[rstest::rstest]
+    fn reserved_arguments_block_names_interactive_term_exception() {
+        // Given a tool with a snippet.
+        let tools = catalog_tools();
+
+        // When building the block.
+        let block = build_tool_context_block(&tools).expect("should produce a block");
+
+        // Then the max_duration_secs line carries the interactive-terminal
+        // exception, so the global advertisement matches the refusal.
+        assert!(
+            block.contains("Not accepted by the interactive_term tools; they run until killed."),
+            "{block}"
+        );
+    }
+
+    #[rstest::rstest]
     fn with_reserved_arguments_adds_the_property() {
         // Given a definition whose schema carries a properties object (the
         // shape every real tool schema has).
@@ -385,6 +418,57 @@ mod tests {
         assert!(description.contains("omit"), "{description}");
         assert!(description.contains("discard sink"), "{description}");
         assert!(properties.get("command").is_some(), "own property kept");
+    }
+
+    /// A definition with a real `properties` object, the shape every real
+    /// tool schema has — `with_reserved_arguments` passes non-object schemas
+    /// through untouched, so a bare `test_tool` could not observe the stamp.
+    fn object_schema_tool(name: &str) -> ToolDefinition {
+        let mut definition = test_tool(name, Some("tool"), vec![]);
+        definition.parameters = serde_json::json!({
+            "type": "object",
+            "properties": { "command": { "type": "string" } }
+        });
+        definition
+    }
+
+    #[rstest::rstest]
+    #[case("interactive_term")]
+    #[case("interactive_term_send")]
+    #[case("interactive_term_kill")]
+    fn with_reserved_arguments_skips_interactive_term_tools(#[case] name: &str) {
+        // Given a definition named for an interactive-terminal tool, which
+        // ignores the dump argument and so must not advertise it.
+        let definition = object_schema_tool(name);
+
+        // When applying the reserved-argument mapper.
+        let mapped = super::with_reserved_arguments(definition);
+
+        // Then the schema keeps its own property but carries no dump_to_path.
+        let properties = mapped.parameters.get("properties").expect("properties");
+        assert!(properties.get("command").is_some(), "own property kept");
+        assert!(
+            properties.get("dump_to_path").is_none(),
+            "{name} must not advertise dump_to_path"
+        );
+    }
+
+    #[rstest::rstest]
+    fn with_reserved_arguments_still_stamps_a_non_exempt_tool() {
+        // Given a definition for a tool that honors the dump argument.
+        let definition = object_schema_tool("bash");
+
+        // When applying the mapper.
+        let mapped = super::with_reserved_arguments(definition);
+
+        // Then the stamp is still applied.
+        assert!(
+            mapped
+                .parameters
+                .get("properties")
+                .is_some_and(|p| p.get("dump_to_path").is_some()),
+            "bash must still carry dump_to_path"
+        );
     }
 
     #[rstest::rstest]
