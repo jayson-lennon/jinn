@@ -41,6 +41,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use crate::document::ExportCitation;
 use crate::document::ExportDocument;
 use crate::document::ExportEntry;
+use crate::document::ExportToolStatus;
 use crate::document::is_safe_link;
 use crate::format::ExportFormat;
 
@@ -75,9 +76,11 @@ const STYLESHEET: &str = "\
   --error: #f08a8a;
   --thinking: #c9a6f0;
   --tool: #7fd4d6;
-  --call: #6fa8ff;
-  --success: #6fd6a8;
-  --failure: #ff7b72;
+  --failure: #ffb000;
+  --user-chip: #2f6fc0;
+  --user-chip-text: #ffffff;
+  --assistant-chip: #7fc49a;
+  --assistant-chip-text: #111111;
   --surface: #1d2027;
 }
 @media (prefers-color-scheme: light) {
@@ -93,12 +96,26 @@ const STYLESHEET: &str = "\
     --error: #b3261e;
     --thinking: #7b3fbf;
     --tool: #0f6f73;
-    --call: #1a5fb4;
-    --success: #1a7f4b;
-    --failure: #c62828;
+    --failure: #b45309;
+    --user-chip: #9ec5fe;
+    --user-chip-text: #111111;
+    --assistant-chip: #c9e5d2;
+    --assistant-chip-text: #111111;
     --surface: #f4f6f8;
   }
 }
+/* Greyscale, with no script: a hidden checkbox holds the state and the
+   page reads it with a sibling selector. The file stays inert, so it still
+   survives being mailed. */
+.greyscale-toggle { position: absolute; opacity: 0; pointer-events: none; }
+.greyscale-switch {
+  display: inline-block; margin: 0 0 1rem; padding: .25rem .7rem;
+  font-size: .78rem; color: var(--fg); background: var(--surface);
+  border: 1px solid var(--rule); border-radius: 999px; cursor: pointer;
+  user-select: none;
+}
+.greyscale-toggle:checked ~ .greyscale-switch { text-decoration: underline; }
+.greyscale-toggle:checked ~ main { filter: grayscale(1); }
 * { box-sizing: border-box; }
 body {
   margin: 0 auto;
@@ -134,20 +151,26 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 2rem 0; }
 .entry-actor { border-left: 3px solid var(--actor); padding-left: .8rem; }
 .entry-system, .entry-error { color: var(--muted); border-left: 3px solid var(--rule); padding-left: .8rem; }
 .entry-error { color: var(--error); border-left-color: var(--error); }
-.entry-tool_call { border-left: 3px solid var(--call); padding-left: .8rem; }
-.entry-tool_call > details > summary { color: var(--call); }
-.entry-tool_result { border-left: 3px solid var(--success); padding-left: .8rem; }
-.entry-tool_result > details > summary { color: var(--success); }
+.entry-tool_call, .entry-tool_result { border-left: 3px solid var(--rule); padding-left: .8rem; }
+.entry-tool_call > details > summary, .entry-tool_result > details > summary { color: var(--fg); }
 .entry-tool_result.outcome-failure { border-left-color: var(--failure); }
-.entry-tool_result.outcome-failure > details > summary { color: var(--failure); font-weight: 600; }
-.entry-tool_result.outcome-pending { border-left-color: var(--actor); }
-.entry-tool_result.outcome-pending > details > summary { color: var(--actor); }
+.entry-tool_result.outcome-failure > details > summary { color: var(--failure); font-weight: 700; }
+.entry-tool_result.outcome-pending { border-left-color: var(--muted); }
+.entry-tool_result.outcome-pending > details > summary { color: var(--muted); }
+.state { display: inline-block; width: 1.2rem; font-weight: 700; text-align: center; }
 .entry-thinking { border-left: 3px solid var(--thinking); padding-left: .8rem; }
 .entry-thinking > details > summary { color: var(--thinking); }
 .entry-compaction, .entry-annotation { border-left: 3px solid var(--actor); padding-left: .8rem; }
 .entry-turn { border-left: 3px solid var(--tool); padding-left: .8rem; margin: 1.1rem 0; }
 .entry-turn > summary { font-weight: 600; }
 .entry-turn > .entry { margin: .6rem 0; }
+.role {
+  display: inline-block; margin: 0 0 .2rem; padding: .08rem .5rem; border-radius: 4px;
+  font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--fg); background: var(--surface);
+}
+.entry-user > .role { background: var(--user-chip); color: var(--user-chip-text); }
+.entry-assistant > .role { background: var(--assistant-chip); color: var(--assistant-chip-text); }
 ul.sources { margin: .3rem 0; padding-left: 1.4rem; }
 ul.sources li { margin: .15rem 0; }
 .footnote-reference a { text-decoration: none; }
@@ -363,11 +386,30 @@ fn render_disclosure(entry: &ExportEntry) -> String {
         .as_deref()
         .map_or_else(|| entry.class.to_owned(), std::borrow::ToOwned::to_owned);
     format!(
-        "<details><summary><span class=\"summary-label\">{summary}</span></summary>\
+        "<details><summary><span class=\"state\" aria-hidden=\"true\">{glyph}</span>\
+         <span class=\"summary-label\">{summary}</span></summary>\
          <pre><code>{body}</code></pre></details>",
+        glyph = state_glyph(entry),
         summary = escape_html(&summary),
         body = escape_html(&entry.body),
     )
+}
+
+/// The glyph that names a disclosure's state without relying on colour.
+///
+/// A failed result is the one state a reader must not miss, so it is the one
+/// state with its own colour; the glyph says the same thing to a reader who
+/// cannot tell that colour from any other, or who prints the page.
+fn state_glyph(entry: &ExportEntry) -> &'static str {
+    match entry.class {
+        "tool_call" => "▸",
+        "tool_result" => match entry.tool_status {
+            Some(ExportToolStatus::Failure) => "✕",
+            Some(ExportToolStatus::Pending) => "…",
+            _ => "✓",
+        },
+        _ => "·",
+    }
 }
 
 /// Renders one entry as inline prose plus any inlined images.
@@ -376,7 +418,7 @@ fn render_prose(entry: &ExportEntry, anchor: &str) -> String {
         "<div class=\"entry entry-{}\" id=\"{anchor}\">",
         escape_html(entry.class)
     );
-    out.push_str("<div class=\"label\">");
+    out.push_str("<div class=\"role\">");
     out.push_str(&escape_html(prose_label(entry.class)));
     out.push_str("</div>");
     out.push_str(&render_markdown(&entry.body, anchor));
@@ -423,7 +465,7 @@ fn render_sources(entry: &ExportEntry, anchor: &str) -> String {
         "<div class=\"entry entry-{}\" id=\"{anchor}\">",
         escape_html(entry.class)
     );
-    out.push_str("<div class=\"label\">");
+    out.push_str("<div class=\"role\">");
     out.push_str(&escape_html(prose_label(entry.class)));
     out.push_str("</div>");
     if !entry.citations.is_empty() {
@@ -479,12 +521,15 @@ pub fn render_html(doc: &ExportDocument) -> String {
     out.push_str("<style>\n");
     out.push_str(STYLESHEET);
     out.push_str("</style>\n</head>\n<body>\n");
+    out.push_str(
+        "<input type=\"checkbox\" id=\"greyscale\" class=\"greyscale-toggle\" />\n\
+         <label for=\"greyscale\" class=\"greyscale-switch\">greyscale</label>\n",
+    );
 
-    out.push_str("<header>\n");
+    out.push_str("<main>\n<header>\n");
     out.push_str(&render_header(doc));
     out.push_str("</header>\n");
 
-    out.push_str("<main>\n");
     out.push_str(&render_turns(&doc.entries));
     out.push_str("</main>\n</body>\n</html>\n");
     out
@@ -898,11 +943,15 @@ mod tests {
         let html = render_html(&doc);
 
         // Then all three collapse into details elements of their own.
-        assert!(html.contains(
-            "<details><summary><span class=\"summary-label\">bash · ls</span></summary>"
-        ));
-        assert!(html.contains("<details><summary><span class=\"summary-label\">read · success · 1 lines</span></summary>"));
-        assert!(html.contains("<details><summary><span class=\"summary-label\">reasoning · ~12 tokens</span></summary>"));
+        assert!(html.contains("<span class=\"summary-label\">bash · ls</span></summary>"));
+        assert!(
+            html.contains(
+                "<span class=\"summary-label\">read · success · 1 lines</span></summary>"
+            )
+        );
+        assert!(
+            html.contains("<span class=\"summary-label\">reasoning · ~12 tokens</span></summary>")
+        );
     }
 
     #[rstest::rstest]
@@ -982,19 +1031,112 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn the_stylesheet_colours_calls_successes_and_failures_apart() {
+    fn only_a_failed_result_has_its_own_colour() {
         // Given any document.
         let doc = doc_with(vec![entry_of("assistant", "hi")]);
 
         // When rendering it.
         let html = render_html(&doc);
 
-        // Then a call, a success, and a failure each have their own colour.
-        assert!(html.contains(".entry-tool_call > details > summary { color: var(--call); }"));
-        assert!(html.contains(".entry-tool_result > details > summary { color: var(--success); }"));
+        // Then calls and successes use the text colour, and failure alone is chromatic.
+        assert!(html.contains(
+            ".entry-tool_call > details > summary, .entry-tool_result > details > summary { color: var(--fg); }"
+        ));
         assert!(html.contains(
             ".entry-tool_result.outcome-failure > details > summary { color: var(--failure);"
         ));
+        assert!(!html.contains("--call:"));
+        assert!(!html.contains("--success:"));
+    }
+
+    #[rstest::rstest]
+    #[case("tool_call", None, "▸")]
+    #[case("tool_result", None, "✓")]
+    #[case("tool_result", Some(ExportToolStatus::Success), "✓")]
+    #[case("tool_result", Some(ExportToolStatus::Failure), "✕")]
+    #[case("tool_result", Some(ExportToolStatus::Pending), "…")]
+    #[case("thinking", None, "·")]
+    fn a_disclosure_leads_with_the_glyph_of_its_state(
+        #[case] class: &'static str,
+        #[case] status: Option<ExportToolStatus>,
+        #[case] glyph: &str,
+    ) {
+        // Given a disclosure of that kind and outcome.
+        let mut entry = entry_of(class, "body");
+        entry.is_disclosure = true;
+        entry.summary = Some("label".to_owned());
+        entry.tool_status = status;
+        let doc = doc_with(vec![entry]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then its summary opens with that glyph.
+        let expected = format!("<span class=\"state\" aria-hidden=\"true\">{glyph}</span>");
+        assert!(html.contains(&expected));
+    }
+
+    #[rstest::rstest]
+    fn the_role_label_is_a_chip() {
+        // Given a user message.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then its label is rendered as a chip element, not a plain label.
+        assert!(html.contains("<div class=\"role\">You</div>"));
+        assert!(!html.contains("class=\"label\""));
+    }
+
+    #[rstest::rstest]
+    fn user_and_assistant_chips_have_distinct_fills() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each role's chip is filled from its own colour, in both schemes.
+        assert!(html.contains(
+            ".entry-user > .role { background: var(--user-chip); color: var(--user-chip-text); }"
+        ));
+        assert!(html.contains(".entry-assistant > .role { background: var(--assistant-chip); color: var(--assistant-chip-text); }"));
+        assert_eq!(html.matches("--user-chip:").count(), 2);
+        assert_eq!(html.matches("--assistant-chip:").count(), 2);
+    }
+
+    #[rstest::rstest]
+    fn greyscale_is_a_toggle_that_needs_no_script() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then a checkbox drives the filter through CSS alone, and the file
+        // still carries no script.
+        assert!(
+            html.contains(
+                "<input type=\"checkbox\" id=\"greyscale\" class=\"greyscale-toggle\" />"
+            )
+        );
+        assert!(html.contains(".greyscale-toggle:checked ~ main { filter: grayscale(1); }"));
+        assert!(!html.contains("<script"));
+    }
+
+    #[rstest::rstest]
+    fn the_greyscale_toggle_sits_before_main_as_a_sibling() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the checkbox precedes <main>, which the sibling selector requires.
+        let toggle = position_of(&html, "class=\"greyscale-toggle\"");
+        let main = position_of(&html, "<main>");
+        assert!(toggle < main);
     }
 
     #[rstest::rstest]
