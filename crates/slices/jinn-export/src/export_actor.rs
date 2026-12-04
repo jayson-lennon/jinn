@@ -323,6 +323,7 @@ mod tests {
                     summary: None,
                     is_disclosure: false,
                     images: Vec::new(),
+                    citations: Vec::new(),
                     tool_status: None,
                     line_count: None,
                     token_count: None,

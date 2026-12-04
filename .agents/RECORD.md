@@ -1605,3 +1605,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
 - (session) A subagent or bot copies its parent's endpoint route and decision model override at spawn. BECAUSE: a child runs the parent's task, so it takes the parent's routing choices.
 - (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.
+- (export) The HTML export folds each turn's intermediate entries into one disclosure, keeping the final assistant reply visible. BECAUSE: a reader wants my-turn, your-turn, with tool work one click away.
+- (export) The export links only http, https, and ftp addresses, in prose and Sources alike. BECAUSE: link addresses are model output, and the file is deliberately script-free.
+- (export) Sources entries export as linked bullets from structured citations, never from flattened text. BECAUSE: flattening keeps titles and drops every URL.

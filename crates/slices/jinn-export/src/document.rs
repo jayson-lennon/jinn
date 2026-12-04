@@ -15,6 +15,9 @@
 //!   `full_content` when the entry was truncated and strips ANSI escapes, so
 //!   an export carries the whole payload rather than the head the terminal
 //!   showed. Truncation is a display affordance and is not reproduced.
+//! - **Sources stay structured.** A Sources entry's text is its titles joined
+//!   with commas, which loses every address, so the projection carries the
+//!   citations as [`ExportCitation`] values and leaves the body empty.
 
 use jiff::Timestamp;
 use jinn_core_types::attachment::Attachment;
@@ -80,12 +83,51 @@ impl ExportImage {
     }
 }
 
+/// One web-search source cited by an assistant turn.
+///
+/// Carried as data rather than flattened text so each renderer decides how a
+/// source reads: a link in HTML, a bullet in markdown. The URL is model or
+/// provider output, so a renderer checks it before making it an address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportCitation {
+    /// The source address, exactly as the citation carried it.
+    pub url: String,
+    /// The human-readable title the citation carried, possibly empty.
+    pub title: String,
+}
+
+/// The link schemes an export turns into an address a reader can follow,
+/// each written with its trailing colon.
+const ALLOWED_LINK_SCHEMES: &[&str] = &["http:", "https:", "ftp:"];
+
+/// Whether a link address may become an address in an export.
+///
+/// Every address an export emits is model or provider output, and the file is
+/// deliberately script-free, so an address is followed only when its scheme is
+/// one a reader can be sent to. An address with no scheme at all is a relative
+/// path or an in-page fragment and carries nothing that can run, so it passes.
+/// Scheme matching ignores case and surrounding whitespace.
+#[must_use]
+pub fn is_safe_link(dest: &str) -> bool {
+    let trimmed = dest.trim().to_ascii_lowercase();
+    let Some((scheme, _rest)) = trimmed.split_once(':') else {
+        return true;
+    };
+    // A colon after a path, query, or fragment separator is part of the path,
+    // not a scheme: `notes/2024:q3` and `#a:b` name no scheme.
+    if scheme.contains(['/', '?', '#']) {
+        return true;
+    }
+    ALLOWED_LINK_SCHEMES.contains(&format!("{scheme}:").as_str())
+}
+
 /// One projected chat entry.
 ///
 /// `body` is the entry's full text for the disclosure-shaped kinds
 /// (tool call, tool result, reasoning) and its rendered-source markdown for
-/// the prose kinds. Renderers decide how to present it, using `class` and
-/// `is_disclosure` to group it.
+/// the prose kinds. A Sources entry has no body: its content is `citations`.
+/// Renderers decide how to present it, using `class` and `is_disclosure` to
+/// group it.
 #[derive(Debug, Clone)]
 pub struct ExportEntry {
     /// The entry's kind name, e.g. `"user"`, `"tool_call"`, `"thinking"`.
@@ -104,6 +146,8 @@ pub struct ExportEntry {
     pub is_disclosure: bool,
     /// Images attached to a user entry, in order.
     pub images: Vec<ExportImage>,
+    /// The sources a Sources entry cites, in order. Empty for every other kind.
+    pub citations: Vec<ExportCitation>,
     /// A tool result's outcome, when this entry is one.
     pub tool_status: Option<ExportToolStatus>,
     /// A tool result's line count, when this entry is one.
@@ -180,8 +224,16 @@ pub fn model_text(model: &ModelSelection) -> String {
 /// contract. Every other kind is projected.
 #[must_use]
 pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
+    // A Sources entry is the one kind whose content is not its text, so it has
+    // its own projection and never reaches the text-carrying match below.
+    if let ChatEntryKind::Annotation { citations } = &entry.kind {
+        return Some(project_sources(entry, citations));
+    }
+
+    // Neither kind reaches this match with text to carry: Sources returned
+    // above, and a transient entry is UI-only. The arm keeps the match total.
     let (body, summary, is_disclosure, images, tool_status) = match &entry.kind {
-        ChatEntryKind::Transient(_) => return None,
+        ChatEntryKind::Annotation { .. } | ChatEntryKind::Transient(_) => return None,
         ChatEntryKind::User {
             display,
             attachments,
@@ -235,10 +287,8 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
             );
             (body, Some(summary), true, Vec::new(), None)
         }
-        ChatEntryKind::Compaction { .. } | ChatEntryKind::Annotation { .. } => {
-            (entry.yank_text(), None, false, Vec::new(), None)
-        }
-        ChatEntryKind::System(_)
+        ChatEntryKind::Compaction { .. }
+        | ChatEntryKind::System(_)
         | ChatEntryKind::Error(_)
         | ChatEntryKind::Assistant(_)
         | ChatEntryKind::Actor { .. }
@@ -254,10 +304,41 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
         summary,
         is_disclosure,
         images,
+        citations: Vec::new(),
         tool_status,
         token_count: entry.token_count,
         timestamp: entry.timing.at(),
     })
+}
+
+/// Projects a Sources entry.
+///
+/// The citations are carried whole, address and title, because the entry's
+/// flattened text keeps only the titles: an export that read that text would
+/// list sources a reader could not follow. The body is empty, so no renderer
+/// falls back to a comma-joined title run.
+fn project_sources(
+    entry: &ChatEntry,
+    citations: &[jinn_core_types::url_citation::UrlCitation],
+) -> ExportEntry {
+    ExportEntry {
+        class: entry.kind_str(),
+        body: String::new(),
+        summary: None,
+        is_disclosure: false,
+        images: Vec::new(),
+        citations: citations
+            .iter()
+            .map(|c| ExportCitation {
+                url: c.url.clone(),
+                title: c.title.clone(),
+            })
+            .collect(),
+        tool_status: None,
+        line_count: None,
+        token_count: entry.token_count,
+        timestamp: entry.timing.at(),
+    }
 }
 
 /// Projects a whole session snapshot into a renderable document.
@@ -462,5 +543,101 @@ mod tests {
 
         // Then it is returned verbatim.
         assert_eq!(summary, r#"{"cmd":"ls"}"#);
+    }
+
+    #[rstest::rstest]
+    fn sources_entry_carries_each_citation_address_and_title() {
+        // Given a Sources entry citing two pages.
+        let entry = entry(ChatEntryKind::Annotation {
+            citations: vec![
+                jinn_core_types::url_citation::UrlCitation {
+                    url: "https://example.com/a".to_owned(),
+                    title: "Source A".to_owned(),
+                    content: None,
+                    start_index: None,
+                    end_index: None,
+                },
+                jinn_core_types::url_citation::UrlCitation {
+                    url: "https://example.com/b".to_owned(),
+                    title: "Source B".to_owned(),
+                    content: None,
+                    start_index: None,
+                    end_index: None,
+                },
+            ],
+        });
+
+        // When projecting it.
+        let projected = project_entry(&entry).expect("sources are exported");
+
+        // Then every citation arrives with its address and title.
+        assert_eq!(
+            projected
+                .citations
+                .iter()
+                .map(|c| (c.url.as_str(), c.title.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("https://example.com/a", "Source A"),
+                ("https://example.com/b", "Source B"),
+            ]
+        );
+    }
+
+    #[rstest::rstest]
+    fn sources_entry_projects_an_empty_body() {
+        // Given a Sources entry citing one page.
+        let entry = entry(ChatEntryKind::Annotation {
+            citations: vec![jinn_core_types::url_citation::UrlCitation {
+                url: "https://example.com/a".to_owned(),
+                title: "Source A".to_owned(),
+                content: None,
+                start_index: None,
+                end_index: None,
+            }],
+        });
+
+        // When projecting it.
+        let projected = project_entry(&entry).expect("sources are exported");
+
+        // Then the body carries no flattened title run.
+        assert_eq!(projected.body, "");
+    }
+
+    #[rstest::rstest]
+    fn non_sources_entry_carries_no_citations() {
+        // Given an assistant entry.
+        let entry = entry(ChatEntryKind::Assistant("hello".to_owned()));
+
+        // When projecting it.
+        let projected = project_entry(&entry).expect("assistant is exported");
+
+        // Then it cites nothing.
+        assert_eq!(projected.citations, Vec::new());
+    }
+
+    #[rstest::rstest]
+    #[case("https://example.com")]
+    #[case("http://example.com/a/b")]
+    #[case("ftp://files.example.com/doc.txt")]
+    #[case("  HTTPS://example.com  ")]
+    #[case("/docs/page")]
+    #[case("#section")]
+    #[case("notes/2024:q3")]
+    fn link_address_a_reader_can_be_sent_to_is_safe(#[case] dest: &str) {
+        // Given / When / Then inline: the address becomes a link.
+        assert!(is_safe_link(dest));
+    }
+
+    #[rstest::rstest]
+    #[case("javascript:alert(1)")]
+    #[case("JaVaScRiPt:alert(1)")]
+    #[case("  javascript:alert(1)")]
+    #[case("data:text/html,<script>")]
+    #[case("vbscript:msgbox")]
+    #[case("file:///etc/passwd")]
+    fn link_address_that_could_run_or_read_locally_is_refused(#[case] dest: &str) {
+        // Given / When / Then inline: the address never becomes a link.
+        assert!(!is_safe_link(dest));
     }
 }

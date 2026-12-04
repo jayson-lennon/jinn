@@ -16,8 +16,13 @@ symbol; forks get the fork origin even when forked from a subagent).
 | `<leader>sl` | Session lifecycle recipe picker                                  |
 
 One more slash command works the same way in the input box: `/export`
-(write the session to a self-contained file). Context summarization is
-handoff compaction's job — see `context-management.md`.
+(write the session to a self-contained file — `.html` or `.md`). The HTML
+reads my turn, your turn: each turn's reasoning and tool calls fold into one
+`Tool loop · N steps` disclosure you click open, with the reply and the
+Sources list left visible. Footnotes render as numbered notes, and a source
+or link is clickable when its address is `http`, `https`, or `ftp`. The
+Markdown export keeps every entry as its own section. Context summarization
+is handoff compaction's job — see `context-management.md`.
 
 **On the web UI**, sessions live in the sidebar's **Sessions | Library**
 lists and its **Archive** button; the `☰` menu's **New session** item

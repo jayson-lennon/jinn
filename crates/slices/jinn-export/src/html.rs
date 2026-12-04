@@ -10,22 +10,39 @@
 //! toggle control and no JavaScript, deliberately.
 //!
 //! Prose (user, assistant, actor, system, error, compaction summaries) is
-//! rendered from markdown via `pulldown-cmark`. Tool arguments, tool results,
-//! and reasoning are *not* markdown — they are JSON, tool output, and model
-//! scratchwork — so they go into `<pre><code>`, HTML-escaped. Every string
-//! reaching the output is either escaped or emitted by the markdown
-//! renderer, never interpolated into markup by hand.
+//! rendered from markdown via `pulldown-cmark`, footnotes included. Tool
+//! arguments, tool results, and reasoning are *not* markdown — they are JSON,
+//! tool output, and model scratchwork — so they go into `<pre><code>`,
+//! HTML-escaped. Every string reaching the output is either escaped or emitted
+//! by the markdown renderer, never interpolated into markup by hand.
+//!
+//! Two rules hold because everything in a session is model or provider output.
+//! A link becomes an address only when its scheme is one a reader can be sent
+//! to, in prose and in a Sources list alike; any other link keeps its text and
+//! loses its tags. And a Sources entry is rendered from its citations as a
+//! bulleted list of links, never from its flattened text, which carries titles
+//! and no addresses.
+//!
+//! A turn reads as my turn, your turn. Each user message's intermediate work —
+//! reasoning, tool calls, tool results, the model's narration between them —
+//! folds into one disclosure, so a reader scrolls user, reply, user, reply, and
+//! opens a turn to see how the reply was reached. Each step inside keeps its own
+//! disclosure, so a long tool result stays collapsed until it is wanted. The
+//! reply is the turn's last assistant message; an error or a Sources list is
+//! the turn's outcome and stays visible.
 //!
 //! Terminal affordances are not reproduced. There is no gutter, no pin
 //! glyph, no "press h to show" hint, and no `---(N lines hidden above)---`
 //! marker: the tail-fold a terminal needs has no meaning in a scrolling
 //! document, where the body is already a click away.
 
-use pulldown_cmark::{Event, Options, Parser};
+use pulldown_cmark::{Event, Options, Parser, Tag};
 
+use crate::document::ExportCitation;
 use crate::document::ExportDocument;
 use crate::document::ExportEntry;
 use crate::document::ExportToolStatus;
+use crate::document::is_safe_link;
 use crate::format::ExportFormat;
 
 /// Escapes text for interpolation into HTML character data or an attribute
@@ -113,6 +130,14 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 2rem 0; }
 .entry-thinking, .entry-tool_call, .entry-tool_result { border-left: 3px solid var(--tool); padding-left: .8rem; }
 .entry-thinking { border-left-color: var(--thinking); }
 .entry-compaction, .entry-annotation { border-left: 3px solid var(--actor); padding-left: .8rem; }
+.entry-turn { border-left: 3px solid var(--tool); padding-left: .8rem; margin: 1.1rem 0; }
+.entry-turn > summary { font-weight: 600; }
+.entry-turn > .entry { margin: .6rem 0; }
+ul.sources { margin: .3rem 0; padding-left: 1.4rem; }
+ul.sources li { margin: .15rem 0; }
+.footnote-reference a { text-decoration: none; }
+.footnote-definition { font-size: .85rem; color: var(--muted); margin: .2rem 0; }
+.footnote-definition-label { margin-right: .35rem; }
 .entry > .label { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 details > summary { cursor: pointer; font-size: .9rem; color: var(--tool); }
 details[open] > summary { margin-bottom: .5rem; }
@@ -131,24 +156,112 @@ ul, ol { padding-left: 1.4rem; }
 /// `<script>` written by a model (or pasted into a message) stays inert text
 /// in the export instead of becoming live markup. Everything else is
 /// delegated to pulldown-cmark's own renderer, which escapes text nodes.
-fn render_markdown(source: &str) -> String {
+///
+/// `entry_anchor` names the entry the source belongs to. It prefixes every
+/// footnote anchor, because the parser names a footnote by its label alone, so
+/// two entries that each define `[^1]` would otherwise share one target and a
+/// reference would jump to the first entry's note.
+fn render_markdown(source: &str, entry_anchor: &str) -> String {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    // Footnotes are the `[^n]` references the research prompts ask a model to
+    // write. Without this option their definition lines are lazy paragraph
+    // continuations, and a report's whole source list merges into one block.
+    options.insert(Options::ENABLE_FOOTNOTES);
 
-    // Raw HTML in the source is demoted to a text node rather than passed
-    // through, so a `<script>` written by a model (or pasted into a message)
-    // stays inert text in the export instead of becoming live markup. The
-    // whole event stream is rewritten first and rendered in one pass, so the
-    // library's writer keeps a single consistent state.
-    let events = Parser::new_ext(source, options).map(|event| match event {
-        Event::Html(text) => Event::Text(text),
-        other => other,
-    });
+    // The whole event stream is rewritten first and rendered in one pass, so
+    // the library's writer keeps a single consistent state.
+    let events = SafeEvents::new(Parser::new_ext(source, options), entry_anchor);
     let mut out = String::with_capacity(source.len() + source.len() / 4);
     pulldown_cmark::html::push_html(&mut out, events);
     out
+}
+
+/// A markdown event stream made safe for a standalone export.
+///
+/// Rewrites three things as the stream is consumed, each because model output
+/// is the source:
+///
+/// - Raw HTML becomes a text node, so a `<script>` written by a model (or
+///   pasted into a message) stays inert text instead of live markup.
+/// - A link whose address is not one a reader can be sent to loses its tags.
+///   The children pass through untouched, so the link text survives as plain
+///   text inside the paragraph it already belongs to. Nesting the link in a
+///   paragraph of its own would be invalid: the parser emits links *inside* a
+///   paragraph, so that would put a `<p>` within a `<p>`. A safe link nested
+///   inside a refused one keeps its own tags.
+/// - Every footnote anchor is prefixed with the owning entry's anchor.
+struct SafeEvents<'a> {
+    /// The parser borrows the source for its whole life; the second lifetime
+    /// is its broken-link callback's, which is never set and so equals the first.
+    inner: Parser<'a, 'a>,
+    entry_anchor: &'a str,
+    /// One entry per link currently open, innermost last: `true` when that
+    /// link's tags are being dropped. A stack rather than a count, because a
+    /// safe link nested inside a refused one keeps its tags, and its close must
+    /// not end the outer refusal.
+    open_links: Vec<bool>,
+}
+
+impl<'a> SafeEvents<'a> {
+    fn new(inner: Parser<'a, 'a>, entry_anchor: &'a str) -> Self {
+        Self {
+            inner,
+            entry_anchor,
+            open_links: Vec::new(),
+        }
+    }
+
+    /// The anchored form of a footnote label: the entry's anchor, a hyphen,
+    /// then the label. The parser writes this into both the reference's `href`
+    /// and the definition's `id`, so the prefix separates two entries' `[^1]`.
+    fn anchored(&self, label: &pulldown_cmark::CowStr<'a>) -> pulldown_cmark::CowStr<'a> {
+        pulldown_cmark::CowStr::from(format!("{}-{}", self.entry_anchor, label))
+    }
+
+    /// The event as the export emits it: demoted raw HTML, a safe link's tags,
+    /// or an anchored footnote.
+    fn rewrite(&self, event: Event<'a>) -> Event<'a> {
+        match event {
+            Event::Html(text) => Event::Text(text),
+            Event::FootnoteReference(label) => Event::FootnoteReference(self.anchored(&label)),
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                Event::Start(Tag::FootnoteDefinition(self.anchored(&label)))
+            }
+            other => other,
+        }
+    }
+}
+
+impl<'a> Iterator for SafeEvents<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let event = self.inner.next()?;
+            match event {
+                Event::Start(Tag::Link(_, ref dest, _)) => {
+                    let refused = !is_safe_link(dest);
+                    self.open_links.push(refused);
+                    if refused {
+                        // Dropping the event here would read as the end of the
+                        // stream and truncate the entry; fall through instead.
+                        continue;
+                    }
+                    return Some(self.rewrite(event));
+                }
+                Event::End(Tag::Link(..)) => {
+                    if self.open_links.pop() == Some(true) {
+                        continue;
+                    }
+                    return Some(self.rewrite(event));
+                }
+                other => return Some(self.rewrite(other)),
+            }
+        }
+    }
 }
 
 /// The visible label above a prose entry.
@@ -211,11 +324,60 @@ fn render_prose(entry: &ExportEntry, anchor: &str) -> String {
     out.push_str("<div class=\"label\">");
     out.push_str(&escape_html(prose_label(entry.class)));
     out.push_str("</div>");
-    out.push_str(&render_markdown(&entry.body));
+    out.push_str(&render_markdown(&entry.body, anchor));
     for image in &entry.images {
         out.push_str("\n<img src=\"");
         out.push_str(&escape_html(&image.data_url()));
         out.push_str("\" alt=\"attached image\" />");
+    }
+    out.push_str("</div>");
+    out
+}
+
+/// The text a reader clicks for a citation: its title, or its address when the
+/// citation carried none, so no source is ever an empty link.
+fn citation_text(citation: &ExportCitation) -> &str {
+    if citation.title.is_empty() {
+        &citation.url
+    } else {
+        &citation.title
+    }
+}
+
+/// Renders one citation as a list item: a link for an address a reader can be
+/// sent to, otherwise its title as plain text.
+fn render_citation(citation: &ExportCitation) -> String {
+    let text = escape_html(citation_text(citation));
+    if is_safe_link(&citation.url) {
+        format!(
+            "<li><a href=\"{url}\">{text}</a></li>",
+            url = escape_html(&citation.url)
+        )
+    } else {
+        format!("<li>{text}</li>")
+    }
+}
+
+/// Renders a Sources entry as a bulleted list of links, one source per line.
+///
+/// A citation's address is model or provider output, so it becomes a link only
+/// when its scheme is one a reader can be sent to; every other source is
+/// listed by title alone.
+fn render_sources(entry: &ExportEntry, anchor: &str) -> String {
+    let mut out = format!(
+        "<div class=\"entry entry-{}\" id=\"{anchor}\">",
+        escape_html(entry.class)
+    );
+    out.push_str("<div class=\"label\">");
+    out.push_str(&escape_html(prose_label(entry.class)));
+    out.push_str("</div>");
+    if !entry.citations.is_empty() {
+        out.push_str("\n<ul class=\"sources\">");
+        for citation in &entry.citations {
+            out.push('\n');
+            out.push_str(&render_citation(citation));
+        }
+        out.push_str("\n</ul>");
     }
     out.push_str("</div>");
     out
@@ -267,23 +429,195 @@ pub fn render_html(doc: &ExportDocument) -> String {
     out.push_str("</header>\n");
 
     out.push_str("<main>\n");
-    for (index, entry) in doc.entries.iter().enumerate() {
-        let anchor = anchor_id(index);
-        if entry.is_disclosure {
-            let _ = writeln!(
-                out,
-                "<div class=\"entry entry-{class}\" id=\"{anchor}\">",
-                class = escape_html(entry.class),
-                anchor = anchor,
-            );
-            out.push_str(&render_disclosure(entry));
-            out.push_str("\n</div>\n");
-        } else {
-            out.push_str(&render_prose(entry, &anchor));
-            out.push('\n');
+    out.push_str(&render_turns(&doc.entries));
+    out.push_str("</main>\n</body>\n</html>\n");
+    out
+}
+
+/// How one entry relates to the turn it sits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Always visible: the user's message, the turn's reply, an error, or a
+    /// Sources list.
+    Visible,
+    /// Intermediate work, folded into the turn's disclosure.
+    Step,
+    /// An empty assistant message a provider emits beside tool calls. It has
+    /// nothing to show and is never mistaken for the reply.
+    Nothing,
+}
+
+/// Whether an assistant entry is the empty carrier a provider emits when it
+/// answers with tool calls and no text.
+fn is_empty_assistant(entry: &ExportEntry) -> bool {
+    entry.class == "assistant" && entry.body.trim().is_empty()
+}
+
+/// The index of the entry a turn replies with, if it has one.
+///
+/// A turn's reply is its last non-empty assistant entry: a model that narrates
+/// between tool calls ("I have the numbers now…") says its answer last.
+fn reply_index(turn: &[ExportEntry]) -> Option<usize> {
+    turn.iter()
+        .rposition(|entry| entry.class == "assistant" && !is_empty_assistant(entry))
+}
+
+/// The entries forming one turn, starting at document index `start`.
+///
+/// A turn runs from a user message up to the next one, so a reader sees my
+/// turn, your turn. Anything before the first user message is a leading turn
+/// of its own, so a resumed or forked session's opening tool work still folds.
+/// Returns the turn's length, which is never zero.
+fn turn_len(entries: &[ExportEntry], start: usize) -> usize {
+    entries
+        .iter()
+        .skip(start + 1)
+        .position(|entry| entry.class == "user")
+        .map_or(entries.len() - start, |at| at + 1)
+}
+
+/// Where an entry at `at` within `turn` goes, given the turn replies at
+/// `reply`. An index past the turn is treated as a visible entry, which never
+/// happens for a caller iterating the turn. Every kind not named here is
+/// visible: a kind this renderer does not fold must still be shown.
+fn place_of(turn: &[ExportEntry], at: usize, reply: Option<usize>) -> Place {
+    let Some(entry) = turn.get(at) else {
+        return Place::Visible;
+    };
+    match entry.class {
+        "assistant" if Some(at) == reply => Place::Visible,
+        "assistant" if is_empty_assistant(entry) => Place::Nothing,
+        "assistant" | "thinking" | "tool_call" | "tool_result" | "actor" | "system"
+        | "compaction" | "rule_interrupt" | "intersession" => Place::Step,
+        _ => Place::Visible,
+    }
+}
+
+/// One run of a turn: either a single entry that stays visible, or a stretch
+/// of consecutive steps bound for the disclosure. Each carries its document
+/// index, which is the entry's anchor whether or not it folds.
+enum Segment<'a> {
+    Visible {
+        index: usize,
+        entry: &'a ExportEntry,
+    },
+    Steps(Vec<(usize, &'a ExportEntry)>),
+}
+
+/// Splits a turn into its visible entries and its runs of steps, in order.
+///
+/// Empty assistant entries belong to neither and are dropped here, so nothing
+/// downstream has to know they exist. Their document index is skipped with
+/// them, which is what keeps the surviving entries' anchors equal to the ones
+/// a flat rendering would give them.
+fn segments(turn: &[ExportEntry], start: usize) -> Vec<Segment<'_>> {
+    let reply = reply_index(turn);
+    let mut segments: Vec<Segment> = Vec::new();
+    for (at, entry) in turn.iter().enumerate() {
+        let index = start + at;
+        match place_of(turn, at, reply) {
+            Place::Visible => segments.push(Segment::Visible { index, entry }),
+            Place::Nothing => {}
+            Place::Step => match segments.last_mut() {
+                Some(Segment::Steps(steps)) => steps.push((index, entry)),
+                _ => segments.push(Segment::Steps(vec![(index, entry)])),
+            },
         }
     }
-    out.push_str("</main>\n</body>\n</html>\n");
+    segments
+}
+
+/// Renders every turn, folding each one's intermediate work into a disclosure.
+fn render_turns(entries: &[ExportEntry]) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    while start < entries.len() {
+        let len = turn_len(entries, start);
+        if let Some(turn) = entries.get(start..start + len) {
+            out.push_str(&render_turn(turn, start));
+        }
+        start += len;
+    }
+    out
+}
+
+/// Renders one turn whose first entry is document entry `start`.
+///
+/// The turn's steps share one disclosure, placed where the first step sat, so
+/// the user's message comes before it and the reply after it. A visible entry
+/// that landed between steps — an error, a Sources list — comes after the
+/// disclosure, so the disclosure is never split into two boxes a reader could
+/// open independently. Every entry keeps the anchor its document index gives
+/// it, folded or not.
+fn render_turn(turn: &[ExportEntry], start: usize) -> String {
+    let segments = segments(turn, start);
+    let steps = steps_of(&segments);
+    let mut out = String::new();
+    let mut block_written = false;
+    for segment in &segments {
+        match segment {
+            // The block is written only here, at the first step's position:
+            // writing it at the first visible entry would put it before the
+            // user's own message.
+            Segment::Steps(_) if !block_written => {
+                out.push_str(&render_turn_block(&steps));
+                block_written = true;
+            }
+            Segment::Visible { index, entry } => {
+                out.push_str(&render_entry(entry, &anchor_id(*index)));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Every step in a turn's segments, in order, across all of its runs.
+fn steps_of<'a>(segments: &[Segment<'a>]) -> Vec<(usize, &'a ExportEntry)> {
+    segments
+        .iter()
+        .filter_map(|segment| match segment {
+            Segment::Steps(steps) => Some(steps.iter().copied()),
+            Segment::Visible { .. } => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The turn's one disclosure: a summary naming how many steps folded, then
+/// each step rendered the way its kind renders.
+fn render_turn_block(steps: &[(usize, &ExportEntry)]) -> String {
+    let body = steps
+        .iter()
+        .map(|(index, entry)| render_entry(entry, &anchor_id(*index)))
+        .collect::<String>();
+    format!(
+        "<details class=\"entry-turn\"><summary><span class=\"summary-label\">Tool loop · {count} steps</span></summary>\n{body}</details>\n",
+        count = steps.len()
+    )
+}
+
+/// Renders one entry the way its kind renders, inside its anchored wrapper.
+fn render_entry(entry: &ExportEntry, anchor: &str) -> String {
+    use std::fmt::Write as _;
+    if entry.class == "annotation" {
+        let mut out = render_sources(entry, anchor);
+        out.push('\n');
+        return out;
+    }
+    let mut out = String::new();
+    if entry.is_disclosure {
+        let _ = writeln!(
+            out,
+            "<div class=\"entry entry-{}\" id=\"{anchor}\">",
+            escape_html(entry.class)
+        );
+        out.push_str(&render_disclosure(entry));
+        out.push_str("\n</div>\n");
+    } else {
+        out.push_str(&render_prose(entry, anchor));
+        out.push('\n');
+    }
     out
 }
 
@@ -318,6 +652,7 @@ mod tests {
         reason = "test code"
     )]
     use super::*;
+    use crate::document::ExportCitation;
     use crate::document::ExportImage;
     use jiff::Timestamp;
 
@@ -345,11 +680,69 @@ mod tests {
             summary: None,
             is_disclosure: false,
             images: Vec::new(),
+            citations: Vec::new(),
             tool_status: None,
             line_count: None,
             token_count: None,
             timestamp: Timestamp::UNIX_EPOCH,
         }
+    }
+
+    /// A Sources entry citing `urls` with titles `Title 1`, `Title 2`, ...
+    fn sources_of(urls: &[&str]) -> ExportEntry {
+        let mut entry = entry_of("annotation", "");
+        entry.citations = urls
+            .iter()
+            .enumerate()
+            .map(|(at, url)| ExportCitation {
+                url: (*url).to_owned(),
+                title: format!("Title {}", at + 1),
+            })
+            .collect();
+        entry
+    }
+
+    fn citations_of(html: &str) -> Vec<&str> {
+        html.lines().filter(|line| line.contains("<li>")).collect()
+    }
+
+    /// A tool call entry that collapses, labelled with its summary.
+    fn tool_call(label: &str) -> ExportEntry {
+        let body = format!(r#"{{"cmd":"{label}"}}"#);
+        let mut entry = entry_of("tool_call", &body);
+        entry.is_disclosure = true;
+        entry.summary = Some(format!("bash · {label}"));
+        entry
+    }
+
+    /// A tool result entry that collapses, labelled with its summary.
+    fn tool_result(label: &str) -> ExportEntry {
+        let mut entry = entry_of("tool_result", "output");
+        entry.is_disclosure = true;
+        entry.summary = Some(format!("{label} · success · 1 lines"));
+        entry
+    }
+
+    /// Where `needle` first appears in `html`, for ordering assertions.
+    fn position_of(html: &str, needle: &str) -> usize {
+        html.find(needle)
+            .unwrap_or_else(|| panic!("not found: {needle}"))
+    }
+
+    /// Where the turn's own disclosure ends: its closing tag is the last one
+    /// before the next entry, since each step inside closes its own.
+    fn turn_block_end(html: &str) -> usize {
+        html.rfind("</details>")
+            .unwrap_or_else(|| panic!("no turn block"))
+    }
+
+    /// Where the turn's disclosure opens.
+    fn turn_block_start(html: &str) -> usize {
+        position_of(html, "<details class=\"entry-turn\">")
+    }
+
+    fn turn_blocks(html: &str) -> usize {
+        html.matches("<details class=\"entry-turn\">").count()
     }
 
     /// Collects every `name="value"` attribute value found in `html`.
@@ -369,25 +762,57 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn output_references_no_external_resource() {
-        // Given a document with an inlined image and a prose entry.
+    fn output_loads_no_external_resource() {
+        // Given a document with an inlined image and a linked source.
         let mut image_entry = entry_of("user", "look");
         image_entry.images = vec![ExportImage {
             media_type: "image/png".to_owned(),
             data: vec![1, 2, 3],
         }];
-        let doc = doc_with(vec![image_entry, entry_of("assistant", "hi")]);
+        let doc = doc_with(vec![
+            image_entry,
+            entry_of("assistant", "see [this](https://example.com/page)"),
+        ]);
 
         // When rendering it to HTML.
         let html = render_html(&doc);
 
-        // Then every src/href is a data: URI or an in-page fragment.
-        let refs = attribute_values(&html, "src");
-        let refs = refs.into_iter().chain(attribute_values(&html, "href"));
-        for (attr, value) in refs {
+        // Then the document loads nothing from outside: every image is inline
+        // and the file references no script or stylesheet. A link is not a
+        // load — it is an address the reader may choose to follow.
+        for (attr, value) in attribute_values(&html, "src") {
             assert!(
-                value.starts_with("data:") || value.starts_with('#'),
-                "external reference found: {attr}=\"{value}\""
+                value.starts_with("data:"),
+                "external resource loaded: {attr}=\"{value}\""
+            );
+        }
+        assert!(!html.contains("<link"));
+        assert!(!html.contains("@import"));
+        assert!(!html.contains("url("));
+    }
+
+    #[rstest::rstest]
+    fn every_link_targets_an_address_a_reader_can_be_sent_to() {
+        // Given a document mixing safe prose links, a footnote, a refused
+        // link, and a refused source.
+        let assistant = "[web](https://example.com) and [file](ftp://example.com/f) \
+                         and [bad](javascript:x), cited[^1].\n\n[^1]: [Note](https://example.com/n)";
+        let doc = doc_with(vec![
+            entry_of("assistant", assistant),
+            sources_of(&["https://example.com/s", "javascript:y"]),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then every href is a permitted scheme or an in-page footnote jump.
+        for (attr, value) in attribute_values(&html, "href") {
+            let permitted = ["http:", "https:", "ftp:"]
+                .iter()
+                .any(|scheme| value.starts_with(scheme));
+            assert!(
+                permitted || value.starts_with('#'),
+                "unfollowable address linked: {attr}=\"{value}\""
             );
         }
     }
@@ -409,11 +834,16 @@ mod tests {
         // When rendering it.
         let html = render_html(&doc);
 
-        // Then all three collapse into details elements.
-        assert_eq!(html.matches("<details>").count(), 3);
-        assert!(html.contains("bash · ls"));
-        assert!(html.contains("read · success · 1 lines"));
-        assert!(html.contains("reasoning · ~12 tokens"));
+        // Then all three collapse into details elements of their own.
+        assert!(html.contains("<details><summary><span class=\"summary-label\">bash · ls"));
+        assert!(
+            html.contains(
+                "<details><summary><span class=\"summary-label\">read · success · 1 lines"
+            )
+        );
+        assert!(
+            html.contains("<details><summary><span class=\"summary-label\">reasoning · ~12 tokens")
+        );
     }
 
     #[rstest::rstest]
@@ -465,11 +895,29 @@ mod tests {
         // When rendering it.
         let html = render_html(&doc);
 
-        // Then all three bodies are present, in order.
-        let first = html.find("first message").expect("first entry");
-        let second = html.find("second message").expect("second entry");
-        let third = html.find("third message").expect("third entry");
-        assert!(first < second && second < third);
+        // Then every body is present, whatever order turn grouping gives them.
+        assert!(html.contains("first message"));
+        assert!(html.contains("second message"));
+        assert!(html.contains("third message"));
+    }
+
+    #[rstest::rstest]
+    fn a_turn_reads_user_then_tool_work_then_reply() {
+        // Given a user message, a tool loop, and the reply.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the user's message precedes the block, and the reply follows it.
+        let user = position_of(&html, "question");
+        let reply = position_of(&html, "answer");
+        assert!(user < turn_block_start(&html));
+        assert!(turn_block_end(&html) < reply);
     }
 
     #[rstest::rstest]
@@ -487,8 +935,6 @@ mod tests {
         // Then no contents listing is emitted.
         assert!(!html.contains("Contents"), "output still has a TOC");
         assert!(!html.contains("class=\"toc\""));
-        // And nothing links anywhere, since there is nothing to link to.
-        assert!(!html.contains("href=\"#"));
     }
 
     #[rstest::rstest]
@@ -502,5 +948,513 @@ mod tests {
         // Then the file carries no script element or javascript url.
         assert!(!html.contains("<script"));
         assert!(!html.contains("javascript:"));
+    }
+
+    #[rstest::rstest]
+    fn sources_render_as_one_list_item_per_citation() {
+        // Given a Sources entry citing three pages.
+        let doc = doc_with(vec![sources_of(&[
+            "https://example.com/a",
+            "https://example.com/b",
+            "https://example.com/c",
+        ])]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each source is its own line in one bulleted list.
+        assert_eq!(html.matches("<ul class=\"sources\">").count(), 1);
+        assert_eq!(citations_of(&html).len(), 3);
+    }
+
+    #[rstest::rstest]
+    fn sources_link_each_title_to_its_address() {
+        // Given a Sources entry citing one page.
+        let doc = doc_with(vec![sources_of(&["https://example.com/a"])]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the title is a link carrying that address.
+        assert!(html.contains(r#"<li><a href="https://example.com/a">Title 1</a></li>"#));
+    }
+
+    #[rstest::rstest]
+    #[case("ftp://files.example.com/doc.txt")]
+    #[case("http://example.com")]
+    #[case("https://example.com")]
+    fn sources_link_addresses_a_reader_can_be_sent_to(#[case] url: &str) {
+        // Given a Sources entry citing one page at that address.
+        let doc = doc_with(vec![sources_of(&[url])]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the address becomes a link.
+        assert!(html.contains(&format!(r#"<a href="{url}">"#)));
+    }
+
+    #[rstest::rstest]
+    fn sources_list_an_unfollowable_address_by_title_alone() {
+        // Given a Sources entry whose citation carries a script address.
+        let doc = doc_with(vec![sources_of(&["javascript:alert(1)"])]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the title is plain text and nothing links to the address.
+        assert!(html.contains("<li>Title 1</li>"));
+        assert!(!html.contains(r#"<a href="javascript:"#));
+    }
+
+    #[rstest::rstest]
+    fn sources_with_no_citation_render_no_empty_list() {
+        // Given a Sources entry citing nothing.
+        let doc = doc_with(vec![sources_of(&[])]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then no list element is emitted.
+        assert!(!html.contains("<ul"));
+    }
+
+    #[rstest::rstest]
+    fn footnote_definitions_each_render_as_their_own_note() {
+        // Given a report whose three sources are defined one per line.
+        let report = "Claim[^1] and claim[^2].\n\n\
+                      [^1]: [First](https://example.com/1)\n\
+                      [^2]: [Second](https://example.com/2)\n\
+                      [^3]: [Third](https://example.com/3)";
+        let doc = doc_with(vec![entry_of("assistant", report)]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each definition is its own note, not one merged paragraph.
+        assert_eq!(html.matches("class=\"footnote-definition\"").count(), 3);
+    }
+
+    #[rstest::rstest]
+    fn footnote_reference_links_to_its_own_entrys_note() {
+        // Given an entry with one footnote.
+        let doc = doc_with(vec![entry_of(
+            "assistant",
+            "Claim[^1].\n\n[^1]: [First](https://example.com/1)",
+        )]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the reference and the definition share one anchored name.
+        assert!(html.contains(r##"href="#entry-0-1""##));
+        assert!(html.contains(r#"id="entry-0-1""#));
+    }
+
+    #[rstest::rstest]
+    fn two_entries_defining_the_same_footnote_get_distinct_anchors() {
+        // Given two entries that each define `[^1]`.
+        let body = "Claim[^1].\n\n[^1]: [First](https://example.com/1)";
+        let doc = doc_with(vec![
+            entry_of("assistant", body),
+            entry_of("assistant", body),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each entry's reference targets a note in its own entry.
+        assert!(html.contains(r##"href="#entry-0-1""##));
+        assert!(html.contains(r##"href="#entry-1-1""##));
+        assert!(html.contains(r#"id="entry-0-1""#));
+        assert!(html.contains(r#"id="entry-1-1""#));
+        assert!(!html.contains(r#"id="1""#));
+    }
+
+    #[rstest::rstest]
+    fn footnote_numbers_restart_per_entry() {
+        // Given a second entry that also starts its numbering at one.
+        let doc = doc_with(vec![
+            entry_of("assistant", "A[^1].\n\n[^1]: First"),
+            entry_of("assistant", "B[^1].\n\n[^1]: Again"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then both references read as note one.
+        assert_eq!(html.matches(r#"">1</a></sup>"#).count(), 2);
+    }
+
+    #[rstest::rstest]
+    #[case("javascript:alert(1)")]
+    #[case("JaVaScRiPt:alert(1)")]
+    #[case(" javascript:alert(1)")]
+    fn prose_link_a_reader_cannot_be_sent_to_loses_its_tags(#[case] dest: &str) {
+        // Given an assistant message linking to an unfollowable address.
+        let doc = doc_with(vec![entry_of(
+            "assistant",
+            &format!("[click here]({dest})"),
+        )]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the link text survives as plain text and nothing is an address.
+        assert!(html.contains("click here"));
+        assert!(!html.contains("<a href=\"javascript"));
+    }
+
+    #[rstest::rstest]
+    fn prose_link_a_reader_can_be_sent_to_stays_a_link() {
+        // Given an assistant message with an ordinary web link.
+        let doc = doc_with(vec![entry_of("assistant", "[site](https://example.com)")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then it is a real link.
+        assert!(html.contains(r#"<a href="https://example.com">site</a>"#));
+    }
+
+    #[rstest::rstest]
+    fn prose_after_a_refused_link_is_still_rendered() {
+        // Given a message whose refused link is followed by more text.
+        let doc = doc_with(vec![entry_of(
+            "assistant",
+            "[bad](javascript:x) then a heading\n\n## Still here",
+        )]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then nothing after the refused link is truncated.
+        assert!(html.contains("<h2>Still here</h2>"));
+    }
+
+    #[rstest::rstest]
+    fn refused_link_does_not_nest_a_paragraph_inside_a_paragraph() {
+        // Given a paragraph containing a refused link.
+        let doc = doc_with(vec![entry_of(
+            "assistant",
+            "before [bad](javascript:x) after",
+        )]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the paragraph is well formed: one open, one close.
+        assert_eq!(html.matches("<p>").count(), 1);
+        assert_eq!(html.matches("</p>").count(), 1);
+    }
+
+    #[rstest::rstest]
+    fn a_turn_folds_its_tool_work_into_one_disclosure() {
+        // Given a user message, a tool loop, and the reply.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            tool_result("ls"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then exactly one turn block holds the tool work.
+        assert_eq!(turn_blocks(&html), 1);
+    }
+
+    #[rstest::rstest]
+    fn the_final_assistant_message_stays_outside_the_turn_block() {
+        // Given a turn whose reply follows its tool loop.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the block closes before the reply begins.
+        let reply = position_of(&html, "answer");
+        assert!(turn_block_end(&html) < reply);
+    }
+
+    #[rstest::rstest]
+    fn mid_loop_narration_folds_into_the_turn_block() {
+        // Given a turn where the model narrates between tool calls.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", "gathering data"),
+            tool_call("rg"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the narration is inside the block and the reply is after it.
+        let narration = position_of(&html, "gathering data");
+        assert!(turn_block_start(&html) < narration);
+        assert!(narration < turn_block_end(&html));
+        assert!(turn_block_end(&html) < position_of(&html, "answer"));
+    }
+
+    #[rstest::rstest]
+    fn each_turn_gets_its_own_disclosure() {
+        // Given two user turns that each run tools.
+        let doc = doc_with(vec![
+            entry_of("user", "first"),
+            tool_call("ls"),
+            entry_of("assistant", "first answer"),
+            entry_of("user", "second"),
+            tool_call("pwd"),
+            entry_of("assistant", "second answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then there is one block per turn.
+        assert_eq!(turn_blocks(&html), 2);
+    }
+
+    #[rstest::rstest]
+    fn a_turn_that_ends_in_an_error_leaves_the_error_visible() {
+        // Given a turn whose stream was cancelled after a tool call.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("error", "stream cancelled"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the error is rendered outside the block.
+        let block_end = turn_block_end(&html);
+        let error = position_of(&html, "stream cancelled");
+        assert!(block_end < error);
+    }
+
+    #[rstest::rstest]
+    fn sources_after_the_reply_stay_outside_the_turn_block() {
+        // Given a turn followed by its Sources list.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", "answer"),
+            sources_of(&["https://example.com/a"]),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the Sources list is rendered after the block.
+        let block_end = turn_block_end(&html);
+        let sources = position_of(&html, "class=\"sources\"");
+        assert!(block_end < sources);
+    }
+
+    #[rstest::rstest]
+    fn turn_summary_counts_every_folded_step() {
+        // Given a turn with three steps.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            tool_result("ls"),
+            tool_call("rg"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the summary names three steps.
+        assert!(html.contains("Tool loop · 3 steps</span>"));
+    }
+
+    #[rstest::rstest]
+    fn actor_message_mid_loop_folds_into_the_turn_block() {
+        // Given a turn with an actor message between tool calls.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            entry_of("actor", "actor says"),
+            tool_call("ls"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the actor message is inside the block.
+        let actor = position_of(&html, "actor says");
+        let block_end = turn_block_end(&html);
+        assert!(actor < block_end);
+    }
+
+    #[rstest::rstest]
+    fn an_error_between_tool_calls_does_not_split_the_turn_block() {
+        // Given a turn with an error between two tool calls.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("error", "tool refused"),
+            tool_call("rg"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the turn still has one block.
+        assert_eq!(turn_blocks(&html), 1);
+    }
+
+    #[rstest::rstest]
+    fn an_error_between_tool_calls_follows_the_block() {
+        // Given a turn with an error between two tool calls.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("error", "tool refused"),
+            tool_call("rg"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the error is visible after the whole block.
+        let block_end = turn_block_end(&html);
+        let error = position_of(&html, "tool refused");
+        assert!(block_end < error);
+    }
+
+    #[rstest::rstest]
+    fn an_empty_assistant_entry_renders_nothing() {
+        // Given a turn with the empty assistant carrier a provider emits.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", ""),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the reply is the only assistant entry rendered.
+        assert_eq!(html.matches("class=\"entry entry-assistant\"").count(), 1);
+    }
+
+    #[rstest::rstest]
+    fn an_empty_assistant_entry_is_not_counted_as_a_step() {
+        // Given a one-step turn that also carries an empty assistant entry.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", ""),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the summary counts the tool call alone.
+        assert!(html.contains("Tool loop · 1 steps</span>"));
+    }
+
+    #[rstest::rstest]
+    fn an_empty_assistant_entry_is_never_the_reply() {
+        // Given a turn whose last assistant entry is the empty carrier, so the
+        // real reply precedes the tool work it was followed by.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            entry_of("assistant", "the real answer"),
+            tool_call("ls"),
+            entry_of("assistant", ""),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the real answer stays visible, and the folded work follows it.
+        let answer = position_of(&html, "the real answer");
+        assert!(answer < turn_block_start(&html));
+    }
+
+    #[rstest::rstest]
+    fn entries_before_the_first_user_message_fold_into_a_leading_block() {
+        // Given a resumed session that opens with tool work.
+        let doc = doc_with(vec![
+            tool_call("ls"),
+            tool_result("ls"),
+            entry_of("user", "question"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the leading work folds, and the user message follows it.
+        assert_eq!(turn_blocks(&html), 1);
+        let block_end = turn_block_end(&html);
+        let user = position_of(&html, "question");
+        assert!(block_end < user);
+    }
+
+    #[rstest::rstest]
+    fn a_turn_with_no_steps_renders_no_disclosure() {
+        // Given a plain question and answer.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then nothing folds.
+        assert_eq!(turn_blocks(&html), 0);
+    }
+
+    #[rstest::rstest]
+    fn folded_entries_keep_the_anchor_of_their_document_index() {
+        // Given a turn with a skipped empty assistant before a tool call.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            entry_of("assistant", ""),
+            tool_call("ls"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each entry's anchor equals its index, the skipped one included.
+        assert!(html.contains("id=\"entry-0\""));
+        assert!(html.contains("id=\"entry-2\""));
+        assert!(html.contains("id=\"entry-3\""));
+        assert!(!html.contains("id=\"entry-1\""));
+    }
+
+    #[rstest::rstest]
+    fn steps_inside_the_turn_block_keep_their_own_disclosures() {
+        // Given a turn with two tool calls.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            tool_call("rg"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each step is still its own nested disclosure.
+        assert_eq!(html.matches("<details><summary>").count(), 2);
     }
 }
