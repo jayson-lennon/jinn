@@ -18,7 +18,11 @@ use crate::html::HtmlExport;
 use crate::markdown::MarkdownExport;
 
 /// The extension used when the user gives no path at all.
-pub const DEFAULT_EXTENSION: &str = "html";
+///
+/// The contract crate owns it (the default-name ladder lives there);
+/// re-exported so a reader of this module finds the format vocabulary in one
+/// place.
+pub use jinn_export_msg::path::DEFAULT_EXTENSION;
 
 /// Every extension the export slice can write, in the order they are shown
 /// to the user when refusing an unsupported one.

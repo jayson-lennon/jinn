@@ -1605,3 +1605,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
 - (session) A subagent or bot copies its parent's endpoint route and decision model override at spawn. BECAUSE: a child runs the parent's task, so it takes the parent's routing choices.
 - (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.
+- (export) Any known session exports by id, loaded from the store when not in memory. BECAUSE: activating an archived session unarchives it, and export must not mutate the archive.
+- (export) The remote slice's `POST /export` is the only non-TUI path to an export. BECAUSE: one door keeps CLI and Luau front ends on one code path.

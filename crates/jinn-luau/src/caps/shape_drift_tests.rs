@@ -27,6 +27,7 @@ const REGISTRATION_SOURCES: &[&str] = &[
     include_str!("json.rs"),
     include_str!("llm.rs"),
     include_str!("proc.rs"),
+    include_str!("session.rs"),
     include_str!("stdio.rs"),
     include_str!("time.rs"),
     include_str!("toml.rs"),
