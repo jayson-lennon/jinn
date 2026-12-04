@@ -66,6 +66,7 @@ mod tests {
     use jinn_session_store_msg::SessionState;
     use jinn_session_store_msg::SessionSummary;
     use jinn_session_store_msg::SessionTreeEntry;
+    use jinn_session_store_msg::session_tree_entries;
     use jinn_theme::default_theme;
     use marked_path::{Absolute, MarkedPathBuf};
 
@@ -462,6 +463,25 @@ mod tests {
             parent_session: None,
             project,
         }
+    }
+
+    #[rstest::rstest]
+    fn a_transcript_snapshot_is_not_a_picker_row() {
+        // Given a live session and a transcript snapshot of it in the store,
+        // exactly as the store lists them.
+        let theme = default_theme();
+        let live = summary_with_project("live", None);
+        let mut snapshot = summary_with_project("live", None);
+        snapshot.is_snapshot = true;
+        snapshot.parent_session = Some(live.session_id.clone());
+        let snapshot_id = snapshot.session_id.clone();
+
+        // When the picker's rows are built.
+        let entries = session_tree_entries(vec![live, snapshot], &theme);
+
+        // Then the live session is a row and the snapshot is not.
+        assert_eq!(entries.len(), 1);
+        assert_ne!(entries[0].session_id, snapshot_id);
     }
 
     /// A project path whose leaf name is `jinn`, built under `root` so the
