@@ -26,6 +26,11 @@ unicode-segmentation = { workspace = true }
 [dev-dependencies]
 jinn-testutil = { workspace = true }
 rstest = { workspace = true }
+# The snapshot tests build a live session and a fake store.
+async-trait = { workspace = true }
+jinn-app-state = { workspace = true }
+jinn-session-store-msg = { workspace = true }
+parking_lot = { workspace = true }
 
 [lints]
 workspace = true

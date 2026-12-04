@@ -59,6 +59,7 @@ below is an index.
 | env     | `get(name)` (absent → nil), `set(name, value)`                                                              |
 | http    | `request{url, method, headers, body, timeout}` → `{status, headers, body}`                                   |
 | llm     | `request{model, prompt, <knobs>}` → `{text, session_id}` — one provider request through the launching instance |
+| session | `export{session_id, path?}` → `{path}` — one session written to a file on the launching instance |
 | proc    | `run{program, args, current_dir}` → `{status, stdout, stderr}` — no shell involved                           |
 | json    | `encode/decode` — sequential 1..n tables are arrays; an empty table is `{}`                                  |
 | toml    | `encode/decode` — a table containing nil errors (TOML has no null)                                           |
@@ -378,6 +379,53 @@ or `is_bug: refused`. With no model named and none picked, the tool's
 result is the help sentence naming `<leader>sd`, so the model can tell you
 what to do. A tool call leaves the same node under the chat session, linked
 from the chat log's `decide` entry the way a subagent is.
+
+## Export a session (a file's path from a script)
+
+**`jinn.session.export{ session_id = …, path = …? }`** asks the launching
+instance to write one session to a self-contained file and hands back
+`{ path = "…" }` — the file's absolute path, **on the instance's disk**.
+It is the terminal's `/export` for a script: the same file, the same
+default name, the same format rules. There is no upload; what happens to
+the file next is the script's own business.
+
+```lua
+-- share.luau — export the session that launched this script, then do
+-- whatever the destination needs with the file.
+local ok, reply = pcall(jinn.session.export, {
+    session_id = jinn.env.get("JINN_SESSION_ID"),   -- the calling session
+})
+if not ok then
+    jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))  -- the message, not the traceback
+    return 1
+end
+jinn.proc.run{ program = "s3cmd", args = { "put", reply.path, "s3://my-bucket/" } }
+```
+
+**Which session.** `session_id` is required. `JINN_SESSION_ID` names the
+session that launched the script (the bash tool exports it); for any other
+session, read its id from the TUI or the web UI, or list the live ones
+with `GET /sessions` over `jinn.http.request`. Any session the instance
+knows exports by id — loaded, unloaded, or **archived** — and an archived
+one is not activated.
+
+**Where it lands.** `path` is optional. Absent writes `chat-export.html` in
+the session's working directory, climbing to `chat-export-2.html` while the
+name is taken. A relative `path` is relative to the **session's** working
+directory, not the script's cwd; an absolute one is used as given. Missing
+parent directories are created. The format follows the extension —
+`.html`/`.htm`, `.md`/`.markdown` — and any other is refused.
+
+**One failure model.** A transport failure, a non-200 (with the
+instance's `error` sentence — a 404 for an unknown session, a 400 for an
+extension with no renderer), and a 200 with no path all **raise**, with the
+cause in the message. So the call sits inside `pcall` once, and
+`ok == true` means a file exists. The wait does not count against
+`--timeout`, like `jinn.llm.request`.
+
+Without a script, the same export is `jinn remote export --session <id>`
+from the shell, or `POST /export` over curl — `remote.md` has the body and
+the error table.
 
 ## Serving MCP tools from Lua
 

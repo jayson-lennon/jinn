@@ -1,7 +1,8 @@
 //! The remote slice — the external control surface of a running jinn.
 //!
 //! A live instance serves an unauthenticated loopback HTTP API (`/health`,
-//! `/sessions`, `/send`, `/run`) bound per the `[remote]` config section,
+//! `/sessions`, `/endpoints`, `/send`, `/run`, `/decide`, `/export`) bound per
+//! the `[remote]` config section,
 //! and registers itself in an instance-registry file under the state dir
 //! so the `jinn remote` CLI (or plain `curl`) can find it.
 //!
@@ -22,6 +23,8 @@
 //!   archive.
 //! - [`run_listener_actor`] — the one-shot `TurnCompleted` listener
 //!   the wait rides on.
+//! - [`export`] — `/export`: find the session by id, publish the export
+//!   slice's command, await its outcome, answer with the written path.
 //! - [`settle`] — the run's discovery settle gate.
 //! - [`server`] — the axum routes and the shared handler state.
 //! - [`remote_actor`] — the listener actor: bind, registry write, serve
@@ -34,6 +37,7 @@
 pub mod decide;
 pub mod decision_session;
 pub mod delivery;
+pub mod export;
 pub mod remote_actor;
 pub mod run;
 pub mod run_listener_actor;

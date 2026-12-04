@@ -540,7 +540,9 @@ fn execute_slash_command(
                 Some(p) => p,
                 None => state.session.active_session().cwd().clone(),
             };
-            IntentResult::new_message(jinn_export_msg::ExportSessionToFile { session_id, path })
+            IntentResult::new_message(jinn_export_msg::ExportSessionToFile::in_chat(
+                session_id, path,
+            ))
         }
     }
 }

@@ -13,11 +13,15 @@ description = "The remote slice: the external control surface — a loopback HTT
 # (PersistSession, ArchiveSession), inference (CancelTurn), session
 # (TurnCompleted, SessionSeed), persona (the catalog cell a request's
 # persona name is validated against), and the discovery-settle events.
+# `/export` publishes and awaits the export slice's contract: its command,
+# its two outcome events, and the pure helpers the contract owns (the
+# session-cwd lookup and the destination rules).
 # No other slice's implementation crate; the only workspace consumer is
 # the jinn binary (composition).
 jinn-preferences-config = { workspace = true }
 jinn-slices = { workspace = true }
 jinn-remote-msg = { workspace = true }
+jinn-export-msg = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
 jinn-config = { workspace = true }
 # The live-reload trigger: a jinn.toml change re-reads [remote] bind.
@@ -68,6 +72,10 @@ jinn-luau = { workspace = true }
 mockito = { workspace = true }
 # The integration test boots the real router on an ephemeral port.
 parking_lot = { workspace = true }
+# The export integration test spawns the real export actor behind the real
+# router: a dev-dependency is the one way one slice's tests may reach
+# another slice's implementation crate (the production leaf rule stands).
+jinn-export = { workspace = true }
 tracing = { workspace = true }
 # reqwest is built `rustls-no-provider`; a test binary never runs `main()`,
 # so it installs the provider itself (the `jinn` crate's test hook).

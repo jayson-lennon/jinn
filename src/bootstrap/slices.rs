@@ -175,7 +175,10 @@ async fn activate_independent_slices(ctx: &mut Ctx<'_>) -> Result<(), ActivateEr
     let state_snapshot = ctx.state().clone();
     jinn_sidebar::activate(&mut ctx.host(), state_snapshot);
     let state_snapshot = ctx.state().clone();
-    jinn_export::activate(&mut ctx.host(), state_snapshot);
+    let services_snapshot = ctx.services().clone();
+    // The export actor reads a session the store holds but live state does
+    // not (an archived chat), so it takes the store as well as the state.
+    jinn_export::activate(&mut ctx.host(), state_snapshot, services_snapshot);
     let state_snapshot = ctx.state().clone();
     let services_snapshot = ctx.services().clone();
     jinn_watchdog::activate(&mut ctx.host(), &state_snapshot, services_snapshot);
