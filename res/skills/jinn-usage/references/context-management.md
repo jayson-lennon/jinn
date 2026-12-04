@@ -200,7 +200,8 @@ In Freehand mode jinn:
 - lets you review the trail: press `gs` in normal mode to list this
   session's snapshots newest-first, and `<enter>` opens one read-only. A
   snapshot is a child session of origin `SelfEdit` — it never appears in
-  the sidebar or session search, only in this picker;
+  the sidebar or session search, only in this picker. In the sidebar, a
+  session that has snapshots carries a `☐` before its title;
 - writes a one-line status footer — turn, context size, cumulative
   input/cached/output tokens, minutes elapsed — inside the last tool result
   of every follow-up request, in a `<harness>` block after the command's

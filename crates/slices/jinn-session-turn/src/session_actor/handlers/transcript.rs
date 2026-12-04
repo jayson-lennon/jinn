@@ -135,6 +135,13 @@ impl SessionPersistenceActor {
                         .record_adopted_edit(adopted.pre_edit);
                     session.restore_history(adopted.spliced);
                     session.transcript_mut().record_adopted(adopted.hash);
+                    // The snapshot behind a rewrite is durably saved by now —
+                    // `snapshot_first` refuses the plan otherwise — so this is
+                    // the one place the count moves, and only for a rewrite.
+                    if adopted.snapshot.is_some() {
+                        let count = session.profile().snapshot_count.saturating_add(1);
+                        session.profile_mut().snapshot_count = count;
+                    }
                 }
                 Plan::Reject(reason) => {
                     session.push_entry(ChatEntry::transcript_rejected(reason));
@@ -1006,6 +1013,65 @@ mod tests {
         let live = state.read().session.active_session().history().to_vec();
         assert_eq!(texts(&live), ["run it", "", "ok", "and then some"]);
         assert!(store.saved_children_of(&session_id).is_empty());
+    }
+
+    /// The live session's snapshot count, read under the state lock.
+    fn snapshot_count(state: &State) -> u32 {
+        state
+            .read()
+            .session
+            .active_session()
+            .profile()
+            .snapshot_count
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_adopted_rewrite_counts_its_snapshot() {
+        // Given a Freehand session, yet to take a snapshot, whose file the model rewrote.
+        let (actor, state, _store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+
+        // When the continuation adopts it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the session counts one snapshot.
+        assert_eq!(snapshot_count(&state), 1);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_adopted_append_leaves_the_snapshot_count_alone() {
+        // Given a Freehand session whose file the model only appended to.
+        let (actor, state, _store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_append()).expect("the model appends");
+
+        // When the continuation adopts it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the session still counts no snapshot.
+        assert_eq!(snapshot_count(&state), 0);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_refused_rewrite_leaves_the_snapshot_count_alone() {
+        // Given a Freehand session with a rewritten file and a store that cannot save.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+        store.set_fail_save(true);
+
+        // When the continuation tries to adopt it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the session still counts no snapshot.
+        assert_eq!(snapshot_count(&state), 0);
     }
 
     #[rstest::rstest]

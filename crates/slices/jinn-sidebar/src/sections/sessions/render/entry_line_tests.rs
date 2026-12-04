@@ -49,6 +49,7 @@ fn tree_entry(
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
         is_in_flight: false,
+        has_snapshots: false,
     }
 }
 
@@ -206,6 +207,7 @@ fn assembled_line_includes_tree_prefix_for_non_root() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -242,6 +244,7 @@ fn assembled_line_has_no_tree_prefix_for_root() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -279,6 +282,7 @@ fn assembled_line_has_tree_prefix_span_for_child() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -320,6 +324,7 @@ fn title_is_truncated_more_at_higher_depth() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let child = SessionEntry {
         kind: SessionEntryKind::Session,
@@ -340,6 +345,7 @@ fn title_is_truncated_more_at_higher_depth() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
     let max_len = 20;
@@ -476,6 +482,7 @@ fn active_arrow_shows_at_depth_greater_than_zero() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -517,6 +524,7 @@ fn tree_prefix_uses_muted_text_color() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -588,6 +596,7 @@ fn sidebar_marks_child_with_symbol() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -638,6 +647,7 @@ fn sidebar_omits_symbol_for_regular_session() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -674,6 +684,7 @@ fn sidebar_shows_live_term_symbol_for_session_with_terminal() {
         bot_fires_on_parent_completion: false,
         has_live_term: true,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -711,6 +722,7 @@ fn sidebar_omits_live_term_symbol_for_session_without_terminal() {
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let theme = default_theme();
 
@@ -747,6 +759,7 @@ fn sidebar_live_term_symbol_consumes_truncation_budget() {
         bot_fires_on_parent_completion: false,
         has_live_term: true,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let plain = make(false);
     let sub = make(true);
@@ -802,6 +815,7 @@ fn sidebar_symbol_consumes_truncation_budget() {
         is_bot_prepping: false,
         bot_fires_on_parent_completion: false,
         is_in_flight: false,
+        has_snapshots: false,
     };
     let plain = make(false);
     let subagent = make(true);
@@ -1116,4 +1130,81 @@ fn the_pause_marker_sits_outside_the_title() {
         "the title must remain its own span: {:?}",
         line.spans
     );
+}
+
+// assemble_entry_line - the transcript-snapshot marker
+// ---------------------------------------------------------------------------
+
+/// A root entry that has or has not taken transcript snapshots.
+fn entry_with_snapshots(has_snapshots: bool) -> SessionEntry {
+    SessionEntry {
+        has_snapshots,
+        ..tree_entry(0, vec![], true, false)
+    }
+}
+
+#[rstest::rstest]
+fn a_session_with_snapshots_renders_the_marker_before_its_title() {
+    // Given a root entry whose session has taken a snapshot.
+    let entry = entry_with_snapshots(true);
+    let theme = default_theme();
+
+    // When assembling the entry line.
+    let line = assemble_entry_line(&entry, false, 30, &idle_throbber(), &theme);
+
+    // Then the span just before the title is the marker, in the muted color.
+    let marker = &line.spans[line.spans.len() - 2];
+    assert_eq!(marker.content, "\u{2610} ");
+    assert_eq!(marker.style.fg, Some(theme.muted_text));
+}
+
+#[rstest::rstest]
+fn a_session_without_snapshots_renders_no_marker() {
+    // Given a root entry whose session has taken no snapshot.
+    let entry = entry_with_snapshots(false);
+    let theme = default_theme();
+
+    // When assembling the entry line.
+    let line = assemble_entry_line(&entry, false, 30, &idle_throbber(), &theme);
+
+    // Then no span carries the marker: the row is indicator, gap, arrow, title.
+    assert!(
+        line.spans
+            .iter()
+            .all(|span| !span.content.contains('\u{2610}')),
+        "{:?}",
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(line.spans.len(), 4);
+}
+
+#[rstest::rstest]
+fn the_marker_is_paid_for_out_of_the_title_budget() {
+    // Given one title that exactly fills the budget with no marker.
+    let title = "x".repeat(30);
+    let plain = SessionEntry {
+        title: title.clone(),
+        ..entry_with_snapshots(false)
+    };
+    let marked = SessionEntry {
+        title,
+        ..entry_with_snapshots(true)
+    };
+    let theme = default_theme();
+
+    // When both rows are assembled at the same width.
+    let plain = assemble_entry_line(&plain, false, 30, &idle_throbber(), &theme);
+    let marked = assemble_entry_line(&marked, false, 30, &idle_throbber(), &theme);
+    let plain_title = plain.spans.last().expect("a title span").content.clone();
+    let marked_title = &marked.spans[marked.spans.len() - 1];
+    let before_title = &marked.spans[marked.spans.len() - 2];
+
+    // Then the marker takes two cells the title otherwise had.
+    // Counted in graphemes, the unit the budget is denominated in.
+    assert_eq!(plain_title.graphemes(true).count(), 30);
+    assert_eq!(before_title.content, "\u{2610} ");
+    assert_eq!(marked_title.content.graphemes(true).count(), 28);
 }

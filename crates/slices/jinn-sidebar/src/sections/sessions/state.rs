@@ -38,6 +38,7 @@ pub struct SessionListKey {
     has_live_term: bool,
     is_in_flight: bool,
     in_library: bool,
+    has_snapshots: bool,
 }
 
 impl SessionListKey {
@@ -92,6 +93,8 @@ impl SessionListKey {
             has_live_term,
             is_in_flight,
             in_library: session.in_library(),
+            // The first snapshot flips this, and the row gains its marker.
+            has_snapshots: session.profile().snapshot_count > 0,
         }
     }
 }
@@ -179,6 +182,7 @@ pub fn sorted_open_sessions_split(
                 })
                 .is_some_and(|cell| cell.read().live_terms.contains(id)),
             is_in_flight: is_in_flight(frontend, id),
+            has_snapshots: session.profile().snapshot_count > 0,
         })
         .collect();
     let visual_parents = frontend.with_sections(

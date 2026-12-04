@@ -1099,6 +1099,7 @@ fn style_entry(
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     }
 }
 
@@ -3973,6 +3974,28 @@ fn session_list_key_changes_when_a_session_becomes_in_flight() {
     assert_ne!(
         before, after,
         "the memo key must change or the cached tree is never rebuilt"
+    );
+}
+
+#[rstest::rstest]
+fn session_list_key_changes_when_a_session_takes_its_first_snapshot() {
+    // Given one loaded session that has never taken a snapshot.
+    let (mut state, id) = state_with_one_selected_idle_session();
+    let before = crate::sections::sessions::state::session_list_key(&state);
+
+    // When its first snapshot is recorded on its profile.
+    state
+        .session
+        .get_mut(&id)
+        .expect("the session")
+        .profile_mut()
+        .snapshot_count = 1;
+    let after = crate::sections::sessions::state::session_list_key(&state);
+
+    // Then the key changed, so the row is rebuilt and the marker appears.
+    assert_ne!(
+        before, after,
+        "the memo key must change or the marker never renders"
     );
 }
 

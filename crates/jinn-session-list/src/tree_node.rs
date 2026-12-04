@@ -80,6 +80,7 @@ fn visible_rows(
             bot_fires_on_parent_completion: false,
             has_live_term: false,
             is_in_flight: false,
+            has_snapshots: false,
         })
         .collect::<Vec<_>>();
 

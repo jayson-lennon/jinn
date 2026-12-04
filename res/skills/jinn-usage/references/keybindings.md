@@ -61,7 +61,7 @@ Context (see `context-management.md`):
 | `gcp` | Edit the auto-pruner accumulation token threshold                       |
 | `gmf` | Switch this session to Freehand mode (the model curates its own context) |
 | `gmb` | Switch this session back to behavioral mode                              |
-| `gs`  | Open this session's transcript snapshot picker (hidden `SelfEdit` children) |
+| `gs`  | Open this session's transcript snapshot picker (sessions with snapshots show `☐` before the title) |
 | `e`   | Expand / collapse the selected tool entry                               |
 | `h`   | Toggle visibility of excluded (collapsed) blocks                        |
 | `a`   | Toggle the audit popup for the selected entry                           |

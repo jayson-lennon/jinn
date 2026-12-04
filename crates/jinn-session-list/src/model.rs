@@ -54,4 +54,7 @@ pub struct SessionEntry {
     /// has not yet finished. Rendered as a background wash so a row whose
     /// archive or teardown is still running is distinguishable at a glance.
     pub is_in_flight: bool,
+    /// Whether the session has taken transcript snapshots, so `gs` has a
+    /// trail to open. Rendered as a marker beside the title, never inside it.
+    pub has_snapshots: bool,
 }
