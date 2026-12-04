@@ -36,5 +36,6 @@ pub use jinn_provider_selection_msg::ProviderPickerEntry;
 pub use jinn_core_types::chat_history::ChatHistory;
 pub use jinn_core_types::{
     AttachmentOutcome, ChangeSource, ChatEntry, ChatEntryId, ChatEntryKind, ContextChangeEvent,
-    ContextOverride, EntryTiming, HistoryMutation, PinPosition, ResolvedToken, ToolResultStatus,
+    ContextOverride, EntryTiming, HistoryMutation, PinPosition, ResolvedToken,
+    TRANSCRIPT_REJECTED_PREFIX, ToolResultStatus,
 };

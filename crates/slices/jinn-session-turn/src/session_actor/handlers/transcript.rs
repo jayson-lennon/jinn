@@ -106,12 +106,12 @@ impl SessionPersistenceActor {
             match outcome {
                 Adoption::Adopted(hash) => session.transcript_mut().record_adopted(hash),
                 Adoption::Rejected(reason) => {
-                    session.push_entry(ChatEntry::error(reason));
+                    session.push_entry(ChatEntry::transcript_rejected(reason));
                     revert_file(session, path);
                 }
                 Adoption::Missing => {
-                    session.push_entry(ChatEntry::error(
-                        "transcript.json is missing; the previous context was kept",
+                    session.push_entry(ChatEntry::transcript_rejected(
+                        "the file is missing; the previous context was kept",
                     ));
                     revert_file(session, path);
                 }
@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(texts(&history[..tail]), before, "{history:?}");
         assert_eq!(history.len(), before.len() + 1, "{history:?}");
         assert!(
-            matches!(&history[history.len() - 1].kind, ChatEntryKind::Error(text) if text.contains("rejected by the provider"))
+            matches!(&history[history.len() - 1].kind, ChatEntryKind::Error(text) if text.contains("the provider refused the edited context"))
         );
         assert!(
             state
@@ -725,7 +725,7 @@ mod tests {
         assert!(
             !texts(session.history())
                 .iter()
-                .any(|t| t.contains("rejected by the provider")),
+                .any(|t| t.contains("the provider refused the edited context")),
             "no revert entry: {:?}",
             texts(session.history())
         );
@@ -814,6 +814,47 @@ mod tests {
             session.transcript().pre_edit.is_some(),
             "the pre-edit copy is still held for the verdict"
         );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_malformed_edit_rejection_is_in_context() {
+        // Given a Freehand session whose file the model broke.
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, "[{role: user").expect("the model breaks the file");
+
+        // When the continuation refuses the edit.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the rejection entry is in context, so the model reads it.
+        let history = state.read().session.active_session().history().to_vec();
+        let last = history.last().expect("an entry was pushed");
+        assert!(
+            matches!(&last.kind, ChatEntryKind::Error(text) if text.starts_with("transcript.json rejected")),
+            "{:?}",
+            last.kind
+        );
+        assert!(
+            last.is_in_context(),
+            "the model must see why its edit was refused"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_ordinary_error_entry_stays_out_of_context() {
+        // Given a Freehand session with a plain provider error in history.
+        let (_actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        seeded(&state, &dir);
+        push_provider_error(&state, "provider unreachable");
+
+        // When reading it back.
+        let history = state.read().session.active_session().history().to_vec();
+        let last = history.last().expect("an entry was pushed");
+
+        // Then it is excluded, exactly as before.
+        assert!(!last.is_in_context());
     }
 
     #[rstest::rstest]

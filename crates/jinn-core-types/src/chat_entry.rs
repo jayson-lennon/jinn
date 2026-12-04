@@ -196,6 +196,11 @@ pub struct ChatEntry {
     pub model_requested: Option<String>,
 }
 
+/// Marks an [`ChatEntryKind::Error`] the harness addresses to the model: an
+/// edit to the Freehand transcript was refused. The projection reads it to
+/// emit the text bare instead of the user-pinned framing.
+pub const TRANSCRIPT_REJECTED_PREFIX: &str = "transcript.json rejected: ";
+
 /// The kind of chat entry.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatEntryKind {

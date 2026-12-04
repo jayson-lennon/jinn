@@ -57,7 +57,7 @@ pub use attachment::Attachment;
 pub use bot_source_path::BotSourcePath;
 pub use chat_entry::{
     AttachmentOutcome, ChangeSource, ChatEntry, ChatEntryKind, ContextChangeEvent, PinPosition,
-    ResolvedToken,
+    ResolvedToken, TRANSCRIPT_REJECTED_PREFIX,
 };
 pub use chat_entry_id::ChatEntryId;
 pub use chat_history::ChatHistory;

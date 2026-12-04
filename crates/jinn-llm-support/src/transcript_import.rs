@@ -317,9 +317,16 @@ fn user_content(
             }
             Ok((text.join("\n"), attachments))
         }
-        _ => Err(TranscriptError::InvalidContent(
-            "user content must be a string or an array of parts".to_owned(),
+        Some(serde_json::Value::Null) | None => {
+            Err(TranscriptError::InvalidContent("user message has no content".to_owned()).into())
+        }
+        Some(serde_json::Value::Object(_)) => Err(TranscriptError::InvalidContent(
+            "user content must be a string or an array of parts, not a single part".to_owned(),
         )
+        .into()),
+        Some(other) => Err(TranscriptError::InvalidContent(format!(
+            "user content must be a string or an array of parts, got {other}"
+        ))
         .into()),
     }
 }
@@ -484,6 +491,32 @@ mod tests {
             panic!("expected a tool result");
         };
         assert_eq!(attachments.len(), 1);
+    }
+
+    #[rstest::rstest]
+    #[case(r#"{"role":"user"}"#, "user message has no content")]
+    #[case(r#"{"role":"user","content":null}"#, "user message has no content")]
+    #[case(
+        r#"{"role":"user","content":{"type":"text","text":"hi"}}"#,
+        "user content must be a string or an array of parts, not a single part"
+    )]
+    #[case(
+        r#"{"role":"user","content":7}"#,
+        "user content must be a string or an array of parts, got 7"
+    )]
+    fn import_names_what_is_wrong_with_a_user_message(
+        #[case] message: &str,
+        #[case] expected: &str,
+    ) {
+        // Given a user message whose content has the wrong shape.
+        let text = format!("[{message}]");
+
+        // When importing.
+        let error = import(&text).expect_err("malformed content rejected");
+
+        // Then the rejection names the shape it got, not a generic rule.
+        let message = rejection_message(&error);
+        assert!(message.contains(expected), "{message}");
     }
 
     #[rstest::rstest]

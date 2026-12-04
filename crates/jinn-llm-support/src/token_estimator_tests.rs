@@ -372,6 +372,22 @@ fn estimate_entry_tokens_for_forced_include_error_uses_actionable_framing() {
 }
 
 #[rstest::rstest]
+fn estimate_entry_tokens_for_a_transcript_rejection_counts_the_bare_reason() {
+    // Given a transcript-rejection entry, which rides in context for the model.
+    let estimator = CharRatioEstimator;
+    let entry = ChatEntry::transcript_rejected("InvalidContent(\"bad\")");
+
+    // When estimating entry tokens.
+    let tokens = estimate_entry_tokens(&estimator, &entry);
+
+    // Then the estimate is the bare reason, with none of the user-shared framing.
+    assert_eq!(
+        tokens,
+        estimator.estimate("transcript.json rejected: InvalidContent(\"bad\")")
+    );
+}
+
+#[rstest::rstest]
 fn toolset_context_tokens_counts_the_reserved_arguments_section() {
     // Given one snippet-carrying tool, so the tool context block renders.
     let counter = ByteLenCounter;

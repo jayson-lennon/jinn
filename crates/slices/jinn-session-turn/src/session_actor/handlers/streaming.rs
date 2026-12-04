@@ -860,8 +860,8 @@ fn revert_rejected_transcript_edit(session: &mut ChatSessionState) {
         return;
     };
     session.restore_history(pre_edit);
-    session.push_entry(ChatEntry::error(
-        "transcript.json edit was rejected by the provider; the previous context was restored",
+    session.push_entry(ChatEntry::transcript_rejected(
+        "the provider refused the edited context; the previous context was restored",
     ));
     let path = jinn_llm_support::transcript_export::transcript_path(session.cwd()).ok();
     super::transcript::revert_file(
