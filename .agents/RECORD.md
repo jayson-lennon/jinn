@@ -1535,6 +1535,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) An escaped `\|` inside a quoted literal never counts as a pipe.
 - (stream-rules) Every shipped command-word guard anchors its word to an envelope head or chain operator.
 - (stream-rules) Guard pipe anchors require a preceding non-backslash non-pipe character, so escaped `\|` in quoted grep/regex is never a command separator. BECAUSE: An earlier `[;&|][ \t]+` anchor matched `\| ` inside scripts, interrupting ordinary greps naming the guarded word.
+- (stream-rules) The root-path redirect guard fires only on named system directories. BECAUSE: the JSON-escaped closing quote is indistinguishable from a quote-glued redirect, so the path alone discriminates.
 - (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
 
 - (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context, skills block.

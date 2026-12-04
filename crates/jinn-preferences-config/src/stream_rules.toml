@@ -195,20 +195,68 @@ negative = ['rm -rf /tmp/build', 'rm -r node_modules', 'rm build.log', 'rm -f pa
 # license: unlicensed (no license file upstream; shipped with per-entry
 #   credit)
 # Condition 1 is the raw device / proc-sysrq write (lethal regardless of
-# what upstream's approximation did). Condition 2 is any other root path,
-# with the safe first letters excluded by class: d (dev), h (home), p
-# (private, proc, and pixel buffers), t (tmp), v (var).
+# what upstream's approximation did). Condition 2 is a redirect into a
+# NAMED system directory, an allow-list rather than a letter blacklist:
+# the earlier `>[first-letter-except-safe-set]` form fired on ordinary
+# script, because a shell-level closing double quote serializes as `\"`
+# inside the tool-call JSON envelope, so the tail of a quoted sed body
+# (`...\">/status'`) reads as a redirect into `/s...`. That junction is
+# byte-identical to a genuine quote-glued redirect (`echo "x"> /etc`),
+# so the `>` side cannot tell them apart and the path side must. Each
+# directory is followed by a separator or a real terminator so a longer
+# name (`/opt-local`, `/etcetera`) does not ride the prefix. `/var` is
+# deliberately absent: a log under /var is a weekly-legitimate write.
 [[stream_rules.entry]]
 name = 'no-redirect-to-root-path'
 description = 'a redirect into a root-owned path or raw device overwrites system state'
 conditions = [
     '(?i)>\s*/(?:dev/(?:sd|nvme|hd|loop|mapper)|proc/sysrq)',
-    '(?i)>\s*/[a-cefgiloqrsuw-z]',
+    "(?i)>\\s*/(?:etc|usr|bin|sbin|boot|opt|lib(?:32|64)?|libexec|root|srv|sys|run)(?:[/\\s\"';|&)]|$)",
 ]
 scopes = ['tool:bash']
 body = 'That redirect writes into a root-owned path or a raw device. Redirect inside the project or /tmp instead; if you truly need to change a system file, say so and let the user run it.'
-positive = ['echo x > /etc/hosts', 'date > /dev/sda', 'echo 1 > /proc/sysrq-trigger', 'echo x > /usr/share/x', 'echo x > /opt/app.cfg']
-negative = ['echo x > /dev/null', 'echo x > /tmp/out', 'echo x > out.txt', 'ls > listing.txt', 'echo x > /var/log/app.log', 'echo x > /home/me/out.txt']
+positive = [
+    'echo x > /etc/hosts',
+    'date > /dev/sda',
+    'echo 1 > /proc/sysrq-trigger',
+    'echo x > /usr/share/x',
+    'echo x > /opt/app.cfg',
+    # The allow-list names each directory explicitly; these pin the ones the
+    # old letter blacklist caught only by their first letter.
+    'echo x > /bin/bash',
+    'echo x > /boot/grub/menu.lst',
+    'echo x > /sys/kernel/thing',
+    'echo x > /root/.bashrc',
+    'echo x > /srv/app/x',
+    'echo x > /run/lock/x',
+    'echo x > /lib64/x.so',
+    'echo x > /sbin/x',
+    # Redirect operator forms: no space, append, and the quote-glued junction
+    # that is byte-identical to the false positive above and must still fire.
+    'echo x >/etc/hosts',
+    'echo x >> /etc/hosts',
+    'echo "x"> /etc/hosts',
+]
+negative = [
+    'echo x > /dev/null',
+    'echo x > /tmp/out',
+    'echo x > out.txt',
+    'ls > listing.txt',
+    'echo x > /var/log/app.log',
+    'echo x > /home/me/out.txt',
+    # A shell-level closing quote is `\"` in the JSON envelope, so the tail of
+    # a quoted sed body reads as `> /s...`. These are script, not redirects.
+    "echo \"a === b\"; f=/mnt/zed/s.html; grep -o '<summary>[^/]*</summary>' \"$f\" | sed -E 's/<span class=\"status-([a-z]+)\">/status'",
+    "sed -E 's/x\">/status/' f",
+    'echo "a">/status',
+    # Root-level paths an agent legitimately writes to under /.
+    'echo x > /mnt/zed/out.txt',
+    'echo x > /nix/store/x',
+    'echo x > /data/out',
+    # The named directory must be whole: a longer sibling never rides the prefix.
+    'echo x > /opt-local/x',
+    'echo x > /etcetera/x',
+]
 
 # source: dylancaponi/claude-code-permissions hooks/check-bash-command.sh
 #   (mkfs), reshaped: the device is located anywhere after the command, so
