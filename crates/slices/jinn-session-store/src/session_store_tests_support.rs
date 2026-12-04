@@ -66,6 +66,7 @@ impl ControlledStartupStore {
                 session_state: SessionState::Loaded,
                 in_library: false,
                 is_bot: false,
+                is_snapshot: false,
                 parent_session: None,
                 project: None,
             })

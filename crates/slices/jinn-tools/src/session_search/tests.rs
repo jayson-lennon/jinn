@@ -188,6 +188,7 @@ fn summary(id: &str, title: &str, project: Option<&str>) -> SessionSummary {
         session_state: jinn_session_store_msg::SessionState::Loaded,
         in_library: false,
         is_bot: false,
+        is_snapshot: false,
         parent_session: None,
         project: project.map(|p| {
             let root = std::env::current_dir().expect("process cwd is readable");
@@ -402,6 +403,32 @@ async fn all_scope_searches_every_session() {
     let mut ids = params.session_ids.clone();
     ids.sort();
     assert_eq!(ids, vec![current_id(), other_id()]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn all_scope_leaves_out_transcript_snapshots() {
+    // Given one persisted session and a transcript snapshot of it.
+    let dir = jinn_testutil::tempdir();
+    let snapshot_id = SessionId::new();
+    let mut snapshot = summary(&snapshot_id.to_string(), "before", None);
+    snapshot.is_snapshot = true;
+    let (ctx, stub) = stub_ctx(
+        StubStore::new().with_summaries(vec![summary(CURRENT, "one", None), snapshot]),
+        Some(current_id()),
+        &dir.path,
+    );
+
+    // When searching with scope "all".
+    run(
+        ctx,
+        serde_json::json!({ "query": "needle", "scope": "all" }),
+    )
+    .await;
+
+    // Then the snapshot's id was never passed to the store.
+    let params = stub.last_params().expect("search ran");
+    assert_eq!(params.session_ids, vec![current_id()]);
 }
 
 #[rstest::rstest]

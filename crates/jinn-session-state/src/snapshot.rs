@@ -311,6 +311,37 @@ impl SessionSnapshot {
         }
     }
 
+    /// Derives a transcript snapshot from this snapshot: the whole history
+    /// as it stands, kept as a child of this session before a Freehand edit
+    /// rewrites it.
+    ///
+    /// Unlike [`Self::forked_from`], nothing is truncated and the tool
+    /// filter is left exactly as the source has it: a snapshot is a record
+    /// of what the context was, never a session that runs, so it has no
+    /// use for a subagent permit and no boundary to cut at.
+    #[must_use]
+    pub fn snapshot_before_edit(&self, new_session_id: SessionId) -> Self {
+        let mut metadata = self.metadata.clone();
+        metadata.session_id = new_session_id;
+        metadata.updated_at = Timestamp::now();
+        metadata.created_at = metadata.updated_at;
+        metadata.parent_session = Some(self.metadata.session_id.clone());
+        metadata.fork_ordinal = Some(self.entries.len().saturating_sub(1));
+        metadata.origin = SessionOrigin::SelfEdit;
+        metadata.session_state = SessionState::Loaded;
+        // A record has no list membership of its own.
+        metadata.in_library = false;
+        // It never works, so it is never billed for the source's time.
+        metadata.working_intervals = Vec::new();
+
+        Self {
+            revision: SessionRevision::new(1),
+            metadata,
+            entries: self.entries.clone(),
+            token_ledger: Vec::new(),
+        }
+    }
+
     /// Returns this snapshot's session identifier.
     #[must_use]
     pub fn session_id(&self) -> &SessionId {
@@ -497,5 +528,101 @@ impl From<(SessionRevision, &SessionCore)> for SessionSnapshot {
             entries,
             token_ledger: core.history_work.token_ledger.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_before_edit_tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        reason = "test code"
+    )]
+    use super::SessionSnapshot;
+    use crate::ChatSessionState;
+    use jinn_core_types::{ChatEntry, SessionId};
+    use jinn_session_msg::SessionOrigin;
+    use jinn_session_store_msg::SessionState;
+
+    /// A live three-entry session, as a snapshot.
+    fn source() -> SessionSnapshot {
+        let mut session = ChatSessionState::new();
+        session.push_entry(ChatEntry::user("a"));
+        session.push_entry(ChatEntry::user("b"));
+        session.push_entry(ChatEntry::user("c"));
+        session.capture_snapshot()
+    }
+
+    fn texts(snapshot: &SessionSnapshot) -> Vec<String> {
+        snapshot
+            .entries
+            .iter()
+            .map(|entry| entry.text().clone())
+            .collect()
+    }
+
+    #[rstest::rstest]
+    fn a_snapshot_is_a_self_edit_child_of_its_source() {
+        // Given a live session and a fresh id for its snapshot.
+        let source = source();
+        let id = SessionId::new();
+
+        // When deriving the snapshot.
+        let snapshot = source.snapshot_before_edit(id.clone());
+
+        // Then it is parented to the source and marked as a transcript snapshot.
+        assert_eq!(snapshot.session_id(), &id);
+        assert_eq!(
+            snapshot.metadata.parent_session,
+            Some(source.session_id().clone())
+        );
+        assert_eq!(snapshot.metadata.origin, SessionOrigin::SelfEdit);
+    }
+
+    #[rstest::rstest]
+    fn a_snapshot_holds_the_whole_history() {
+        // Given a three-entry session.
+        let source = source();
+
+        // When deriving the snapshot.
+        let snapshot = source.snapshot_before_edit(SessionId::new());
+
+        // Then every entry is kept, unlike a fork's cut at an ordinal.
+        assert_eq!(texts(&snapshot), ["a", "b", "c"]);
+        assert_eq!(snapshot.metadata.fork_ordinal, Some(2));
+    }
+
+    #[rstest::rstest]
+    fn a_snapshot_leaves_the_tool_filter_as_the_source_has_it() {
+        // Given a session with no tool filter at all.
+        let source = source();
+
+        // When deriving the snapshot.
+        let snapshot = source.snapshot_before_edit(SessionId::new());
+
+        // Then no filter is materialized: a fork would have added one.
+        assert!(snapshot.metadata.profile.tool_filter.is_none());
+    }
+
+    #[rstest::rstest]
+    fn a_snapshot_is_loaded_but_unlisted_and_unbilled() {
+        // Given a session with recorded working time.
+        let mut session = ChatSessionState::new();
+        session.push_entry(ChatEntry::user("a"));
+        let mut source = session.capture_snapshot();
+        let at = jiff::Timestamp::from_second(1_000_000_000).expect("valid time");
+        source.metadata.working_intervals = vec![jinn_core_types::WorkingInterval::closed(at, at)];
+
+        // When deriving the snapshot and loading it back the way jinn opens one.
+        let snapshot = source.snapshot_before_edit(SessionId::new());
+        let restored = snapshot
+            .clone()
+            .restore_live_above(crate::SessionRevision::new(0));
+
+        // Then it is loaded, hidden from every list, and carries no time.
+        assert_eq!(snapshot.metadata.session_state, SessionState::Loaded);
+        assert!(!restored.is_listed());
+        assert_eq!(snapshot.metadata.working_intervals, Vec::new());
     }
 }

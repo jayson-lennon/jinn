@@ -16,8 +16,8 @@ use jinn_session_store_msg::PersistSession;
 use jinn_session_store_msg::SessionLoadRequested;
 use jinn_session_store_msg::{ArchiveSession, ArchiveSessionTree};
 use jinn_session_store_msg::{
-    LoadLibraryEntries, LoadSessionPickerEntries, LoadSessionTree, SessionPickerEntriesLoaded,
-    StartupHydrationFinished,
+    LoadLibraryEntries, LoadSessionPickerEntries, LoadSessionTree, LoadTranscriptSnapshots,
+    SessionPickerEntriesLoaded, StartupHydrationFinished, TranscriptSnapshotsLoaded,
 };
 use jinn_session_store_msg::{SessionForkRequested, SetSessionLibrary};
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
@@ -125,6 +125,7 @@ impl SessionStoreActor {
             })
             .handles::<SessionLoadRequested>()
             .handles::<LoadSessionPickerEntries>()
+            .handles::<LoadTranscriptSnapshots>()
             .handles::<LoadLibraryEntries>()
             .handles::<SetSessionLibrary>()
             .handles::<LoadSessionTree>()
@@ -162,6 +163,9 @@ impl SessionStoreActor {
             // picker — push-only, with no store of its own — never learns
             // its rows are there.
             .emits::<SessionPickerEntriesLoaded>()
+            // The transcript-snapshot picker's cell was written from the
+            // store, announced the same way for the same reason.
+            .emits::<TranscriptSnapshotsLoaded>()
             .mailbox(
                 SESSION_STORE_MAILBOX_CAPACITY,
                 trouper::inbox::OverloadPolicy::Block,
@@ -197,6 +201,12 @@ impl MsgHandler<SessionLoadRequested> for SessionStoreActor {
 impl MsgHandler<LoadSessionPickerEntries> for SessionStoreActor {
     async fn handle(&mut self, msg: &LoadSessionPickerEntries, _ctx: &mut MsgCtx<'_>) {
         self.handle_load_session_picker_entries(msg).await;
+    }
+}
+
+impl MsgHandler<LoadTranscriptSnapshots> for SessionStoreActor {
+    async fn handle(&mut self, msg: &LoadTranscriptSnapshots, _ctx: &mut MsgCtx<'_>) {
+        self.handle_load_transcript_snapshots(msg).await;
     }
 }
 

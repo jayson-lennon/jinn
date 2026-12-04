@@ -206,7 +206,11 @@ fn rows_from(
 /// variant, and the two spellings are pinned to each other by a test.
 fn row_origin(origin: SessionOrigin) -> SessionRowOrigin {
     match origin {
-        SessionOrigin::User => SessionRowOrigin::User,
+        // A transcript snapshot never reaches here: `is_listed` is false and
+        // it is not a library member, so the row filter drops it before this
+        // mapping. Its arm exists for exhaustiveness and maps to the plain
+        // origin.
+        SessionOrigin::User | SessionOrigin::SelfEdit => SessionRowOrigin::User,
         SessionOrigin::Fork => SessionRowOrigin::Fork,
         SessionOrigin::Subagent => SessionRowOrigin::Subagent,
         SessionOrigin::Bot => SessionRowOrigin::Bot,

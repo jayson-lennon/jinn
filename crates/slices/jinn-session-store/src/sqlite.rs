@@ -292,6 +292,19 @@ impl SessionStore for SqliteSessionStore {
         Ok(*gate.lock().await)
     }
 
+    async fn transcript_snapshots_of(
+        &self,
+        parent: &SessionId,
+    ) -> Result<Vec<SessionSummary>, Report<SessionStoreError>> {
+        let dao = SessionDao::new(self.pool.clone());
+        let rows: Vec<SessionRow> = dao
+            .transcript_snapshots_of(parent.to_string())
+            .await
+            .change_context(SessionStoreError)
+            .attach("failed to query transcript snapshots")?;
+        rows.into_iter().map(summary_from_row).collect()
+    }
+
     async fn load_summaries(&self) -> Result<Vec<SessionSummary>, Report<SessionStoreError>> {
         let dao = SessionDao::new(self.pool.clone());
         let rows: Vec<SessionRow> = dao
@@ -309,7 +322,10 @@ impl SessionStore for SqliteSessionStore {
             .await
             .change_context(SessionStoreError)
             .attach("failed to query library members")?;
-        rows.into_iter().map(library_summary_from_row).collect()
+        rows.into_iter()
+            .filter(|row| !row.is_snapshot)
+            .map(library_summary_from_row)
+            .collect()
     }
 
     async fn load_archive_rows(&self) -> Result<Vec<SessionSummary>, Report<SessionStoreError>> {
@@ -319,7 +335,10 @@ impl SessionStore for SqliteSessionStore {
             .await
             .change_context(SessionStoreError)
             .attach("failed to query archive rows")?;
-        rows.into_iter().map(archive_summary_from_row).collect()
+        rows.into_iter()
+            .filter(|row| !row.is_snapshot)
+            .map(archive_summary_from_row)
+            .collect()
     }
 
     async fn load_session(
@@ -538,6 +557,7 @@ struct LibraryMemberRow {
     archived: bool,
     in_library: bool,
     is_bot: bool,
+    is_snapshot: bool,
 }
 
 /// Reading model for the archive picker's whole-store query: the scalar
@@ -561,6 +581,7 @@ struct ArchiveRow {
     in_library: bool,
     is_bot: bool,
     project: Option<String>,
+    is_snapshot: bool,
 }
 
 /// Insert model for the `sessions` table. Built from a [`SessionSnapshot`] then
@@ -653,7 +674,8 @@ trait SessionDao {
     async fn unarchived_sessions(&self) -> daow::Result<Vec<SessionRow>>;
 
     #[query(
-        "SELECT id, title, updated_at, created_at, parent_session, archived, in_library, is_bot \
+        "SELECT id, title, updated_at, created_at, parent_session, archived, in_library, is_bot, \
+         json_extract(metadata, '$.origin') = 'self_edit' AS is_snapshot \
          FROM sessions WHERE in_library = TRUE"
     )]
     async fn library_member_rows(&self) -> daow::Result<Vec<LibraryMemberRow>>;
@@ -667,9 +689,23 @@ trait SessionDao {
     /// return the whole object as text and parse as no path.
     #[query(
         "SELECT id, title, updated_at, created_at, parent_session, archived, in_library, is_bot, \
-         json_extract(metadata, '$.project.path') AS project FROM sessions"
+         json_extract(metadata, '$.project.path') AS project, \
+         json_extract(metadata, '$.origin') = 'self_edit' AS is_snapshot FROM sessions"
     )]
     async fn archive_rows(&self) -> daow::Result<Vec<ArchiveRow>>;
+
+    /// Every transcript snapshot taken of one live session, newest first.
+    ///
+    /// A snapshot is a child row whose metadata blob carries the `self_edit`
+    /// origin; the parent is a plain column. Ordered in SQL so the picker
+    /// reads rows top-down as newest-first without a second sort.
+    #[query(
+        "SELECT id, title, updated_at, created_at, parent_session, archived, in_library, metadata, persist \
+         FROM sessions WHERE parent_session = ? \
+         AND json_extract(metadata, '$.origin') = 'self_edit' \
+         ORDER BY created_at DESC, rowid DESC"
+    )]
+    async fn transcript_snapshots_of(&self, parent: String) -> daow::Result<Vec<SessionRow>>;
 
     #[execute("UPDATE sessions SET archived = ? WHERE id = ?")]
     async fn set_archived(&self, archived: bool, id: String) -> daow::Result<daow::ExecuteResult>;
@@ -1677,11 +1713,10 @@ fn set_archived_many_in_transaction(
 fn summary_from_row(row: SessionRow) -> Result<SessionSummary, Report<SessionStoreError>> {
     // The project association lives only in the metadata blob; parse failure
     // (corrupt/legacy row) yields `None`, i.e. a blank project column.
-    let project = row
+    let core = row
         .metadata
         .as_deref()
-        .and_then(|json| serde_json::from_str::<PersistableCore>(json).ok())
-        .and_then(|core| core.project);
+        .and_then(|json| serde_json::from_str::<PersistableCore>(json).ok());
     summary_parts(
         &row.id,
         row.title,
@@ -1690,20 +1725,20 @@ fn summary_from_row(row: SessionRow) -> Result<SessionSummary, Report<SessionSto
         row.parent_session.as_deref(),
         row.archived,
         row.in_library,
-        is_bot_of(row.metadata.as_ref()),
-        project,
+        is_origin(core.as_ref(), jinn_session_msg::SessionOrigin::Bot),
+        is_origin(core.as_ref(), jinn_session_msg::SessionOrigin::SelfEdit),
+        core.and_then(|core| core.project),
     )
 }
 
-/// Reads the blob's `origin` for the summary's `is_bot` projection.
+/// Reads a parsed blob's `origin` for the summary's `is_bot` and
+/// `is_snapshot` projections.
 ///
-/// Parse failure (corrupt/legacy row) yields `false`: the summary stays
-/// servable, and the only consequence is a bot rendered untinted — the same
-/// degradation a NULL column would give.
-fn is_bot_of(metadata: Option<&String>) -> bool {
-    metadata
-        .and_then(|json| serde_json::from_str::<PersistableCore>(json).ok())
-        .is_some_and(|core| core.origin == jinn_session_msg::SessionOrigin::Bot)
+/// A missing or unparseable blob (corrupt/legacy row) yields `false`: the
+/// summary stays servable, and the only consequence is a bot rendered
+/// untinted — the same degradation a NULL column would give.
+fn is_origin(core: Option<&PersistableCore>, origin: jinn_session_msg::SessionOrigin) -> bool {
+    core.is_some_and(|core| core.origin == origin)
 }
 
 /// Builds a `SessionSummary` from a library-members row.
@@ -1728,6 +1763,7 @@ fn library_summary_from_row(
         row.archived,
         row.in_library,
         row.is_bot,
+        false,
         None,
     )
 }
@@ -1749,6 +1785,7 @@ fn archive_summary_from_row(row: ArchiveRow) -> Result<SessionSummary, Report<Se
         row.archived,
         row.in_library,
         row.is_bot,
+        row.is_snapshot,
         project,
     )
 }
@@ -1761,7 +1798,8 @@ fn archive_summary_from_row(row: ArchiveRow) -> Result<SessionSummary, Report<Se
 /// Returns an error on a malformed `id` or `parent_session` value.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one flat parameter per read column keeps the two call sites symmetric"
+    clippy::fn_params_excessive_bools,
+    reason = "one flat parameter per read column keeps the three call sites symmetric"
 )]
 fn summary_parts(
     id: &str,
@@ -1772,6 +1810,7 @@ fn summary_parts(
     archived: bool,
     in_library: bool,
     is_bot: bool,
+    is_snapshot: bool,
     project: Option<MarkedPathBuf<Absolute>>,
 ) -> Result<SessionSummary, Report<SessionStoreError>> {
     let session_id = SessionId::try_from_string(id)
@@ -1802,6 +1841,7 @@ fn summary_parts(
         },
         in_library,
         is_bot,
+        is_snapshot,
         parent_session,
         project,
     })

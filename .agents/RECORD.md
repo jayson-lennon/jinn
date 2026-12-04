@@ -94,6 +94,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) A forced system-prompt override replaces all generated system sections; Freehand mode instead drops only harness-authored sections. BECAUSE: a user-enabled skill is the user's decision, not harness chrome.
 - (freehand) Each session carries a persisted Freehand flag, toggled by `gmf` and `gmb` with a status hint. BECAUSE: the mode changes prompt, shell, transcript, and adoption per session, not per instance.
 - (freehand) A Freehand dispatch writes the assembled history to `transcript.json` before the provider request. BECAUSE: the model must see its own pending tool call in the file it edits mid-command.
+- (freehand) A non-append transcript edit is preceded by a snapshot of the pre-edit history. BECAUSE: an adopted edit overwrites history, and the model must not be able to cover its tracks.
+- (session) A transcript snapshot is a child session of origin `SelfEdit`, hidden from listings. BECAUSE: it must be openable like any session without flooding the sidebar.
+- (freehand) A failed snapshot save refuses the edit. BECAUSE: an edit without its snapshot leaves a hole in the trail.
 - (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the status footer. BECAUSE: the footer is the observation's meter reading, and a user-role line reads as a person speaking.
 - (freehand) The status footer is a projection-time decoration, never a chat entry. BECAUSE: a persisted user entry survives into later requests and inflates the turn count.
 - (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.

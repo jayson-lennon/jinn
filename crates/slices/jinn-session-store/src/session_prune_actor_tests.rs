@@ -36,6 +36,7 @@ fn summary(id: &SessionId, updated_at: Timestamp) -> SessionSummary {
         session_state: SessionState::Archived,
         in_library: false,
         is_bot: false,
+        is_snapshot: false,
         parent_session: None,
         project: None,
     }
@@ -686,6 +687,7 @@ impl PruneQueueStore {
                             session_state: SessionState::Archived,
                             in_library: false,
                             is_bot: false,
+                            is_snapshot: false,
                             parent_session: None,
                             project: None,
                         }

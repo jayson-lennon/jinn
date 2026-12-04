@@ -192,6 +192,15 @@ In Freehand mode jinn:
   and the previous context was kept instead — the same revert runs when the
   provider rejects the edited request, so the next dispatch carries the
   pre-edit context;
+- saves the pre-edit history as a snapshot before it adopts any edit that
+  changed or removed a message that already existed — an edit that only
+  appended never makes one, so a session that never rewrote its history has
+  no snapshots to view; and refuses an edit outright when the snapshot
+  cannot be saved, telling the model so in an error entry; and
+- lets you review the trail: press `gs` in normal mode to list this
+  session's snapshots newest-first, and `<enter>` opens one read-only. A
+  snapshot is a child session of origin `SelfEdit` — it never appears in
+  the sidebar or session search, only in this picker;
 - writes a one-line status footer — turn, context size, cumulative
   input/cached/output tokens, minutes elapsed — inside the last tool result
   of every follow-up request, in a `<harness>` block after the command's

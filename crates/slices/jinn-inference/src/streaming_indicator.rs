@@ -166,7 +166,9 @@ impl KindLabel {
             SessionOrigin::Bot => Some(Self::Bot(bot_fg)),
             SessionOrigin::Subagent => Some(Self::Subagent(subagent_fg)),
             SessionOrigin::Automated => Some(Self::Automated(automated_fg)),
-            SessionOrigin::User | SessionOrigin::Fork => None,
+            // A transcript snapshot is never listed and never streams; the
+            // arm is here for exhaustiveness.
+            SessionOrigin::User | SessionOrigin::Fork | SessionOrigin::SelfEdit => None,
         }
     }
 

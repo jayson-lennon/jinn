@@ -624,6 +624,7 @@ fn library_renders_between_mcp_and_sessions() {
                 session_state: jinn_session_store_msg::SessionState::Loaded,
                 in_library: true,
                 is_bot: false,
+                is_snapshot: false,
                 parent_session: None,
                 project: None,
             }];
@@ -2055,6 +2056,7 @@ fn preview_bottom_edge_sits_two_rows_above_the_library_cursor() {
             session_state: jinn_session_store_msg::SessionState::Loaded,
             in_library: true,
             is_bot: false,
+            is_snapshot: false,
             parent_session: None,
             project: None,
         };

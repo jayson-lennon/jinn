@@ -108,7 +108,11 @@ fn child_is_running(
             !matches!(session.phase(), jinn_slices::PhaseView::Idle)
                 || descendant_has_running_work(state, child_id, visited)
         }
-        jinn_session_msg::SessionOrigin::Fork | jinn_session_msg::SessionOrigin::User => false,
+        // A snapshot is a record of a Freehand session's context, never a
+        // session that runs: there is no work under it to stop.
+        jinn_session_msg::SessionOrigin::Fork
+        | jinn_session_msg::SessionOrigin::User
+        | jinn_session_msg::SessionOrigin::SelfEdit => false,
     }
 }
 
@@ -275,10 +279,14 @@ pub fn cascade_descendants(
             }
             // A fork is an independent thread: its own descendants are out
             // of scope. The walk stops here, deliberately. A user-created
-            // child is not the cancel's to stop either.
+            // child is not the cancel's to stop either, and a transcript
+            // snapshot has no turn to cancel.
             None
-            | Some(jinn_session_msg::SessionOrigin::Fork | jinn_session_msg::SessionOrigin::User) =>
-                {}
+            | Some(
+                jinn_session_msg::SessionOrigin::Fork
+                | jinn_session_msg::SessionOrigin::User
+                | jinn_session_msg::SessionOrigin::SelfEdit,
+            ) => {}
         }
     }
 

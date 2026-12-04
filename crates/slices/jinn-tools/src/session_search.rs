@@ -334,9 +334,11 @@ struct ResolvedSessions {
 /// Resolves the scope to a concrete session-id set.
 ///
 /// `all` and `project:` enumerate `load_summaries()` (archived sessions
-/// included — the summaries table is the DB, not memory). For `project:`,
-/// the name is matched case-insensitively against the final path component
-/// of each distinct session project path.
+/// included — the summaries table is the DB, not memory), minus transcript
+/// snapshots, which are the live session's hidden history and reachable
+/// only through its `gs` picker. For `project:`, the name is matched
+/// case-insensitively against the final path component of each distinct
+/// session project path.
 async fn resolve_sessions(
     scope: Scope,
     explicit: Option<String>,
@@ -363,6 +365,10 @@ async fn resolve_sessions(
             .map_err(|e| SessionSearchError::Store {
                 detail: e.to_string(),
             })?;
+    let summaries: Vec<SessionSummary> = summaries
+        .into_iter()
+        .filter(|summary| !summary.is_snapshot)
+        .collect();
     let mut titles = std::collections::HashMap::new();
     for summary in &summaries {
         titles.insert(summary.session_id.clone(), summary.title.clone());

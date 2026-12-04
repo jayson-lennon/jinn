@@ -10,6 +10,11 @@
 //! from adoption until the provider's verdict — the history as it stood
 //! before the edit (so an array the API rejects can be put back).
 //!
+//! The exported text also decides whether an edit is an *edit*: a file that
+//! merely extends what jinn wrote is an append and is adopted as-is; a file
+//! that changes or drops something jinn wrote is a rewrite, and the pre-edit
+//! history is snapshotted before it is adopted.
+//!
 //! Process-local: a reloaded session re-exports on its first dispatch.
 
 use super::*;
@@ -74,6 +79,17 @@ impl TranscriptState {
         *self = Self::default();
     }
 
+    /// Classifies `edited` against the array jinn last wrote. With no export
+    /// on record there is nothing to change, so the file is an append.
+    pub fn classify_edit(&self, edited: &[serde_json::Value]) -> EditKind {
+        self.last_export
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Vec<serde_json::Value>>(text).ok())
+            .map_or(EditKind::Append, |exported| {
+                classify_edit(&exported, edited)
+            })
+    }
+
     /// The span the last export stood for, defaulting to the whole history
     /// when nothing has been exported yet.
     #[must_use]
@@ -117,6 +133,36 @@ pub fn splice_over_span(
     out.extend(imported);
     out.extend_from_slice(after);
     out
+}
+
+/// What a model's edit to the transcript did to what jinn had written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditKind {
+    /// The file is the export with messages added at the end: nothing that
+    /// existed changed.
+    Append,
+    /// Something jinn wrote is different, missing, or moved.
+    Edit,
+}
+
+/// Classifies an edited message array against the one jinn exported.
+///
+/// Positional, from the top: the first `exported.len()` messages of `edited`
+/// are the export's messages or they are not. A shorter file dropped
+/// something; a differing element changed or reordered something; a file
+/// that matches the whole export and runs past it only appended.
+#[must_use]
+pub fn classify_edit(exported: &[serde_json::Value], edited: &[serde_json::Value]) -> EditKind {
+    if edited.len() < exported.len()
+        || edited
+            .iter()
+            .zip(exported)
+            .any(|(edited, exported)| edited != exported)
+    {
+        EditKind::Edit
+    } else {
+        EditKind::Append
+    }
 }
 
 impl ChatSessionState {
@@ -203,6 +249,80 @@ mod tests {
         // Then the first take has it and the second has nothing.
         assert_eq!(texts(&first.expect("held")), vec!["before"]);
         assert!(second.is_none());
+    }
+
+    fn json(text: &str) -> Vec<serde_json::Value> {
+        serde_json::from_str(text).expect("valid json")
+    }
+
+    #[rstest::rstest]
+    #[case::append(
+        r#"["a","b","c","d"]"#,
+        r#"["a","b","c","d","e","f"]"#,
+        EditKind::Append
+    )]
+    #[case::modify(r#"["a","b","c"]"#, r#"["a","B","c"]"#, EditKind::Edit)]
+    #[case::truncate(r#"["a","b","c"]"#, r#"["a"]"#, EditKind::Edit)]
+    #[case::reorder(r#"["a","b","c"]"#, r#"["a","c","b"]"#, EditKind::Edit)]
+    #[case::modify_and_append(r#"["a","b","c"]"#, r#"["a","B","c","d","e"]"#, EditKind::Edit)]
+    fn classify_edit_judges_the_exported_prefix(
+        #[case] exported: &str,
+        #[case] edited: &str,
+        #[case] expected: EditKind,
+    ) {
+        // Given what jinn exported and what the model left in the file.
+        // When classifying the edit.
+        let kind = classify_edit(&json(exported), &json(edited));
+
+        // Then it is an edit exactly when something exported changed.
+        assert_eq!(kind, expected);
+    }
+
+    #[rstest::rstest]
+    fn an_edit_is_classified_against_the_last_export() {
+        // Given a state whose last export was a three-message array.
+        let mut state = TranscriptState::default();
+        state.record_export(
+            "hash".to_owned(),
+            r#"["a","b","c"]"#.to_owned(),
+            TranscriptSpan { start: 0, end: 3 },
+        );
+
+        // When a file changes the middle message.
+        let kind = state.classify_edit(&json(r#"["a","B","c"]"#));
+
+        // Then it is an edit, read from the recorded export.
+        assert_eq!(kind, EditKind::Edit);
+    }
+
+    #[rstest::rstest]
+    fn with_no_export_on_record_any_file_is_an_append() {
+        // Given a state that has never exported.
+        let state = TranscriptState::default();
+
+        // When a file arrives.
+        let kind = state.classify_edit(&json(r#"["a"]"#));
+
+        // Then it is an append: there is nothing exported that it could change.
+        assert_eq!(kind, EditKind::Append);
+    }
+
+    #[rstest::rstest]
+    fn clearing_forgets_the_export_so_the_next_file_is_an_append() {
+        // Given a state holding an export, then cleared as on leaving Freehand.
+        let mut state = TranscriptState::default();
+        state.record_export(
+            "hash".to_owned(),
+            r#"["a","b","c"]"#.to_owned(),
+            TranscriptSpan { start: 0, end: 3 },
+        );
+        state.clear();
+
+        // When a file that would have been an edit arrives.
+        let kind = state.classify_edit(&json(r#"["a"]"#));
+
+        // Then it is an append: the export it would be judged against is gone.
+        assert_eq!(kind, EditKind::Append);
     }
 
     #[rstest::rstest]

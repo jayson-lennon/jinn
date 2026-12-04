@@ -39,7 +39,7 @@ mod working_time_persistence_tests;
 
 pub use assembly_projection::AssemblySessionProjection;
 pub use chat_session::transcript::{
-    TranscriptSpan, TranscriptState, exported_span, splice_over_span,
+    EditKind, TranscriptSpan, TranscriptState, classify_edit, exported_span, splice_over_span,
 };
 pub use chat_session::{
     ChatSessionState, PinDisplayRow, PinRowLabel, StreamingError, truncate_to_width,

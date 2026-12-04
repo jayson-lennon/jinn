@@ -349,7 +349,11 @@ fn preview_border_fg(session: &ChatSessionState, theme: &Theme) -> ratatui::styl
         SessionOrigin::Bot => theme.bot_fg,
         SessionOrigin::Subagent => theme.subagent_fg,
         SessionOrigin::Automated => theme.automated_fg,
-        SessionOrigin::User | SessionOrigin::Fork => theme.border_unfocused,
+        // A transcript snapshot never reaches the list, so its arm shares the
+        // ordinary border: it is here for exhaustiveness, not for display.
+        SessionOrigin::User | SessionOrigin::Fork | SessionOrigin::SelfEdit => {
+            theme.border_unfocused
+        }
     }
 }
 

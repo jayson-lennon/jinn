@@ -303,15 +303,18 @@ impl ChatSessionState {
 
     /// Whether this session belongs to the sidebar's Sessions list.
     ///
-    /// A listed session is one that is in memory (`Loaded`) and is not a
-    /// Library member: the Sessions tree lists live conversations, while a
-    /// member has been *moved* to the Library section and is hidden from it.
-    /// Every consumer that filters the session map into the Sessions list
-    /// must ask this instead of restating the conjunction, so the list, the
-    /// memoization key, and the cursor's index space cannot disagree.
+    /// A listed session is one that is in memory (`Loaded`), is not a
+    /// Library member, and is not a transcript snapshot: the Sessions tree
+    /// lists live conversations, while a member has been *moved* to the
+    /// Library section and a snapshot is a record of one. Every consumer
+    /// that filters the session map into the Sessions list must ask this
+    /// instead of restating the conjunction, so the list, the memoization
+    /// key, and the cursor's index space cannot disagree.
     #[must_use]
     pub fn is_listed(&self) -> bool {
-        self.core.storage.session_state == SessionState::Loaded && !self.core.storage.in_library
+        self.core.storage.session_state == SessionState::Loaded
+            && !self.core.storage.in_library
+            && self.origin() != SessionOrigin::SelfEdit
     }
 
     /// Whether this session belongs to the sidebar's Library section.

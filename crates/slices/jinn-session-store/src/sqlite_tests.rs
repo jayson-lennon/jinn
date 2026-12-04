@@ -4205,3 +4205,177 @@ async fn decision_model_override_survives_the_sqlite_column() {
         Some("jev")
     );
 }
+
+/// A transcript snapshot of `parent`, taken at `second`, saved.
+async fn save_snapshot(
+    store: &SqliteSessionStore,
+    parent: &SessionId,
+    title: &str,
+    second: i64,
+) -> SessionId {
+    let source = {
+        let mut session = ChatSessionState::new();
+        session.set_session_id(parent.clone());
+        session.set_title(title.to_owned());
+        session.push_entry(ChatEntry::user("before the rewrite"));
+        session.capture_snapshot()
+    };
+    let mut snapshot = source.snapshot_before_edit(SessionId::new());
+    snapshot.metadata.created_at = jiff::Timestamp::from_second(second).expect("fixed second");
+    snapshot.metadata.updated_at = snapshot.metadata.created_at;
+    let id = snapshot.session_id().clone();
+    store.save(&snapshot).await.expect("save snapshot");
+    id
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn transcript_snapshots_of_a_parent_are_newest_first() {
+    // Given a live session with three snapshots, taken in this order.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+    let oldest = save_snapshot(&store, &parent, "first", 10).await;
+    let middle = save_snapshot(&store, &parent, "second", 20).await;
+    let newest = save_snapshot(&store, &parent, "third", 30).await;
+
+    // When the picker's load asks for the parent's snapshots.
+    let snapshots = store.transcript_snapshots_of(&parent).await.expect("query");
+
+    // Then every snapshot is returned, newest first.
+    let ids: Vec<SessionId> = snapshots.iter().map(|s| s.session_id.clone()).collect();
+    assert_eq!(ids, vec![newest, middle, oldest]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn transcript_snapshots_of_a_parent_exclude_its_forks_and_other_children() {
+    // Given a live session with one snapshot and one ordinary fork.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+    let snapshot = save_snapshot(&store, &parent, "before", 10).await;
+    let fork = store.fork(&parent, 0).await.expect("fork");
+
+    // When the picker's load asks for the parent's snapshots.
+    let snapshots = store.transcript_snapshots_of(&parent).await.expect("query");
+
+    // Then only the snapshot is listed: the fork is a session, not a record.
+    let ids: Vec<SessionId> = snapshots.iter().map(|s| s.session_id.clone()).collect();
+    assert_eq!(ids, vec![snapshot]);
+    assert_ne!(ids, vec![fork]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn transcript_snapshots_of_a_session_with_none_is_empty() {
+    // Given a live session that has never been rewritten.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+
+    // When the picker's load asks for its snapshots.
+    let snapshots = store.transcript_snapshots_of(&parent).await.expect("query");
+
+    // Then the list is empty, and the picker shows its none-taken marker.
+    assert!(snapshots.is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn summaries_flag_a_transcript_snapshot_and_not_the_session_it_belongs_to() {
+    // Given a live session with one snapshot.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+    let snapshot = save_snapshot(&store, &parent, "before", 10).await;
+
+    // When the store's summaries are read back.
+    let summaries = store.load_summaries().await.expect("summaries");
+
+    // Then only the snapshot's summary is flagged.
+    let flagged: Vec<SessionId> = summaries
+        .iter()
+        .filter(|summary| summary.is_snapshot)
+        .map(|summary| summary.session_id.clone())
+        .collect();
+    assert_eq!(flagged, vec![snapshot]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn archive_rows_leave_out_transcript_snapshots() {
+    // Given an archived live session with one archived snapshot of it.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    let live = make_session(&parent, "live");
+    let snapshot_id = SessionId::new();
+    let archived = |mut snapshot: jinn_session_state::SessionSnapshot| {
+        snapshot.metadata.session_state = jinn_session_store_msg::SessionState::Archived;
+        snapshot
+    };
+    store
+        .archive_snapshots(&[archived(live.capture_snapshot())])
+        .await
+        .expect("archive parent");
+    store
+        .archive_snapshots(&[archived(
+            live.capture_snapshot()
+                .snapshot_before_edit(snapshot_id.clone()),
+        )])
+        .await
+        .expect("archive snapshot");
+
+    // When the archive picker's rows are read.
+    let rows = store.load_archive_rows().await.expect("archive rows");
+
+    // Then the live session is offered and the snapshot is not.
+    let ids: Vec<SessionId> = rows.iter().map(|row| row.session_id.clone()).collect();
+    assert!(ids.contains(&parent), "the live session is archivable");
+    assert!(
+        !ids.contains(&snapshot_id),
+        "a snapshot is never an archive row"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn library_members_leave_out_a_transcript_snapshot_marked_as_a_member() {
+    // Given a snapshot whose membership flag was somehow set.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+    let snapshot_id = save_snapshot(&store, &parent, "before", 10).await;
+    let mut snapshot = store
+        .load_session(&snapshot_id)
+        .await
+        .expect("load snapshot")
+        .expect("snapshot present");
+    snapshot.metadata.in_library = true;
+    store.save(&snapshot).await.expect("re-save snapshot");
+
+    // When the Library's members are read.
+    let members = store.library_members().await.expect("library members");
+
+    // Then the snapshot is not among them, whatever its flag says.
+    let ids: Vec<SessionId> = members.iter().map(|row| row.session_id.clone()).collect();
+    assert!(
+        !ids.contains(&snapshot_id),
+        "a snapshot is never a Library row"
+    );
+}

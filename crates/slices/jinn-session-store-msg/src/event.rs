@@ -45,6 +45,17 @@ pub struct SessionPickerEntriesLoaded;
 
 impl jinn_slices::BusMessage for SessionPickerEntriesLoaded {}
 
+/// The transcript-snapshot picker's rows were written from the store.
+///
+/// Like [`SessionPickerEntriesLoaded`], a bare announcement: the rows are in
+/// the picker's cell, and a push-only surface learns through this event that
+/// they are fresh.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The transcript-snapshot picker's rows were written from the store.")]
+pub struct TranscriptSnapshotsLoaded;
+
+impl jinn_slices::BusMessage for TranscriptSnapshotsLoaded {}
+
 /// Emitted after a session's library membership changes.
 ///
 /// Library membership is a durable flag on the session, so this event tells
@@ -68,7 +79,7 @@ mod tests {
 
     use super::{
         SessionLibraryMembershipChanged, SessionLoadCompleted, SessionPickerEntriesLoaded,
-        StartupHydrationFinished,
+        StartupHydrationFinished, TranscriptSnapshotsLoaded,
     };
     use jinn_core_types::SessionId;
 
@@ -85,6 +96,21 @@ mod tests {
         // Then the wire form is the bare unit, and it reads back as the event.
         assert_eq!(json, "null");
         let _: StartupHydrationFinished = restored;
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn transcript_snapshots_loaded_round_trips() {
+        // Given the field-less event.
+        let event = TranscriptSnapshotsLoaded;
+
+        // When it is serialized and deserialized.
+        let json = serde_json::to_string(&event).unwrap();
+        let restored: TranscriptSnapshotsLoaded = serde_json::from_str(&json).unwrap();
+
+        // Then the wire form is the bare unit, and it reads back as the event.
+        assert_eq!(json, "null");
+        let _: TranscriptSnapshotsLoaded = restored;
     }
 
     #[rstest::rstest]

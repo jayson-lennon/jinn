@@ -15,7 +15,7 @@ use jinn_llm_support::transcript_export::{
     write_transcript,
 };
 use jinn_llm_support::transcript_import::{import_transcript, rejection_message};
-use jinn_session_state::{ChatSessionState, splice_over_span};
+use jinn_session_state::{ChatSessionState, EditKind, splice_over_span};
 
 use super::super::SessionPersistenceActor;
 
@@ -68,6 +68,12 @@ impl SessionPersistenceActor {
     /// Runs at the top of the continuation, before queued history mutations
     /// are drained: those are keyed by entry id, so a restore that lands
     /// first leaves a stale id a harmless no-op.
+    ///
+    /// An edit that changes or drops something already in the file is
+    /// snapshotted first: the pre-edit history is saved as a child session
+    /// before the splice is applied, and a save that fails refuses the edit.
+    /// The snapshot is built under the lock and written outside it, so the
+    /// store's I/O never holds the session map.
     pub(in crate::session_actor) async fn adopt_transcript_edit(&self, session_id: &SessionId) {
         let staged = self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
@@ -75,41 +81,66 @@ impl SessionPersistenceActor {
                 return None;
             }
             let path = transcript_path(session.cwd()).ok();
-            let outcome = match path.as_ref() {
-                None => Some(Adoption::Rejected(
+            let plan = match path.as_ref() {
+                None => Some(Plan::Reject(
                     "transcript path is not representable".to_owned(),
                 )),
-                Some(path) => read_and_decide(session, path.as_ref()),
+                Some(path) => read_and_plan(session, path.as_ref()),
             };
-            Some((path, outcome))
+            Some((path, plan))
         });
-        let Some((path, outcome)) = staged else {
+        let Some((path, plan)) = staged else {
             return;
         };
-        if let Some(outcome) = outcome {
-            self.record_outcome(session_id, path.as_ref(), outcome)
-                .await;
-        }
+        let Some(plan) = plan else {
+            return;
+        };
+        let plan = self.snapshot_first(session_id, plan).await;
+        let path: Option<&std::path::Path> = path
+            .as_ref()
+            .map(marked_path::MarkedPathBuf::<marked_path::Absolute>::as_ref);
+        self.apply(session_id, path, plan);
+        super::super::helpers::emit_history_appended(self.bus(), session_id).await;
     }
 
-    /// Pushes the entry an adoption outcome produced (if any) and re-writes
-    /// the file when the edit was refused.
-    async fn record_outcome(
-        &self,
-        session_id: &SessionId,
-        path: Option<&marked_path::MarkedPathBuf<marked_path::Absolute>>,
-        outcome: Adoption,
-    ) {
+    /// Writes the snapshot a rewrite needs before the rewrite is applied.
+    /// A failed save turns the plan into a refusal, so the edit is never
+    /// adopted without its record of what preceded it.
+    async fn snapshot_first(&self, session_id: &SessionId, plan: Plan) -> Plan {
+        let Some(snapshot) = plan
+            .adoption()
+            .and_then(|adopted| adopted.snapshot.as_ref())
+        else {
+            return plan;
+        };
+        if let Err(error) = self.save_session_snapshot(snapshot).await {
+            tracing::warn!(?error, %session_id, "transcript snapshot save failed; edit refused");
+            return Plan::Reject(
+                "the snapshot of the previous context could not be saved; the edit was refused"
+                    .to_owned(),
+            );
+        }
+        plan
+    }
+
+    /// Applies a decided plan to the session: the splice for an adoption,
+    /// the entry and file revert for a refusal.
+    fn apply(&self, session_id: &SessionId, path: Option<&std::path::Path>, plan: Plan) {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
-            let path = path.map(marked_path::MarkedPathBuf::as_ref);
-            match outcome {
-                Adoption::Adopted(hash) => session.transcript_mut().record_adopted(hash),
-                Adoption::Rejected(reason) => {
+            match plan {
+                Plan::Adopt(adopted) => {
+                    session
+                        .transcript_mut()
+                        .record_adopted_edit(adopted.pre_edit);
+                    session.restore_history(adopted.spliced);
+                    session.transcript_mut().record_adopted(adopted.hash);
+                }
+                Plan::Reject(reason) => {
                     session.push_entry(ChatEntry::transcript_rejected(reason));
                     revert_file(session, path);
                 }
-                Adoption::Missing => {
+                Plan::Missing => {
                     session.push_entry(ChatEntry::transcript_rejected(
                         "the file is missing; the previous context was kept",
                     ));
@@ -117,7 +148,6 @@ impl SessionPersistenceActor {
                 }
             }
         });
-        super::super::helpers::emit_history_appended(self.bus(), session_id).await;
     }
 }
 
@@ -139,31 +169,57 @@ pub(super) fn revert_file(session: &mut ChatSessionState, path: Option<&std::pat
     session.transcript_mut().record_adopted(export.hash);
 }
 
-/// Reads the file and decides what to do with it: nothing when its bytes
-/// are the last export's, adopt when they differ and parse, reject when
-/// they differ and do not.
-fn read_and_decide(session: &mut ChatSessionState, path: &std::path::Path) -> Option<Adoption> {
+/// Reads the file and plans what to do with it: nothing when its bytes are
+/// the last export's, an adoption when they differ and parse, a rejection
+/// when they differ and do not. Plans only — the session is not changed
+/// here, because an adoption may need a snapshot written first.
+fn read_and_plan(session: &mut ChatSessionState, path: &std::path::Path) -> Option<Plan> {
     match read_transcript(path) {
-        Ok(None) => Some(Adoption::Missing),
+        Ok(None) => Some(Plan::Missing),
         Ok(Some(current)) => {
             if Some(&current.hash) == session.transcript().hash.as_ref() {
                 None
             } else {
-                Some(adopt(session, current))
+                Some(plan_adoption(session, current))
             }
         }
-        Err(error) => Some(Adoption::Rejected(format!("{error}"))),
+        Err(error) => Some(Plan::Reject(format!("{error}"))),
     }
 }
 
-/// What reading the file decided.
-enum Adoption {
-    /// The edit was valid; the hash is the adopted file's.
-    Adopted(String),
+/// What reading the file decided, ready to apply.
+/// What a valid edit carries into the apply step.
+struct Adopted {
+    /// The adopted file's hash.
+    hash: String,
+    /// The history with the edit spliced in.
+    spliced: Vec<ChatEntry>,
+    /// The history as it stood before the edit.
+    pre_edit: Vec<ChatEntry>,
+    /// The pre-edit history as a child session, for a rewrite.
+    snapshot: Option<jinn_session_state::SessionSnapshot>,
+}
+
+enum Plan {
+    /// The edit was valid. [`Adopted::snapshot`] is set when the edit
+    /// rewrote something that already existed and must be recorded before
+    /// the splice lands. Boxed: it holds three copies of the history, and
+    /// the other variants are a word or two.
+    Adopt(Box<Adopted>),
     /// The file is gone.
     Missing,
     /// The edit was invalid; the string is the reason.
-    Rejected(String),
+    Reject(String),
+}
+
+impl Plan {
+    /// The adoption this plan carries, if it is one.
+    fn adoption(&self) -> Option<&Adopted> {
+        match self {
+            Plan::Adopt(adopted) => Some(adopted),
+            Plan::Missing | Plan::Reject(_) => None,
+        }
+    }
 }
 
 /// Whether adoption applies to this session right now.
@@ -182,28 +238,45 @@ pub(super) fn transcript_active(
     backend_uses_transcript(model.as_deref(), registry)
 }
 
-/// Reads the edited file into entries and splices them over the exported
-/// span; on a rejected edit, records the reason and leaves history alone.
+/// Reads the edited file into entries and plans the splice over the
+/// exported span; on a rejected edit, records the reason and leaves history
+/// alone.
 ///
-/// A well-formed edit is held provisionally: the history as it stood before
-/// the splice is kept until the provider's verdict on the edited array, so
-/// [`revert_rejected_edit`](SessionPersistenceActor::revert_rejected_edit)
+/// The edit is classified against the last export. An append — the export
+/// with messages added at the end — needs no record: nothing that existed
+/// changed. Anything else is a rewrite, and the history as it stands now is
+/// captured as a snapshot so the apply step can write it before splicing.
+///
+/// A well-formed edit is also held provisionally: the history as it stood
+/// before the splice is kept until the provider's verdict on the edited
+/// array, so [`revert_rejected_edit`](SessionPersistenceActor::revert_rejected_edit)
 /// can put it back if the API refuses. The settle that does so is the
 /// error arm of the completion fold (`streaming.rs`).
-fn adopt(session: &mut ChatSessionState, current: TranscriptExport) -> Adoption {
+fn plan_adoption(session: &mut ChatSessionState, current: TranscriptExport) -> Plan {
     match import_transcript(&current.text) {
         Ok(entries) => {
             let history = session.history().to_vec();
             let span = session.transcript().span_or_whole(history.len());
             let spliced = splice_over_span(&history, span, entries);
-            session.transcript_mut().record_adopted_edit(history);
-            session.restore_history(spliced);
-            Adoption::Adopted(current.hash)
+            let edited =
+                serde_json::from_str::<Vec<serde_json::Value>>(&current.text).unwrap_or_default();
+            let snapshot =
+                (session.transcript().classify_edit(&edited) == EditKind::Edit).then(|| {
+                    session
+                        .capture_snapshot()
+                        .snapshot_before_edit(SessionId::new())
+                });
+            Plan::Adopt(Box::new(Adopted {
+                hash: current.hash,
+                spliced,
+                pre_edit: history,
+                snapshot,
+            }))
         }
         Err(error) => {
-            // The restore above did not run: history is exactly what the
-            // last dispatch sent.
-            Adoption::Rejected(rejection_message(&error))
+            // Nothing was planned: history is exactly what the last
+            // dispatch sent.
+            Plan::Reject(rejection_message(&error))
         }
     }
 }
@@ -237,8 +310,36 @@ mod tests {
         jinn_kernel::common::services::BusAudit,
         jinn_testutil::JinnTempDir,
     ) {
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store(model, backend, freehand).await;
+        (actor, state, audit, dir)
+    }
+
+    /// [`freehand_actor`] with the fake store in hand, for tests that read
+    /// what was saved or make a save fail.
+    async fn freehand_actor_with_store(
+        model: &str,
+        backend: &str,
+        freehand: bool,
+    ) -> (
+        SessionPersistenceActor,
+        State,
+        std::sync::Arc<super::super::super::helpers::PopulatedFakeStore>,
+        jinn_kernel::common::services::BusAudit,
+        jinn_testutil::JinnTempDir,
+    ) {
+        // Built on the recording actor, not the store fixture: the store
+        // fixture pre-mints a turn, and a test that drives a continuation
+        // mints its own. Only the store is swapped in.
         let (actor, audit) = super::super::super::helpers::test_actor_recording().await;
-        let actor = SessionPersistenceActor { ..actor };
+        let store = std::sync::Arc::new(super::super::super::helpers::PopulatedFakeStore::new(&[]));
+        let actor = SessionPersistenceActor {
+            services: jinn_kernel::common::services::Services {
+                session_store: jinn_session_state::SessionStoreService::new(store.clone()),
+                ..actor.services
+            },
+            ..actor
+        };
         let registry = jinn_provider_config::ProviderRegistry::from_config(ProvidersConfig {
             providers: BTreeMap::from([(
                 "test".to_owned(),
@@ -275,7 +376,7 @@ mod tests {
                 jinn_core_types::ModelSelection::Single(format!("test/{model}"));
             session.set_cwd(dir.path.clone());
         });
-        (actor, state, audit, dir)
+        (actor, state, store, audit, dir)
     }
 
     /// Drives a Freehand session through one real continuation: seeds the
@@ -814,6 +915,162 @@ mod tests {
             session.transcript().pre_edit.is_some(),
             "the pre-edit copy is still held for the verdict"
         );
+    }
+
+    /// The exported file with its tool result's content rewritten to `new`.
+    fn export_with_result(new: &str) -> String {
+        serde_json::to_string(&[
+            serde_json::json!({"role": "user", "content": "run it"}),
+            serde_json::json!({"role": "assistant", "content": "", "tool_calls": [{
+                "id": "c1", "type": "function",
+                "function": {"name": "bash", "arguments": "{}"}
+            }]}),
+            serde_json::json!({"role": "tool", "tool_call_id": "c1", "content": new}),
+        ])
+        .expect("serializes")
+    }
+
+    /// The exported file with one more user message appended.
+    fn export_with_append() -> String {
+        serde_json::to_string(&[
+            serde_json::json!({"role": "user", "content": "run it"}),
+            serde_json::json!({"role": "assistant", "content": "", "tool_calls": [{
+                "id": "c1", "type": "function",
+                "function": {"name": "bash", "arguments": "{}"}
+            }]}),
+            serde_json::json!({"role": "tool", "tool_call_id": "c1", "content": "ok"}),
+            serde_json::json!({"role": "user", "content": "and then some"}),
+        ])
+        .expect("serializes")
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_edit_snapshots_the_pre_edit_history() {
+        // Given a Freehand session whose file the model rewrote in place.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+
+        // When the continuation adopts it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then a child session holds the pre-edit history, marked as a snapshot.
+        let children = store.saved_children_of(&session_id);
+        assert_eq!(children.len(), 1, "one snapshot per rewrite");
+        let snapshot = &children[0];
+        assert_eq!(
+            snapshot.metadata.origin,
+            jinn_session_msg::SessionOrigin::SelfEdit
+        );
+        assert_eq!(snapshot.metadata.parent_session, Some(session_id.clone()));
+        assert_eq!(texts(&snapshot.entries), ["run it", "", "ok"]);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_snapshot_is_written_before_the_edit_is_adopted() {
+        // Given a Freehand session whose file the model rewrote in place.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+
+        // When the continuation adopts it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the snapshot is the pre-edit history, not the spliced one.
+        let snapshot = store
+            .saved_children_of(&session_id)
+            .pop()
+            .expect("a snapshot");
+        assert_eq!(texts(&snapshot.entries), ["run it", "", "ok"]);
+        let live = state.read().session.active_session().history().to_vec();
+        assert_eq!(texts(&live), ["run it", "", "shortened"]);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_append_adopts_without_a_snapshot() {
+        // Given a Freehand session whose file the model only appended to.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_append()).expect("the model appends");
+
+        // When the continuation adopts it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then the append is in history and no snapshot was written.
+        let live = state.read().session.active_session().history().to_vec();
+        assert_eq!(texts(&live), ["run it", "", "ok", "and then some"]);
+        assert!(store.saved_children_of(&session_id).is_empty());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_failed_snapshot_save_refuses_the_edit() {
+        // Given a Freehand session with a rewritten file and a store that cannot save.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        let before = state.read().session.active_session().history().to_vec();
+        std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+        store.set_fail_save(true);
+
+        // When the continuation tries to adopt it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then history is unchanged, the model is told why, and the file is reverted.
+        let live = state.read().session.active_session().history().to_vec();
+        let last = live.last().expect("an entry was pushed");
+        assert!(
+            matches!(&last.kind, ChatEntryKind::Error(text) if text.contains("snapshot")),
+            "{:?}",
+            last.kind
+        );
+        assert_eq!(texts(&live[..live.len() - 1]), texts(&before));
+        let on_disk = std::fs::read_to_string(path.as_ref()).expect("file present");
+        assert!(
+            on_disk.contains("\"ok\""),
+            "the reverted file is the last export: {on_disk}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_refused_edit_writes_no_snapshot() {
+        // Given a Freehand session with a rewritten file and a store that cannot save.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+        store.set_fail_save(true);
+
+        // When the continuation tries to adopt it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then no child session exists for the refused edit.
+        assert!(store.saved_children_of(&session_id).is_empty());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_behavioral_session_adopts_nothing_and_snapshots_nothing() {
+        // Given a behavioral session whose file was rewritten anyway.
+        let (actor, state, store, _audit, dir) =
+            freehand_actor_with_store("gpt", "openai", false).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_result("shortened")).expect("the file changes");
+
+        // When the continuation runs.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then history and the store are both untouched.
+        let live = state.read().session.active_session().history().to_vec();
+        assert_eq!(texts(&live), ["run it", "", "ok"]);
+        assert!(store.saved_children_of(&session_id).is_empty());
     }
 
     #[rstest::rstest]

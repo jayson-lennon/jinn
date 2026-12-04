@@ -32,6 +32,13 @@ pub enum SessionOrigin {
     /// row still carrying it loads as an ordinary user session. This is
     /// the origin enum's own kind, persisted inside the metadata blob.
     Automated,
+    /// A snapshot a Freehand session takes of its own history just before
+    /// the model's edit to `transcript.json` is adopted.
+    ///
+    /// A record of what the context was, never a session that runs: it is
+    /// hidden from every listing and reachable only through the snapshot
+    /// picker of the live session it is parented to.
+    SelfEdit,
 }
 
 #[cfg(test)]
@@ -57,6 +64,7 @@ mod tests {
     #[case(SessionOrigin::Subagent, "\"subagent\"")]
     #[case(SessionOrigin::Bot, "\"bot\"")]
     #[case(SessionOrigin::Automated, "\"automated\"")]
+    #[case(SessionOrigin::SelfEdit, "\"self_edit\"")]
     fn session_origin_serializes_as_snake_case(
         #[case] origin: SessionOrigin,
         #[case] expected: &str,
@@ -76,6 +84,7 @@ mod tests {
     #[case("\"subagent\"", SessionOrigin::Subagent)]
     #[case("\"bot\"", SessionOrigin::Bot)]
     #[case("\"automated\"", SessionOrigin::Automated)]
+    #[case("\"self_edit\"", SessionOrigin::SelfEdit)]
     fn session_origin_deserializes_from_snake_case(
         #[case] raw: &str,
         #[case] expected: SessionOrigin,
@@ -87,6 +96,23 @@ mod tests {
 
         // Then the expected origin is restored.
         assert_eq!(origin, expected);
+    }
+
+    #[rstest::rstest]
+    fn a_metadata_blob_without_an_origin_still_loads_as_user() {
+        // Given a metadata blob persisted before any origin was recorded.
+        #[derive(serde::Deserialize)]
+        struct Metadata {
+            #[serde(default)]
+            origin: SessionOrigin,
+        }
+        let raw = r#"{"title":"old session"}"#;
+
+        // When the origin field is absent and the blob is read as defaulted.
+        let metadata: Metadata = serde_json::from_str(raw).unwrap();
+
+        // Then it loads intact as a user session.
+        assert_eq!(metadata.origin, SessionOrigin::User);
     }
 
     #[rstest::rstest]

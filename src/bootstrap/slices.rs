@@ -552,6 +552,10 @@ async fn activate_auxiliary_slices(
         &jinn_session_store_msg::session_picker_slot(),
     );
     jinn_session_store::activate_session_picker(&mut ctx.host(), &session_picker_cell);
+    // The transcript-snapshot picker resolves its cell the same way. Its rows
+    // come from the store actor on a published load, so it needs no cell
+    // handed in — only the overlay and the `gs` opener wired to the scope.
+    jinn_session_store::activate_transcript_snapshot_picker(&mut ctx.host());
 
     // The remaining picker registrations, grouped with the slices that
     // own them. Each one is separate from its slice's `activate` because

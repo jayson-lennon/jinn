@@ -139,6 +139,18 @@ impl SessionStoreService {
         self.svc.incremental_vacuum(max_pages).await
     }
 
+    /// Load the transcript snapshots taken of one live session, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionStoreError`] if the store cannot be read.
+    pub async fn transcript_snapshots_of(
+        &self,
+        parent: &SessionId,
+    ) -> Result<Vec<jinn_session_store_msg::SessionSummary>, Report<SessionStoreError>> {
+        self.svc.transcript_snapshots_of(parent).await
+    }
+
     /// Fork a session from a specific entry ordinal.
     ///
     /// # Errors

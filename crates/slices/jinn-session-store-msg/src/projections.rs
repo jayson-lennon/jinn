@@ -37,6 +37,16 @@ pub struct SessionSummary {
     /// in; the Library section tints bot members with the bots color.
     #[serde(default)]
     pub is_bot: bool,
+    /// Whether the session is a transcript snapshot (`origin == SelfEdit`).
+    ///
+    /// Snapshots are hidden rows: they are reachable only through the live
+    /// session's `gs` picker, so the surfaces that enumerate the store —
+    /// the archive picker, the Library, and the model's session search —
+    /// drop them. Tree closure, pruning, and teardown still see them, since
+    /// archiving a session takes its snapshots and a stale one must be
+    /// prunable.
+    #[serde(default)]
+    pub is_snapshot: bool,
     /// Parent session ID, or `None` for a root session.
     #[serde(default)]
     pub parent_session: Option<SessionId>,
@@ -132,6 +142,7 @@ mod tests {
             session_state: SessionState::Loaded,
             in_library: false,
             is_bot: false,
+            is_snapshot: false,
             parent_session: Some(parent_id.clone()),
             project: Some(project.clone()),
         };

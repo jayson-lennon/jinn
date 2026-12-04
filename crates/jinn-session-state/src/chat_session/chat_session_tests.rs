@@ -3254,6 +3254,32 @@ fn a_library_member_is_not_listed() {
 }
 
 #[rstest::rstest]
+fn a_transcript_snapshot_is_not_listed() {
+    // Given a loaded session whose origin marks it as a transcript snapshot.
+    let mut session = ChatSessionState::new();
+    session.set_origin(SessionOrigin::SelfEdit);
+
+    // When asking whether the Sessions list would show it.
+    // Then it is not: a snapshot is a record, reachable only through its
+    // live session's snapshot picker.
+    assert!(!session.is_listed());
+}
+
+#[rstest::rstest]
+#[case(SessionOrigin::User)]
+#[case(SessionOrigin::Fork)]
+#[case(SessionOrigin::Subagent)]
+fn every_other_origin_is_listed_when_loaded(#[case] origin: SessionOrigin) {
+    // Given a loaded session of an origin that runs.
+    let mut session = ChatSessionState::new();
+    session.set_origin(origin);
+
+    // When asking whether the Sessions list would show it.
+    // Then it is listed: only the snapshot origin is hidden.
+    assert!(session.is_listed());
+}
+
+#[rstest::rstest]
 fn an_archived_session_is_not_listed() {
     // Given a session archived out of memory.
     let mut session = ChatSessionState::new();
