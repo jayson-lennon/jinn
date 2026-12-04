@@ -179,7 +179,7 @@ fn rows_from(
             parent_session: session.parent_session().clone(),
             origin: row_origin(session.origin()),
             depth: 0,
-            read_only: session.is_decision_record(),
+            read_only: session.is_read_only(),
         };
         // Two lists, one rule: a member is the Library's and never the
         // tree's, and the tree takes every other loaded session. An archived

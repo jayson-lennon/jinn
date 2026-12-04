@@ -193,12 +193,30 @@ impl ChatSessionState {
         );
     }
 
-    /// Whether this session is the record of a decision call — a node a
-    /// user opens to read, never one they type into.
+    /// Whether this session is one a user opens to read, never one they
+    /// type into.
+    ///
+    /// This is the question every continuation check asks — whether a
+    /// message may be submitted here. Two kinds of session answer yes: a
+    /// decision record ([`Self::is_decision_record`]) and a transcript
+    /// snapshot, which is a session's history as it stood before a rewrite.
+    /// A snapshot is still a session — openable, scrollable, searchable —
+    /// and its contents can differ entirely from its parent's; it is the
+    /// continuing that is refused, because a conversation resumed there
+    /// would fork the record itself.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.is_decision_record() || self.origin() == SessionOrigin::SelfEdit
+    }
+
+    /// Whether this session is the record of a decision call.
     ///
     /// The presence of the record is the fact: an `Automated` session whose
     /// first entry is a `decide` tool call. `/run` sessions are also
-    /// `Automated`, so the origin alone would not tell them apart.
+    /// `Automated`, so the origin alone would not tell them apart. This is
+    /// narrower than [`Self::is_read_only`]: it asks what the session *is*,
+    /// for the places that show a decision call's own figures, not whether
+    /// it can be continued.
     #[must_use]
     pub fn is_decision_record(&self) -> bool {
         self.origin() == SessionOrigin::Automated

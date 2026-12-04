@@ -867,7 +867,18 @@ impl SessionStoreActor {
                 self.clear_load(&payload.source_session_id);
                 return;
             };
-            source.forked_from(SessionId::new(), payload.at_ordinal)
+            let mut child = source.forked_from(SessionId::new(), payload.at_ordinal);
+            // A fork taken from a transcript snapshot belongs to the session
+            // the snapshot is a record of, not to the snapshot. The snapshot
+            // is unlisted, so a fork parented to it would have no listed
+            // parent and would surface as a root; under the live session it
+            // is the sibling of its own source.
+            if source.metadata.origin == jinn_session_msg::SessionOrigin::SelfEdit
+                && let Some(original) = source.metadata.parent_session.clone()
+            {
+                child.metadata.parent_session = Some(original);
+            }
+            child
         };
         let child_id = child.session_id().clone();
 

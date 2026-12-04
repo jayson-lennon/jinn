@@ -1192,6 +1192,53 @@ async fn archiving_a_tree_archives_a_member_that_is_not_live() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn archiving_the_live_session_takes_a_fork_made_from_its_snapshot() {
+    // Given a live session, a transcript snapshot of it, and a fork taken
+    // from the snapshot — parented to the live session, as such forks are —
+    // all persisted.
+    let fixture = actor_fixture().await;
+    let live_id = SessionId::new();
+    let mut live = ChatSessionState::new();
+    live.set_session_id(live_id.clone());
+    live.mark_interacted();
+    live.push_entry(jinn_core_types::ChatEntry::user("before the rewrite"));
+    let snapshot = live
+        .capture_snapshot()
+        .snapshot_before_edit(SessionId::new());
+    let mut fork = snapshot.forked_from(SessionId::new(), 0);
+    fork.metadata.parent_session = Some(live_id.clone());
+    let fork_id = fork.session_id().clone();
+    for session in [live.capture_snapshot(), snapshot, fork] {
+        fixture.store.save(&session).await.expect("save session");
+    }
+
+    // When the live session's tree is archived.
+    fixture
+        .harness
+        .publish(ArchiveSessionTree {
+            root: live_id.clone(),
+        })
+        .await;
+
+    // Then the fork made from the snapshot is archived with the tree, as any
+    // child of the live session is.
+    let archived = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+        fixture
+            .store
+            .load_session(&fork_id)
+            .await
+            .expect("load fork")
+            .is_some_and(|fork| fork.metadata.session_state == SessionState::Archived)
+    })
+    .await;
+    assert!(
+        archived,
+        "a fork of a snapshot is a child of the live session"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn a_failed_archive_raises_a_hint_naming_the_session() {
     // Given an active session and a store whose archive transaction will fail,
     // with the status bar's cell registered by the fixture — the slice is not
@@ -3287,6 +3334,107 @@ mod fork_tests {
             released,
             "a completed fork must not leave the chat log's loading indication up"
         );
+    }
+
+    /// A live session and a transcript snapshot of it, both in memory, with
+    /// the snapshot active and its load guard armed: the state a user is in
+    /// after opening a snapshot from its `gs` picker and pressing fork.
+    /// Returns the live session's id and the snapshot's.
+    fn snapshot_source(fixture: &ActorFixture, entry_count: usize) -> (SessionId, SessionId) {
+        let live_id = live_source(fixture, entry_count);
+        let snapshot_id = SessionId::new();
+        let mut state = fixture.state.write();
+        let snapshot = state
+            .session
+            .get(&live_id)
+            .expect("the live source is in memory")
+            .capture_snapshot()
+            .snapshot_before_edit(snapshot_id.clone());
+        let mut in_memory = ChatSessionState::new();
+        in_memory.set_session_id(snapshot_id.clone());
+        in_memory.set_origin(jinn_session_msg::SessionOrigin::SelfEdit);
+        in_memory.set_parent_session(live_id.clone());
+        for entry in &snapshot.entries {
+            in_memory.push_entry(entry.clone());
+        }
+        state.session.remove(&snapshot_id);
+        state.session.insert(in_memory);
+        state.session.set_active(snapshot_id.clone());
+        state.session.begin_load(snapshot_id.clone());
+        (live_id, snapshot_id)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn forking_a_snapshot_parents_the_fork_to_the_original() {
+        // Given a live session, a transcript snapshot of it, and the
+        // snapshot active as the session being forked from.
+        let fixture = actor_fixture().await;
+        let (live_id, snapshot_id) = snapshot_source(&fixture, 3);
+
+        // When the user forks the snapshot from its last entry.
+        fixture
+            .harness
+            .publish(SessionForkRequested {
+                source_session_id: snapshot_id.clone(),
+                at_ordinal: 2,
+            })
+            .await;
+        let arrived = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            fixture.state.read().session.active_session_id() != &snapshot_id
+        })
+        .await;
+
+        // Then the fork opens, is an ordinary fork, and is a child of the
+        // live session the snapshot records — not of the unlisted snapshot.
+        assert!(arrived, "the fork should switch to the child it created");
+        let state = fixture.state.read();
+        let fork_id = state.session.active_session_id().clone();
+        let fork = state.session.get(&fork_id).expect("the fork is in memory");
+        assert_eq!(fork.origin(), jinn_session_msg::SessionOrigin::Fork);
+        assert_eq!(fork.parent_session().clone(), Some(live_id.clone()));
+        assert_eq!(fork.history().len(), 3);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn forking_a_live_session_parents_the_fork_to_it() {
+        // Given a live session, active, with a transcript snapshot of it
+        // that is not the source.
+        let fixture = actor_fixture().await;
+        let live_id = live_source(&fixture, 3);
+        let mut snapshot = fixture
+            .state
+            .read()
+            .session
+            .get(&live_id)
+            .expect("the live source is in memory")
+            .capture_snapshot()
+            .snapshot_before_edit(SessionId::new());
+        snapshot.metadata.title = Some("the snapshot".to_owned());
+        fixture.store.save(&snapshot).await.expect("save snapshot");
+
+        // When the user forks the live session from its last entry.
+        fixture
+            .harness
+            .publish(SessionForkRequested {
+                source_session_id: live_id.clone(),
+                at_ordinal: 2,
+            })
+            .await;
+        let arrived = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            fixture.state.read().session.active_session_id() != &live_id
+        })
+        .await;
+
+        // Then the fork is a child of the live session, as it always was.
+        assert!(arrived, "the fork should switch to the child it created");
+        let state = fixture.state.read();
+        let fork = state
+            .session
+            .get(state.session.active_session_id())
+            .expect("the fork");
+        assert_eq!(fork.parent_session().clone(), Some(live_id.clone()));
     }
 
     #[rstest::rstest]

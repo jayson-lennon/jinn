@@ -491,6 +491,44 @@ fn busy_phase_session_is_not_idle() {
 }
 
 #[rstest::rstest]
+#[test]
+fn a_fork_of_a_snapshot_nests_under_the_original_session() {
+    // Given a live session, a transcript snapshot of it, and a fork taken
+    // from the snapshot that is parented to the live session, as forks from
+    // snapshots are.
+    let mut state = AppState::default_with_scope_focus();
+    let live_id = state.active_session().session_id().clone();
+    let snapshot_id = jinn_core_types::SessionId::new();
+    let mut snapshot = jinn_session_state::ChatSessionState::new();
+    snapshot.set_session_id(snapshot_id.clone());
+    snapshot.set_origin(jinn_session_msg::SessionOrigin::SelfEdit);
+    snapshot.set_parent_session(live_id.clone());
+    state.session.insert(snapshot);
+    let fork_id = jinn_core_types::SessionId::new();
+    let mut fork = jinn_session_state::ChatSessionState::new();
+    fork.set_session_id(fork_id.clone());
+    fork.set_origin(jinn_session_msg::SessionOrigin::Fork);
+    fork.set_parent_session(live_id.clone());
+    state.session.insert(fork);
+
+    // When collecting the sidebar's rows.
+    let sessions = sorted_open_sessions(&state);
+
+    // Then the fork is a child of the live session, and the snapshot it was
+    // taken from is not a row at all.
+    let fork_row = sessions
+        .iter()
+        .find(|entry| entry.id == fork_id)
+        .expect("the fork is listed");
+    assert_eq!(fork_row.parent_id, Some(live_id.clone()));
+    assert_eq!(fork_row.depth, 1);
+    assert!(
+        sessions.iter().all(|entry| entry.id != snapshot_id),
+        "the snapshot must not be a row"
+    );
+}
+
+#[rstest::rstest]
 fn idle_phase_is_idle() {
     // Given a session at rest in the phase sense.
     let state = AppState::default_with_scope_focus();

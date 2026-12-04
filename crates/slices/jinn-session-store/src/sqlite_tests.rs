@@ -4444,3 +4444,33 @@ async fn snapshot_counts_forget_a_parents_snapshots_once_deleted() {
     // Then the parent is absent: a deleted snapshot is no longer counted.
     assert!(!counts.contains_key(&parent));
 }
+
+#[rstest::rstest]
+#[tokio::test]
+async fn scope_all_never_enumerates_a_snapshot() {
+    // Given a live session and a transcript snapshot of it, both holding the
+    // searched-for text, saved the way a continuation saves a snapshot.
+    use jinn_session_state::session_store::SessionStore;
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    let mut live = make_session(&parent, "live");
+    live.push_entry(ChatEntry::user("needle in the pre-edit history"));
+    store
+        .save(&live.capture_snapshot())
+        .await
+        .expect("save live");
+    let snapshot_id = save_snapshot(&store, &parent, "live", 10).await;
+
+    // When the scope a search tool enumerates is resolved, exactly as the
+    // tool resolves `all`: every summary but the snapshots.
+    let summaries = store.load_summaries().await.expect("summaries");
+    let enumerated: Vec<SessionId> = summaries
+        .iter()
+        .filter(|summary| !summary.is_snapshot)
+        .map(|summary| summary.session_id.clone())
+        .collect();
+
+    // Then the snapshot is not among them, while its parent is.
+    assert!(enumerated.contains(&parent));
+    assert!(!enumerated.contains(&snapshot_id));
+}

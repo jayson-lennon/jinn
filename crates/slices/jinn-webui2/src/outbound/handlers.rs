@@ -1230,7 +1230,7 @@ fn dash_stats_body(handle: &super::OutboundHandle) -> Option<SessionStatsBody> {
     };
     Some(SessionStatsBody {
         session_id,
-        is_record: session.is_decision_record(),
+        is_record: session.is_read_only(),
         cwd: stats.cwd_display,
         cache_hit_percent: stats.cache_hit_percent,
         tokens_sent: labels.sent,

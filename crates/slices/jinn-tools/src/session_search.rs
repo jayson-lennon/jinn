@@ -335,29 +335,19 @@ struct ResolvedSessions {
 ///
 /// `all` and `project:` enumerate `load_summaries()` (archived sessions
 /// included — the summaries table is the DB, not memory), minus transcript
-/// snapshots, which are the live session's hidden history and reachable
-/// only through its `gs` picker. For `project:`, the name is matched
-/// case-insensitively against the final path component of each distinct
-/// session project path.
+/// snapshots, which are reachable only through their `gs` picker and would
+/// otherwise read as stray forks of the session they belong to. The title
+/// map is built from the *unfiltered* summaries: a snapshot the model
+/// reaches by explicit id or as the current session is still a session,
+/// with its own title, and must not render nameless. For `project:`, the
+/// name is matched case-insensitively against the final path component of
+/// each distinct session project path.
 async fn resolve_sessions(
     scope: Scope,
     explicit: Option<String>,
     current: Option<&SessionId>,
     store: &jinn_session_state::SessionStoreService,
 ) -> Result<ResolvedSessions, error_stack::Report<SessionSearchError>> {
-    if let Some(raw) = explicit {
-        let id = SessionId::try_from_string(&raw)
-            .ok_or_else(|| SessionSearchError::InvalidSessionId { raw: raw.clone() })?;
-        return {
-            let mut titles = std::collections::HashMap::new();
-            titles.insert(id.clone(), String::new());
-            Ok(ResolvedSessions {
-                ids: vec![id],
-                titles,
-            })
-        };
-    }
-
     let summaries: Vec<SessionSummary> =
         store
             .load_summaries()
@@ -365,13 +355,25 @@ async fn resolve_sessions(
             .map_err(|e| SessionSearchError::Store {
                 detail: e.to_string(),
             })?;
+    // Every session's title, snapshots included: whatever the tools resolve
+    // by id is called by its real name.
+    let titles: std::collections::HashMap<SessionId, String> = summaries
+        .iter()
+        .map(|summary| (summary.session_id.clone(), summary.title.clone()))
+        .collect();
+    // The ids a scope may enumerate: everything but the snapshots.
     let summaries: Vec<SessionSummary> = summaries
         .into_iter()
         .filter(|summary| !summary.is_snapshot)
         .collect();
-    let mut titles = std::collections::HashMap::new();
-    for summary in &summaries {
-        titles.insert(summary.session_id.clone(), summary.title.clone());
+
+    if let Some(raw) = explicit {
+        let id = SessionId::try_from_string(&raw)
+            .ok_or_else(|| SessionSearchError::InvalidSessionId { raw: raw.clone() })?;
+        return Ok(ResolvedSessions {
+            ids: vec![id],
+            titles,
+        });
     }
 
     match scope {

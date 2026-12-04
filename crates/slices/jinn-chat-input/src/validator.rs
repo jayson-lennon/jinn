@@ -11,24 +11,24 @@ use wherror::Error;
 pub enum SubmitMessageError {
     /// The input buffer is empty.
     EmptyBuffer,
-    /// The active session is the record of a decision call, which has no
-    /// conversation to continue. The handler answers with a transient line
-    /// saying so, rather than silently doing nothing.
-    ReadOnlyRecord,
+    /// The active session is read-only: a record a user opens to read,
+    /// with no conversation to continue. The handler answers with a
+    /// transient line saying so, rather than silently doing nothing.
+    ReadOnly,
 }
 
 /// Validates the SubmitMessage intent.
 ///
-/// Returns an error if the active session is a decision record, or the
+/// Returns an error if the active session is read-only, or the
 /// input buffer is empty.
 ///
 /// # Errors
 ///
-/// Returns [`SubmitMessageError::ReadOnlyRecord`] on a decision record and
+/// Returns [`SubmitMessageError::ReadOnly`] on a read-only session and
 /// [`SubmitMessageError::EmptyBuffer`] when the buffer is empty.
 pub fn validate_submit_message(state: &AppState) -> Result<(), SubmitMessageError> {
-    if state.active_session().is_decision_record() {
-        return Err(SubmitMessageError::ReadOnlyRecord);
+    if state.active_session().is_read_only() {
+        return Err(SubmitMessageError::ReadOnly);
     }
     if state
         .active_session()
@@ -113,7 +113,7 @@ mod tests {
         let result = validate_submit_message(&state);
 
         // Then it is refused as read-only, not as empty.
-        assert!(matches!(result, Err(SubmitMessageError::ReadOnlyRecord)));
+        assert!(matches!(result, Err(SubmitMessageError::ReadOnly)));
     }
 
     #[rstest::rstest]
@@ -155,6 +155,6 @@ mod tests {
         let result = validate_submit_message(&state);
 
         // Then the refusal names the record, so the handler can say why.
-        assert!(matches!(result, Err(SubmitMessageError::ReadOnlyRecord)));
+        assert!(matches!(result, Err(SubmitMessageError::ReadOnly)));
     }
 }
