@@ -23,6 +23,8 @@
 - (export) `/export` with no argument writes the default file instead of failing with "no exporter for (none)". A destination that is a directory gets the default name inside it.
 - (export) Missing parent directories of a destination are created, so `/export notes/chat.md` works in a session whose cwd has no `notes/`.
 - (export) Export notices are transient and never persisted, including failures, which used to leave a permanent `Error` entry per attempt.
+- (stream-rules) `no-redirect-to-root-path` no longer fires on ordinary `sed`/`awk`/`grep` script.
+  - It now matches only redirects into named system directories (`/etc`, `/usr`, `/boot`, `/opt`, ...) rather than any root path. A quoted script's `\">/word` tail was read as a redirect, because a closing quote is `\"` inside the tool call's JSON.
 
 ## 2026-12-02 v1.37.0
 
