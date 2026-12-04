@@ -3,12 +3,13 @@
 Every running jinn instance serves an **unauthenticated HTTP control surface
 on loopback** and registers itself in an instance registry. Scripts, hooks,
 or plain `curl` can deliver a message into a live session of that instance,
-or ask it to run one provider request and wait for the reply. The
+ask it to run one provider request and wait for the reply, or write one
+session to a file and get its path back. The
 `jinn remote` subcommand is the friendly client for the same surface; use
 it first. Reach for curl when you're already in a shell script or hook.
 
-Two verbs, two jobs. **`/send` is strictly delivery** into an existing live
-session — bot sessions are refused — and answers with an ack, not a reply.
+**`/send` is strictly delivery** into an existing live session — bot
+sessions are refused — and answers with an ack, not a reply.
 **`/run` is the one external path that creates a session**: it builds a
 fresh one from the request's prompt and profile, runs the turn, answers
 with the reply, and archives the session. That session is an **automated**
@@ -29,6 +30,7 @@ canvas server.
 | ----------------------- | ------------------------------------------------------------------------- |
 | `jinn remote instances` | One row per running instance: PID, PORT, STARTED, CWD                     |
 | `jinn remote endpoints <model>` | The model's routing tags, one per line; the seeded one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints |
+| `jinn remote export --session <id> [--path <dest>]` | Write one session to a self-contained file on the instance and print its path. Loaded, unloaded, or archived — found by id, never activated |
 | `jinn remote send`      | Deliver a message (flags below)                                    |
 
 Each running instance registers `{pid, port, cwd, started_at}` in a registry
@@ -140,6 +142,7 @@ thirty-second script budget kills it.
 | `/send`     | POST   | Deliver a message into a live session; JSON body               |
 | `/run`      | POST   | Run one provider request in a fresh session and wait for the reply; JSON body |
 | `/decide`   | POST   | Ask a decision model typed questions about a state; JSON body; leaves a read-only node |
+| `/export`   | POST   | Write one session to a file on the instance; JSON body; answers with the written path |
 
 The port comes from `jinn remote instances` (or the registry); discovery
 runs through jinn. All requests are plain `http://127.0.0.1:<port>/…`.
@@ -283,6 +286,47 @@ its key — never as a number, so never read a refusal as `0.0`. The same
 | The OpenRouter provider has no API key | 400 | names the env var the key is read from           |
 | The provider fails                     | 502    | the upstream's sentence                           |
 
+### `/export` over curl
+
+The body names the session and, optionally, a destination. The reply names
+the file the instance wrote — on the **instance's** disk, so a relative
+`path` is relative to the session's working directory, never to yours.
+
+```bash
+PORT=$(jinn remote instances | awk 'NR==2{print $2}')
+
+# The minimum: a session id. Writes chat-export.html in its cwd.
+curl -s -X POST http://127.0.0.1:$PORT/export \
+  -H 'content-type: application/json' \
+  -d '{"session_id":"01a1a05a-f0f3-77d6-8521-b48c3e420f40"}'
+# → {"session_id":"01a1a05a-…","path":"/home/me/project/chat-export.html"}
+
+# A destination: absolute, `~`-prefixed, or relative to the session's cwd.
+# The format follows the extension.
+curl -s -X POST http://127.0.0.1:$PORT/export \
+  -H 'content-type: application/json' \
+  -d '{"session_id":"01a1a05a-…","path":"notes/chat.md"}'
+```
+
+Any session the instance knows exports by id — loaded, unloaded, or
+archived — and an archived one stays archived. An absent `path` writes
+`chat-export.html` in the session's working directory, climbing to
+`chat-export-2.html` and on while the name is taken. The same `ErrorBody`
+shape every route uses carries each refusal:
+
+| Case                                      | Status | `error`                                  |
+| ----------------------------------------- | ------ | ---------------------------------------- |
+| `session_id` not a UUID                   | 400    | `session_id is not a valid session id`   |
+| No loaded or stored session has that id   | 404    | names the id                             |
+| An extension with no renderer (`.txt`)    | 400    | names the extension and the supported set |
+| A relative `path` that cannot be resolved | 400    | the path resolver's sentence             |
+| The file cannot be written                | 500    | names the path and the filesystem's complaint |
+| A destination whose parent directory is missing | 500    | names the path and the filesystem's complaint |
+| The instance does not answer in 120 s     | 500    | says the export did not answer           |
+
+A busy session exports: the file is whatever the session holds at one
+instant, and nothing waits for the turn to finish.
+
 The bind lives in `jinn.toml` (see `configuration.md` for the path and
 the reload categories; a bind edit takes effect at once):
 
@@ -299,6 +343,9 @@ dashboard row names the new port.
 
 ## Gotchas
 
+- **An export lands on the instance, not the caller.** `/export` and
+  `jinn remote export` write the file where jinn runs; the reply is a path
+  on that machine. To get the bytes elsewhere, move them from there.
 - **The CLI needs the instance running.** `jinn remote
   instances` reads the registry, then probes each port. A crashed instance
   leaves a stale row that the probe filters out of every listing.

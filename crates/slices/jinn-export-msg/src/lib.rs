@@ -1,14 +1,25 @@
 //! Export crossing contracts.
 //!
 //! The EXPORT surface of the export slice: the command that asks the slice to
-//! write a session to a file, and the event it publishes once the file is on
-//! disk. The chat-input slice's `/export` slash command depends on this crate
+//! write a session to a file, and the events it publishes once the attempt is
+//! over. The chat-input slice's `/export` slash command depends on this crate
 //! to construct the command; the export slice's actor consumes it over the
-//! `jinn.export` trouper topic.
+//! `jinn.export` trouper topic; the remote slice's `POST /export` publishes
+//! the same command and awaits one of the two events.
 //!
-//! Only the types named across that boundary live here. The export format
-//! trait, the document model, path resolution, and the renderers are all
+//! Two pure helpers live here as well, because two slices need them and a
+//! slice may not depend on another slice's implementation crate:
+//!
+//! - [`path`] — the destination rules (default-name ladder, `~`, relative
+//!   paths). The one copy; the export slice re-exports it.
+//! - [`lookup`] — "where is this session's working directory", answered from
+//!   live state first and the session store second.
+//!
+//! The export format trait, the document model, and the renderers stay
 //! internal to the `jinn-export` slice.
+
+pub mod lookup;
+pub mod path;
 
 pub use jinn_core_types::SessionId;
 
@@ -54,6 +65,45 @@ pub struct ExportCompleted {
 }
 
 impl jinn_slices::BusMessage for ExportCompleted {}
+
+/// Why an export attempt produced no file.
+///
+/// Carried on [`ExportFailed`] so a caller that is not reading the chat can
+/// map the outcome to its own answer without parsing a sentence. The
+/// vocabulary mirrors the export slice's write-error enum, one variant each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFailureReason {
+    /// No loaded session and no stored session carries the id.
+    UnknownSession,
+    /// The destination's extension names no renderer.
+    UnsupportedExtension,
+    /// The destination argument could not be resolved to a path.
+    ResolvePath,
+    /// The rendered file could not be written.
+    Write,
+    /// The blocking worker panicked before producing a result.
+    WorkerPanicked,
+}
+
+/// The export slice attempted a session and wrote no file.
+///
+/// Published beside the `Error` chat entry the user sees, so a party that
+/// asked over the bus — `POST /export` — gets an answer it can await.
+/// [`ExportCompleted`] and this event are mutually exclusive: exactly one
+/// is published per `ExportSessionToFile`.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The export slice failed to write a session to a file.")]
+pub struct ExportFailed {
+    /// The session that was to be exported.
+    pub session_id: SessionId,
+    /// Which stage failed.
+    pub reason: ExportFailureReason,
+    /// The human-readable sentence, the same text the chat entry carries.
+    pub sentence: String,
+}
+
+impl jinn_slices::BusMessage for ExportFailed {}
 
 #[cfg(test)]
 mod tests {
@@ -122,6 +172,52 @@ mod tests {
         assert!(matches!(schema.kind, trouper::schema::SchemaKind::Command));
         let names: Vec<&str> = schema.fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, vec!["session_id", "path"]);
+    }
+
+    #[rstest::rstest]
+    #[case(ExportFailureReason::UnknownSession, "unknown_session")]
+    #[case(ExportFailureReason::UnsupportedExtension, "unsupported_extension")]
+    #[case(ExportFailureReason::ResolvePath, "resolve_path")]
+    #[case(ExportFailureReason::Write, "write")]
+    #[case(ExportFailureReason::WorkerPanicked, "worker_panicked")]
+    fn failure_reason_roundtrips_through_json(
+        #[case] reason: ExportFailureReason,
+        #[case] spelling: &str,
+    ) {
+        // Given a failure event carrying the reason.
+        let event = ExportFailed {
+            session_id: SessionId::new(),
+            reason,
+            sentence: "no exporter for .txt (supported: .html, .htm, .md, .markdown)".to_owned(),
+        };
+
+        // When serializing it.
+        let json = serde_json::to_value(&event).expect("serialize");
+
+        // Then the reason is spelled as its snake_case name on the wire.
+        assert_eq!(
+            json.get("reason").and_then(serde_json::Value::as_str),
+            Some(spelling)
+        );
+        // And it deserializes back to the same event.
+        let back: ExportFailed = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.reason, reason);
+        assert_eq!(back.session_id, event.session_id);
+        assert_eq!(back.sentence, event.sentence);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn failure_event_schema_def_is_an_event() {
+        // Given the failure event's schema definition.
+        let schema = <ExportFailed as trouper::schema::Schema>::schema_def();
+
+        // When inspecting its name and kind.
+        // Then it is an event named ExportFailed with all three fields.
+        assert_eq!(schema.name, "ExportFailed");
+        assert!(matches!(schema.kind, trouper::schema::SchemaKind::Event));
+        let names: Vec<&str> = schema.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["session_id", "reason", "sentence"]);
     }
 
     #[rstest::rstest]

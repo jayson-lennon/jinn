@@ -2,19 +2,34 @@
 name = "jinn-export-msg"
 version.workspace = true
 edition.workspace = true
-description = "Export crossing contracts: the command that asks the export slice to write a session, and the event it publishes when done."
+description = "Export crossing contracts: the command that asks the export slice to write a session, the events it publishes when done, and the pure helpers a caller needs to reach it (destination rules, session cwd lookup)."
 
 [dependencies]
 marked-path = { workspace = true }
 jinn-core-types = { workspace = true }
+# The cwd lookup reads live `State` and the session store service; the
+# kernel re-exports both and does not reach this crate, so no cycle.
+jinn-kernel = { workspace = true }
 jinn-slices = { workspace = true }
+jinn-session-state = { workspace = true }
 serde = { workspace = true }
 trouper = { workspace = true }
+# `LookupError` and the resolver's `ResolvePathError` are `wherror` types
+# returned inside `error_stack::Report`.
+error-stack = { workspace = true }
+wherror = { workspace = true }
 
 [dev-dependencies]
 jinn-testutil = { workspace = true }
 rstest = { workspace = true }
 serde_json = { workspace = true }
+# The lookup tests build a live session and a fake store.
+async-trait = { workspace = true }
+jinn-app-state = { workspace = true }
+jinn-session-state = { workspace = true }
+jinn-session-store-msg = { workspace = true }
+parking_lot = { workspace = true }
+tokio = { workspace = true }
 # The roundtrip test derives its destination from a tempdir, so no absolute
 # path literal ships in test code.
 

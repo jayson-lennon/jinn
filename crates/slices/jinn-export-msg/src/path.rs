@@ -19,7 +19,8 @@ use marked_path::{Absolute, MarkedPathAccess, MarkedPathBuf};
 
 use wherror::Error;
 
-use crate::format::DEFAULT_EXTENSION;
+/// The extension used when the user gives no path at all.
+pub const DEFAULT_EXTENSION: &str = "html";
 
 /// The stem of the default export filename, before the extension.
 const DEFAULT_STEM: &str = "chat-export";

@@ -1016,3 +1016,88 @@ mod run_route {
         assert_eq!(parsed.outcome, jinn_remote_msg::RunOutcome::Canceled);
     }
 }
+
+/// `POST /export`, through the real router.
+///
+/// The refusals run over a recording bus: they are answered before anything
+/// is published, so what matters is the status and that nothing reaches the
+/// bus. The write path needs the real export actor, so it lives in the
+/// `export_integration` test, where the remote slice may reach the export
+/// slice as a dev-dependency.
+mod export {
+    use super::*;
+
+    /// A fresh shared server over an empty app state and a recording bus.
+    async fn harness() -> (State, axum::Router) {
+        let state = State::new(AppState::default());
+        let (bus, _audit) = BusService::new_recording();
+        let run = test_run_ctx(&state, bus.clone()).await;
+        let shared = ServerShared::new(state.clone(), bus, 4242, 8080, "test".to_owned(), run);
+        (state, router(shared))
+    }
+
+    async fn post_export(router: axum::Router, body: &str) -> (StatusCode, String) {
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/export")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_owned()))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("response");
+        let status = response.status();
+        let text = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("body reads");
+        (status, String::from_utf8_lossy(&text).into_owned())
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_malformed_body_is_a_400_with_the_error_shape() {
+        // Given the router over an empty state.
+        let (_state, router) = harness().await;
+
+        // When posting a body that is not JSON.
+        let (status, body) = post_export(router, "not json").await;
+
+        // Then the answer is 400 carrying the one error shape.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let parsed: jinn_remote_msg::ErrorBody = serde_json::from_str(&body).expect("json");
+        assert!(parsed.error.starts_with("malformed request body"));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_unparseable_session_id_is_a_400() {
+        // Given the router over an empty state.
+        let (_state, router) = harness().await;
+
+        // When posting a session id that is not a UUID.
+        let (status, body) = post_export(router, r#"{"session_id":"not-a-uuid"}"#).await;
+
+        // Then the answer is 400 naming the field.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let parsed: jinn_remote_msg::ErrorBody = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed.error, "session_id is not a valid session id");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_unknown_session_is_a_named_404() {
+        // Given the router over an empty state, whose store holds nothing.
+        let (_state, router) = harness().await;
+        let unknown = SessionId::new();
+
+        // When posting an export for a session nothing knows.
+        let (status, body) = post_export(router, &format!(r#"{{"session_id":"{unknown}"}}"#)).await;
+
+        // Then the answer is 404 naming the session.
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let parsed: jinn_remote_msg::ErrorBody = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed.error, format!("no session with id {unknown}"));
+    }
+}
