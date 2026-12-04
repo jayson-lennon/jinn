@@ -20,6 +20,15 @@
 - Subagents and bots inherit their parent's endpoint route and decision model.
 - (remote) `model` is optional on `POST /run`, `jinn remote run`, and `jinn.llm.request`: absent, the run uses the calling session's model, else the seed. The endpoint follows the same rule.
   - A request with no model anywhere is refused with a 400.
+- (remote) Add `POST /export`: write any session the instance knows to a self-contained file and get its path back. Loaded, unloaded, or archived — found by id, and an archived session is neither activated nor brought into memory.
+  - `jinn remote export --session <id> [--path <dest>]` prints the written path; a refusal is one sentence on stderr, exit 1.
+  - (tools) Luau `jinn.session.export{ session_id, path? }` returns `{ path }` and raises on every failure, riding `JINN_PORT` like `jinn.llm.request`.
+  - An absent `path` writes `chat-export.html` in the session's working directory. The format follows the extension: `.html`/`.htm` or `.md`/`.markdown`.
+- (export) `/export` with no argument writes the default file instead of failing with "no exporter for (none)". A destination that is a directory gets the default name inside it.
+- (export) Missing parent directories of a destination are created, so `/export notes/chat.md` works in a session whose cwd has no `notes/`.
+- (export) Export notices are transient and never persisted, including failures, which used to leave a permanent `Error` entry per attempt.
+- (stream-rules) `no-redirect-to-root-path` no longer fires on ordinary `sed`/`awk`/`grep` script.
+  - It now matches only redirects into named system directories (`/etc`, `/usr`, `/boot`, `/opt`, ...) rather than any root path. A quoted script's `\">/word` tail was read as a redirect, because a closing quote is `\"` inside the tool call's JSON.
 
 ## 2026-12-02 v1.37.0
 

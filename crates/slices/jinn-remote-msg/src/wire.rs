@@ -1,9 +1,9 @@
 //! The HTTP wire payloads of the external control surface.
 //!
 //! These are the exact JSON shapes `POST /send`, `POST /run`,
-//! `GET /sessions`, and `GET /health` exchange. They are plain data so
-//! both clients — the `jinn remote` CLI and a bare `curl` — can be
-//! written against the same types the server deserializes.
+//! `POST /export`, `GET /sessions`, and `GET /health` exchange. They are
+//! plain data so both clients — the `jinn remote` CLI and a bare `curl` —
+//! can be written against the same types the server deserializes.
 
 use jinn_core_types::NameFilter;
 use jinn_core_types::ReasoningEffort;
@@ -277,6 +277,35 @@ pub struct RunResponse {
     pub session_id: String,
 }
 
+/// The `POST /export` request: one known session, written to one file.
+///
+/// The session may be loaded, unloaded, or archived — it is found by id, and
+/// an archived one is not activated (which would unarchive it). The file
+/// lands on the **instance's** disk, so a relative `path` is relative to the
+/// session's own working directory, not the caller's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportRequest {
+    /// The session to export, as a UUID string.
+    pub session_id: String,
+    /// The destination, as typed. Absent picks `chat-export.html` in the
+    /// session's working directory (climbing to `chat-export-2.html` and on
+    /// while the name is taken). An absolute path is used verbatim, a
+    /// leading `~` expands to the home directory, and anything else is
+    /// joined onto the session's working directory. The format follows the
+    /// extension: `.html`/`.htm` and `.md`/`.markdown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// The `POST /export` reply: the file the instance wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportResponse {
+    /// The session that was exported, as a UUID string.
+    pub session_id: String,
+    /// The absolute path of the written file, on the instance's disk.
+    pub path: String,
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -286,6 +315,62 @@ mod tests {
 
     use super::*;
     use jinn_core_types::FilterMode;
+
+    #[rstest::rstest]
+    #[test]
+    fn export_request_round_trips_with_a_path() {
+        // Given an export request naming a session and a destination.
+        let original = ExportRequest {
+            session_id: "01933dc5-2b14-7e21-8f52-3d1d8f4e7f9a".to_owned(),
+            path: Some("notes/chat.md".to_owned()),
+        };
+
+        // When serializing and deserializing it.
+        let json = serde_json::to_string(&original).expect("serialize");
+        let back: ExportRequest = serde_json::from_str(&json).expect("deserialize");
+
+        // Then the request survives the round trip.
+        assert_eq!(back, original);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_absent_export_path_is_absent_on_the_wire() {
+        // Given an export request with no destination.
+        let request = ExportRequest {
+            session_id: "01933dc5-2b14-7e21-8f52-3d1d8f4e7f9a".to_owned(),
+            path: None,
+        };
+
+        // When serializing it.
+        let json = serde_json::to_string(&request).expect("serialize");
+
+        // Then the body names the session alone, with no `path` key.
+        assert_eq!(
+            json,
+            r#"{"session_id":"01933dc5-2b14-7e21-8f52-3d1d8f4e7f9a"}"#
+        );
+        // And it parses back as an absent path.
+        let back: ExportRequest = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.path, None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn export_response_round_trips() {
+        // Given an export reply naming the written file.
+        let original = ExportResponse {
+            session_id: "01933dc5-2b14-7e21-8f52-3d1d8f4e7f9a".to_owned(),
+            path: "/home/me/project/chat-export.html".to_owned(),
+        };
+
+        // When serializing and deserializing it.
+        let json = serde_json::to_string(&original).expect("serialize");
+        let back: ExportResponse = serde_json::from_str(&json).expect("deserialize");
+
+        // Then the reply survives the round trip.
+        assert_eq!(back, original);
+    }
 
     #[rstest::rstest]
     #[test]

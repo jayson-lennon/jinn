@@ -20,8 +20,8 @@ use jinn_core_types::ReasoningEffort;
 use jinn_kernel::AppPaths;
 use jinn_remote_msg::registry::{self, SelectError};
 use jinn_remote_msg::{
-    EndpointsResponse, ErrorBody, RunOutcome, RunRequest, RunResponse, SendAck, SendMode,
-    SendRequest,
+    EndpointsResponse, ErrorBody, ExportRequest, ExportResponse, RunOutcome, RunRequest,
+    RunResponse, SendAck, SendMode, SendRequest,
 };
 use wherror::Error;
 
@@ -38,7 +38,12 @@ pub enum RemoteClientError {
     Unreachable { port: u16, source: std::io::Error },
     /// The instance answered with a non-2xx status.
     #[error(debug)]
-    Rejected { status: u16, sentence: String },
+    Rejected {
+        /// The route the instance refused, as the sentence names it.
+        verb: &'static str,
+        status: u16,
+        sentence: String,
+    },
     /// The HTTP conversation itself failed (timeout, TLS, decode).
     #[error(debug)]
     Http,
@@ -70,8 +75,12 @@ impl RemoteClientError {
                          its registry entry is stale or it just exited"
                 )
             }
-            Self::Rejected { status, sentence } => {
-                format!("the instance rejected the send ({status}): {sentence}")
+            Self::Rejected {
+                verb,
+                status,
+                sentence,
+            } => {
+                format!("the instance rejected the {verb} ({status}): {sentence}")
             }
             Self::Http => "the request to the instance failed".to_owned(),
             Self::BadFlag(sentence) => sentence.clone(),
@@ -121,6 +130,11 @@ pub fn run(
         RemoteCommands::Endpoints { model, instance } => {
             runtime.block_on(list_endpoints(&paths, instance, model))
         }
+        RemoteCommands::Export {
+            session,
+            path,
+            instance,
+        } => runtime.block_on(export(&paths, session, path, instance)),
         RemoteCommands::Send {
             session,
             queue,
@@ -273,6 +287,89 @@ fn build_run_request(flags: &RunFlags, timeout: u64) -> Result<RunRequest, Remot
     })
 }
 
+/// How long `jinn remote export` waits for the instance. An export renders
+/// and writes a file — the route's own wait is two minutes — so the
+/// two-second budget `/send` uses is far too short.
+const EXPORT_CLIENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `jinn remote export` — resolve the instance, POST `/export`, print the
+/// written path.
+///
+/// The path goes to stdout alone, so a pipe or a `$(…)` captures it with
+/// nothing else on the line. A refusal is one sentence on stderr and exit
+/// 1: this function owns the exit the way `run_request` does, rather than
+/// letting the report chain print a multi-line form for a one-line refusal.
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::exit,
+    reason = "the `jinn remote export` subcommand IS the process: it prints the written path to stdout, a one-sentence refusal to stderr, and exits 1 on it; no TUI exists"
+)]
+async fn export(
+    paths: &AppPaths,
+    session: String,
+    path: Option<String>,
+    instance: Option<u32>,
+) -> Result<(), Report<RemoteClientError>> {
+    use error_stack::ResultExt as _;
+
+    let entries = registry::read_live(&paths.remote_instances_path().into_inner());
+    let target = registry::select(&entries, instance).map_err(|error| match error {
+        SelectError::NoInstances => Report::new(RemoteClientError::NoInstances),
+        SelectError::UnknownInstance(pid) => Report::new(RemoteClientError::UnknownInstance(pid)),
+    })?;
+
+    let request = build_export_request(session, path);
+    let url = format!("http://127.0.0.1:{}/export", target.port());
+    let client = reqwest::Client::builder()
+        .timeout(EXPORT_CLIENT_TIMEOUT)
+        .build()
+        .change_context(RemoteClientError::Http)?;
+    let response = client
+        .post(&url)
+        .json(&request)
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_connect() {
+                Report::new(RemoteClientError::Unreachable {
+                    port: target.port(),
+                    source: std::io::Error::other("connection refused"),
+                })
+            } else {
+                Report::new(RemoteClientError::Http).attach(format!("{error}"))
+            }
+        })?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .change_context(RemoteClientError::Http)?;
+    if !status.is_success() {
+        let sentence = serde_json::from_str::<ErrorBody>(&body)
+            .map_or_else(|_| format!("HTTP {status}"), |error| error.error);
+        eprintln!(
+            "the instance rejected the export ({}): {sentence}",
+            status.as_u16()
+        );
+        std::process::exit(1);
+    }
+    let reply: ExportResponse =
+        serde_json::from_str(&body).change_context(RemoteClientError::Http)?;
+    println!("{}", reply.path);
+    Ok(())
+}
+
+/// The wire request from the flags: an absent `--path` stays absent, so the
+/// instance picks the default name rather than receiving an empty string.
+fn build_export_request(session: String, path: Option<String>) -> ExportRequest {
+    ExportRequest {
+        session_id: session,
+        path: path.filter(|p| !p.is_empty()),
+    }
+}
+
 /// `jinn remote run` — resolve the instance, POST `/run`, print the reply.
 ///
 /// The text goes to stdout exactly as the model wrote it, so a pipe or a
@@ -334,6 +431,7 @@ async fn run_request(
         let sentence = serde_json::from_str::<ErrorBody>(&body)
             .map_or_else(|_| format!("HTTP {status}"), |error| error.error);
         return Err(Report::new(RemoteClientError::Rejected {
+            verb: "run",
             status: status.as_u16(),
             sentence,
         }));
@@ -401,6 +499,7 @@ async fn list_endpoints(
         let sentence = serde_json::from_str::<ErrorBody>(&body)
             .map_or_else(|_| format!("HTTP {status}"), |error| error.error);
         return Err(Report::new(RemoteClientError::Rejected {
+            verb: "endpoints request",
             status: status.as_u16(),
             sentence,
         }));
@@ -536,6 +635,7 @@ async fn send(
             .await
             .map_or_else(|_| format!("HTTP {status}"), |body| body.error);
         return Err(Report::new(RemoteClientError::Rejected {
+            verb: "send",
             status: status.as_u16(),
             sentence,
         }));
@@ -571,11 +671,46 @@ mod tests {
 
     use super::RemoteClientError;
     use super::RunFlags;
+    use super::build_export_request;
     use super::build_run_request;
     use super::parse_effort;
     use super::parse_filter;
     use jinn_core_types::FilterMode;
     use jinn_core_types::ReasoningEffort;
+
+    #[rstest::rstest]
+    #[test]
+    fn an_export_request_carries_a_named_destination() {
+        // Given a session and a destination.
+        // When building the request.
+        let request = build_export_request("abc".to_owned(), Some("notes/chat.md".to_owned()));
+
+        // Then both ride it verbatim.
+        assert_eq!(request.session_id, "abc");
+        assert_eq!(request.path.as_deref(), Some("notes/chat.md"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_export_request_without_a_destination_leaves_the_path_absent() {
+        // Given a session and no destination.
+        // When building the request.
+        let request = build_export_request("abc".to_owned(), None);
+
+        // Then the path is absent, so the instance picks the default name.
+        assert_eq!(request.path, None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_empty_destination_flag_reads_as_no_destination() {
+        // Given `--path ""`.
+        // When building the request.
+        let request = build_export_request("abc".to_owned(), Some(String::new()));
+
+        // Then it is the same as no flag at all.
+        assert_eq!(request.path, None);
+    }
 
     #[rstest::rstest]
     #[test]
@@ -749,6 +884,7 @@ mod tests {
             RemoteClientError::NoInstances,
             RemoteClientError::UnknownInstance(42),
             RemoteClientError::Rejected {
+                verb: "send",
                 status: 404,
                 sentence: "no live session with id x".to_owned(),
             },

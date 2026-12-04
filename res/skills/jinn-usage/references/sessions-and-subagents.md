@@ -16,7 +16,11 @@ symbol; forks get the fork origin even when forked from a subagent).
 | `<leader>sl` | Session lifecycle recipe picker                                  |
 
 One more slash command works the same way in the input box: `/export`
-(write the session to a self-contained file). Context summarization is
+(write the session to a self-contained file). The web composer has no slash
+commands and sends `/export` to the model as text; to export from the web
+UI, ask the agent to run `jinn remote export --session <id>` in bash, or
+call `jinn.session.export` from a script (`remote.md` and `luau.md`). Both
+reach any session by id, archived ones included. Context summarization is
 handoff compaction's job — see `context-management.md`.
 
 **On the web UI**, sessions live in the sidebar's **Sessions | Library**

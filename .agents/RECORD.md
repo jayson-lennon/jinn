@@ -1546,6 +1546,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) An escaped `\|` inside a quoted literal never counts as a pipe.
 - (stream-rules) Every shipped command-word guard anchors its word to an envelope head or chain operator.
 - (stream-rules) Guard pipe anchors require a preceding non-backslash non-pipe character, so escaped `\|` in quoted grep/regex is never a command separator. BECAUSE: An earlier `[;&|][ \t]+` anchor matched `\| ` inside scripts, interrupting ordinary greps naming the guarded word.
+- (stream-rules) The root-path redirect guard fires only on named system directories. BECAUSE: the JSON-escaped closing quote is indistinguishable from a quote-glued redirect, so the path alone discriminates.
 - (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
 
 - (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context. BECAUSE: the skills list is the `skill` tool's guidance and rides inside the tool context, not as its own section.
@@ -1619,3 +1620,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
 - (session) A subagent or bot copies its parent's endpoint route and decision model override at spawn. BECAUSE: a child runs the parent's task, so it takes the parent's routing choices.
 - (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.
+- (export) Any known session exports by id, loaded from the store when not in memory. BECAUSE: activating an archived session unarchives it, and export must not mutate the archive.
+- (export) The remote slice's `POST /export` is the only non-TUI path to an export. BECAUSE: one door keeps CLI and Luau front ends on one code path.
