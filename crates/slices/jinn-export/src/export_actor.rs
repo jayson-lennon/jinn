@@ -351,6 +351,20 @@ fn render_and_write_blocking(
         }));
     };
     let rendered = format.render(&job.document);
+    // Missing parent directories are created rather than refused, so a
+    // relative destination like `notes/chat.md` works in a session whose
+    // cwd has no `notes/` yet. A parent that cannot be made (a path
+    // component is a file) is reported like any other write failure: naming
+    // the destination, not the component.
+    if let Some(parent) = path.as_path().parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            ExportWriteError::Write {
+                path: path.to_string(),
+                detail: e.to_string(),
+            }
+            .into_report()
+        })?;
+    }
     std::fs::write(path.as_path(), rendered).map_err(|e| {
         ExportWriteError::Write {
             path: path.to_string(),
@@ -529,6 +543,26 @@ mod tests {
                 .expect("temp root joins a bare name")
         );
         assert!(path.exists());
+    }
+
+    #[rstest::rstest]
+    fn missing_parent_directories_are_created() {
+        // Given a job whose destination sits under a subdirectory that does
+        // not exist yet.
+        let dir = jinn_testutil::tempdir();
+        let argument = "notes/deep/chat.md";
+
+        // When running the write.
+        let path = render_and_write_blocking(&job(argument, &dir.path))
+            .expect("a destination under missing directories is written");
+
+        // Then every missing directory was created, and the file is there.
+        let written = dir
+            .path
+            .join_all(["notes", "deep", "chat.md"])
+            .expect("bare-name joins keep the base absolute");
+        assert_eq!(path, written);
+        assert!(written.as_path().is_file());
     }
 
     #[rstest::rstest]

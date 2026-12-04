@@ -355,17 +355,15 @@ async fn an_absent_path_writes_the_default_name_in_the_session_cwd() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_relative_path_is_resolved_against_the_session_cwd() {
-    // Given a loaded session whose cwd is a temp dir, with a `notes/` subdirectory
-    // for the destination to land in (the export writes the file; it does not
-    // create missing parent directories).
+    // Given a loaded session whose cwd is an empty temp dir — no `notes/`
+    // exists, so the destination's parent has to be created on the way.
     let dir = tempdir();
-    let notes = dir.path.join("notes").expect("temp root joins a bare name");
-    std::fs::create_dir_all(notes.as_path()).expect("notes/ exists");
     let mut app = AppState::default();
     let session_id = load_session(&mut app, &dir.path);
     let server = Server::boot(app, FakeStore::default()).await;
 
-    // When posting an export with a relative destination under it.
+    // When posting an export with a relative destination under a missing
+    // directory.
     let (status, reply, sentence) = server
         .export(serde_json::json!({
             "session_id": session_id.to_string(),
@@ -373,7 +371,8 @@ async fn a_relative_path_is_resolved_against_the_session_cwd() {
         }))
         .await;
 
-    // Then the written file is under the session's cwd.
+    // Then the written file is under the session's cwd, in a directory the
+    // export created.
     assert_eq!(status, StatusCode::OK, "{sentence}");
     let path = reply.expect("a 200 carries the reply").path;
     let expected = dir
@@ -381,6 +380,7 @@ async fn a_relative_path_is_resolved_against_the_session_cwd() {
         .join("notes/chat.md")
         .expect("temp root joins a bare name");
     assert_eq!(path, expected.to_string());
+    assert!(expected.as_path().is_file());
 }
 
 #[rstest::rstest]

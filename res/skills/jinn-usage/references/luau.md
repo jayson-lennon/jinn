@@ -412,9 +412,9 @@ one is not activated.
 **Where it lands.** `path` is optional. Absent writes `chat-export.html` in
 the session's working directory, climbing to `chat-export-2.html` while the
 name is taken. A relative `path` is relative to the **session's** working
-directory, not the script's cwd; an absolute one is used as given. The
-format follows the extension — `.html`/`.htm`, `.md`/`.markdown` — and any
-other is refused.
+directory, not the script's cwd; an absolute one is used as given. Missing
+parent directories are created. The format follows the extension —
+`.html`/`.htm`, `.md`/`.markdown` — and any other is refused.
 
 **One failure model.** A transport failure, a non-200 (with the
 instance's `error` sentence — a 404 for an unknown session, a 400 for an

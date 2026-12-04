@@ -311,7 +311,8 @@ curl -s -X POST http://127.0.0.1:$PORT/export \
 Any session the instance knows exports by id — loaded, unloaded, or
 archived — and an archived one stays archived. An absent `path` writes
 `chat-export.html` in the session's working directory, climbing to
-`chat-export-2.html` and on while the name is taken. The same `ErrorBody`
+`chat-export-2.html` and on while the name is taken; a destination whose
+parent directories do not exist yet has them created. The same `ErrorBody`
 shape every route uses carries each refusal:
 
 | Case                                      | Status | `error`                                  |
@@ -321,7 +322,6 @@ shape every route uses carries each refusal:
 | An extension with no renderer (`.txt`)    | 400    | names the extension and the supported set |
 | A relative `path` that cannot be resolved | 400    | the path resolver's sentence             |
 | The file cannot be written                | 500    | names the path and the filesystem's complaint |
-| A destination whose parent directory is missing | 500    | names the path and the filesystem's complaint |
 | The instance does not answer in 120 s     | 500    | says the export did not answer           |
 
 A busy session exports: the file is whatever the session holds at one
