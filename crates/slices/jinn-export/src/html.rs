@@ -41,7 +41,6 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use crate::document::ExportCitation;
 use crate::document::ExportDocument;
 use crate::document::ExportEntry;
-use crate::document::ExportToolStatus;
 use crate::document::is_safe_link;
 use crate::format::ExportFormat;
 
@@ -76,6 +75,9 @@ const STYLESHEET: &str = "\
   --error: #f08a8a;
   --thinking: #c9a6f0;
   --tool: #7fd4d6;
+  --call: #6fa8ff;
+  --success: #6fd6a8;
+  --failure: #ff7b72;
   --surface: #1d2027;
 }
 @media (prefers-color-scheme: light) {
@@ -91,6 +93,9 @@ const STYLESHEET: &str = "\
     --error: #b3261e;
     --thinking: #7b3fbf;
     --tool: #0f6f73;
+    --call: #1a5fb4;
+    --success: #1a7f4b;
+    --failure: #c62828;
     --surface: #f4f6f8;
   }
 }
@@ -118,17 +123,27 @@ pre {
 }
 a { color: var(--user); }
 hr { border: 0; border-top: 1px solid var(--rule); margin: 2rem 0; }
-.meta { color: var(--muted); font-size: .85rem; }
-.meta dt { display: inline; }
-.meta dd { display: inline; margin: 0 1rem 0 .25rem; }
+.meta { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
+.meta div { display: flex; align-items: baseline; }
+.meta dt { flex: 0 0 9.5rem; margin: 0; }
+.meta dt::after { content: ':'; }
+.meta dd { flex: 1 1 auto; margin: 0; overflow-wrap: anywhere; }
 .entry { margin: 1.1rem 0; }
 .entry-user { border-left: 3px solid var(--user); padding-left: .8rem; }
 .entry-assistant { border-left: 3px solid var(--assistant); padding-left: .8rem; }
 .entry-actor { border-left: 3px solid var(--actor); padding-left: .8rem; }
 .entry-system, .entry-error { color: var(--muted); border-left: 3px solid var(--rule); padding-left: .8rem; }
 .entry-error { color: var(--error); border-left-color: var(--error); }
-.entry-thinking, .entry-tool_call, .entry-tool_result { border-left: 3px solid var(--tool); padding-left: .8rem; }
-.entry-thinking { border-left-color: var(--thinking); }
+.entry-tool_call { border-left: 3px solid var(--call); padding-left: .8rem; }
+.entry-tool_call > details > summary { color: var(--call); }
+.entry-tool_result { border-left: 3px solid var(--success); padding-left: .8rem; }
+.entry-tool_result > details > summary { color: var(--success); }
+.entry-tool_result.outcome-failure { border-left-color: var(--failure); }
+.entry-tool_result.outcome-failure > details > summary { color: var(--failure); font-weight: 600; }
+.entry-tool_result.outcome-pending { border-left-color: var(--actor); }
+.entry-tool_result.outcome-pending > details > summary { color: var(--actor); }
+.entry-thinking { border-left: 3px solid var(--thinking); padding-left: .8rem; }
+.entry-thinking > details > summary { color: var(--thinking); }
 .entry-compaction, .entry-annotation { border-left: 3px solid var(--actor); padding-left: .8rem; }
 .entry-turn { border-left: 3px solid var(--tool); padding-left: .8rem; margin: 1.1rem 0; }
 .entry-turn > summary { font-weight: 600; }
@@ -181,7 +196,7 @@ fn render_markdown(source: &str, entry_anchor: &str) -> String {
 
 /// A markdown event stream made safe for a standalone export.
 ///
-/// Rewrites three things as the stream is consumed, each because model output
+/// Rewrites four things as the stream is consumed, each because model output
 /// is the source:
 ///
 /// - Raw HTML becomes a text node, so a `<script>` written by a model (or
@@ -193,6 +208,12 @@ fn render_markdown(source: &str, entry_anchor: &str) -> String {
 ///   paragraph, so that would put a `<p>` within a `<p>`. A safe link nested
 ///   inside a refused one keeps its own tags.
 /// - Every footnote anchor is prefixed with the owning entry's anchor.
+/// - The paragraph that is a footnote definition's own body loses its tags.
+///   The definition is already a block, and the parser wraps its body in a
+///   paragraph; left in, that paragraph is a block beside the note's number,
+///   so the number sits alone on one line and the body drops to the next under
+///   a paragraph's margin. Unwrapped, they share a line. A paragraph deeper in
+///   the note, inside a list or a quote, is structure and stays.
 struct SafeEvents<'a> {
     /// The parser borrows the source for its whole life; the second lifetime
     /// is its broken-link callback's, which is never set and so equals the first.
@@ -203,6 +224,17 @@ struct SafeEvents<'a> {
     /// safe link nested inside a refused one keeps its tags, and its close must
     /// not end the outer refusal.
     open_links: Vec<bool>,
+    /// The block containers currently open, innermost last. A footnote
+    /// definition's body paragraph is the one that opens when the innermost
+    /// container is the definition itself.
+    open_blocks: Vec<Block>,
+}
+
+/// A block container the unwrapping rule has to tell apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Block {
+    FootnoteDefinition,
+    List,
 }
 
 impl<'a> SafeEvents<'a> {
@@ -211,7 +243,14 @@ impl<'a> SafeEvents<'a> {
             inner,
             entry_anchor,
             open_links: Vec::new(),
+            open_blocks: Vec::new(),
         }
+    }
+
+    /// Whether a paragraph opening now is a footnote definition's own body:
+    /// inside exactly one definition, with no list or quote in between.
+    fn is_footnote_body(&self) -> bool {
+        self.open_blocks.last() == Some(&Block::FootnoteDefinition)
     }
 
     /// The anchored form of a footnote label: the entry's anchor, a hyphen,
@@ -221,16 +260,37 @@ impl<'a> SafeEvents<'a> {
         pulldown_cmark::CowStr::from(format!("{}-{}", self.entry_anchor, label))
     }
 
-    /// The event as the export emits it: demoted raw HTML, a safe link's tags,
-    /// or an anchored footnote.
-    fn rewrite(&self, event: Event<'a>) -> Event<'a> {
+    /// The event as the export emits it, or `None` when the export drops it.
+    fn rewrite(&mut self, event: Event<'a>) -> Option<Event<'a>> {
         match event {
-            Event::Html(text) => Event::Text(text),
-            Event::FootnoteReference(label) => Event::FootnoteReference(self.anchored(&label)),
-            Event::Start(Tag::FootnoteDefinition(label)) => {
-                Event::Start(Tag::FootnoteDefinition(self.anchored(&label)))
+            Event::Start(Tag::Paragraph) | Event::End(Tag::Paragraph)
+                if self.is_footnote_body() =>
+            {
+                None
             }
-            other => other,
+            Event::Html(text) => Some(Event::Text(text)),
+            Event::FootnoteReference(label) => {
+                Some(Event::FootnoteReference(self.anchored(&label)))
+            }
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                self.open_blocks.push(Block::FootnoteDefinition);
+                Some(Event::Start(Tag::FootnoteDefinition(self.anchored(&label))))
+            }
+            Event::End(Tag::FootnoteDefinition(_)) => {
+                self.open_blocks.pop();
+                Some(Event::End(Tag::FootnoteDefinition(
+                    pulldown_cmark::CowStr::from(""),
+                )))
+            }
+            Event::Start(Tag::List(_)) => {
+                self.open_blocks.push(Block::List);
+                Some(event)
+            }
+            Event::End(Tag::List(_)) => {
+                self.open_blocks.pop();
+                Some(event)
+            }
+            other => Some(other),
         }
     }
 }
@@ -250,15 +310,18 @@ impl<'a> Iterator for SafeEvents<'a> {
                         // stream and truncate the entry; fall through instead.
                         continue;
                     }
-                    return Some(self.rewrite(event));
+                    return Some(event);
                 }
                 Event::End(Tag::Link(..)) => {
                     if self.open_links.pop() == Some(true) {
                         continue;
                     }
-                    return Some(self.rewrite(event));
+                    return Some(event);
                 }
-                other => return Some(self.rewrite(other)),
+                other => match self.rewrite(other) {
+                    Some(event) => return Some(event),
+                    None => (),
+                },
             }
         }
     }
@@ -288,31 +351,23 @@ fn anchor_id(index: usize) -> String {
 /// The summary is the precomputed one-line label; the body is the full text
 /// in a `<pre><code>`, HTML-escaped. No tail-fold: the whole payload is two
 /// clicks away and truncation is a terminal constraint, not a document one.
+///
+/// The summary names no kind: a reasoning line says "reasoning", a tool
+/// call is a name followed by its arguments, and a result is a name followed
+/// by its outcome. The colour of the line says the rest — a call is blue, a
+/// result green or red by how it ended — so the words carry no redundant
+/// `tool_call`, `tool_result`, or a second copy of the outcome.
 fn render_disclosure(entry: &ExportEntry) -> String {
     let summary = entry
         .summary
         .as_deref()
         .map_or_else(|| entry.class.to_owned(), std::borrow::ToOwned::to_owned);
     format!(
-        "<details><summary><span class=\"summary-label\">{summary}</span>\
-         <span class=\"kind\">{class}</span>{status}</summary>\
+        "<details><summary><span class=\"summary-label\">{summary}</span></summary>\
          <pre><code>{body}</code></pre></details>",
         summary = escape_html(&summary),
-        class = escape_html(entry.class),
-        status = render_status_badge(entry.tool_status),
         body = escape_html(&entry.body),
     )
-}
-
-/// The coloured outcome word shown in a tool-result summary line.
-fn render_status_badge(status: Option<ExportToolStatus>) -> String {
-    status.map_or_else(String::new, |status| {
-        format!(
-            r#" <span class="status-{}">{}</span>"#,
-            status.as_str(),
-            status.as_str()
-        )
-    })
 }
 
 /// Renders one entry as inline prose plus any inlined images.
@@ -384,28 +439,29 @@ fn render_sources(entry: &ExportEntry, anchor: &str) -> String {
 }
 
 /// The session header: title plus the metadata a reader needs to place it.
+///
+/// Each field is its own row — term, colon, value — so a long working
+/// directory wraps within the value column instead of breaking the run of
+/// fields wherever an inline line happens to end.
 fn render_header(doc: &ExportDocument) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let _ = writeln!(out, "<h1>{}</h1>", escape_html(&doc.title));
+    let fields = [
+        ("model", doc.model.clone()),
+        ("working directory", doc.cwd.to_string()),
+        ("created", doc.created_at.to_string()),
+        ("updated", doc.updated_at.to_string()),
+        ("entries", doc.entries.len().to_string()),
+    ];
     out.push_str("<dl class=\"meta\">");
-    let _ = write!(out, "<dt>model</dt><dd>{}</dd>", escape_html(&doc.model));
-    let _ = write!(
-        out,
-        "<dt>working directory</dt><dd>{}</dd>",
-        escape_html(&doc.cwd.to_string())
-    );
-    let _ = write!(
-        out,
-        "<dt>created</dt><dd>{}</dd>",
-        escape_html(&doc.created_at.to_string())
-    );
-    let _ = write!(
-        out,
-        "<dt>updated</dt><dd>{}</dd>",
-        escape_html(&doc.updated_at.to_string())
-    );
-    let _ = write!(out, "<dt>entries</dt><dd>{}</dd>", doc.entries.len());
+    for (term, value) in fields {
+        let _ = write!(
+            out,
+            "<div><dt>{term}</dt><dd>{}</dd></div>",
+            escape_html(&value)
+        );
+    }
     out.push_str("</dl>\n");
 
     out
@@ -598,6 +654,10 @@ fn render_turn_block(steps: &[(usize, &ExportEntry)]) -> String {
 }
 
 /// Renders one entry the way its kind renders, inside its anchored wrapper.
+///
+/// A tool result's wrapper also names how it ended, so the stylesheet can
+/// colour a failure red and a success green without the summary repeating the
+/// word.
 fn render_entry(entry: &ExportEntry, anchor: &str) -> String {
     use std::fmt::Write as _;
     if entry.class == "annotation" {
@@ -607,9 +667,12 @@ fn render_entry(entry: &ExportEntry, anchor: &str) -> String {
     }
     let mut out = String::new();
     if entry.is_disclosure {
+        let outcome = entry.tool_status.map_or_else(String::new, |status| {
+            format!(" outcome-{}", status.as_str())
+        });
         let _ = writeln!(
             out,
-            "<div class=\"entry entry-{}\" id=\"{anchor}\">",
+            "<div class=\"entry entry-{}{outcome}\" id=\"{anchor}\">",
             escape_html(entry.class)
         );
         out.push_str(&render_disclosure(entry));
@@ -835,15 +898,103 @@ mod tests {
         let html = render_html(&doc);
 
         // Then all three collapse into details elements of their own.
-        assert!(html.contains("<details><summary><span class=\"summary-label\">bash · ls"));
-        assert!(
-            html.contains(
-                "<details><summary><span class=\"summary-label\">read · success · 1 lines"
-            )
-        );
-        assert!(
-            html.contains("<details><summary><span class=\"summary-label\">reasoning · ~12 tokens")
-        );
+        assert!(html.contains(
+            "<details><summary><span class=\"summary-label\">bash · ls</span></summary>"
+        ));
+        assert!(html.contains("<details><summary><span class=\"summary-label\">read · success · 1 lines</span></summary>"));
+        assert!(html.contains("<details><summary><span class=\"summary-label\">reasoning · ~12 tokens</span></summary>"));
+    }
+
+    #[rstest::rstest]
+    fn reasoning_summary_names_no_kind() {
+        // Given a reasoning entry.
+        let mut thinking = entry_of("thinking", "considering");
+        thinking.is_disclosure = true;
+        thinking.summary = Some("reasoning · ~12 tokens".to_owned());
+        let doc = doc_with(vec![thinking]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the summary is the reasoning line alone.
+        assert!(html.contains("reasoning · ~12 tokens</span></summary>"));
+        assert!(!html.contains(">thinking<"));
+    }
+
+    #[rstest::rstest]
+    fn tool_call_summary_is_the_name_and_arguments_alone() {
+        // Given a tool call.
+        let doc = doc_with(vec![tool_call("ls")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then no kind word follows the summary.
+        assert!(html.contains("bash · ls</span></summary>"));
+        assert!(!html.contains(">tool_call<"));
+    }
+
+    #[rstest::rstest]
+    fn tool_result_summary_states_its_outcome_once() {
+        // Given a tool result that succeeded.
+        let doc = doc_with(vec![tool_result("read")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the outcome appears once, in the summary, with no badge after it.
+        let summary = html
+            .split("<summary>")
+            .find(|rest| rest.contains("read · success · 1 lines"))
+            .and_then(|rest| rest.split("</summary>").next())
+            .expect("the tool result's summary");
+        assert_eq!(summary.matches("success").count(), 1);
+        assert!(!html.contains(">tool_result<"));
+    }
+
+    #[rstest::rstest]
+    fn a_failed_tool_result_is_marked_so_the_stylesheet_can_colour_it() {
+        // Given a tool result that failed.
+        let mut failed = tool_result("bash");
+        failed.summary = Some("bash · failure · 4 lines".to_owned());
+        failed.tool_status = Some(crate::document::ExportToolStatus::Failure);
+        let doc = doc_with(vec![failed]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then its wrapper names the failure.
+        assert!(html.contains("class=\"entry entry-tool_result outcome-failure\""));
+    }
+
+    #[rstest::rstest]
+    fn a_successful_tool_result_is_marked_so_the_stylesheet_can_colour_it() {
+        // Given a tool result that succeeded.
+        let mut ok = tool_result("bash");
+        ok.tool_status = Some(crate::document::ExportToolStatus::Success);
+        let doc = doc_with(vec![ok]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then its wrapper names the success.
+        assert!(html.contains("class=\"entry entry-tool_result outcome-success\""));
+    }
+
+    #[rstest::rstest]
+    fn the_stylesheet_colours_calls_successes_and_failures_apart() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("assistant", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then a call, a success, and a failure each have their own colour.
+        assert!(html.contains(".entry-tool_call > details > summary { color: var(--call); }"));
+        assert!(html.contains(".entry-tool_result > details > summary { color: var(--success); }"));
+        assert!(html.contains(
+            ".entry-tool_result.outcome-failure > details > summary { color: var(--failure);"
+        ));
     }
 
     #[rstest::rstest]
@@ -1456,5 +1607,97 @@ mod tests {
 
         // Then each step is still its own nested disclosure.
         assert_eq!(html.matches("<details><summary>").count(), 2);
+    }
+
+    #[rstest::rstest]
+    fn a_footnote_body_shares_the_line_with_its_number() {
+        // Given a report with one footnote.
+        let doc = doc_with(vec![entry_of(
+            "assistant",
+            "Claim[^1].\n\n[^1]: [First](https://example.com/1) — a note",
+        )]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the definition holds no paragraph: its body follows the number.
+        let definition = html
+            .split("<div class=\"footnote-definition\"")
+            .nth(1)
+            .and_then(|rest| rest.split("</div>").next())
+            .expect("a footnote definition");
+        assert!(!definition.contains("<p>"));
+        assert!(definition.contains("<sup class=\"footnote-definition-label\">1</sup><a href=\"https://example.com/1\">First</a>"));
+    }
+
+    #[rstest::rstest]
+    fn a_list_inside_a_footnote_keeps_its_paragraphs() {
+        // Given a footnote whose body is a list.
+        let doc = doc_with(vec![entry_of(
+            "assistant",
+            "Claim[^1].\n\n[^1]: the sources\n  - one\n  - two",
+        )]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the list is a list, not a run-on line.
+        let definition = html
+            .split("<div class=\"footnote-definition\"")
+            .nth(1)
+            .and_then(|rest| rest.split("</div>").next())
+            .expect("a footnote definition");
+        assert!(definition.contains("<ul>"));
+        assert!(definition.contains("<li>one</li>"));
+    }
+
+    #[rstest::rstest]
+    fn an_ordinary_paragraph_is_unchanged_by_the_footnote_rule() {
+        // Given prose with no footnotes.
+        let doc = doc_with(vec![entry_of("assistant", "first\n\nsecond")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then its two paragraphs are still two paragraphs.
+        assert_eq!(html.matches("<p>").count(), 2);
+    }
+
+    #[rstest::rstest]
+    fn each_header_field_is_its_own_row() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then every field is a term and value on a row of its own.
+        for term in [
+            "model",
+            "working directory",
+            "created",
+            "updated",
+            "entries",
+        ] {
+            assert!(
+                html.contains(&format!("<div><dt>{term}</dt><dd>")),
+                "field {term:?} is not its own row"
+            );
+        }
+        assert_eq!(html.matches("<dl class=\"meta\"><div>").count(), 1);
+    }
+
+    #[rstest::rstest]
+    fn the_header_term_carries_a_colon_from_the_stylesheet() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then the colon after each term comes from the stylesheet, so the
+        // markup holds the bare term.
+        assert!(html.contains(".meta dt::after { content: ':'; }"));
+        assert!(!html.contains("<dt>model:</dt>"));
     }
 }
