@@ -356,6 +356,15 @@ impl SessionPruneActor {
             );
         }
         tracing::info!(count = chunk.len(), "prune chunk deleted stale sessions");
+        // A deleted tree takes its transcript snapshots with it, so the
+        // counts the sidebar's marker reads are stale until re-read. Only
+        // after a chunk that deleted something: an idle prune actor must
+        // not refresh on every tick.
+        self.deps
+            .services
+            .bus
+            .publish(jinn_session_store_msg::TranscriptSnapshotsChanged)
+            .await;
     }
 
     /// Publishes the pending count: "N sessions pending". Called before the

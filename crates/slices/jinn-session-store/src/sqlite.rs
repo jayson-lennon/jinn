@@ -328,6 +328,32 @@ impl SessionStore for SqliteSessionStore {
             .collect()
     }
 
+    async fn transcript_snapshot_counts(
+        &self,
+    ) -> Result<std::collections::HashMap<SessionId, usize>, Report<SessionStoreError>> {
+        let sql = "SELECT parent_session, COUNT(*) AS snapshots FROM sessions \
+                   WHERE json_extract(metadata, '$.origin') = 'self_edit' \
+                   AND parent_session IS NOT NULL \
+                   GROUP BY parent_session";
+        let rows: Vec<SnapshotCountRow> = self
+            .pool
+            .query_all(sql, vec![])
+            .await
+            .change_context(SessionStoreError)
+            .attach("failed to query transcript snapshot counts")?;
+        rows.into_iter()
+            .map(|row| {
+                let parent = SessionId::try_from_string(&row.parent_session)
+                    .ok_or(SessionStoreError)
+                    .attach(format!(
+                        "sessions row carries a malformed parent_session: {}",
+                        row.parent_session
+                    ))?;
+                Ok((parent, usize::try_from(row.snapshots).unwrap_or(usize::MAX)))
+            })
+            .collect()
+    }
+
     async fn load_archive_rows(&self) -> Result<Vec<SessionSummary>, Report<SessionStoreError>> {
         let dao = SessionDao::new(self.pool.clone());
         let rows: Vec<ArchiveRow> = dao
@@ -2351,6 +2377,21 @@ impl FromRow for FtsHitRow {
             session_id: row.get("session_id")?,
             entry_ts: row.get("entry_ts")?,
             snippet: row.get("snippet")?,
+        })
+    }
+}
+
+/// One parent's transcript-snapshot count, from the grouped counts query.
+struct SnapshotCountRow {
+    parent_session: String,
+    snapshots: i64,
+}
+
+impl FromRow for SnapshotCountRow {
+    fn from_row(row: &Row) -> daow::Result<Self> {
+        Ok(Self {
+            parent_session: row.get("parent_session")?,
+            snapshots: row.get("snapshots")?,
         })
     }
 }

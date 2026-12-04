@@ -4379,3 +4379,68 @@ async fn library_members_leave_out_a_transcript_snapshot_marked_as_a_member() {
         "a snapshot is never a Library row"
     );
 }
+
+#[rstest::rstest]
+#[tokio::test]
+async fn snapshot_counts_group_every_parents_snapshots_in_one_read() {
+    // Given two live sessions, with two snapshots of the first and one of the second.
+    let (_dir, store) = make_store().await;
+    let a = SessionId::new();
+    let b = SessionId::new();
+    store
+        .save(&make_session(&a, "a").capture_snapshot())
+        .await
+        .expect("save a");
+    store
+        .save(&make_session(&b, "b").capture_snapshot())
+        .await
+        .expect("save b");
+    save_snapshot(&store, &a, "a1", 10).await;
+    save_snapshot(&store, &a, "a2", 20).await;
+    save_snapshot(&store, &b, "b1", 30).await;
+
+    // When the counts are read.
+    let counts = store.transcript_snapshot_counts().await.expect("counts");
+
+    // Then each parent is counted once, with all of its snapshots.
+    assert_eq!(counts.get(&a), Some(&2));
+    assert_eq!(counts.get(&b), Some(&1));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn snapshot_counts_leave_out_a_session_with_none() {
+    // Given a live session that has never been rewritten.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+
+    // When the counts are read.
+    let counts = store.transcript_snapshot_counts().await.expect("counts");
+
+    // Then the session is absent, not present at zero.
+    assert!(!counts.contains_key(&parent));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn snapshot_counts_forget_a_parents_snapshots_once_deleted() {
+    // Given a live session with one snapshot, then deleted.
+    let (_dir, store) = make_store().await;
+    let parent = SessionId::new();
+    store
+        .save(&make_session(&parent, "live").capture_snapshot())
+        .await
+        .expect("save parent");
+    let snapshot = save_snapshot(&store, &parent, "before", 10).await;
+    store.delete(&snapshot).await.expect("delete snapshot");
+
+    // When the counts are read.
+    let counts = store.transcript_snapshot_counts().await.expect("counts");
+
+    // Then the parent is absent: a deleted snapshot is no longer counted.
+    assert!(!counts.contains_key(&parent));
+}

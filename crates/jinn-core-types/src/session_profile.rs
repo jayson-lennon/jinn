@@ -67,28 +67,6 @@ pub struct SessionProfile {
     /// is byte-identical to one saved before the mode existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub freehand: bool,
-    /// How many transcript snapshots this session has taken.
-    ///
-    /// A snapshot is recorded each time a Freehand edit rewrites something
-    /// that already existed, so a non-zero count is the sign that `gs` has
-    /// a trail to open; the sidebar marks such a session. Incremented only
-    /// after the snapshot is durably saved, so a refused edit never counts.
-    /// A new session built from this one — a fork, or a snapshot itself —
-    /// starts at zero: it has taken none of its own.
-    ///
-    /// A session saved before this key existed deserializes to `0`, and a
-    /// session at `0` writes no key at all.
-    #[serde(default, skip_serializing_if = "is_zero_snapshot_count")]
-    pub snapshot_count: u32,
-}
-
-/// Whether a snapshot count is zero, so an untouched profile writes no key.
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde's `skip_serializing_if` takes the field by reference"
-)]
-fn is_zero_snapshot_count(count: &u32) -> bool {
-    *count == 0
 }
 
 impl Default for SessionProfile {
@@ -100,7 +78,6 @@ impl Default for SessionProfile {
             skill_filter: None,
             reasoning_effort: None,
             freehand: false,
-            snapshot_count: 0,
         }
     }
 }
@@ -130,7 +107,6 @@ impl SessionProfile {
         skill_filter: Option<NameFilter>,
         reasoning_effort: Option<ReasoningEffort>,
         freehand: bool,
-        snapshot_count: u32,
     ) -> Self {
         Self {
             model,
@@ -139,7 +115,6 @@ impl SessionProfile {
             skill_filter,
             reasoning_effort,
             freehand,
-            snapshot_count,
         }
     }
 }
@@ -197,7 +172,6 @@ mod tests {
             None,
             None,
             false,
-            0,
         );
 
         // When serialized and deserialized.
@@ -224,7 +198,6 @@ mod tests {
             Some(filter.clone()),
             None,
             false,
-            0,
         );
 
         // When serialized and deserialized.
@@ -252,7 +225,6 @@ mod tests {
             None,
             None,
             false,
-            0,
         );
 
         // When serialized then deserialized.
@@ -353,51 +325,23 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn snapshot_count_round_trips_through_serialization() {
-        // Given a profile that has taken three snapshots.
-        let profile = SessionProfile {
-            snapshot_count: 3,
-            ..SessionProfile::from_config("ollama/llama3".to_owned())
-        };
-
-        // When serializing then deserializing.
-        let json = serde_json::to_string(&profile).expect("serialize");
-        let reloaded: SessionProfile = serde_json::from_str(&json).expect("deserialize");
-
-        // Then the count survives the round trip.
-        assert_eq!(reloaded.snapshot_count, 3);
-    }
-
-    #[rstest::rstest]
-    fn a_profile_saved_before_snapshot_count_existed_loads_as_zero() {
+    fn a_profile_carrying_a_stray_snapshot_count_still_loads() {
+        // Given a profile persisted with a key a later version no longer reads.
         let json = serde_json::to_string(&SessionProfile::from_config("ollama/llama3".to_owned()))
             .expect("serialize");
-        // Given that stored profile, stripped of its count the way a session
-        // saved before the key existed would be.
         let mut value: serde_json::Value = serde_json::from_str(&json).expect("parse");
         value
             .as_object_mut()
             .expect("a profile is an object")
-            .remove("snapshot_count");
+            .insert("snapshot_count".to_owned(), serde_json::Value::from(3));
         let legacy = value.to_string();
 
         // When deserialized.
         let profile: SessionProfile = serde_json::from_str(&legacy).expect("deserialize");
 
-        // Then the count is zero.
-        assert_eq!(profile.snapshot_count, 0);
-    }
-
-    #[rstest::rstest]
-    fn a_profile_with_no_snapshots_writes_no_snapshot_count_key() {
-        // Given a profile that has never taken a snapshot.
-        let profile = SessionProfile::from_config("ollama/llama3".to_owned());
-
-        // When serialized.
-        let json = serde_json::to_string(&profile).expect("serialize");
-
-        // Then the stored profile carries no count key.
-        assert!(!json.contains("snapshot_count"), "{json}");
+        // Then it loads, and the stray key is not written back.
+        let rewritten = serde_json::to_string(&profile).expect("serialize");
+        assert!(!rewritten.contains("snapshot_count"), "{rewritten}");
     }
 
     #[rstest::rstest]

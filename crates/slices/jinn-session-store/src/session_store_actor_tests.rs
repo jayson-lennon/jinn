@@ -66,6 +66,9 @@ struct ActorFixture {
     /// The sidebar sections cell, from the same `Slices` — the archive path
     /// reads the cursor's last row from it to land the active pointer.
     sections_cell: jinn_slices::cell::TypedCell<jinn_sidebar_msg::SidebarSections>,
+    /// The snapshot-counts cell, from the same `Slices` — the refresh under
+    /// test writes this cell, so a test reads the actor's own.
+    counts: jinn_slices::cell::TypedCell<jinn_session_store_msg::TranscriptSnapshotCounts>,
 }
 
 impl ActorFixture {
@@ -134,6 +137,12 @@ async fn actor_fixture() -> ActorFixture {
         .slices
         .reader::<jinn_sidebar_msg::SidebarSections>(&jinn_sidebar_msg::sidebar_sections_slot())
         .expect("the cell catalog registers the sidebar sections slot");
+    let counts = services
+        .slices
+        .reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+            &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+        )
+        .expect("the cell catalog registers the snapshot-counts slot");
     let state = State::new(AppState::default());
     // The actor reads the cursor row through the frontend's attached
     // registry, so the fixture's frontend carries the actor's own — without
@@ -169,6 +178,7 @@ async fn actor_fixture() -> ActorFixture {
         library_cell,
         personas,
         sections_cell,
+        counts,
     }
 }
 
@@ -4999,4 +5009,100 @@ async fn an_archived_library_member_loads_and_unarchives() {
         "the archived member loads"
     );
     assert_eq!(state.session.active_session_id(), &session_id);
+}
+
+/// A live session named `title` with one entry, ready to store.
+fn stored_session(id: &SessionId, title: &str) -> jinn_session_state::SessionSnapshot {
+    let mut session = ChatSessionState::new();
+    session.set_session_id(id.clone());
+    session.set_title(title.to_owned());
+    session.push_entry(jinn_core_types::ChatEntry::user("hello"));
+    session.capture_snapshot()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn startup_fills_the_snapshot_counts_from_the_store() {
+    // Given a live session with one snapshot already in the store, and the
+    // counts cell still empty.
+    let fixture = actor_fixture().await;
+    let parent = SessionId::new();
+    fixture
+        .store
+        .save(&stored_session(&parent, "live"))
+        .await
+        .expect("save parent");
+    fixture
+        .store
+        .save(&stored_session(&parent, "live").snapshot_before_edit(SessionId::new()))
+        .await
+        .expect("save snapshot");
+    let cell = fixture.counts.clone();
+    assert_eq!(
+        cell.read().count_of(&parent),
+        0,
+        "nothing has refreshed yet"
+    );
+    let loaded = fixture
+        .harness
+        .spawn_recorder::<jinn_session_store_msg::TranscriptSnapshotCountsLoaded>()
+        .await;
+
+    // When the actor boots.
+    fixture
+        .harness
+        .publish(EnvironmentLoaded {
+            config: empty_providers_config(),
+        })
+        .await;
+    await_recorded(&loaded, 1, Duration::from_secs(1)).await;
+
+    // Then the cell names the session with its snapshot count.
+    assert_eq!(cell.read().count_of(&parent), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_snapshots_changed_fact_refreshes_the_counts_cell() {
+    // Given a booted actor whose counts cell predates a snapshot.
+    let fixture = actor_fixture().await;
+    let parent = SessionId::new();
+    fixture
+        .store
+        .save(&stored_session(&parent, "live"))
+        .await
+        .expect("save parent");
+    let loaded = fixture
+        .harness
+        .spawn_recorder::<jinn_session_store_msg::TranscriptSnapshotCountsLoaded>()
+        .await;
+    fixture
+        .harness
+        .publish(EnvironmentLoaded {
+            config: empty_providers_config(),
+        })
+        .await;
+    await_recorded(&loaded, 1, Duration::from_secs(1)).await;
+    let cell = fixture.counts.clone();
+    assert_eq!(
+        cell.read().count_of(&parent),
+        0,
+        "the parent has no snapshot yet"
+    );
+    let mut snapshot = stored_session(&parent, "live").snapshot_before_edit(SessionId::new());
+    snapshot.metadata.created_at = jiff::Timestamp::from_second(10).expect("fixed second");
+    fixture.store.save(&snapshot).await.expect("save snapshot");
+
+    // When the writer that saved it announces the change.
+    fixture
+        .harness
+        .publish(jinn_session_store_msg::TranscriptSnapshotsChanged)
+        .await;
+    // `await_recorded` drains as it collects, so the startup refresh's own
+    // event is already gone: one more event means this refresh landed.
+    let loaded = await_recorded(&loaded, 1, Duration::from_secs(1)).await;
+
+    // Then the cell is re-read from the store and names the session.
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(cell.read().count_of(&parent), 1);
 }

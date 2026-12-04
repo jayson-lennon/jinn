@@ -282,10 +282,6 @@ impl SessionSnapshot {
         // inherit its source's library placement, any more than it inherits
         // its source's archived state.
         metadata.in_library = false;
-        // A fork has taken no transcript snapshots of its own, whatever its
-        // source took: the marker on its row must agree with what `gs` would
-        // list for it, which is nothing.
-        metadata.profile.snapshot_count = 0;
         // A fork of a session with no tool filter still has to have the task
         // tool permitted, and "no filter" cannot be edited in place: a
         // subagent inheriting nothing needs its filter to name the task tool
@@ -337,8 +333,6 @@ impl SessionSnapshot {
         metadata.in_library = false;
         // It never works, so it is never billed for the source's time.
         metadata.working_intervals = Vec::new();
-        // Nor has it taken snapshots of its own.
-        metadata.profile.snapshot_count = 0;
 
         Self {
             revision: SessionRevision::new(1),
@@ -568,13 +562,6 @@ mod snapshot_before_edit_tests {
             .collect()
     }
 
-    /// The source, having taken three snapshots of itself.
-    fn source_with_snapshots() -> SessionSnapshot {
-        let mut source = source();
-        source.metadata.profile.snapshot_count = 3;
-        source
-    }
-
     #[rstest::rstest]
     fn a_snapshot_is_a_self_edit_child_of_its_source() {
         // Given a live session and a fresh id for its snapshot.
@@ -637,29 +624,5 @@ mod snapshot_before_edit_tests {
         assert_eq!(snapshot.metadata.session_state, SessionState::Loaded);
         assert!(!restored.is_listed());
         assert_eq!(snapshot.metadata.working_intervals, Vec::new());
-    }
-
-    #[rstest::rstest]
-    fn a_snapshot_does_not_inherit_its_sources_snapshot_count() {
-        // Given a session that has taken snapshots of itself.
-        let source = source_with_snapshots();
-
-        // When a snapshot of it is taken.
-        let snapshot = source.snapshot_before_edit(SessionId::new());
-
-        // Then the record starts with no snapshots of its own.
-        assert_eq!(snapshot.metadata.profile.snapshot_count, 0);
-    }
-
-    #[rstest::rstest]
-    fn a_fork_does_not_inherit_its_sources_snapshot_count() {
-        // Given a session that has taken snapshots of itself.
-        let source = source_with_snapshots();
-
-        // When it is forked at its last entry.
-        let fork = source.forked_from(SessionId::new(), 2);
-
-        // Then the fork starts with no snapshots of its own.
-        assert_eq!(fork.metadata.profile.snapshot_count, 0);
     }
 }

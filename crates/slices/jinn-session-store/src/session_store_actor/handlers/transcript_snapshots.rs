@@ -9,7 +9,8 @@
 
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_session_store_msg::{
-    LoadTranscriptSnapshots, TranscriptSnapshotPickerState, TranscriptSnapshotsLoaded,
+    LoadTranscriptSnapshots, TranscriptSnapshotCounts, TranscriptSnapshotCountsLoaded,
+    TranscriptSnapshotPickerState, TranscriptSnapshotsLoaded, transcript_snapshot_counts_slot,
     transcript_snapshot_picker_slot,
 };
 
@@ -43,5 +44,37 @@ impl SessionStoreActor {
         // Strictly after the cell write: a reader woken by the event sees
         // the fresh rows.
         self.publish(TranscriptSnapshotsLoaded).await;
+    }
+}
+
+impl SessionStoreActor {
+    /// Re-reads every live session's snapshot count from the store and
+    /// replaces the counts cell with the whole map.
+    ///
+    /// One grouped query answers the sidebar's marker for every row, and a
+    /// wholesale replace means no parent's count can go stale independently
+    /// of the rest. Called at startup and after every write that can change
+    /// the set of snapshots. A failed read leaves the cell as it was: the
+    /// previous answer is better than none, and the next change re-reads.
+    pub(crate) async fn refresh_transcript_snapshot_counts(&self) {
+        let Some(cell) = self
+            .services
+            .slices
+            .reader::<TranscriptSnapshotCounts>(&transcript_snapshot_counts_slot())
+        else {
+            return;
+        };
+        let Ok(counts) = self
+            .services
+            .session_store
+            .transcript_snapshot_counts()
+            .await
+        else {
+            return;
+        };
+        cell.update(|current| current.0 = counts);
+        // Strictly after the cell write: a reader woken by the event sees
+        // the fresh map.
+        self.publish(TranscriptSnapshotCountsLoaded).await;
     }
 }

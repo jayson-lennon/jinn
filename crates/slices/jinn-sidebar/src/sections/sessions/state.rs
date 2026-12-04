@@ -67,6 +67,7 @@ impl SessionListKey {
         active_id: &SessionId,
         has_live_term: bool,
         is_in_flight: bool,
+        has_snapshots: bool,
     ) -> Self {
         let title = session.title().unwrap_or("Untitled Session");
         let (title_len, title_head, title_tail) = Self::title_digest(title);
@@ -93,10 +94,29 @@ impl SessionListKey {
             has_live_term,
             is_in_flight,
             in_library: session.in_library(),
-            // The first snapshot flips this, and the row gains its marker.
-            has_snapshots: session.profile().snapshot_count > 0,
+            has_snapshots,
         }
     }
+}
+
+/// Whether the session has transcript snapshots, read from the store-owned
+/// counts cell.
+///
+/// The cell is replaced wholesale by the store actor whenever the set of
+/// snapshots can have changed, so this is the store's answer as of the last
+/// refresh — never a per-row query, which the row build cannot await.
+fn has_snapshots(
+    frontend: &jinn_kernel::state::frontend_state::FrontendState,
+    id: &SessionId,
+) -> bool {
+    frontend
+        .slices()
+        .and_then(|slices| {
+            slices.reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+                &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+            )
+        })
+        .is_some_and(|cell| cell.read().count_of(id) > 0)
 }
 
 /// Fold a few bytes into a `u64` for cheap comparison.
@@ -135,7 +155,14 @@ pub fn session_list_key(state: &AppState) -> Vec<SessionListKey> {
                 })
                 .is_some_and(|cell| cell.read().live_terms.contains(id));
             let in_flight = is_in_flight(&state.frontend, id);
-            SessionListKey::of_session(id, session, active_id, has_live_term, in_flight)
+            SessionListKey::of_session(
+                id,
+                session,
+                active_id,
+                has_live_term,
+                in_flight,
+                has_snapshots(&state.frontend, id),
+            )
         })
         .collect()
 }
@@ -182,7 +209,7 @@ pub fn sorted_open_sessions_split(
                 })
                 .is_some_and(|cell| cell.read().live_terms.contains(id)),
             is_in_flight: is_in_flight(frontend, id),
-            has_snapshots: session.profile().snapshot_count > 0,
+            has_snapshots: has_snapshots(frontend, id),
         })
         .collect();
     let visual_parents = frontend.with_sections(

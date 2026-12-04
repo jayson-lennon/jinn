@@ -209,6 +209,9 @@ impl SessionStoreActor {
         // archived), so the section re-reads its summaries once for the whole
         // batch rather than once per member.
         self.refresh_library_cell().await;
+        // The archived tree took its snapshots with it; the counts the
+        // sidebar's marker reads are re-read once for the batch.
+        self.refresh_transcript_snapshot_counts().await;
     }
 
     /// Captures one complete archived snapshot for each requested member.

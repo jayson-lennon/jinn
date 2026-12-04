@@ -16,6 +16,7 @@ use jinn_llm_support::transcript_export::{
 };
 use jinn_llm_support::transcript_import::{import_transcript, rejection_message};
 use jinn_session_state::{ChatSessionState, EditKind, splice_over_span};
+use jinn_session_store_msg::TranscriptSnapshotsChanged;
 
 use super::super::SessionPersistenceActor;
 
@@ -120,6 +121,11 @@ impl SessionPersistenceActor {
                     .to_owned(),
             );
         }
+        // The save went straight to the store, so the store actor did not see
+        // it: this fact is how it learns the set of snapshots grew, and
+        // refreshes the counts the sidebar's marker reads. Published only
+        // after the write succeeded — a refused edit changes nothing.
+        self.publish(TranscriptSnapshotsChanged).await;
         plan
     }
 
@@ -135,13 +141,6 @@ impl SessionPersistenceActor {
                         .record_adopted_edit(adopted.pre_edit);
                     session.restore_history(adopted.spliced);
                     session.transcript_mut().record_adopted(adopted.hash);
-                    // The snapshot behind a rewrite is durably saved by now —
-                    // `snapshot_first` refuses the plan otherwise — so this is
-                    // the one place the count moves, and only for a rewrite.
-                    if adopted.snapshot.is_some() {
-                        let count = session.profile().snapshot_count.saturating_add(1);
-                        session.profile_mut().snapshot_count = count;
-                    }
                 }
                 Plan::Reject(reason) => {
                     session.push_entry(ChatEntry::transcript_rejected(reason));
@@ -1015,63 +1014,69 @@ mod tests {
         assert!(store.saved_children_of(&session_id).is_empty());
     }
 
-    /// The live session's snapshot count, read under the state lock.
-    fn snapshot_count(state: &State) -> u32 {
-        state
-            .read()
-            .session
-            .active_session()
-            .profile()
-            .snapshot_count
-    }
-
     #[rstest::rstest]
     #[tokio::test]
-    async fn an_adopted_rewrite_counts_its_snapshot() {
-        // Given a Freehand session, yet to take a snapshot, whose file the model rewrote.
-        let (actor, state, _store, _audit, dir) =
+    async fn an_adopted_rewrite_announces_that_snapshots_changed() {
+        // Given a Freehand session whose file the model rewrote in place.
+        let (actor, state, _store, audit, dir) =
             freehand_actor_with_store("gpt", "openai", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
+        audit.clear();
 
         // When the continuation adopts it.
         actor.adopt_transcript_edit(&session_id).await;
 
-        // Then the session counts one snapshot.
-        assert_eq!(snapshot_count(&state), 1);
+        // Then the store is told the set of snapshots changed.
+        assert_eq!(
+            audit
+                .of_type::<jinn_session_store_msg::TranscriptSnapshotsChanged>()
+                .len(),
+            1
+        );
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn an_adopted_append_leaves_the_snapshot_count_alone() {
-        // Given a Freehand session whose file the model only appended to.
-        let (actor, state, _store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
-        let (session_id, path) = seeded(&state, &dir);
-        std::fs::write(&path, export_with_append()).expect("the model appends");
-
-        // When the continuation adopts it.
-        actor.adopt_transcript_edit(&session_id).await;
-
-        // Then the session still counts no snapshot.
-        assert_eq!(snapshot_count(&state), 0);
-    }
-
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn a_refused_rewrite_leaves_the_snapshot_count_alone() {
+    async fn a_refused_rewrite_announces_no_snapshot_change() {
         // Given a Freehand session with a rewritten file and a store that cannot save.
-        let (actor, state, store, _audit, dir) =
+        let (actor, state, store, audit, dir) =
             freehand_actor_with_store("gpt", "openai", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
         store.set_fail_save(true);
+        audit.clear();
 
         // When the continuation tries to adopt it.
         actor.adopt_transcript_edit(&session_id).await;
 
-        // Then the session still counts no snapshot.
-        assert_eq!(snapshot_count(&state), 0);
+        // Then nothing claims the set changed: no snapshot was written.
+        assert!(
+            audit
+                .of_type::<jinn_session_store_msg::TranscriptSnapshotsChanged>()
+                .is_empty()
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_adopted_append_announces_no_snapshot_change() {
+        // Given a Freehand session whose file the model only appended to.
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let (session_id, path) = seeded(&state, &dir);
+        std::fs::write(&path, export_with_append()).expect("the model appends");
+        audit.clear();
+
+        // When the continuation adopts it.
+        actor.adopt_transcript_edit(&session_id).await;
+
+        // Then nothing claims the set changed: an append writes no snapshot.
+        assert!(
+            audit
+                .of_type::<jinn_session_store_msg::TranscriptSnapshotsChanged>()
+                .is_empty()
+        );
     }
 
     #[rstest::rstest]

@@ -151,6 +151,17 @@ impl SessionStoreService {
         self.svc.transcript_snapshots_of(parent).await
     }
 
+    /// How many transcript snapshots each live session has, keyed by parent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionStoreError`] if the store cannot be read.
+    pub async fn transcript_snapshot_counts(
+        &self,
+    ) -> Result<std::collections::HashMap<SessionId, usize>, Report<SessionStoreError>> {
+        self.svc.transcript_snapshot_counts().await
+    }
+
     /// Fork a session from a specific entry ordinal.
     ///
     /// # Errors

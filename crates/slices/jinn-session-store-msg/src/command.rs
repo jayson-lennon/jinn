@@ -77,6 +77,14 @@ pub struct LoadTranscriptSnapshots {
 
 impl jinn_slices::BusMessage for LoadTranscriptSnapshots {}
 
+/// Re-read every live session's transcript-snapshot count into the counts
+/// cell.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Refresh the transcript-snapshot counts from the session store.")]
+pub struct RefreshTranscriptSnapshotCounts;
+
+impl jinn_slices::BusMessage for RefreshTranscriptSnapshotCounts {}
+
 /// Archive a session without running its teardown lifecycle.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
 #[schema(description = "Archive a session without running teardown.")]
@@ -136,8 +144,8 @@ mod tests {
 
     use super::{
         ArchiveSession, ArchiveSessionTree, LoadLibraryEntries, LoadSessionPickerEntries,
-        LoadSessionTree, LoadTranscriptSnapshots, PersistSession, SessionForkRequested,
-        SessionLoadRequested, SetSessionLibrary,
+        LoadSessionTree, LoadTranscriptSnapshots, PersistSession, RefreshTranscriptSnapshotCounts,
+        SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
     };
     use jinn_core_types::SessionId;
 
@@ -175,6 +183,7 @@ mod tests {
             PersistSession {
                 session_id: other_id.clone(),
             },
+            RefreshTranscriptSnapshotCounts,
         );
 
         // When serializing and deserializing the wire tuple.
@@ -190,6 +199,7 @@ mod tests {
             SetSessionLibrary,
             LoadLibraryEntries,
             PersistSession,
+            RefreshTranscriptSnapshotCounts,
         )>(&json)
         .unwrap();
 
@@ -205,5 +215,6 @@ mod tests {
         assert!(round.7.in_library);
         assert_eq!(round.7.session_id, id);
         assert_eq!(round.9.session_id, other_id);
+        let _: RefreshTranscriptSnapshotCounts = round.10;
     }
 }

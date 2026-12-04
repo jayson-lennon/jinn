@@ -18,12 +18,13 @@ pub mod transcript_snapshot_picker_state;
 
 pub use command::{
     ArchiveSession, ArchiveSessionTree, LoadLibraryEntries, LoadSessionPickerEntries,
-    LoadSessionTree, LoadTranscriptSnapshots, PersistSession, SessionForkRequested,
-    SessionLoadRequested, SetSessionLibrary,
+    LoadSessionTree, LoadTranscriptSnapshots, PersistSession, RefreshTranscriptSnapshotCounts,
+    SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
 };
 pub use event::{
     SessionLibraryMembershipChanged, SessionLoadCompleted, SessionPickerEntriesLoaded,
-    StartupHydrationFinished, TranscriptSnapshotsLoaded,
+    StartupHydrationFinished, TranscriptSnapshotCountsLoaded, TranscriptSnapshotsChanged,
+    TranscriptSnapshotsLoaded,
 };
 pub use library_state::{LibraryState, library_slot};
 pub use projections::{FrozenTreeNode, SessionSummary};
@@ -41,6 +42,6 @@ pub use session_picker_state::{
 };
 pub use transcript_snapshot_picker_state::{
     RESULTS_VIEWPORT_FALLBACK as TRANSCRIPT_SNAPSHOT_PICKER_RESULTS_VIEWPORT_FALLBACK,
-    TranscriptSnapshotPickerState, transcript_snapshot_picker_scope,
-    transcript_snapshot_picker_slot,
+    TranscriptSnapshotCounts, TranscriptSnapshotPickerState, transcript_snapshot_counts_slot,
+    transcript_snapshot_picker_scope, transcript_snapshot_picker_slot,
 };

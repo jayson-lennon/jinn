@@ -115,6 +115,10 @@ impl SessionStoreActor {
     /// still being pulled off disk. The sidebar fills in as each completion
     /// lands, under the existing hydration indicator.
     async fn load_unarchived_sessions(&mut self, ctx: &mut MsgCtx<'_>) -> bool {
+        // The snapshot counts are one grouped read with no dependency on
+        // hydration, so they land first: a session that already has
+        // snapshots shows its marker from the very first rendered frame.
+        self.refresh_transcript_snapshot_counts().await;
         self.begin_startup_hydration();
         let summaries = match self
             .services

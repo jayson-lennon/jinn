@@ -3978,18 +3978,24 @@ fn session_list_key_changes_when_a_session_becomes_in_flight() {
 }
 
 #[rstest::rstest]
-fn session_list_key_changes_when_a_session_takes_its_first_snapshot() {
-    // Given one loaded session that has never taken a snapshot.
-    let (mut state, id) = state_with_one_selected_idle_session();
+fn session_list_key_changes_when_the_counts_cell_names_the_session() {
+    // Given one loaded session the counts cell does not yet name.
+    let (state, id) = state_with_one_selected_idle_session();
     let before = crate::sections::sessions::state::session_list_key(&state);
 
-    // When its first snapshot is recorded on its profile.
-    state
-        .session
-        .get_mut(&id)
-        .expect("the session")
-        .profile_mut()
-        .snapshot_count = 1;
+    // When the store's refresh lands and counts one snapshot of it.
+    let cell = state
+        .frontend
+        .slices()
+        .and_then(|slices| {
+            slices.reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+                &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+            )
+        })
+        .expect("the catalog registers the counts cell");
+    cell.update(|counts| {
+        counts.0.insert(id.clone(), 1);
+    });
     let after = crate::sections::sessions::state::session_list_key(&state);
 
     // Then the key changed, so the row is rebuilt and the marker appears.
@@ -3997,6 +4003,34 @@ fn session_list_key_changes_when_a_session_takes_its_first_snapshot() {
         before, after,
         "the memo key must change or the marker never renders"
     );
+}
+
+#[rstest::rstest]
+fn a_session_named_in_the_counts_cell_shows_the_marker_in_the_tree() {
+    // Given one loaded session the counts cell names.
+    let (state, id) = state_with_one_selected_idle_session();
+    let cell = state
+        .frontend
+        .slices()
+        .and_then(|slices| {
+            slices.reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+                &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+            )
+        })
+        .expect("the catalog registers the counts cell");
+    cell.update(|counts| {
+        counts.0.insert(id.clone(), 1);
+    });
+
+    // When the sessions tree is built.
+    let tree = sorted_open_sessions(&state);
+
+    // Then its row carries the marker flag.
+    let row = tree
+        .iter()
+        .find(|entry| entry.id == id)
+        .expect("the session is listed");
+    assert!(row.has_snapshots);
 }
 
 #[rstest::rstest]

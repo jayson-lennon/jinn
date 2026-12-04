@@ -63,3 +63,29 @@ impl TranscriptSnapshotPickerState {
 pub fn transcript_snapshot_picker_slot() -> SlotKey {
     SlotKey::builtin("session-store", "transcript-snapshot-picker")
 }
+
+/// How many transcript snapshots each live session has, keyed by parent.
+///
+/// The sidebar's snapshot marker is a read of this cell while rows are
+/// built, which cannot await the store; the store actor owns the cell and
+/// replaces the whole map whenever the set of snapshots can have changed.
+/// A session with no snapshots is absent, so the marker's question is one
+/// lookup: `map.get(id).copied().unwrap_or(0) > 0`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TranscriptSnapshotCounts(
+    pub std::collections::HashMap<jinn_core_types::SessionId, usize>,
+);
+
+impl TranscriptSnapshotCounts {
+    /// How many snapshots the session has; `0` for a session with none.
+    #[must_use]
+    pub fn count_of(&self, session_id: &jinn_core_types::SessionId) -> usize {
+        self.0.get(session_id).copied().unwrap_or(0)
+    }
+}
+
+/// The cell key the transcript-snapshot counts register under.
+#[must_use]
+pub fn transcript_snapshot_counts_slot() -> SlotKey {
+    SlotKey::builtin("session-store", "transcript-snapshot-counts")
+}

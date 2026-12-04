@@ -309,7 +309,6 @@ async fn build_profile(
         skill_filter,
         request.reasoning_effort,
         false,
-        0,
     ))
 }
 
