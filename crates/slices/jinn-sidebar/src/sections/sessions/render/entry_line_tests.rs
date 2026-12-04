@@ -626,6 +626,28 @@ fn sidebar_marks_child_with_symbol() {
 }
 
 #[rstest::rstest]
+fn snapshot_symbol_uses_the_streaming_color() {
+    // Given a root session that carries snapshots.
+    let entry = SessionEntry {
+        has_snapshots: true,
+        ..tree_entry(0, vec![], true, false)
+    };
+    let theme = default_theme();
+
+    // When assembling the entry line.
+    let line = assemble_entry_line(&entry, false, 30, &idle_throbber(), &theme);
+
+    // Then the snapshot symbol span precedes the title in the streaming color.
+    let symbol_span = &line.spans[line.spans.len() - 2];
+    assert_eq!(symbol_span.content.as_ref(), "\u{2610} ");
+    assert_eq!(
+        symbol_span.style.fg,
+        Some(theme.streaming),
+        "the snapshot symbol is the self-edit cyan"
+    );
+}
+
+#[rstest::rstest]
 fn sidebar_omits_symbol_for_regular_session() {
     // Given a regular (non-subagent) session entry.
     let entry = SessionEntry {
@@ -1152,10 +1174,9 @@ fn a_session_with_snapshots_renders_the_marker_before_its_title() {
     // When assembling the entry line.
     let line = assemble_entry_line(&entry, false, 30, &idle_throbber(), &theme);
 
-    // Then the span just before the title is the marker, in the muted color.
+    // Then the span just before the title is the marker.
     let marker = &line.spans[line.spans.len() - 2];
     assert_eq!(marker.content, "\u{2610} ");
-    assert_eq!(marker.style.fg, Some(theme.muted_text));
 }
 
 #[rstest::rstest]

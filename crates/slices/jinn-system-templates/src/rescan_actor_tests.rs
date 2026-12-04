@@ -73,14 +73,15 @@ impl RescanFixture {
         self.harness.spawn_recorder::<M>().await
     }
 
-    /// Writes one template file into the watched dir.
+    /// Writes one template file into the watched dir, with frontmatter
+    /// naming it `name`.
     fn write_template(&self, name: &str, body: &str) {
         std::fs::create_dir_all(self.templates_dir.as_path()).expect("templates dir creates");
         std::fs::write(
             self.templates_dir
                 .join(format!("{name}.j2"))
                 .expect("name join keeps the base absolute"),
-            body,
+            format!("+++\nname = \"{name}\"\ndescription = \"{name}\"\n+++\n{body}"),
         )
         .expect("template file writes");
     }

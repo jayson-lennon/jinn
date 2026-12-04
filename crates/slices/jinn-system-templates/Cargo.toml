@@ -11,6 +11,7 @@ jinn-kernel = { workspace = true }
 jinn-boot-msg = { workspace = true }
 jinn-session-state = { workspace = true }
 jinn-session-history-msg = { workspace = true }
+jinn-session-msg = { workspace = true }
 jinn-context-assembly = { workspace = true }
 jinn-preferences-config = { workspace = true }
 jinn-app-state = { workspace = true }
@@ -24,6 +25,7 @@ ratatui = { workspace = true }
 error-stack = { workspace = true }
 wherror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

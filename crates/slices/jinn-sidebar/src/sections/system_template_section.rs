@@ -21,6 +21,9 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 
 pub use jinn_sidebar_msg::SystemTemplateSectionState;
 
+/// The prefix a self-editing template's row carries before its name.
+const EDIT_PREFIX: &str = "[EDIT] ";
+
 /// Navigate within the system-template section.
 ///
 /// The section has a single entry, so any directional move exhausts immediately.
@@ -90,6 +93,21 @@ impl SidebarSection for SystemTemplateSection {
         // A name the catalog no longer holds resolves to the default, so the
         // row never shows a template that cannot render.
         let template_name = state.active_session().profile().system_template.clone();
+        // Whether the session's template self-edits, read from the catalog
+        // cell the way the picker reads it — never stored on the session.
+        let self_edits = state
+            .frontend
+            .slices()
+            .and_then(|slices| {
+                slices.reader::<jinn_system_templates_msg::SystemTemplates>(
+                    &jinn_system_templates_msg::system_templates_slot(),
+                )
+            })
+            .is_some_and(|cell| {
+                cell.read()
+                    .resolve(&template_name)
+                    .is_some_and(|template| template.self_edit)
+            });
 
         let lines = {
             let mut lines = Vec::new();
@@ -108,12 +126,22 @@ impl SidebarSection for SystemTemplateSection {
             // cell, since `Paragraph` does not extend a line's style past
             // the last grapheme.
             let entry_line = {
-                let content_width = 3 + template_name.chars().count();
+                // `[EDIT] ` leads the name when the template self-edits, in
+                // the streaming cyan that keys the whole self-edit
+                // vocabulary. It counts against the width budget.
+                let prefix = if self_edits { EDIT_PREFIX } else { "" };
+                let content_width = 3 + prefix.chars().count() + template_name.chars().count();
                 let mut spans = vec![
                     crate::sections::session_row_style::gutter_span(theme),
                     crate::sections::session_row_style::gutter_span(theme),
-                    Span::raw(template_name),
                 ];
+                if self_edits {
+                    spans.push(Span::styled(
+                        EDIT_PREFIX,
+                        Style::default().fg(theme.streaming),
+                    ));
+                }
+                spans.push(Span::raw(template_name));
                 if is_selected {
                     spans.push(crate::sections::session_row_style::band_pad(
                         content_width,
@@ -315,7 +343,7 @@ mod tests {
         // Given a section with a session on a non-default template.
         let mut section = SystemTemplateSection;
         let mut state = AppState::default_with_scope_focus();
-        state.active_session_mut().profile_mut().system_template = "_freehand".to_owned();
+        state.active_session_mut().profile_mut().system_template = "freehand".to_owned();
 
         // When rendering.
         let rows = render_rows(&mut section, &state, 40, 5);
@@ -323,9 +351,68 @@ mod tests {
         // Then the entry row contains the session's template name.
         let combined = rows.join("\n");
         assert!(
-            combined.contains("_freehand"),
-            "should contain '_freehand', got: {combined}"
+            combined.contains("freehand"),
+            "should contain 'freehand', got: {combined}"
         );
+    }
+
+    /// A state whose frontend carries a catalog cell holding one template
+    /// that self-edits, so the row's `[EDIT]` prefix is observable.
+    fn state_with_catalog(self_edit: bool) -> AppState {
+        // The default state already carries a fully registered slice
+        // registry; seed THAT one — a second `attach_slices` is ignored.
+        let mut state = AppState::default_with_scope_focus();
+        state
+            .frontend
+            .slices()
+            .and_then(|slices| {
+                slices.reader::<jinn_system_templates_msg::SystemTemplates>(
+                    &jinn_system_templates_msg::system_templates_slot(),
+                )
+            })
+            .expect("the catalog registers the template cell")
+            .update(|cell| {
+                cell.replace_templates(vec![jinn_system_templates_msg::SystemTemplate {
+                    name: "freehand".to_owned(),
+                    description: String::new(),
+                    source: String::new(),
+                    self_edit,
+                }]);
+            });
+        state.active_session_mut().profile_mut().system_template = "freehand".to_owned();
+        state
+    }
+
+    #[rstest::rstest]
+    fn render_prefixes_a_self_editing_template_with_edit() {
+        // Given a session on a template the catalog marks self-editing.
+        let mut section = SystemTemplateSection;
+        let state = state_with_catalog(true);
+
+        // When rendering.
+        let rows = render_rows(&mut section, &state, 40, 5);
+
+        // Then the entry row reads `[EDIT] freehand`.
+        let combined = rows.join("\n");
+        assert!(
+            combined.contains("[EDIT] freehand"),
+            "should contain '[EDIT] freehand', got: {combined}"
+        );
+    }
+
+    #[rstest::rstest]
+    fn render_shows_a_non_self_editing_template_without_the_prefix() {
+        // Given a session on a template the catalog marks as not self-editing.
+        let mut section = SystemTemplateSection;
+        let state = state_with_catalog(false);
+
+        // When rendering.
+        let rows = render_rows(&mut section, &state, 40, 5);
+
+        // Then the entry row names the template with no `[EDIT]` prefix.
+        let combined = rows.join("\n");
+        assert!(!combined.contains("[EDIT]"), "got: {combined}");
+        assert!(combined.contains("freehand"), "got: {combined}");
     }
 
     #[rstest::rstest]
@@ -340,8 +427,8 @@ mod tests {
         // Then the entry row contains the default template (session default).
         let combined = rows.join("\n");
         assert!(
-            combined.contains("_behavioral"),
-            "should contain '_behavioral', got: {combined}"
+            combined.contains("behavioral"),
+            "should contain 'behavioral', got: {combined}"
         );
     }
 }

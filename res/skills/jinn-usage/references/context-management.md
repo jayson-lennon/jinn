@@ -177,20 +177,30 @@ contributes one row; pin state still applies to the whole loop.
 
 The system prompt is a template, and each session names the one it renders.
 The **System Template** section sits at the very top of the sidebar with one
-row — the active session's template. Press `c` there (or `<leader>sY` from
-anywhere) to open the picker; `<enter>` switches the session to the
-highlighted template and the choice is saved with the session.
+row — the active session's template, prefixed `[EDIT]` in cyan when that
+template self-edits. Press `c` there (or `<leader>sY` from anywhere) to
+open the picker; `<enter>` switches the session to the highlighted
+template and the choice is saved with the session, while `<c-enter>` also
+makes it the template every new session starts on — `★` marks that seed
+row and `●` the active session's, as in the persona picker.
 
 jinn ships two, in `system-templates/` under your config directory, and they
 are yours to edit or extend: a file you add there appears in the picker at
 once (the directory is watched live), and `jinn install` never overwrites a
 template you have changed. A session whose template was deleted falls back
-to `_behavioral`, which the sidebar shows.
+to `behavioral`, which the sidebar shows.
 
-- **`_behavioral`** — the default: your `_static.md`, the persona, project
+A template file opens with `+++` TOML frontmatter carrying a `name` and a
+`description`, exactly as a persona does: the `name` is the template's
+identity (the filename is only storage) and the description is what the
+picker shows under it. A file without both is skipped; a self-editing
+template's row carries a cyan `self-edit` tag before its description. Two
+shipped, both yours to edit:
+
+- **`behavioral`** — the default: your `_static.md`, the persona, project
   context files, tool guidance, the skills list, the reserved-argument
   conventions, the date, and the working directory, in that order.
-- **`_freehand`** — only the transcript contract and, when the `skill` tool
+- **`freehand`** — only the transcript contract and, when the `skill` tool
   is enabled, the skills list. No persona, project context, other tools'
   guidance, date, or working directory.
 
@@ -208,15 +218,15 @@ so it disappears with it.
 **Self-editing follows the template.** There is no Freehand mode to switch
 on: a session self-edits when its template contains the `self_edit`
 section, and stops the moment you move it to one that does not — on the
-very next request, even in the middle of a tool loop. `_behavioral` does
-not carry it; `_freehand` does. Switching a session away from a template
+very next request, even in the middle of a tool loop. `behavioral` does
+not carry it; `freehand` does. Switching a session away from a template
 that self-edits while an edit is pending restores the pre-edit history,
 deletes `transcript.json`, and tells the model so in an error entry.
 
 ## Freehand mode
 
 Freehand mode turns context management over to the model, per session. Put
-a session on the `_freehand` template to enter it and on `_behavioral` to
+a session on the `freehand` template to enter it and on `behavioral` to
 leave it (see "System templates" above).
 
 In Freehand mode jinn:
@@ -240,12 +250,17 @@ In Freehand mode jinn:
   session's snapshots newest-first, and `<enter>` opens one read-only. A
   snapshot is a child session of origin `SelfEdit` — it never appears in
   the sidebar or session search, only in this picker. In the sidebar, a
-  session that has snapshots carries a `☐` before its title;
-- writes a one-line status footer — turn, context size, cumulative
-  input/cached/output tokens, minutes elapsed — inside the last tool result
-  of every follow-up request, in a `<harness>` block after the command's
-  output, in place of the pruning and compaction it otherwise runs (which
-  you disable yourself; see "Tune pruning and compaction" above);
+  session that has snapshots carries a cyan `☐` before its title;
+- writes a one-line status footer — turn, context size, minutes elapsed —
+  inside the last tool result of every follow-up request, in a `<harness>`
+  block after the command's output, in place of the pruning and compaction
+  it otherwise runs (which you disable yourself; see "Tune pruning and
+  compaction" above); and on the first request after an edit lands, one
+  line above the footer says so: `you changed transcript.json: 9 entries →
+  6; your current tool call follows this note.` It appears once and is
+  never saved in the session, and a malformed or refused edit gets the same
+  voice — `you changed transcript.json but it could not be loaded: <reason>;
+  the previous context was kept.`;
 - sends a system prompt that is only the shipped description of this loop
   plus the `skill` tool's guidance (the list of skills you enabled) and the
   tool schemas — no persona, project context files, other tools' guidance,

@@ -5483,6 +5483,7 @@ dependencies = [
  "jinn-sidebar-msg",
  "jinn-slices",
  "jinn-status-bar-msg",
+ "jinn-system-templates-msg",
  "jinn-testutil",
  "jinn-theme",
  "jinn-token-count-msg",
@@ -5860,6 +5861,7 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-selection-widget",
  "jinn-session-history-msg",
+ "jinn-session-msg",
  "jinn-session-state",
  "jinn-slices",
  "jinn-system-templates-msg",
@@ -5871,6 +5873,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
  "trouper",
  "wherror",
 ]
@@ -5879,6 +5882,7 @@ dependencies = [
 name = "jinn-system-templates-msg"
 version = "1.38.0"
 dependencies = [
+ "error-stack",
  "jinn-core-types",
  "jinn-picker",
  "jinn-selection-widget",
@@ -5887,8 +5891,10 @@ dependencies = [
  "ratatui",
  "rstest",
  "serde",
+ "toml 0.8.23",
  "trouper",
  "unicode-segmentation",
+ "wherror",
 ]
 
 [[package]]

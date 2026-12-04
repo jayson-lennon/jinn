@@ -81,6 +81,23 @@ impl SessionStoreActor {
                 );
                 session.set_persona_name(normalized);
             }
+            // The template seed follows the persona seed: an unset value
+            // leaves the profile's own default; a set one is normalized
+            // through the catalog, so a seed naming a deleted template
+            // falls to the default rather than dangling.
+            if let Some(persisted) = app_state.system_template.as_deref() {
+                let catalog = self
+                    .services
+                    .slices
+                    .reader::<jinn_system_templates_msg::SystemTemplates>(
+                        &jinn_system_templates_msg::system_templates_slot(),
+                    );
+                let normalized = catalog.map_or_else(
+                    || persisted.to_owned(),
+                    |cell| cell.read().normalize_name(persisted),
+                );
+                session.profile_mut().system_template = normalized;
+            }
             // Announce a block-less seeded persona the same way a loaded
             // session's is: loud error entry, shipped fallback implied.
             self.emit_missing_compaction_error(session);

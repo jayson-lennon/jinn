@@ -11,8 +11,9 @@ use jinn_slices::cell::TypedCell;
 use jinn_slices::route::ScopeSignal;
 use jinn_slices::{KeyRoutes, SliceHost, Slices};
 use jinn_system_templates_msg::{
-    SetSystemTemplate, SystemTemplate, SystemTemplatePickerState, SystemTemplates,
-    system_template_picker_scope, system_template_picker_slot, system_templates_slot,
+    SetSystemTemplate, SystemTemplate, SystemTemplateEntry, SystemTemplatePickerState,
+    SystemTemplates, system_template_picker_scope, system_template_picker_slot,
+    system_templates_slot,
 };
 
 struct Wired {
@@ -54,6 +55,7 @@ impl Wired {
                         .into_iter()
                         .map(|(name, self_edit)| SystemTemplate {
                             name: name.to_owned(),
+                            description: String::new(),
                             source: String::new(),
                             self_edit,
                         })
@@ -148,20 +150,20 @@ impl Wired {
 #[tokio::test]
 async fn opening_the_picker_lists_every_template_from_the_catalog() {
     // Given a catalog of two templates.
-    let wired = Wired::new(vec![("_behavioral", false), ("_freehand", true)]).await;
+    let wired = Wired::new(vec![("behavioral", false), ("freehand", true)]).await;
 
     // When the picker opens.
     wired.open();
 
     // Then every template is a row.
-    assert_eq!(wired.visible_names(), vec!["_behavioral", "_freehand"]);
+    assert_eq!(wired.visible_names(), vec!["behavioral", "freehand"]);
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn typing_in_the_filter_narrows_the_rows() {
     // Given an open picker over two templates.
-    let wired = Wired::new(vec![("_behavioral", false), ("_freehand", true)]).await;
+    let wired = Wired::new(vec![("behavioral", false), ("freehand", true)]).await;
     wired.open();
 
     // When the filter reads "free".
@@ -171,14 +173,14 @@ async fn typing_in_the_filter_narrows_the_rows() {
     wired.edit(&jinn_slices::route::EditIntent::InsertChar('e'));
 
     // Then only the matching template shows.
-    assert_eq!(wired.visible_names(), vec!["_freehand"]);
+    assert_eq!(wired.visible_names(), vec!["freehand"]);
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn confirming_publishes_the_selection_for_the_active_session() {
-    // Given an open picker with `_freehand` highlighted.
-    let wired = Wired::new(vec![("_behavioral", false), ("_freehand", true)]).await;
+    // Given an open picker with `freehand` highlighted.
+    let wired = Wired::new(vec![("behavioral", false), ("freehand", true)]).await;
     wired.open();
     wired.fire("move-system-template-picker-down");
 
@@ -193,7 +195,7 @@ async fn confirming_publishes_the_selection_for_the_active_session() {
         <Vec<SetSystemTemplate> as TryInto<[SetSystemTemplate; 1]>>::try_into(published)
             .expect("exactly one SetSystemTemplate is published");
     assert_eq!(published.session_id, session_id);
-    assert_eq!(published.name, "_freehand");
+    assert_eq!(published.name, "freehand");
     assert_eq!(
         wired
             .state
@@ -201,7 +203,7 @@ async fn confirming_publishes_the_selection_for_the_active_session() {
             .active_session()
             .profile()
             .system_template,
-        "_behavioral",
+        "behavioral",
         "the picker must not write the session; the actor does"
     );
 }
@@ -245,11 +247,167 @@ where
         .collect()
 }
 
+/// The schema ids a route result publishes, in publish order.
+fn published_schema_names(result: jinn_slices::RouteResult) -> Vec<String> {
+    let sink = RecordingSink::default();
+    for closure in result.messages {
+        closure(&sink);
+    }
+    sink.published
+        .lock()
+        .expect("sink lock")
+        .iter()
+        .map(|(id, _)| id.rsplit("::").next().unwrap_or(id).to_owned())
+        .collect()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn plain_enter_sets_the_session_without_touching_the_seed() {
+    // Given an open picker with `freehand` highlighted.
+    let wired = Wired::new(vec![("behavioral", false), ("freehand", true)]).await;
+    wired.open();
+    wired.fire("move-system-template-picker-down");
+
+    // When confirming with the plain key.
+    let result = wired.fire("confirm-system-template-picker");
+
+    // Then no seed write is published — only the session switch.
+    let names = published_schema_names(result);
+    assert!(!names.iter().any(|n| n == "UpdateAppState"), "{names:?}");
+    assert!(names.iter().any(|n| n == "SetSystemTemplate"), "{names:?}");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn modified_enter_seeds_then_sets_the_session() {
+    // Given an open picker with `freehand` highlighted.
+    let wired = Wired::new(vec![("behavioral", false), ("freehand", true)]).await;
+    wired.open();
+    wired.fire("move-system-template-picker-down");
+
+    // When confirming with the seed key.
+    let result = wired.fire("seed-and-session-system-template-picker");
+
+    // Then the seed write is published first, and the session switch after.
+    let names = published_schema_names(result);
+    let seed_at = names
+        .iter()
+        .position(|n| n == "UpdateAppState")
+        .expect("seed write");
+    let set_at = names
+        .iter()
+        .position(|n| n == "SetSystemTemplate")
+        .expect("session switch");
+    assert!(seed_at < set_at, "{names:?}");
+}
+
+#[rstest::rstest]
+#[test]
+fn the_seed_variant_writes_the_seeded_template_field() {
+    // Given an app state file with no template seed.
+    let mut state = jinn_preferences_config::AppStateFile::default();
+
+    // When the seed update is applied.
+    jinn_preferences_config::protocol::app_state_command::AppStateUpdate::SetSystemTemplate(Some(
+        "freehand".to_owned(),
+    ))
+    .apply(&mut state);
+
+    // Then the field carries it, and a second update replaces it.
+    assert_eq!(state.system_template.as_deref(), Some("freehand"));
+}
+
+fn row_entry(name: &str, self_edit: bool, is_seed: bool, is_active: bool) -> SystemTemplateEntry {
+    SystemTemplateEntry {
+        name: name.to_owned(),
+        description: format!("the {name} description"),
+        self_edit,
+        is_seed,
+        is_active,
+        theme: jinn_theme::default_theme(),
+    }
+}
+
+fn render_row(entry: &SystemTemplateEntry) -> ratatui::text::Line<'static> {
+    crate::picker_actions::template_row(entry, &jinn_picker::RowCtx::flat(false, &[]))
+}
+
+#[rstest::rstest]
+#[test]
+fn a_row_marks_the_seed_and_the_session_with_the_shared_glyphs() {
+    // Given a row that is both the seed and the active session's template.
+    let line = render_row(&row_entry("freehand", true, true, true));
+
+    // Then it leads with the shared marker cells, seed first.
+    let cells: Vec<String> = line.spans.iter().map(|s| s.content.to_string()).collect();
+    let markers: Vec<String> = cells.iter().take(2).cloned().collect();
+    assert_eq!(
+        markers,
+        [
+            format!("{} ", jinn_picker::picker_style::SEED_MARKER),
+            format!("{} ", jinn_picker::picker_style::SESSION_MARKER),
+        ],
+        "{cells:?}"
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_row_that_is_neither_seed_nor_session_leaves_both_marker_cells_blank() {
+    // Given a row that is neither the seed nor the session's template.
+    let line = render_row(&row_entry("behavioral", false, false, false));
+
+    // Then both marker cells are blank, keeping every name at one column.
+    let cells: Vec<String> = line.spans.iter().map(|s| s.content.to_string()).collect();
+    let markers: Vec<String> = cells.iter().take(2).cloned().collect();
+    assert_eq!(markers, ["  ".to_owned(), "  ".to_owned()], "{cells:?}");
+}
+
+#[rstest::rstest]
+#[test]
+fn a_self_editing_row_shows_the_tag_in_the_streaming_color_before_the_description() {
+    // Given a row for a self-editing template.
+    let line = render_row(&row_entry("freehand", true, true, true));
+
+    // Then the `self-edit` tag comes after the name, before the description,
+    // in the theme's streaming color.
+    let cells: Vec<(&str, Option<ratatui::style::Color>)> = line
+        .spans
+        .iter()
+        .map(|s| (s.content.as_ref(), s.style.fg))
+        .collect();
+    let tag_at = cells
+        .iter()
+        .position(|(text, _)| *text == "self-edit  ")
+        .expect("the tag");
+    let desc_at = cells
+        .iter()
+        .position(|(text, _)| text.starts_with("the "))
+        .expect("the description");
+    assert!(tag_at < desc_at, "{cells:?}");
+    let (_, tag_fg) = cells.get(tag_at).copied().expect("the tag cell exists");
+    assert_eq!(tag_fg, Some(jinn_theme::default_theme().streaming));
+}
+
+#[rstest::rstest]
+#[test]
+fn a_non_self_editing_row_shows_no_tag() {
+    // Given a row for a behavioral template.
+    let line = render_row(&row_entry("behavioral", false, false, false));
+
+    // Then no `self-edit` tag is rendered.
+    assert!(
+        !line.spans.iter().any(|s| s.content.contains("self-edit")),
+        "{line:?}"
+    );
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn the_leader_key_is_bound_from_normal_scope() {
     // Given the activated routes.
-    let wired = Wired::new(vec![("_behavioral", false)]).await;
+    let wired = Wired::new(vec![("behavioral", false)]).await;
 
     // When looking up the open row's key.
     let rows = wired.routes.rows();

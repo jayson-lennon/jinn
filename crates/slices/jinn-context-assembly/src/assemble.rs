@@ -124,13 +124,13 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         });
         let source = system_template_source
             .as_deref()
-            .unwrap_or(DEFAULT_SYSTEM_TEMPLATE_SOURCE);
+            .unwrap_or(DEFAULT_SYSTEM_TEMPLATE_BODY.as_str());
         let text = match crate::render::render_system_prompt(source, &slots) {
             Ok(text) => text,
             Err(report) => {
                 let slot = report.downcast_ref::<crate::render::UnknownSlot>();
                 tracing::warn!(?slot, "system template failed to render; using the default");
-                crate::render::render_system_prompt(DEFAULT_SYSTEM_TEMPLATE_SOURCE, &slots)
+                crate::render::render_system_prompt(DEFAULT_SYSTEM_TEMPLATE_BODY.as_str(), &slots)
                     .unwrap_or_default()
             }
         };
@@ -184,13 +184,20 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
     }
 }
 
-/// The default system template's source, compiled in as the fallback when a
+/// The default system template's file, compiled in as the fallback when a
 /// session's template cannot render. Installed into the user config dir by
-/// `jinn install`; the user's copy is what normally renders.
-pub(crate) static DEFAULT_SYSTEM_TEMPLATE_SOURCE: &str = include_str!(concat!(
+/// `jinn install`; the user's copy is what normally renders. The shipped
+/// file carries frontmatter; only its body is the template.
+pub(crate) static DEFAULT_SYSTEM_TEMPLATE_FILE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../res/system-templates/_behavioral.j2"
+    "/../../../res/system-templates/behavioral.j2"
 ));
+
+/// The default template's body — its file stripped of frontmatter.
+pub(crate) static DEFAULT_SYSTEM_TEMPLATE_BODY: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| {
+        jinn_system_templates_msg::template_body(DEFAULT_SYSTEM_TEMPLATE_FILE)
+    });
 
 /// Splits history entries into TOP pins, BOTTOM pins, and working history.
 ///
@@ -1264,12 +1271,12 @@ mod tests {
             .write()
             .active_session_mut()
             .profile_mut()
-            .system_template = "_freehand".to_owned();
+            .system_template = "freehand".to_owned();
         (state, session_id)
     }
 
     /// Puts the two shipped templates into the state's catalog cell, so a
-    /// session naming `_freehand` resolves to the real self-editing
+    /// session naming `freehand` resolves to the real self-editing
     /// template rather than falling back to the default.
     pub(crate) fn seed_shipped_templates(state: &jinn_kernel::AppState) {
         let slices = state.frontend.slices().expect("slices attached").clone();
@@ -1279,24 +1286,25 @@ mod tests {
             )
             .expect("the catalog registers the template cell");
         let behavioral = jinn_system_templates_msg::SystemTemplate {
-            name: "_behavioral".to_owned(),
-            source: DEFAULT_SYSTEM_TEMPLATE_SOURCE.to_owned(),
+            name: "behavioral".to_owned(),
+            description: String::new(),
+            source: DEFAULT_SYSTEM_TEMPLATE_BODY.clone(),
             self_edit: false,
         };
         let freehand = jinn_system_templates_msg::SystemTemplate {
-            name: "_freehand".to_owned(),
-            source: include_str!(concat!(
+            name: "freehand".to_owned(),
+            description: String::new(),
+            source: jinn_system_templates_msg::template_body(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../res/system-templates/_freehand.j2"
-            ))
-            .to_owned(),
+                "/../../../res/system-templates/freehand.j2"
+            ))),
             self_edit: true,
         };
         cell.update(|slot| slot.replace_templates(vec![behavioral, freehand]));
     }
 
     /// Where the golden behavioral system prompt is captured, relative to
-    /// this crate. Written by [`capture_golden_behavioral_prompt`] under
+    /// this crate. Written by [`capture_goldenbehavioral_prompt`] under
     /// `UPDATE_GOLDEN=1` while the legacy assembler still exists; read by the
     /// template renderer's equality test afterwards.
     pub(crate) const GOLDEN_BEHAVIORAL_PROMPT: &str = "tests/golden/behavioral_system_prompt.txt";
@@ -1365,7 +1373,7 @@ mod tests {
     /// before the legacy assembler is removed; it is a no-op otherwise.
     #[rstest::rstest]
     #[test]
-    fn capture_golden_behavioral_prompt() {
+    fn capture_goldenbehavioral_prompt() {
         // Given a behavioral session with every section present.
         let (state, session_id) = every_section_state();
 

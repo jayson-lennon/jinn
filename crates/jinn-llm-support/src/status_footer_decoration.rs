@@ -23,6 +23,48 @@ pub const FOOTER_OPEN: &str = "<harness>";
 /// The closing tag of the footer block.
 pub const FOOTER_CLOSE: &str = "</harness>";
 
+/// The closing clause of a change notice for an adopted edit.
+pub const NOTICE_TAIL: &str = "; your current tool call follows this note.";
+/// The closing clause of a change notice for an edit that did not load.
+pub const REFUSAL_TAIL: &str = "; the previous context was kept.";
+
+/// Whether a harness block on `content` was opened by a change notice of
+/// either kind: the footer joins that block rather than opening a second.
+fn ends_with_notice_block(content: &str) -> bool {
+    content.strip_suffix(FOOTER_CLOSE).is_some_and(|body| {
+        let body = body.trim_end();
+        body.ends_with(NOTICE_TAIL) || body.ends_with(REFUSAL_TAIL)
+    })
+}
+
+/// Appends `notice` as a `<harness>` block to the content of the **last tool
+/// result in the request**, wherever it sits.
+///
+/// The change notice is a provenance fact the model must read once, not a
+/// meter reading tied to the trailing observation — and the one path that
+/// produces it can end the request with the rejection's own `Error` entry,
+/// so the last message is not a tool result. The notice rides the last tool
+/// result that is there; a request with none is left alone. Decorating an
+/// already-decorated message changes nothing.
+pub fn decorate_harness_notice(messages: &mut [LlmMessage], notice: &str) {
+    let Some(LlmMessage::Tool { content, .. }) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| matches!(m, LlmMessage::Tool { .. }))
+    else {
+        return;
+    };
+    if content.ends_with(FOOTER_CLOSE) {
+        return;
+    }
+    content.push_str("\n\n");
+    content.push_str(FOOTER_OPEN);
+    content.push('\n');
+    content.push_str(notice);
+    content.push('\n');
+    content.push_str(FOOTER_CLOSE);
+}
+
 /// Appends `footer` as a `<harness>` block to the content of the **last**
 /// message when that message is a tool result; otherwise does nothing.
 ///
@@ -36,6 +78,16 @@ pub fn decorate_status_footer(messages: &mut [LlmMessage], footer: &str) {
     let Some(LlmMessage::Tool { content, .. }) = messages.last_mut() else {
         return;
     };
+    // A harness block the change notice already opened on this same result:
+    // the footer joins it, beneath the notice, rather than opening a second
+    // block. Any other decorated content is left alone.
+    if ends_with_notice_block(content) {
+        content.truncate(content.len() - FOOTER_CLOSE.len());
+        content.push_str(footer);
+        content.push('\n');
+        content.push_str(FOOTER_CLOSE);
+        return;
+    }
     if content.ends_with(FOOTER_CLOSE) {
         return;
     }
@@ -107,6 +159,67 @@ mod tests {
             },
             other => panic!("unknown tail kind {other}"),
         }
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_notice_rides_the_last_tool_result_even_when_a_user_message_follows() {
+        // Given a request whose trailing message is a user turn, with a tool
+        // result before it.
+        let mut messages = vec![tool("a", "ok"), non_tool_tail("user")];
+
+        // When decorating a notice.
+        decorate_harness_notice(
+            &mut messages,
+            "you changed transcript.json: 3 entries → 3 entries",
+        );
+
+        // Then it lands on that tool result, not the trailing user message.
+        assert!(content_of(&messages[0]).contains("<harness>\nyou changed transcript.json"));
+        assert!(
+            !matches!(&messages[1], LlmMessage::User { content, .. } if content.contains("<harness>"))
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_footer_joins_a_block_a_notice_opened_instead_of_opening_a_second() {
+        // Given a tool result already carrying a change notice.
+        let mut messages = vec![tool("a", "ok")];
+        decorate_harness_notice(
+            &mut messages,
+            &format!("you changed transcript.json: 9 entries → 6 entries{NOTICE_TAIL}"),
+        );
+
+        // When the footer is decorated onto the same result.
+        decorate_status_footer(&mut messages, "turn 7 | context 10 tokens | 1 min elapsed");
+
+        // Then one block holds both, the notice first.
+        let content = content_of(&messages[0]);
+        assert_eq!(content.matches(FOOTER_OPEN).count(), 1, "{content}");
+        let notice_at = content.find("you changed").expect("notice");
+        let footer_at = content.find("turn 7").expect("footer");
+        assert!(notice_at < footer_at, "{content}");
+        assert!(content.ends_with(FOOTER_CLOSE), "{content}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_footer_joins_a_block_a_refusal_opened() {
+        // Given a tool result already carrying a refusal notice.
+        let mut messages = vec![tool("a", "ok")];
+        decorate_harness_notice(
+            &mut messages,
+            &format!(
+                "you changed transcript.json but it could not be loaded: bad json{REFUSAL_TAIL}"
+            ),
+        );
+
+        // When the footer is decorated onto the same result.
+        decorate_status_footer(&mut messages, "turn 7 | context 10 tokens | 1 min elapsed");
+
+        // Then one block holds both.
+        assert_eq!(content_of(&messages[0]).matches(FOOTER_OPEN).count(), 1);
     }
 
     fn content_of(message: &LlmMessage) -> &str {

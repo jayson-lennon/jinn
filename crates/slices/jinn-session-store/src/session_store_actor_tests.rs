@@ -63,6 +63,7 @@ struct ActorFixture {
     /// normalizes the persisted persona against it, so a test asserting
     /// that seed reads the same cell the actor reads.
     personas: jinn_slices::cell::TypedCell<jinn_persona_msg::Personas>,
+    templates: jinn_slices::cell::TypedCell<jinn_system_templates_msg::SystemTemplates>,
     /// The sidebar sections cell, from the same `Slices` — the archive path
     /// reads the cursor's last row from it to land the active pointer.
     sections_cell: jinn_slices::cell::TypedCell<jinn_sidebar_msg::SidebarSections>,
@@ -86,6 +87,13 @@ impl ActorFixture {
     /// The personas cell.
     fn personas_cell(&self) -> jinn_slices::cell::TypedCell<jinn_persona_msg::Personas> {
         self.personas.clone()
+    }
+
+    /// The system-templates cell.
+    fn templates_cell(
+        &self,
+    ) -> jinn_slices::cell::TypedCell<jinn_system_templates_msg::SystemTemplates> {
+        self.templates.clone()
     }
 }
 
@@ -129,6 +137,12 @@ async fn actor_fixture() -> ActorFixture {
         .slices
         .reader::<jinn_persona_msg::Personas>(&jinn_persona_msg::personas_slot())
         .expect("the cell catalog registers the personas slot");
+    let templates = services
+        .slices
+        .reader::<jinn_system_templates_msg::SystemTemplates>(
+            &jinn_system_templates_msg::system_templates_slot(),
+        )
+        .expect("the cell catalog registers the system-templates slot");
     // The sidebar sections cell, from the same `Slices` — the same reason as
     // `status_bar`. An archive of the active session lands the pointer on the
     // row this cell's cursor last occupied, so a test pinning that rule
@@ -177,6 +191,7 @@ async fn actor_fixture() -> ActorFixture {
         actor_path,
         library_cell,
         personas,
+        templates,
         sections_cell,
         counts,
     }
@@ -3911,6 +3926,35 @@ fn seed_persisted_persona(fixture: &ActorFixture, persona: &str) {
         .expect("persist persona");
 }
 
+/// Seeds the persisted template the seeded builder reads.
+fn seed_persisted_template(fixture: &ActorFixture, template: &str) {
+    let mut app_state = fixture.app_state_storage.read();
+    app_state.system_template = Some(template.to_owned());
+    fixture
+        .app_state_storage
+        .save(&app_state)
+        .expect("persist template");
+}
+
+/// Puts `names` into the system-templates cell, as the template slice's scan
+/// would, through the fixture's own `Slices` so the seed's normalization is
+/// observable.
+fn seed_template_catalog(fixture: &ActorFixture, names: &[&str]) {
+    fixture.templates_cell().update(|cell| {
+        cell.replace_templates(
+            names
+                .iter()
+                .map(|name| jinn_system_templates_msg::SystemTemplate {
+                    name: (*name).to_owned(),
+                    description: String::new(),
+                    source: String::new(),
+                    self_edit: false,
+                })
+                .collect(),
+        );
+    });
+}
+
 /// Puts `names` into the personas cell, as the persona slice's scan would.
 ///
 /// The cell comes from the fixture's own `Slices` — the same registry the
@@ -3930,6 +3974,67 @@ fn seed_persona_catalog(fixture: &ActorFixture, names: &[&str]) {
                 .collect(),
         );
     });
+}
+
+async fn run_startup(fixture: &ActorFixture) {
+    fixture
+        .harness
+        .publish(EnvironmentLoaded {
+            config: empty_providers_config(),
+        })
+        .await;
+    jinn_testutil::wait::await_inbox_drained(
+        fixture.harness.system(),
+        &fixture.actor_path,
+        Duration::from_secs(10),
+    )
+    .await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn welcome_session_seeds_the_persisted_template() {
+    // Given a persisted template seed and a catalog that carries it.
+    let fixture = actor_fixture().await;
+    seed_template_catalog(&fixture, &["behavioral", "freehand"]);
+    seed_persisted_template(&fixture, "freehand");
+
+    // When startup runs.
+    run_startup(&fixture).await;
+
+    // Then the welcome session starts on the seeded template.
+    assert_eq!(
+        fixture
+            .state
+            .read()
+            .active_session()
+            .profile()
+            .system_template,
+        "freehand"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn welcome_session_seed_normalizes_a_template_the_catalog_lacks() {
+    // Given a persisted template the catalog no longer carries.
+    let fixture = actor_fixture().await;
+    seed_template_catalog(&fixture, &["behavioral"]);
+    seed_persisted_template(&fixture, "deleted-template");
+
+    // When startup runs.
+    run_startup(&fixture).await;
+
+    // Then the welcome session starts on the default template instead.
+    assert_eq!(
+        fixture
+            .state
+            .read()
+            .active_session()
+            .profile()
+            .system_template,
+        "behavioral"
+    );
 }
 
 #[rstest::rstest]
@@ -4222,6 +4327,47 @@ fn listed_count(fixture: &ActorFixture) -> usize {
         .iter()
         .filter(|(_, session)| session.is_listed())
         .count()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_replacement_session_starts_on_the_seeded_template() {
+    // Given a fixture with a persisted template seed, and a store whose
+    // only listed session is about to be archived.
+    let fixture = actor_fixture().await;
+    seed_template_catalog(&fixture, &["behavioral", "freehand"]);
+    seed_persisted_template(&fixture, "freehand");
+    let session_id = insert_listed_session(&fixture, "the only listed one").await;
+    flag_all_but_one_as_members(&fixture, &session_id);
+
+    // When the membership command moves it into the library.
+    fixture
+        .harness
+        .publish(SetSessionLibrary {
+            session_id: session_id.clone(),
+            in_library: true,
+        })
+        .await;
+    let inserted = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+        fixture
+            .state
+            .read()
+            .session
+            .iter()
+            .any(|(id, session)| session.is_listed() && id != &session_id)
+    })
+    .await;
+    assert!(inserted, "the replacement session must be inserted");
+
+    // Then the replacement starts on the seeded template.
+    let state = fixture.state.read();
+    let fresh = state
+        .session
+        .iter()
+        .find(|(id, session)| session.is_listed() && **id != session_id)
+        .map(|(_, session)| session)
+        .expect("a replacement session exists");
+    assert_eq!(fresh.profile().system_template, "freehand");
 }
 
 #[rstest::rstest]

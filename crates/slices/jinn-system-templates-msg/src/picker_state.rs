@@ -25,6 +25,9 @@ pub struct SystemTemplatePickerState {
     pub theme: Theme,
     /// The active session's template name as it stood when the picker opened.
     pub session_name: Option<String>,
+    /// The seed template name as it stood when the picker opened, so the
+    /// `★` row can be rendered without reading app state on every repaint.
+    pub seed_name: Option<String>,
 }
 
 impl Default for SystemTemplatePickerState {
@@ -34,17 +37,23 @@ impl Default for SystemTemplatePickerState {
             results_viewport: RESULTS_VIEWPORT_FALLBACK,
             theme: jinn_theme::default_theme(),
             session_name: None,
+            seed_name: None,
         }
     }
 }
 
-/// One picker row: a template's name and whether it self-edits.
+/// One picker row: a template's name, its description, and whether it
+/// self-edits.
 #[derive(Debug, Clone)]
 pub struct SystemTemplateEntry {
-    /// The template's name — its file stem.
+    /// The template's name — its frontmatter `name`.
     pub name: String,
+    /// The template's frontmatter description, shown after the name.
+    pub description: String,
     /// Whether a session on this template self-edits.
     pub self_edit: bool,
+    /// Whether this row is the seed new sessions start on.
+    pub is_seed: bool,
     /// Whether this row is the active session's template.
     pub is_active: bool,
     /// The theme the row renders with.

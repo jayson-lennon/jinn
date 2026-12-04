@@ -92,7 +92,7 @@ mod tests {
         (actor, state, audit)
     }
 
-    /// Puts a catalog holding `_behavioral` (no self-edit) and `_freehand`
+    /// Puts a catalog holding `behavioral` (no self-edit) and `freehand`
     /// (self-edit) into the state's template cell.
     fn catalog_with_both(state: &State) {
         let slices = state
@@ -107,12 +107,14 @@ mod tests {
         cell.update(|slot| {
             slot.replace_templates(vec![
                 SystemTemplate {
-                    name: "_behavioral".to_owned(),
+                    name: "behavioral".to_owned(),
+                    description: String::new(),
                     source: String::new(),
                     self_edit: false,
                 },
                 SystemTemplate {
-                    name: "_freehand".to_owned(),
+                    name: "freehand".to_owned(),
+                    description: String::new(),
                     source: String::new(),
                     self_edit: true,
                 },
@@ -132,27 +134,24 @@ mod tests {
         actor
             .handle_set_system_template(&SetSystemTemplate {
                 session_id,
-                name: "_freehand".to_owned(),
+                name: "freehand".to_owned(),
             })
             .await;
 
         // Then the profile records the name — and nothing about a mode.
         let guard = state.read();
-        assert_eq!(
-            guard.active_session().profile().system_template,
-            "_freehand"
-        );
+        assert_eq!(guard.active_session().profile().system_template, "freehand");
     }
 
     #[rstest::rstest]
     #[tokio::test]
     async fn selecting_the_same_template_again_is_a_noop() {
-        // Given a session already on `_freehand`.
+        // Given a session already on `freehand`.
         let (actor, state, audit) = create_actor().await;
         catalog_with_both(&state);
         let session_id = {
             let mut guard = state.write();
-            guard.active_session_mut().profile_mut().system_template = "_freehand".to_owned();
+            guard.active_session_mut().profile_mut().system_template = "freehand".to_owned();
             guard.active_session().session_id().clone()
         };
 
@@ -160,7 +159,7 @@ mod tests {
         actor
             .handle_set_system_template(&SetSystemTemplate {
                 session_id,
-                name: "_freehand".to_owned(),
+                name: "freehand".to_owned(),
             })
             .await;
 
@@ -178,7 +177,7 @@ mod tests {
         let (session_id, cwd) = {
             let mut guard = state.write();
             let session = guard.active_session_mut();
-            session.profile_mut().system_template = "_freehand".to_owned();
+            session.profile_mut().system_template = "freehand".to_owned();
             session.transcript_mut().record_export(
                 "hash".to_owned(),
                 "[]".to_owned(),
@@ -193,7 +192,7 @@ mod tests {
         actor
             .handle_set_system_template(&SetSystemTemplate {
                 session_id,
-                name: "_behavioral".to_owned(),
+                name: "behavioral".to_owned(),
             })
             .await;
 
@@ -218,7 +217,7 @@ mod tests {
         let session_id = {
             let mut guard = state.write();
             let session = guard.active_session_mut();
-            session.profile_mut().system_template = "_freehand".to_owned();
+            session.profile_mut().system_template = "freehand".to_owned();
             session.push_entry(jinn_kernel::protocol::ChatEntry::user("before"));
             let history = session.history().to_vec();
             session.transcript_mut().record_adopted_edit(history);
@@ -229,7 +228,7 @@ mod tests {
         actor
             .handle_set_system_template(&SetSystemTemplate {
                 session_id,
-                name: "_behavioral".to_owned(),
+                name: "behavioral".to_owned(),
             })
             .await;
 

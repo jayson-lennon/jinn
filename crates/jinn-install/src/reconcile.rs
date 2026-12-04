@@ -948,15 +948,15 @@ mod tests {
         // shipped bytes.
         let fixture = Fixture::fresh();
         fixture.seed_disk(
-            "system-templates/_behavioral.j2",
+            "system-templates/behavioral.j2",
             b"{{ persona }}\n\nmy own footer",
         );
         fixture.craft_manifest(&[(
-            "system-templates/_behavioral.j2",
+            "system-templates/behavioral.j2",
             &hash_hex(BEHAVIORAL_SHIPPED),
         )]);
         let expected = vec![ExpectedFile {
-            path: MarkedPathBuf::<Relative>::new("system-templates/_behavioral.j2")
+            path: MarkedPathBuf::<Relative>::new("system-templates/behavioral.j2")
                 .expect("relative path"),
             bytes: BEHAVIORAL_SHIPPED,
         }];
@@ -966,7 +966,7 @@ mod tests {
 
         // Then the user's template survives untouched and becomes theirs.
         assert_eq!(
-            fixture.read_disk("system-templates/_behavioral.j2"),
+            fixture.read_disk("system-templates/behavioral.j2"),
             b"{{ persona }}\n\nmy own footer",
             "a user-edited template is never clobbered"
         );
@@ -974,7 +974,7 @@ mod tests {
         assert!(
             !fixture
                 .manifest_on_disk()
-                .contains_key(&key("system-templates/_behavioral.j2")),
+                .contains_key(&key("system-templates/behavioral.j2")),
             "the file is user-owned from here on"
         );
     }

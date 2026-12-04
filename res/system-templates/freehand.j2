@@ -1,0 +1,11 @@
++++
+name = "freehand"
+description = "Self-editing only: the transcript contract and your skills, with no persona or project context."
++++
+{% if self_edit %}
+{{ self_edit }}
+
+{% endif %}
+{% if skills %}
+{{ skills }}
+{% endif %}

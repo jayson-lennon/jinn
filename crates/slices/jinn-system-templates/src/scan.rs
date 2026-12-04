@@ -1,7 +1,9 @@
 //! The template directory scan and the self-edit detection render.
 //!
-//! A template is a `.j2` file directly under `system-templates/`; its file
-//! stem is its name. The scan reads every file and, for each, renders it
+//! A template is a `.j2` file directly under `system-templates/` opening
+//! with `+++` TOML frontmatter (`name`, `description`) — a persona's shape,
+//! with the frontmatter `name` as the identity. The scan reads every file
+//! and, for each, renders it
 //! with every slot filled with a marker and records whether the self-edit
 //! marker appears in the output — that is what "this template self-edits"
 //! means, and it is the only thing that sets the flag. A template that
@@ -28,28 +30,58 @@ pub fn self_edit_marker() -> String {
 }
 
 /// Scans `dir` for templates, sorted by name, each with its self-edit flag.
+///
+/// A template's identity is its frontmatter `name`, as a persona's is; the
+/// filename is storage. Two files declaring one name keep the later
+/// filename's template — persona's rule — so the scan walks the directory
+/// in filename order and lets the later file overwrite the earlier.
 #[must_use]
 pub fn scan(dir: &MarkedPathBuf<Absolute>) -> Vec<SystemTemplate> {
     let Ok(entries) = std::fs::read_dir(dir.as_path()) else {
         return Vec::new();
     };
-    let mut templates: Vec<SystemTemplate> = entries
+    let mut paths: Vec<MarkedPathBuf<Absolute>> = entries
         .flatten()
-        .filter_map(|entry| load(&entry.path()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == TEMPLATE_EXTENSION)
+        })
+        .filter_map(|path| MarkedPathBuf::<Absolute>::new(&path).ok())
         .collect();
-    templates.sort_by(|a, b| a.name.cmp(&b.name));
-    templates
+    paths.sort();
+    let by_name: std::collections::BTreeMap<String, SystemTemplate> = paths
+        .iter()
+        .map(MarkedPathBuf::as_path)
+        .filter_map(load)
+        .map(|template| (template.name.clone(), template))
+        .collect();
+    by_name.into_values().collect()
 }
 
-/// One template file, or `None` when the path is not a template.
+/// One template file, or `None` (with a warning naming the file) when it is
+/// not a template: unreadable, without frontmatter, or malformed. A broken
+/// file never takes its neighbours down — a user mid-edit keeps a session
+/// that runs.
 fn load(path: &std::path::Path) -> Option<SystemTemplate> {
-    let stem = path.file_stem()?.to_str()?.to_owned();
-    if path.extension().is_none_or(|ext| ext != TEMPLATE_EXTENSION) {
+    let text = std::fs::read_to_string(path).ok()?;
+    let parsed = jinn_system_templates_msg::split_template(&text).inspect_err(|error| {
+        tracing::warn!(
+            file = %path.display(),
+            error = %error,
+            "skipping system template"
+        );
+    });
+    let Some((frontmatter, source)) = parsed.ok()? else {
+        tracing::warn!(
+            file = %path.display(),
+            "skipping system template without +++ frontmatter"
+        );
         return None;
-    }
-    let source = std::fs::read_to_string(path).ok()?;
+    };
     Some(SystemTemplate {
-        name: stem,
+        name: frontmatter.name,
+        description: frontmatter.description,
         self_edit: detect_self_edit(&source),
         source,
     })
@@ -90,9 +122,29 @@ mod tests {
     use marked_path::MarkedPathAccess;
 
     fn write_template(dir: &MarkedPathBuf<Absolute>, file: &str, body: &str) {
+        write_file(
+            dir,
+            file,
+            &frontmatter(&body_to_name(file), "a template", body),
+        );
+    }
+
+    fn body_to_name(file: &str) -> String {
+        file.trim_end_matches(".j2").to_owned()
+    }
+
+    fn frontmatter(name: &str, description: &str, body: &str) -> String {
+        format!("+++\nname = \"{name}\"\ndescription = \"{description}\"\n+++\n{body}")
+    }
+
+    fn write_file(dir: &MarkedPathBuf<Absolute>, file: &str, content: &str) {
         std::fs::create_dir_all(dir.as_path()).expect("mkdir");
         let path = dir.join(file).expect("typed parent joins a bare name");
-        std::fs::write(path.as_path(), body).expect("write template");
+        std::fs::write(path.as_path(), content).expect("write file");
+    }
+
+    fn named(templates: Vec<SystemTemplate>) -> Vec<String> {
+        templates.into_iter().map(|t| t.name).collect()
     }
 
     #[rstest::rstest]
@@ -100,17 +152,12 @@ mod tests {
     fn scan_lists_templates_sorted_by_name() {
         // Given a directory with templates written out of name order.
         let dir = jinn_testutil::tempdir();
-        write_template(&dir.path, "_zeta.j2", "{{ cwd }}");
-        write_template(&dir.path, "_alpha.j2", "{{ cwd }}");
+        write_template(&dir.path, "z.j2", "{{ cwd }}");
+        write_template(&dir.path, "a.j2", "{{ cwd }}");
 
         // When scanning.
-        let names = scan(&dir.path)
-            .into_iter()
-            .map(|t| t.name)
-            .collect::<Vec<_>>();
-
-        // Then they are name-sorted.
-        assert_eq!(names, vec!["_alpha".to_owned(), "_zeta".to_owned()]);
+        // Then they are sorted by frontmatter name.
+        assert_eq!(named(scan(&dir.path)), vec!["a".to_owned(), "z".to_owned()]);
     }
 
     #[rstest::rstest]
@@ -118,17 +165,12 @@ mod tests {
     fn scan_ignores_files_without_the_template_extension() {
         // Given a directory holding a template and a stray file.
         let dir = jinn_testutil::tempdir();
-        write_template(&dir.path, "_behavioral.j2", "{{ cwd }}");
-        write_template(&dir.path, "notes.txt", "{{ cwd }}");
+        write_template(&dir.path, "behavioral.j2", "{{ cwd }}");
+        write_file(&dir.path, "notes.txt", "{{ cwd }}");
 
         // When scanning.
-        let names = scan(&dir.path)
-            .into_iter()
-            .map(|t| t.name)
-            .collect::<Vec<_>>();
-
         // Then only the template is listed.
-        assert_eq!(names, vec!["_behavioral".to_owned()]);
+        assert_eq!(named(scan(&dir.path)), vec!["behavioral".to_owned()]);
     }
 
     #[rstest::rstest]
@@ -142,6 +184,91 @@ mod tests {
         // When scanning.
         // Then nothing is listed and nothing panics.
         assert_eq!(scan(&dir), Vec::<SystemTemplate>::new());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_frontmatter_name_is_the_identity_not_the_file_name() {
+        // Given a file whose stem disagrees with its frontmatter name.
+        let dir = jinn_testutil::tempdir();
+        write_file(
+            &dir.path,
+            "sloppy-name.j2",
+            &frontmatter("tidy", "d", "{{ cwd }}"),
+        );
+
+        // When scanning.
+        // Then the template is named by its frontmatter.
+        assert_eq!(named(scan(&dir.path)), vec!["tidy".to_owned()]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_file_without_frontmatter_is_skipped() {
+        // Given a directory holding a bare template with no `+++` block.
+        let dir = jinn_testutil::tempdir();
+        write_file(&dir.path, "bare.j2", "{{ cwd }}");
+
+        // When scanning.
+        // Then it is not listed.
+        assert_eq!(scan(&dir.path), Vec::<SystemTemplate>::new());
+    }
+
+    #[rstest::rstest]
+    #[case::name("name = \"x\"\n", "a")]
+    #[case::description("description = \"d\"\n", "b")]
+    fn a_file_missing_a_frontmatter_key_is_skipped(#[case] keys: &str, #[case] file: &str) {
+        // Given a file with frontmatter that lacks one required key.
+        let dir = jinn_testutil::tempdir();
+        write_file(
+            &dir.path,
+            &format!("{file}.j2"),
+            &format!("+++\n{keys}+++\n{{{{ cwd }}}}"),
+        );
+
+        // When scanning.
+        // Then it is skipped, and the scan does not fail.
+        assert_eq!(scan(&dir.path), Vec::<SystemTemplate>::new());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn same_name_templates_keep_the_later_file_names_template() {
+        // Given two files declaring one name, in filename order a then b.
+        let dir = jinn_testutil::tempdir();
+        write_file(
+            &dir.path,
+            "a-first.j2",
+            &frontmatter("dup", "first", "{{ persona }}"),
+        );
+        write_file(
+            &dir.path,
+            "b-second.j2",
+            &frontmatter("dup", "second", "{{ cwd }}"),
+        );
+
+        // When scanning.
+        let templates = scan(&dir.path);
+
+        // Then one template remains, the later filename's.
+        assert_eq!(named(templates.clone()), vec!["dup".to_owned()]);
+        assert_eq!(templates[0].description, "second");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_stored_source_is_the_body_after_the_frontmatter() {
+        // Given a template with frontmatter.
+        let dir = jinn_testutil::tempdir();
+        write_template(&dir.path, "behavioral.j2", "{{ cwd }}");
+
+        // When scanning.
+        let source = scan(&dir.path)[0].source.clone();
+
+        // Then the source carries no `+++` and no frontmatter keys.
+        assert!(!source.contains("+++"));
+        assert!(!source.contains("name ="));
+        assert!(source.contains("{{ cwd }}"));
     }
 
     #[rstest::rstest]

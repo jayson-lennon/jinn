@@ -43,6 +43,11 @@ pub struct TranscriptState {
     /// provider accepts or rejects the edited array: acceptance clears it,
     /// rejection restores it.
     pub pre_edit: Option<Vec<ChatEntry>>,
+    /// A harness note about the model's last change to the file, waiting to
+    /// ride the next dispatch's `<harness>` block once. Set at adoption and
+    /// on the rejection paths; drained by the footer, cleared by the next
+    /// export, so it is never shown twice and never persisted.
+    pub pending_notice: Option<String>,
 }
 
 impl TranscriptState {
@@ -54,6 +59,7 @@ impl TranscriptState {
         self.last_export = Some(text);
         self.span = Some(span);
         self.pre_edit = None;
+        self.pending_notice = None;
     }
 
     /// Holds `history` as the pre-edit state of an edit just adopted, so a

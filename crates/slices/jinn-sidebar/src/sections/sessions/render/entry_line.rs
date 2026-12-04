@@ -295,11 +295,12 @@ fn assemble_session_line(
         ));
     }
     if !snapshot_symbol.is_empty() {
-        // The connector's color: the marker is chrome that points at the
-        // title's history, not a status of the session itself.
+        // The streaming cyan — the one color that keys the whole self-edit
+        // vocabulary (the picker's `self-edit` tag, the sidebar's `[EDIT]`,
+        // and this marker).
         spans.push(Span::styled(
             snapshot_symbol.to_owned(),
-            Style::default().fg(theme.muted_text),
+            Style::default().fg(theme.streaming),
         ));
     }
     spans.push(Span::styled(display_title, style));

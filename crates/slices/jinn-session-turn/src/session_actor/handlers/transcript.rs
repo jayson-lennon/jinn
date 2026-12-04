@@ -19,45 +19,26 @@ use jinn_session_state::{ChatSessionState, EditKind, splice_over_span};
 use jinn_session_store_msg::TranscriptSnapshotsChanged;
 
 use super::super::SessionPersistenceActor;
-
-/// The one status line carried inside the last tool result of every
-/// Freehand continuation, in the paper's shape minus cost. The
-/// `<harness>` block that marks it is added by the decoration, not here.
+/// The harness note that rides the first dispatch after an edit is adopted:
+/// that the model changed the file, how many entries it went from and to,
+/// and that the tool round the model is about to see is its own edit being
+/// performed. Counts only — never the kind of edit, which the model's own
+/// tool calls already show.
 #[must_use]
-pub fn status_footer(
-    turn: u32,
-    context_tokens: u32,
-    totals: TokenTotals,
-    elapsed_min: i64,
-) -> String {
-    format!(
-        "turn {turn} | context {context_tokens} tokens | total in {} (cached {}) out {} | {elapsed_min} min elapsed",
-        totals.input, totals.cached, totals.output
-    )
+pub fn change_notice(before: usize, after: usize) -> String {
+    let tail = jinn_llm_support::status_footer_decoration::NOTICE_TAIL;
+    format!("you changed transcript.json: {before} entries → {after} entries{tail}")
 }
 
-/// Cumulative provider-reported token counts over the session's ledger.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TokenTotals {
-    /// Sum of `prompt_tokens`.
-    pub input: u64,
-    /// Sum of `cached_tokens`.
-    pub cached: u64,
-    /// Sum of `tokens_received`.
-    pub output: u64,
+/// The harness note for an edit that did not load, in the same voice.
+#[must_use]
+pub fn refused_notice(reason: &str) -> String {
+    let tail = jinn_llm_support::status_footer_decoration::REFUSAL_TAIL;
+    format!("you changed transcript.json but it could not be loaded: {reason}{tail}")
 }
 
-impl TokenTotals {
-    /// Sums the ledger. Records the provider has not reported yet
-    /// (`None`) contribute nothing, the same way the status bar reads them.
-    #[must_use]
-    pub fn from_ledger(records: &[jinn_token_count_msg::TokenRecord]) -> Self {
-        records.iter().fold(Self::default(), |totals, record| Self {
-            input: totals.input + u64::from(record.prompt_tokens.unwrap_or_default()),
-            cached: totals.cached + u64::from(record.cached_tokens.unwrap_or_default()),
-            output: totals.output + u64::from(record.tokens_received),
-        })
-    }
+pub fn status_footer(turn: u32, context_tokens: u32, elapsed_min: i64) -> String {
+    format!("turn {turn} | context {context_tokens} tokens | {elapsed_min} min elapsed")
 }
 
 impl SessionPersistenceActor {
@@ -143,18 +124,23 @@ impl SessionPersistenceActor {
                     session
                         .transcript_mut()
                         .record_adopted_edit(adopted.pre_edit);
+                    let (before, after) = (adopted.before, adopted.after);
                     session.restore_history(adopted.spliced);
                     session.transcript_mut().record_adopted(adopted.hash);
+                    session.transcript_mut().pending_notice = Some(change_notice(before, after));
                 }
                 Plan::Reject(reason) => {
-                    session.push_entry(ChatEntry::transcript_rejected(reason));
+                    session.push_entry(ChatEntry::transcript_rejected(reason.clone()));
                     revert_file(session, path);
+                    session.transcript_mut().pending_notice = Some(refused_notice(&reason));
                 }
                 Plan::Missing => {
                     session.push_entry(ChatEntry::transcript_rejected(
                         "the file is missing; the previous context was kept",
                     ));
                     revert_file(session, path);
+                    session.transcript_mut().pending_notice =
+                        Some(refused_notice("the file is missing"));
                 }
             }
         });
@@ -206,6 +192,10 @@ struct Adopted {
     spliced: Vec<ChatEntry>,
     /// The history as it stood before the edit.
     pre_edit: Vec<ChatEntry>,
+    /// How many entries the last export covered: the "before" count.
+    before: usize,
+    /// How many entries the edited file holds: the "after" count.
+    after: usize,
     /// The pre-edit history as a child session, for a rewrite.
     snapshot: Option<jinn_session_state::SessionSnapshot>,
 }
@@ -271,6 +261,7 @@ fn plan_adoption(session: &mut ChatSessionState, current: TranscriptExport) -> P
         Ok(entries) => {
             let history = session.history().to_vec();
             let span = session.transcript().span_or_whole(history.len());
+            let after = entries.len();
             let spliced = splice_over_span(&history, span, entries);
             let edited =
                 serde_json::from_str::<Vec<serde_json::Value>>(&current.text).unwrap_or_default();
@@ -284,6 +275,8 @@ fn plan_adoption(session: &mut ChatSessionState, current: TranscriptExport) -> P
                 hash: current.hash,
                 spliced,
                 pre_edit: history,
+                before: span.end.saturating_sub(span.start),
+                after,
                 snapshot,
             }))
         }
@@ -401,11 +394,13 @@ mod tests {
                 slot.replace_templates(vec![
                     jinn_system_templates_msg::SystemTemplate {
                         name: jinn_system_templates::DEFAULT_SYSTEM_TEMPLATE.to_owned(),
+                        description: String::new(),
                         source: String::new(),
                         self_edit: false,
                     },
                     jinn_system_templates_msg::SystemTemplate {
-                        name: "_freehand".to_owned(),
+                        name: "freehand".to_owned(),
+                        description: String::new(),
                         source: String::new(),
                         self_edit: true,
                     },
@@ -415,7 +410,7 @@ mod tests {
         state.with_session(|view| {
             let session = view.session.map().get_or_create(&session_id);
             session.profile_mut().system_template = if freehand {
-                "_freehand".to_owned()
+                "freehand".to_owned()
             } else {
                 jinn_system_templates::DEFAULT_SYSTEM_TEMPLATE.to_owned()
             };
@@ -461,6 +456,59 @@ mod tests {
                 jinn_kernel::common::turn_ledger::Next::Continue,
             )
             .expect("the tool-use edge must be admitted");
+        actor.assemble_and_send_continuation(&session_id).await;
+        audit
+            .of_type::<jinn_inference_msg::SendToLlmProvider>()
+            .pop()
+            .expect("a continuation was published")
+    }
+
+    /// Drives one continuation after the model changed the file: mints the
+    /// turn, writes `edited` over `transcript.json`, then runs the real
+    /// continuation path — adopt the edit, then dispatch, so the footer and
+    /// the export see the adopted history, exactly as the tool-call handler
+    /// orders them.
+    async fn continue_after_edit(
+        actor: &SessionPersistenceActor,
+        audit: &jinn_kernel::common::services::BusAudit,
+        dir: &jinn_testutil::JinnTempDir,
+        edited: &str,
+    ) -> jinn_inference_msg::SendToLlmProvider {
+        // Seed only a session that has no history yet: a test that primed
+        // the session with `continue_once` already holds the exported
+        // history, and seeding again would double it.
+        let session_id = actor.state.read().session.active_session_id().clone();
+        let path = transcript_path(&dir.path).expect("a bare file name joins");
+        if actor.state.read().active_session().history().is_empty() {
+            let _ = seeded(&actor.state, dir);
+        }
+        actor
+            .services
+            .turn_ledger
+            .mint(
+                &session_id,
+                jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+            )
+            .expect("a fresh turn's mint must be admitted");
+        let live = actor
+            .services
+            .turn_ledger
+            .live(&session_id)
+            .expect("live turn");
+        let token = live.turn;
+        let stream = live.stream.expect("live stream");
+        actor
+            .services
+            .turn_ledger
+            .ack_stream_ended(
+                &session_id,
+                &token,
+                &stream,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .expect("the tool-use edge must be admitted");
+        std::fs::write(&path, edited).expect("the model edits the file");
+        actor.adopt_transcript_edit(&session_id).await;
         actor.assemble_and_send_continuation(&session_id).await;
         audit
             .of_type::<jinn_inference_msg::SendToLlmProvider>()
@@ -545,42 +593,16 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn footer_carries_turn_context_totals_and_minutes_without_cost() {
-        // Given one completed round of numbers.
-        let totals = TokenTotals {
-            input: 1_200,
-            cached: 800,
-            output: 340,
-        };
-
+    fn footer_carries_turn_context_and_minutes() {
+        // Given any turn.
         // When rendering the footer.
-        let line = status_footer(3, 9_100, totals, 12);
+        let line = status_footer(3, 9_100, 12);
 
-        // Then every figure is present and there is no dollar sign.
-        assert_eq!(
-            line,
-            "turn 3 | context 9100 tokens | total in 1200 (cached 800) out 340 | 12 min elapsed"
-        );
+        // Then the three figures the session tracks are present, with no
+        // cumulative token totals and no dollar sign.
+        assert_eq!(line, "turn 3 | context 9100 tokens | 12 min elapsed");
+        assert!(!line.contains("total in"));
         assert!(!line.contains('$'));
-    }
-
-    #[rstest::rstest]
-    fn totals_sum_only_provider_reported_fields() {
-        // Given two records, one with usage not yet reported.
-        let records = vec![record(Some(100), Some(40), 10), record(None, None, 5)];
-
-        // When summing.
-        let totals = TokenTotals::from_ledger(&records);
-
-        // Then `None` contributes nothing and received tokens still count.
-        assert_eq!(
-            totals,
-            TokenTotals {
-                input: 100,
-                cached: 40,
-                output: 15
-            }
-        );
     }
 
     #[rstest::rstest]
@@ -1169,7 +1191,7 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_behavioral_session_adopts_nothing_and_snapshots_nothing() {
+    async fn abehavioral_session_adopts_nothing_and_snapshots_nothing() {
         // Given a behavioral session whose file was rewritten anyway.
         let (actor, state, store, _audit, dir) =
             freehand_actor_with_store("gpt", "openai", false).await;
@@ -1287,11 +1309,149 @@ mod tests {
     #[rstest::rstest]
     fn footer_has_no_harness_prefix_inside_the_block() {
         // Given the footer text for any turn.
-        let line = status_footer(2, 10, TokenTotals::default(), 0);
+        let line = status_footer(2, 10, 0);
 
         // When reading its start.
         // Then it begins with the turn index: the block tag is the only marker.
         assert!(line.starts_with("turn 2 |"), "got {line:?}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_adopted_edit_announces_itself_once_as_the_first_harness_line() {
+        // Given a self-editing session whose file the model rewrote during
+        // its last tool call.
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let _ = continue_once(&actor, &state, &audit, &dir).await;
+        audit.clear();
+
+        // When the continuation is dispatched.
+        let published =
+            continue_after_edit(&actor, &audit, &dir, &export_with_result("shortened")).await;
+
+        // Then the change notice is the first line of the harness block, with
+        // the before and after entry counts, ahead of the footer.
+        let content = tool_content(published.messages.last().expect("a last message"));
+        let block = content
+            .split("<harness>")
+            .nth(1)
+            .expect("a harness block rides");
+        let first = block.trim_start().lines().next().expect("a first line");
+        assert!(
+            first.starts_with("you changed transcript.json: ")
+                && first.contains(" entries → ")
+                && first.ends_with(" entries; your current tool call follows this note."),
+            "got {first:?}"
+        );
+        assert!(
+            block.contains("turn "),
+            "the footer follows the notice: {block}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_change_notice_is_gone_on_the_dispatch_after_it_rode() {
+        // Given a session whose edit was adopted and announced once.
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let _ = continue_once(&actor, &state, &audit, &dir).await;
+        let first =
+            continue_after_edit(&actor, &audit, &dir, &export_with_result("shortened")).await;
+        assert!(
+            tool_content(first.messages.last().expect("a last message"))
+                .contains("you changed transcript.json")
+        );
+        audit.clear();
+
+        // When the next continuation is dispatched.
+        let published = continue_once(&actor, &state, &audit, &dir).await;
+
+        // Then no notice rides — the footer alone.
+        let content = tool_content(published.messages.last().expect("a last message"));
+        assert!(
+            !content.contains("you changed transcript.json"),
+            "{content}"
+        );
+        assert!(content.contains("turn "), "{content}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_count_preserving_edit_still_announces() {
+        // Given a session whose file the model rewrote in place: the same
+        // number of entries, one of them changed.
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let _ = continue_once(&actor, &state, &audit, &dir).await;
+        audit.clear();
+
+        // When the continuation is dispatched.
+        let published =
+            continue_after_edit(&actor, &audit, &dir, &export_with_result("shortened")).await;
+
+        // Then the notice reports equal counts — an edit keyed on bytes, not
+        // on the count moving.
+        let content = tool_content(published.messages.last().expect("a last message"));
+        let counts = content
+            .split("you changed transcript.json: ")
+            .nth(1)
+            .and_then(|rest| rest.split(" entries;").next())
+            .expect("a notice with counts");
+        let (before, after) = counts.split_once(" entries → ").expect("before → after");
+        assert_eq!(
+            before, after,
+            "a same-length rewrite still announces: {counts}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_malformed_edit_announces_the_reason_once() {
+        // Given a session whose file the model wrote malformed JSON into.
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let _ = continue_once(&actor, &state, &audit, &dir).await;
+        audit.clear();
+
+        // When the continuation is dispatched.
+        let published = continue_after_edit(&actor, &audit, &dir, "not json").await;
+
+        // Then the refusal rides in the same voice and names that the
+        // previous context was kept — on the last tool result in the request.
+        let content = published
+            .messages
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                jinn_core_types::LlmMessage::Tool { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .expect("a tool result rides");
+        assert!(
+            content.contains("you changed transcript.json but it could not be loaded: ")
+                && content.contains("; the previous context was kept."),
+            "{content}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn neither_the_notice_nor_the_footer_is_a_chat_entry() {
+        // Given a session whose edit was adopted and announced.
+        let (actor, state, _store, audit, dir) =
+            freehand_actor_with_store("gpt", "openai", true).await;
+        let _ = continue_once(&actor, &state, &audit, &dir).await;
+        let _ = continue_after_edit(&actor, &audit, &dir, &export_with_result("shortened")).await;
+
+        // When reading the persisted history.
+        let live = state.read().session.active_session().history().to_vec();
+
+        // Then no entry carries the notice or the footer text.
+        let all = texts(&live).join("\n");
+        assert!(!all.contains("you changed transcript.json"), "{all}");
+        assert!(!all.contains("min elapsed"), "{all}");
     }
 
     #[rstest::rstest]
@@ -1389,7 +1549,7 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn anthropic_backend_freehand_session_is_undecorated() {
+    async fn anthropic_backendfreehand_session_is_undecorated() {
         // Given a Freehand session on a backend without a transcript.
         let (actor, state, audit, dir) = freehand_actor("claude", "anthropic", true).await;
 

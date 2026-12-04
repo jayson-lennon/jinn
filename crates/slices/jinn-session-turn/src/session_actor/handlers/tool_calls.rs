@@ -11,6 +11,7 @@ use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_llm_support::status_footer_decoration::decorate_harness_notice;
 use jinn_llm_support::status_footer_decoration::decorate_status_footer;
 use jinn_llm_support::transcript_export::stage_transcript;
 use jinn_session_state::ChatSessionState;
@@ -287,7 +288,10 @@ impl SessionPersistenceActor {
         // Freehand: the status footer rides inside the last tool result —
         // the meter reading for the observation it came with. Written once,
         // here, so the export below and the request carry the same bytes.
-        if let Some(footer) = self.freehand_footer(session_id) {
+        if let Some((footer, notice)) = self.freehand_footer(session_id) {
+            if let Some(notice) = notice {
+                decorate_harness_notice(&mut assembled.messages, &notice);
+            }
             decorate_status_footer(&mut assembled.messages, &footer);
         }
 
@@ -335,13 +339,22 @@ impl SessionPersistenceActor {
     ///
     /// Runs *before* the request is published so the file already carries
     /// the assistant turn whose tool call the model is about to run.
-    /// The Freehand status line for this continuation, or `None` when the
-    /// session is not in Freehand mode on a transcript-capable backend.
+    /// The Freehand status line for this continuation and any pending change
+    /// notice, or `None` when the session is not self-editing on a
+    /// transcript-capable backend.
     ///
     /// `<t>` is the dispatch count: the ledger holds one record per request
     /// and this continuation's record is already on it, so the second
     /// dispatch reads `turn 2`.
-    fn freehand_footer(&self, session_id: &jinn_core_types::SessionId) -> Option<String> {
+    ///
+    /// The notice is taken here, once. It rides the last tool result in the
+    /// request rather than the footer's trailing one: a refusal ends the
+    /// request with the rejection's own entry, and the notice still has to
+    /// reach the model.
+    fn freehand_footer(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+    ) -> Option<(String, Option<String>)> {
         let registry = self.services.provider_registry.clone();
         let self_edit =
             jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
@@ -351,16 +364,16 @@ impl SessionPersistenceActor {
                 return None;
             }
             let ledger = session.token_ledger();
-            let totals = super::transcript::TokenTotals::from_ledger(ledger);
             let elapsed_min = ledger.first().map_or(0, |record| {
                 super::streaming::elapsed_ms(record.timestamp) / 60_000
             });
-            Some(super::transcript::status_footer(
+            let footer = super::transcript::status_footer(
                 ledger.len() as u32,
                 session.context_size().unwrap_or_default(),
-                totals,
                 elapsed_min,
-            ))
+            );
+            let notice = session.transcript_mut().pending_notice.take();
+            Some((footer, notice))
         })
     }
 

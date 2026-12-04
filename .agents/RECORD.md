@@ -101,8 +101,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) A failed snapshot save refuses the edit. BECAUSE: an edit without its snapshot leaves a hole in the trail.
 - (session) A fork taken from a transcript snapshot is parented to the snapshot's own parent. BECAUSE: the snapshot is unlisted, so a fork parented to it would surface as a root.
 - (search) `session_search` resolves a transcript snapshot by id or as the current session, and only enumerated scopes leave it out. BECAUSE: a snapshot's contents can differ from its parent's, so the model must be able to read it.
-- (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the status footer. BECAUSE: the footer is the observation's meter reading, and a user-role line reads as a person speaking.
-- (freehand) The status footer is a projection-time decoration, never a chat entry. BECAUSE: a persisted user entry survives into later requests and inflates the turn count.
+- (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the change notice and status footer. BECAUSE: the model must learn its own edit landed, or it misreads the edit as unasked.
+- (freehand) The change notice and status footer are projection-time decorations, never chat entries. BECAUSE: a persisted entry survives into later requests and inflates the turn count.
 - (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.
 - (freehand) A malformed transcript edit, or one the provider rejects, reverts history and surfaces an `Error` entry the model reads. BECAUSE: one bad edit must not end a run, and a rejection the model cannot see is not feedback.
 - (freehand) A self-editing session's prompt carries only the self-edit contract and user-enabled skills. BECAUSE: harness-injected context is the cage the paper removes, and identity is the persona's job.
@@ -113,7 +113,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) Context assembly renders the system prompt from a template over optional string slots. BECAUSE: toggles are absent slots, not code branches, so one template serves every configuration.
 - (context) The assembly template context is exactly nine optional string slots. BECAUSE: a template can only arrange sections when there is no state to compute over.
 - (context) Each session persists its system template name and no mode. BECAUSE: the template alone decides what rides in the prompt and whether the session self-edits.
-- (context) System templates are user-editable files in the config dir. BECAUSE: user edits must win, which the installer's reconcile rule already guarantees.
+- (context) System templates are user-editable frontmatter files in the config dir, named by their frontmatter. BECAUSE: a description rides the picker, and persona set the precedent that the frontmatter name is the identity.
+- (freehand) The change notice reports entry counts before and after, never the kind of edit. BECAUSE: the model's own tool calls show what it did, and a derived verb can be wrong.
+- (context) A new session's system template comes from the seed, not the active session's. BECAUSE: inheriting the active session made every per-session switch the next session's start.
+- (pickers) The system template picker's plain confirm binds only the active session; modified also seeds it. BECAUSE: a per-session template tweak must not move every new session's start.
+- (sidebar) A self-editing template is marked with the streaming color in the picker, its row, and the snapshot icon. BECAUSE: one color keys the whole self-edit vocabulary, and the theme owns every color.
 - (context) The assembled system prompt travels as an explicit field through dispatch and provider requests.
 - (context) Message array carries only chat history, and provider request builders never extract content from it.
 - (context) System-kind chat entries ride in context as `[System]`-prefixed `User` messages in order when pinned or forced-included, never in system prompt.

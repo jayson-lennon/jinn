@@ -86,6 +86,7 @@ mod tests {
     fn template_named(name: &str, self_edit: bool) -> SystemTemplate {
         SystemTemplate {
             name: name.to_owned(),
+            description: String::new(),
             source: String::new(),
             self_edit,
         }
@@ -132,10 +133,10 @@ mod tests {
     fn a_session_on_a_self_editing_template_self_edits() {
         // Given a catalog holding a self-editing template, and a session on it.
         let state = state_with_templates(vec![
-            template_named("_behavioral", false),
-            template_named("_freehand", true),
+            template_named("behavioral", false),
+            template_named("freehand", true),
         ]);
-        let id = select(&state, "_freehand");
+        let id = select(&state, "freehand");
 
         // When asking whether the session self-edits.
         let self_edits = session_self_edits(&state.read(), &id);
@@ -148,8 +149,8 @@ mod tests {
     #[test]
     fn a_session_on_a_non_self_editing_template_does_not() {
         // Given a catalog holding only the default, and a session on it.
-        let state = state_with_templates(vec![template_named("_behavioral", false)]);
-        let id = select(&state, "_behavioral");
+        let state = state_with_templates(vec![template_named("behavioral", false)]);
+        let id = select(&state, "behavioral");
 
         // When asking.
         // Then it does not self-edit.
@@ -179,7 +180,7 @@ mod tests {
     #[test]
     fn a_deleted_template_falls_back_to_the_default() {
         // Given a catalog without the session's template, and a session naming it.
-        let state = state_with_templates(vec![template_named("_behavioral", false)]);
+        let state = state_with_templates(vec![template_named("behavioral", false)]);
         let id = select(&state, "_gone");
 
         // When asking.
@@ -188,7 +189,7 @@ mod tests {
         // And the resolved template is the default, which the sidebar shows.
         assert_eq!(
             resolve_template(&state.read(), "_gone").map(|t| t.name),
-            Some("_behavioral".to_owned())
+            Some("behavioral".to_owned())
         );
     }
 
@@ -198,14 +199,14 @@ mod tests {
         // Given the active session on the default, and a second session on a
         // self-editing template.
         let state = state_with_templates(vec![
-            template_named("_behavioral", false),
-            template_named("_freehand", true),
+            template_named("behavioral", false),
+            template_named("freehand", true),
         ]);
-        let behavioral = select(&state, "_behavioral");
+        let behavioral = select(&state, "behavioral");
         let freehand_id = {
             let mut guard = state.write();
             let mut second = jinn_session_state::ChatSessionState::default();
-            second.profile_mut().system_template = "_freehand".to_owned();
+            second.profile_mut().system_template = "freehand".to_owned();
             let id = second.session_id().clone();
             guard.session.insert(second);
             id

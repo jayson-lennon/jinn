@@ -46,6 +46,10 @@ pub struct AppStateFile {
     /// Corresponds to a file in `~/.config/jinn/personas/<name>.md`.
     #[serde(default)]
     pub persona_name: Option<String>,
+    /// The system template new sessions start on. `None` uses `behavioral`.
+    /// Corresponds to a file in `~/.config/jinn/system-templates/<name>.j2`.
+    #[serde(default)]
+    pub system_template: Option<String>,
     /// Sidebar width in columns. `None` means use the built-in default (30 columns).
     #[serde(default)]
     pub sidebar_width: Option<u16>,
@@ -156,6 +160,7 @@ mod tests {
             last_model: Some(ModelSelection::Single("ollama/llama3".to_owned())),
             theme_name: Some("gruvbox-dark".to_owned()),
             persona_name: Some("coder".to_owned()),
+            system_template: Some("coder".to_owned()),
             sidebar_width: Some(40),
             reasoning_effort: Some(jinn_core_types::ReasoningEffort::High),
             web_theme: Some("light".to_owned()),
@@ -288,6 +293,7 @@ theme_name = "gruvbox-dark"
             last_model: Some(ModelSelection::Single("ollama/llama3".to_owned())),
             theme_name: Some("gruvbox-dark".to_owned()),
             persona_name: None,
+            system_template: None,
             sidebar_width: None,
             reasoning_effort: None,
             web_theme: None,

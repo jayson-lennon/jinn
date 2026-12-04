@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
+use jinn_session_msg::MarkSessionInteracted;
 use jinn_slices::KeyRoutes;
 use jinn_slices::RouteId;
 use jinn_slices::RouteResult as IntentResult;
@@ -20,7 +22,11 @@ use crate::picker_actions;
 
 type PickerCell = TypedCell<SystemTemplatePickerState>;
 
-pub const PICKER_BINDINGS: &[(&str, &str)] = &[("<enter>", "select"), ("<esc>", "cancel")];
+pub const PICKER_BINDINGS: &[(&str, &str)] = &[
+    ("<enter>", "select"),
+    ("<c-enter>", "seed+session"),
+    ("<esc>", "cancel"),
+];
 
 fn app<'a>(ctx: &'a mut ActionCtx<'_>) -> Option<&'a mut jinn_app_state::AppState> {
     ctx.state
@@ -78,7 +84,14 @@ pub fn attach_rows(routes: &KeyRoutes, cell: &PickerCell) {
         "<enter>",
         "general",
         "render this session's prompt from the highlighted template and close",
-        action(cell, confirm),
+        action(cell, |ctx, cell| confirm(ctx, cell, false)),
+    ));
+    routes.attach(row(
+        "seed-and-session-system-template-picker",
+        "<c-enter>",
+        "general",
+        "bind the highlighted template to this session and seed it for new sessions",
+        action(cell, |ctx, cell| confirm(ctx, cell, true)),
     ));
     routes.attach(row(
         "cancel-system-template-picker",
@@ -174,12 +187,13 @@ pub fn register_input_hook(routes: &KeyRoutes, cell: &PickerCell) {
 pub fn register_enter_hook(routes: &KeyRoutes, cell: &PickerCell) {
     let owned = cell.clone();
     let hook: ScopeEnterHook = Arc::new(move |mut ctx: ActionCtx<'_>| {
-        let (theme, active) = app(&mut ctx).map_or_else(
-            || (jinn_theme::default_theme(), None),
+        let (theme, active, seed) = app(&mut ctx).map_or_else(
+            || (jinn_theme::default_theme(), None, None),
             |state| {
                 (
                     state.frontend.theme.clone(),
                     Some(state.active_session().profile().system_template.clone()),
+                    state.frontend.app_state.system_template.clone(),
                 )
             },
         );
@@ -189,7 +203,15 @@ pub fn register_enter_hook(routes: &KeyRoutes, cell: &PickerCell) {
             .slices
             .reader::<SystemTemplates>(&system_templates_slot())
             .map_or_else(Vec::new, |cell| cell.read().templates.clone());
-        owned.update(|picker| picker_actions::open(picker, &templates, active.as_deref(), &theme));
+        owned.update(|picker| {
+            picker_actions::open(
+                picker,
+                &templates,
+                active.as_deref(),
+                seed.as_deref(),
+                &theme,
+            );
+        });
     });
     routes.register_scope_enter_hook(&system_template_picker_scope(), hook);
 }
@@ -198,7 +220,16 @@ fn open_picker(_ctx: &mut ActionCtx<'_>, _cell: &PickerCell) -> IntentResult {
     IntentResult::empty().with_scope_signal(ScopeSignal::Push(system_template_picker_scope()))
 }
 
-fn confirm(ctx: &mut ActionCtx<'_>, cell: &PickerCell) -> IntentResult {
+/// Confirm: bind the highlighted template to the active session and close —
+/// and, under `seed`, also persist it as the seed.
+///
+/// The session switch runs through the session actor, never from here:
+/// switching away from a self-editing template must revert a pending edit
+/// under the same write lock as adoption. Under `seed` the persisted
+/// [`AppStateUpdate::SetSystemTemplate`] makes it the template every new
+/// session starts from; the seed write leads and the switch follows, so a
+/// new session created the instant the picker closes reads the new seed.
+fn confirm(ctx: &mut ActionCtx<'_>, cell: &PickerCell, seed: bool) -> IntentResult {
     let Some(name) = cell
         .read()
         .selection
@@ -212,10 +243,22 @@ fn confirm(ctx: &mut ActionCtx<'_>, cell: &PickerCell) -> IntentResult {
     };
     let session_id = state.session.active_session_id().clone();
 
-    // The switch runs through the session actor, never from here: switching
-    // away from a self-editing template must revert a pending edit under the
-    // same write lock as adoption.
-    IntentResult::new_message(SetSystemTemplate { session_id, name })
+    let result = if seed {
+        IntentResult::new_message(UpdateAppState {
+            updates: vec![AppStateUpdate::SetSystemTemplate(Some(name.clone()))],
+        })
+        .with_message(SetSystemTemplate {
+            session_id: session_id.clone(),
+            name,
+        })
+    } else {
+        IntentResult::new_message(SetSystemTemplate {
+            session_id: session_id.clone(),
+            name,
+        })
+    };
+    result
+        .with_message(MarkSessionInteracted { session_id })
         .with_scope_signal(ScopeSignal::PopIf(system_template_picker_scope()))
 }
 

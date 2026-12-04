@@ -73,7 +73,7 @@ pub struct SessionProfile {
 }
 
 /// The template every session starts on and falls back to.
-pub const DEFAULT_SYSTEM_TEMPLATE: &str = "_behavioral";
+pub const DEFAULT_SYSTEM_TEMPLATE: &str = "behavioral";
 
 fn default_system_template() -> String {
     DEFAULT_SYSTEM_TEMPLATE.to_owned()
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn system_template_defaults_to_behavioral() {
+    fn system_template_defaults_tobehavioral() {
         // Given a default profile.
         let profile = SessionProfile::default();
 
@@ -326,7 +326,7 @@ mod tests {
     fn system_template_round_trips_through_serialization() {
         // Given a profile on a non-default template.
         let profile = SessionProfile {
-            system_template: "_freehand".to_owned(),
+            system_template: "freehand".to_owned(),
             ..SessionProfile::from_config("ollama/llama3".to_owned())
         };
 
@@ -335,14 +335,14 @@ mod tests {
         let reloaded: SessionProfile = serde_json::from_str(&json).expect("deserialize");
 
         // Then the selection survives the round trip.
-        assert_eq!(reloaded.system_template, "_freehand");
+        assert_eq!(reloaded.system_template, "freehand");
     }
 
     #[rstest::rstest]
     fn a_profile_stores_no_mode_besides_the_template_name() {
         // Given a profile on the self-editing template.
         let profile = SessionProfile {
-            system_template: "_freehand".to_owned(),
+            system_template: "freehand".to_owned(),
             ..SessionProfile::from_config("ollama/llama3".to_owned())
         };
 
@@ -350,9 +350,9 @@ mod tests {
         let json = serde_json::to_string(&profile).expect("serialize");
 
         // Then no key names a mode — the only trace is the template name.
-        // (`_freehand` is a template name, so the substring "freehand" can
+        // (`freehand` is a template name, so the substring "freehand" can
         // legitimately appear; a *key* naming a mode is what must not.)
-        assert!(json.contains("\"system_template\":\"_freehand\""), "{json}");
+        assert!(json.contains("\"system_template\":\"freehand\""), "{json}");
         assert!(!json.contains("\"freehand\":"), "{json}");
         assert!(!json.contains("\"self_edit\":"), "{json}");
         assert!(!json.contains("\"mode\":"), "{json}");
@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn a_legacy_freehand_flag_is_ignored_and_not_written_back() {
+    fn a_legacyfreehand_flag_is_ignored_and_not_written_back() {
         // Given a profile persisted with the retired Freehand flag.
         let json = r#"{"model":{"single":"ollama/llama3"},"persona_name":"coding-assistant","freehand":true}"#;
 

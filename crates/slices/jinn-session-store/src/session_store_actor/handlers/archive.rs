@@ -381,6 +381,20 @@ impl SessionStoreActor {
         let mut profile =
             SessionProfile::from_model_selection(app_state.last_model.clone().unwrap_or_default());
         profile.reasoning_effort = app_state.reasoning_effort;
+        // The template seed, normalized through the catalog the way a
+        // loaded session's is. An unset seed leaves the profile default.
+        if let Some(persisted) = app_state.system_template.as_deref() {
+            let catalog = self
+                .services
+                .slices
+                .reader::<jinn_system_templates_msg::SystemTemplates>(
+                    &jinn_system_templates_msg::system_templates_slot(),
+                );
+            profile.system_template = catalog.map_or_else(
+                || persisted.to_owned(),
+                |cell| cell.read().normalize_name(persisted),
+            );
+        }
         let seed = SessionSeed::from_config(&self.services.config);
         profile.tool_filter.clone_from(&seed.tool_filter);
         profile.skill_filter.clone_from(&seed.skill_filter);

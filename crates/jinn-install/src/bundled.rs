@@ -270,8 +270,8 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case("_behavioral.j2")]
-    #[case("_freehand.j2")]
+    #[case("behavioral.j2")]
+    #[case("freehand.j2")]
     fn both_system_templates_ship_in_the_catalogue(#[case] file: &str) {
         // Given the derived catalogue.
 
@@ -383,9 +383,9 @@ mod tests {
     #[case("prompts/plan.md", Kind::Prompt, "plan.md")]
     #[case("smolvm/alpine.toml", Kind::Smolvm, "alpine.toml")]
     #[case(
-        "system-templates/_behavioral.j2",
+        "system-templates/behavioral.j2",
         Kind::SystemTemplate,
-        "_behavioral.j2"
+        "behavioral.j2"
     )]
     fn top_level_directory_selects_the_kind_and_relative_path(
         #[case] embedded: &str,

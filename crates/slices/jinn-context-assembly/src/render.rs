@@ -298,7 +298,7 @@ mod tests {
     #[case("cwd")]
     fn an_off_slot_vanishes_with_its_separator_and_nothing_else_moves(#[case] slot: &'static str) {
         // Given the shipped behavioral template and every slot filled.
-        let source = crate::assemble::DEFAULT_SYSTEM_TEMPLATE_SOURCE;
+        let source: &str = &crate::assemble::DEFAULT_SYSTEM_TEMPLATE_BODY;
         let all = every_slot("X");
         let full = render(source, &all);
 

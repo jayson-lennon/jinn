@@ -21,7 +21,8 @@ pub use picker_state::{
     system_template_picker_slot,
 };
 pub use template_state::{
-    DEFAULT_SYSTEM_TEMPLATE, SystemTemplate, SystemTemplates, system_templates_slot,
+    DEFAULT_SYSTEM_TEMPLATE, SystemTemplate, SystemTemplates, TemplateFrontmatter,
+    TemplateParseError, split_template, system_templates_slot, template_body,
 };
 
 #[cfg(test)]
