@@ -20,8 +20,9 @@ One more slash command works the same way in the input box: `/export`
 reads my turn, your turn: each turn's reasoning and tool calls fold into one
 `Tool loop · N steps` disclosure you click open, with the reply and the
 Sources list left visible. Tool states read by glyph as well as colour, the
-`You` and `Assistant` labels are coloured chips, and a `greyscale` switch at
-the top of the page removes colour entirely. Footnotes render as numbered
+`You` and `Assistant` labels are coloured chips. Switches at the top of the
+page pick `system`, `light`, or `dark`, and `greyscale` removes colour
+entirely; none of them use script. Footnotes render as numbered
 notes, and a source or link is clickable when its address is `http`,
 `https`, or `ftp`. The Markdown export keeps every entry as its own section.
 The web composer has no slash commands and sends `/export` to the model as

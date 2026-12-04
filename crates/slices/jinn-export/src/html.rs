@@ -62,9 +62,8 @@ fn escape_html(text: &str) -> String {
     out
 }
 
-/// The inlined stylesheet: dark by default, light by media query.
-const STYLESHEET: &str = "\
-:root {
+/// The dark palette, as CSS custom properties.
+const DARK_PALETTE: &str = "\
   --bg: #16181d;
   --fg: #d7dae0;
   --muted: #8b919e;
@@ -82,48 +81,102 @@ const STYLESHEET: &str = "\
   --assistant-chip: #7fc49a;
   --assistant-chip-text: #111111;
   --surface: #1d2027;
-}
+";
+
+/// The light palette, as CSS custom properties.
+const LIGHT_PALETTE: &str = "\
+  --bg: #ffffff;
+  --fg: #1c1f24;
+  --muted: #5f6672;
+  --rule: #dfe3e8;
+  --user: #1a5fb4;
+  --assistant: #1a7f4b;
+  --actor: #8a6d00;
+  --system: #5f6672;
+  --error: #b3261e;
+  --thinking: #7b3fbf;
+  --tool: #0f6f73;
+  --failure: #b45309;
+  --user-chip: #9ec5fe;
+  --user-chip-text: #111111;
+  --assistant-chip: #c9e5d2;
+  --assistant-chip-text: #111111;
+  --surface: #f4f6f8;
+";
+
+/// The stylesheet with `{dark}`, `{light}`, and `{light_indented}` standing
+/// where the two palettes go.
+const STYLESHEET_TEMPLATE: &str = "\
+:root {
+{dark}}
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #ffffff;
-    --fg: #1c1f24;
-    --muted: #5f6672;
-    --rule: #dfe3e8;
-    --user: #1a5fb4;
-    --assistant: #1a7f4b;
-    --actor: #8a6d00;
-    --system: #5f6672;
-    --error: #b3261e;
-    --thinking: #7b3fbf;
-    --tool: #0f6f73;
-    --failure: #b45309;
-    --user-chip: #9ec5fe;
-    --user-chip-text: #111111;
-    --assistant-chip: #c9e5d2;
-    --assistant-chip-text: #111111;
-    --surface: #f4f6f8;
+{light_indented}
   }
 }
-/* Greyscale, with no script: a hidden checkbox holds the state and the
-   page reads it with a sibling selector. The file stays inert, so it still
-   survives being mailed. */
-.greyscale-toggle { position: absolute; opacity: 0; pointer-events: none; }
-.greyscale-switch {
-  display: inline-block; margin: 0 0 1rem; padding: .25rem .7rem;
+/* Theme and greyscale switches, with no script: hidden radios and a hidden
+   checkbox hold the state and the page reads them with sibling selectors.
+   The file stays inert, so it still survives being mailed.
+   System is the default and applies no override, so the OS setting decides.
+   Light and dark each re-declare their palette on the main element, and being
+   later and more specific than the media query those rules win on the cascade
+   alone. Both are needed: on a light OS the query has already switched the
+   root to light, so an unchecked light radio does not by itself mean dark. */
+.theme-toggle, .greyscale-toggle { position: absolute; opacity: 0; pointer-events: none; }
+.switch {
+  display: inline-block; margin: 0 .35rem 1rem 0; padding: .25rem .7rem;
   font-size: .78rem; color: var(--fg); background: var(--surface);
   border: 1px solid var(--rule); border-radius: 999px; cursor: pointer;
   user-select: none;
 }
-.greyscale-toggle:checked ~ .greyscale-switch { text-decoration: underline; }
+#theme-light:checked ~ .switch[for=theme-light],
+#theme-dark:checked ~ .switch[for=theme-dark],
+#theme-system:checked ~ .switch[for=theme-system],
+.greyscale-toggle:checked ~ .switch[for=greyscale] { font-weight: 700; text-decoration: underline; }
+#theme-light:checked ~ main {
+{light}}
+#theme-dark:checked ~ main {
+{dark}}
 .greyscale-toggle:checked ~ main { filter: grayscale(1); }
+";
+
+/// The inlined stylesheet: dark by default, light by the OS setting, and
+/// both overridable by the theme switch.
+///
+/// Each palette is spliced in from one constant, so the default, the media
+/// query, and the switch's override cannot drift apart.
+#[must_use]
+fn stylesheet() -> String {
+    let mut css = STYLESHEET_TEMPLATE
+        .replace(
+            "{light_indented}",
+            LIGHT_PALETTE.replace("\n  ", "\n    ").trim_end(),
+        )
+        .replace("{dark}", DARK_PALETTE)
+        .replace("{light}", LIGHT_PALETTE);
+    css.push_str(BASE_STYLES);
+    css
+}
+
+/// The rules that do not depend on the theme: layout, type, entries, and
+/// the disclosures. Appended after the palette and the switches.
+const BASE_STYLES: &str = "\
 * { box-sizing: border-box; }
 body {
   margin: 0 auto;
-  padding: 2rem 1.25rem 6rem;
-  max-width: 52rem;
+  padding: 1.5rem 1.25rem 3rem;
+  max-width: 56rem;
   background: var(--bg);
   color: var(--fg);
   font: 16px/1.65 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+/* The sheet the reader reads. It is painted from its own variables, so the
+   theme switch restyles it while the margin around it follows the OS. */
+main {
+  padding: 1.5rem 1.25rem 4rem;
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: 8px;
 }
 h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
 h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
@@ -509,6 +562,32 @@ fn render_header(doc: &ExportDocument) -> String {
     out
 }
 
+/// The theme and greyscale switches: hidden radios and a checkbox, each
+/// followed by its label, all siblings of `<main>` so the stylesheet can read
+/// them. `system` is checked by default and applies no override, so the page
+/// follows the OS until a reader picks a theme.
+fn render_switches() -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (id, label, checked) in [
+        ("theme-system", "system", true),
+        ("theme-light", "light", false),
+        ("theme-dark", "dark", false),
+    ] {
+        let _ = write!(
+            out,
+            "<input type=\"radio\" name=\"theme\" id=\"{id}\" class=\"theme-toggle\"{checked} />\n\
+             <label for=\"{id}\" class=\"switch\">{label}</label>\n",
+            checked = if checked { " checked=\"checked\"" } else { "" },
+        );
+    }
+    out.push_str(
+        "<input type=\"checkbox\" id=\"greyscale\" class=\"greyscale-toggle\" />\n\
+         <label for=\"greyscale\" class=\"switch\">greyscale</label>\n",
+    );
+    out
+}
+
 /// Renders a whole document as a standalone HTML file.
 #[must_use]
 pub fn render_html(doc: &ExportDocument) -> String {
@@ -519,12 +598,9 @@ pub fn render_html(doc: &ExportDocument) -> String {
     out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n");
     let _ = writeln!(out, "<title>{}</title>", escape_html(&doc.title));
     out.push_str("<style>\n");
-    out.push_str(STYLESHEET);
+    out.push_str(&stylesheet());
     out.push_str("</style>\n</head>\n<body>\n");
-    out.push_str(
-        "<input type=\"checkbox\" id=\"greyscale\" class=\"greyscale-toggle\" />\n\
-         <label for=\"greyscale\" class=\"greyscale-switch\">greyscale</label>\n",
-    );
+    out.push_str(&render_switches());
 
     out.push_str("<main>\n<header>\n");
     out.push_str(&render_header(doc));
@@ -1102,8 +1178,79 @@ mod tests {
             ".entry-user > .role { background: var(--user-chip); color: var(--user-chip-text); }"
         ));
         assert!(html.contains(".entry-assistant > .role { background: var(--assistant-chip); color: var(--assistant-chip-text); }"));
-        assert_eq!(html.matches("--user-chip:").count(), 2);
-        assert_eq!(html.matches("--assistant-chip:").count(), 2);
+        assert_eq!(html.matches("--user-chip:").count(), 4);
+        assert_eq!(html.matches("--assistant-chip:").count(), 4);
+    }
+
+    #[rstest::rstest]
+    fn the_theme_switch_offers_system_light_and_dark() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then three radios in one group carry the choice.
+        for id in ["theme-system", "theme-light", "theme-dark"] {
+            assert!(
+                html.contains(&format!("<input type=\"radio\" name=\"theme\" id=\"{id}\"")),
+                "missing theme radio {id}"
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    fn system_is_the_default_theme() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then only the system radio is checked, so the OS setting decides.
+        let system = html
+            .split("id=\"theme-system\"")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .expect("the system radio");
+        assert!(system.contains("checked=\"checked\""));
+        assert!(!html.contains("id=\"theme-light\" class=\"theme-toggle\" checked"));
+        assert!(!html.contains("id=\"theme-dark\" class=\"theme-toggle\" checked"));
+    }
+
+    #[rstest::rstest]
+    fn picking_light_overrides_the_os_setting_without_important() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then a light override exists, carries the light palette, and uses
+        // the cascade rather than `!important`.
+        assert!(html.contains("#theme-light:checked ~ main {"));
+        assert!(html.contains("--bg: #ffffff;"));
+        assert!(!html.contains("!important"));
+    }
+
+    #[rstest::rstest]
+    fn the_palettes_cannot_drift_between_their_uses() {
+        // Given any document.
+        let doc = doc_with(vec![entry_of("user", "hi")]);
+
+        // When rendering it.
+        let html = render_html(&doc);
+
+        // Then each palette appears exactly three times: as the root default
+        // (dark), inside the media query (light), and as a switch override.
+        let count = |token: &str| html.matches(token).count();
+        for token in ["--bg:", "--user-chip:", "--assistant-chip-text:"] {
+            assert_eq!(
+                count(token),
+                4,
+                "token {token} appears an unexpected number of times"
+            );
+        }
     }
 
     #[rstest::rstest]
@@ -1134,7 +1281,7 @@ mod tests {
         let html = render_html(&doc);
 
         // Then the checkbox precedes <main>, which the sibling selector requires.
-        let toggle = position_of(&html, "class=\"greyscale-toggle\"");
+        let toggle = position_of(&html, "id=\"greyscale\"");
         let main = position_of(&html, "<main>");
         assert!(toggle < main);
     }
