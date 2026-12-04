@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-03 v1.38.0
+
 - (tools) The `interactive_term` tools no longer accept `max_duration_secs`. Agents kept passing it to make the call wait, and a killed call orphans the program.
   - A call carrying it fails before running: "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. If you want to wait for the interactive session, use a bash sleep in your next tool call".
   - `interactive_term` and `interactive_term_send` take `settle_time_ms` instead: how long to wait for the screen to settle before returning it, in milliseconds. The call's value is honored with no ceiling; omitted or `0` uses `[term] settle_max_wait_ms`.
