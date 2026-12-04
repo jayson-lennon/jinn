@@ -16,12 +16,20 @@ symbol; forks get the fork origin even when forked from a subagent).
 | `<leader>sl` | Session lifecycle recipe picker                                  |
 
 One more slash command works the same way in the input box: `/export`
-(write the session to a self-contained file). The web composer has no slash
-commands and sends `/export` to the model as text; to export from the web
-UI, ask the agent to run `jinn remote export --session <id>` in bash, or
-call `jinn.session.export` from a script (`remote.md` and `luau.md`). Both
-reach any session by id, archived ones included. Context summarization is
-handoff compaction's job — see `context-management.md`.
+(write the session to a self-contained file — `.html` or `.md`). The HTML
+reads my turn, your turn: each turn's reasoning and tool calls fold into one
+`Tool loop · N steps` disclosure you click open, with the reply and the
+Sources list left visible. Tool states read by glyph as well as colour, the
+`You` and `Assistant` labels are coloured chips. Switches at the top of the
+page pick `system`, `light`, or `dark`, and `greyscale` removes colour
+entirely; none of them use script. Footnotes render as numbered
+notes, and a source or link is clickable when its address is `http`,
+`https`, or `ftp`. The Markdown export keeps every entry as its own section.
+The web composer has no slash commands and sends `/export` to the model as
+text; to export from the web UI, ask the agent to run `jinn remote export
+--session <id>` in bash, or call `jinn.session.export` from a script
+(`remote.md` and `luau.md`). Both reach any session by id, archived ones
+included. Context summarization is handoff compaction's job — see `context-management.md`.
 
 **On the web UI**, sessions live in the sidebar's **Sessions | Library**
 lists and its **Archive** button; the `☰` menu's **New session** item

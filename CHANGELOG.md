@@ -23,6 +23,15 @@
 - (export) `/export` with no argument writes the default file instead of failing with "no exporter for (none)". A destination that is a directory gets the default name inside it.
 - (export) Missing parent directories of a destination are created, so `/export notes/chat.md` works in a session whose cwd has no `notes/`.
 - (export) Export notices are transient and never persisted, including failures, which used to leave a permanent `Error` entry per attempt.
+- (export) The HTML export reads my turn, your turn: each turn's reasoning, tool calls, results, and mid-loop narration fold into one `Tool loop · N steps` disclosure. The user's message, the turn's final reply, errors, and the Sources list stay visible. Each step inside keeps its own disclosure. The Markdown export stays flat.
+- (export) Sources render as a bulleted list of links, one per line, and footnote definitions render as numbered notes with working links. Both used to collapse into a single paragraph.
+  - A link is emitted only for an `http`, `https`, or `ftp` address, in prose and Sources alike; anything else shows its text and is not a link. Link addresses are model output.
+  - Each entry's footnote anchors are prefixed with the entry's own, so two reports in one session can both define `[^1]`.
+- (export) The HTML export's colours survive every common kind of colour-vision deficiency.
+  - A failed tool result is the only state with its own colour (amber) and is bold; calls and successes use the text colour. Every disclosure leads with a glyph — `▸` call, `✓` success, `✕` failure, `…` pending — so the state never depends on colour alone.
+  - The `You` and `Assistant` labels are coloured chips with black or white text, 5:1 or better on their fill.
+  - `system`, `light`, `dark`, and `greyscale` switches sit at the top of the page, with no script: the file stays inert and still survives being emailed. The choice is not remembered across reloads.
+- (export) The header's `model`, `working directory`, `created`, `updated`, and `entries` each sit on their own row as `term: value`, so a long working directory wraps inside its column. Footnote text shares the line with its number instead of dropping below it, and disclosure summaries no longer end in a raw `thinking`, `tool_call`, or `tool_result`.
 - (stream-rules) `no-redirect-to-root-path` no longer fires on ordinary `sed`/`awk`/`grep` script.
   - It now matches only redirects into named system directories (`/etc`, `/usr`, `/boot`, `/opt`, ...) rather than any root path. A quoted script's `\">/word` tail was read as a redirect, because a closing quote is `\"` inside the tool call's JSON.
 

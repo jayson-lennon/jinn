@@ -16,9 +16,15 @@
 //! inlined: a Markdown file that is meant to be pasted cannot carry
 //! megabytes of base64, and the alternative — a path that only exists in the
 //! exporting machine's memory — would be a broken link.
+//!
+//! Sources are a bullet list of links, one source per line. A citation's
+//! address becomes a link only when its scheme is one a reader can be sent
+//! to; every other source is listed by title alone.
 
+use crate::document::ExportCitation;
 use crate::document::ExportDocument;
 use crate::document::ExportEntry;
+use crate::document::is_safe_link;
 use crate::format::ExportFormat;
 
 /// The visible label above a prose entry.
@@ -55,6 +61,27 @@ pub fn fence_for(body: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
+/// The text a reader clicks for a citation: its title, or its address when the
+/// citation carried none, so no source is ever an empty link.
+fn citation_text(citation: &ExportCitation) -> &str {
+    if citation.title.is_empty() {
+        &citation.url
+    } else {
+        &citation.title
+    }
+}
+
+/// Renders one citation as a bullet: a markdown link for an address a reader
+/// can be sent to, otherwise its title alone.
+fn render_citation(citation: &ExportCitation) -> String {
+    let text = citation_text(citation);
+    if is_safe_link(&citation.url) {
+        format!("- [{text}]({})", citation.url)
+    } else {
+        format!("- {text}")
+    }
+}
+
 /// Renders one entry as a labelled section.
 fn render_entry(entry: &ExportEntry, out: &mut String) {
     use std::fmt::Write as _;
@@ -64,7 +91,12 @@ fn render_entry(entry: &ExportEntry, out: &mut String) {
     if let Some(summary) = &entry.summary {
         let _ = writeln!(out, "**{summary}**\n");
     }
-    if entry.is_disclosure {
+    if entry.class == "annotation" {
+        for citation in &entry.citations {
+            let _ = writeln!(out, "{}", render_citation(citation));
+        }
+        out.push('\n');
+    } else if entry.is_disclosure {
         let fence = fence_for(&entry.body);
         out.push_str(&fence);
         out.push('\n');
@@ -157,11 +189,35 @@ mod tests {
             summary: None,
             is_disclosure: false,
             images: Vec::new(),
+            citations: Vec::new(),
             tool_status: None,
             line_count: None,
             token_count: None,
             timestamp: Timestamp::UNIX_EPOCH,
         }
+    }
+
+    /// A Sources entry citing `urls` with titles `Title 1`, `Title 2`, ...
+    fn sources_of(urls: &[&str]) -> ExportEntry {
+        let mut entry = entry_of("annotation", "");
+        entry.citations = urls
+            .iter()
+            .enumerate()
+            .map(|(at, url)| ExportCitation {
+                url: (*url).to_owned(),
+                title: format!("Title {}", at + 1),
+            })
+            .collect();
+        entry
+    }
+
+    /// A tool call entry that collapses, labelled with its summary.
+    fn tool_call(label: &str) -> ExportEntry {
+        let body = format!(r#"{{"cmd":"{label}"}}"#);
+        let mut entry = entry_of("tool_call", &body);
+        entry.is_disclosure = true;
+        entry.summary = Some(format!("bash · {label}"));
+        entry
     }
 
     #[rstest::rstest]
@@ -231,5 +287,51 @@ mod tests {
         let cwd_label = doc.cwd.to_string();
         assert!(md.contains(cwd_label.as_str()));
         assert!(md.contains("**Entries:** 1"));
+    }
+
+    #[rstest::rstest]
+    fn sources_render_as_one_linked_bullet_per_citation() {
+        // Given a Sources entry citing two pages.
+        let doc = doc_with(vec![sources_of(&[
+            "https://example.com/a",
+            "https://example.com/b",
+        ])]);
+
+        // When rendering it.
+        let md = render_markdown_document(&doc);
+
+        // Then each source is its own linked bullet.
+        assert!(md.contains("- [Title 1](https://example.com/a)\n"));
+        assert!(md.contains("- [Title 2](https://example.com/b)\n"));
+    }
+
+    #[rstest::rstest]
+    fn sources_list_an_unfollowable_address_by_title_alone() {
+        // Given a Sources entry whose citation carries a script address.
+        let doc = doc_with(vec![sources_of(&["javascript:alert(1)"])]);
+
+        // When rendering it.
+        let md = render_markdown_document(&doc);
+
+        // Then the bullet is the title with no link.
+        assert!(md.contains("- Title 1\n"));
+        assert!(!md.contains("javascript:"));
+    }
+
+    #[rstest::rstest]
+    fn tool_work_between_a_user_message_and_its_reply_stays_flat() {
+        // Given a user turn with a tool call before the reply.
+        let doc = doc_with(vec![
+            entry_of("user", "question"),
+            tool_call("ls"),
+            entry_of("assistant", "answer"),
+        ]);
+
+        // When rendering it.
+        let md = render_markdown_document(&doc);
+
+        // Then no turn grouping is invented: each entry is its own section.
+        assert_eq!(md.matches("### ").count(), 3);
+        assert!(!md.contains("Tool loop"));
     }
 }
