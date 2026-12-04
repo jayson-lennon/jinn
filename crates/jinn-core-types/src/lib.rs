@@ -75,7 +75,7 @@ pub use model_selection::{AlloyData, AlloyStrategy, ModelSelection, NO_PROVIDER_
 pub use provider_resolution::ModelNameResolver;
 pub use reasoning::ReasoningEffort;
 pub use session_id::SessionId;
-pub use session_profile::{DEFAULT_PERSONA_NAME, SessionProfile};
+pub use session_profile::{DEFAULT_PERSONA_NAME, DEFAULT_SYSTEM_TEMPLATE, SessionProfile};
 pub use tool_call_id::ToolCallId;
 pub use tool_result_status::ToolResultStatus;
 pub use tool_types::{

@@ -45,6 +45,8 @@ pub struct SidebarSections {
     pub sessions: SessionsSectionState,
     /// Persona section cursor state.
     pub persona: PersonaSectionState,
+    /// System-template section cursor state.
+    pub system_template: SystemTemplateSectionState,
     /// Task-list section cursor + preview geometry state.
     pub task_list: TaskListSectionState,
     /// MCP servers section cursor state.
@@ -476,6 +478,15 @@ impl SessionsSectionState {
 /// the single entry is selected.
 #[derive(Debug, Clone, Default)]
 pub struct PersonaSectionState {
+    /// Which entry the cursor is on. Always `None` or `Some(0)`.
+    pub cursor: Option<usize>,
+}
+
+/// Tracks whether the system-template section currently has the cursor.
+/// `None` means no cursor (section not focused). `Some(0)` means
+/// the single entry is selected.
+#[derive(Debug, Clone, Default)]
+pub struct SystemTemplateSectionState {
     /// Which entry the cursor is on. Always `None` or `Some(0)`.
     pub cursor: Option<usize>,
 }

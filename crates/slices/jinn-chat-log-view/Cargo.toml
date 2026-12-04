@@ -45,7 +45,6 @@ jinn-turn-dispatch-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
 jinn-preferences-config = { workspace = true }
 jinn-config = { workspace = true }
-jinn-status-bar-msg = { workspace = true }
 trouper = { workspace = true }
 tokio = { workspace = true }
 parking_lot = { workspace = true }

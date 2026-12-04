@@ -68,6 +68,15 @@ const POPUP_GAP: u16 = 2;
 /// gets no popup rather than one drawn over itself.
 const MIN_POPUP_HEIGHT: u16 = 7;
 
+/// The rows a cursor must have above it for the popup to be drawn at all:
+/// the shortest popup plus the gap beneath it. [`session_preview_popup_rect`]
+/// returns `None` for a cursor with less room, and a test that wants to
+/// exercise that geometry asks this rather than restating the arithmetic.
+#[must_use]
+pub const fn popup_needs_rows_above() -> u16 {
+    MIN_POPUP_HEIGHT + POPUP_GAP
+}
+
 /// Renders the session preview popup when a previewing sidebar section is focused.
 ///
 /// Checks focus state (the sessions tree and the library cell both preview),

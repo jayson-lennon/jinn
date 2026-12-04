@@ -561,7 +561,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             &shell,
             ctx.session_id.as_ref(),
             ctx.remote_port,
-            ctx.session_is_freehand(),
+            ctx.session_self_edits(),
         );
 
         let mut child = match spawn_result {

@@ -28,9 +28,7 @@ use jinn_slices::KeyRoutes;
 use jinn_slices::RouteId;
 use jinn_slices::RouteResult;
 use jinn_slices::route::{ActionCtx, ActionFn, BindSite, RouteOutcome, RouteRow};
-use jinn_status_bar_msg::{StatusBarState, status_bar_slot};
 
-use crate::chat_entry_selection::freehand as entry_freehand;
 use crate::chat_entry_selection::intent as entry_intent;
 use crate::chat_entry_selection::isolate as entry_isolate;
 use crate::chat_entry_selection::scroll;
@@ -87,9 +85,6 @@ pub fn normal_key_actions() -> Vec<(&'static str, &'static str)> {
         ("F", "new-session-from-entry"),
         ("y", "yank-selected"),
         ("gci", "isolate-selected"),
-        // Mode switches.
-        ("gmf", "freehand-on"),
-        ("gmb", "freehand-off"),
         // Jump chords.
         ("]c", "jump-next-compaction"),
         ("[c", "jump-prev-compaction"),
@@ -305,50 +300,9 @@ fn attach_entry_action_rows(routes: &KeyRoutes) {
             "isolate selected entry in context",
             sync(entry_isolate::handle_isolate_selected),
         ),
-        (
-            "freehand-on",
-            "gmf",
-            "session",
-            "switch this session to Freehand mode",
-            with_hint(
-                entry_freehand::FREEHAND_HINT,
-                entry_freehand::handle_freehand_on,
-            ),
-        ),
-        (
-            "freehand-off",
-            "gmb",
-            "session",
-            "switch this session to behavioral mode",
-            with_hint(
-                entry_freehand::BEHAVIORAL_HINT,
-                entry_freehand::handle_freehand_off,
-            ),
-        ),
     ] {
         routes.attach(row(action, key, normal_only(), category, display, run));
     }
-}
-
-/// Wraps a synchronous log function and pushes a transient status hint
-/// beside it — the dictation slice's pattern. The hint rides the existing
-/// status-bar cell, never a parallel channel: the IntentHandler's
-/// every-intent prologue clears it on the next keypress, so it survives its
-/// own dispatch and no longer.
-fn with_hint<F>(hint: &'static str, f: F) -> ActionFn
-where
-    F: Fn(&mut AppState) -> RouteResult + Send + Sync + 'static,
-{
-    ActionFn::new(move |mut ctx| {
-        let Some(state) = app(&mut ctx) else {
-            return RouteResult::empty();
-        };
-        let result = f(state);
-        if let Some(status) = ctx.slices.reader::<StatusBarState>(&status_bar_slot()) {
-            status.update(|cell| cell.hint = Some(hint.to_owned()));
-        }
-        result
-    })
 }
 
 /// Flips the audit popup's visibility in the slice's own cell.
@@ -542,82 +496,5 @@ mod tests {
             row.key, "p",
             "`p` must stay a single-token leaf in Normal scope"
         );
-    }
-
-    /// A registry seeded with the status-bar cell, and the log's rows.
-    fn seeded_with_status_bar() -> (jinn_slices::Slices, KeyRoutes) {
-        let slices = jinn_slices::Slices::new();
-        slices
-            .register(status_bar_slot(), StatusBarState::default())
-            .expect("status-bar cell is not yet registered");
-        let routes = KeyRoutes::new();
-        attach_all(&routes);
-        (slices, routes)
-    }
-
-    /// Dispatches one of the log's actions through its row, against a fresh
-    /// app state, and returns the result plus the hint the row left behind.
-    fn dispatch_with_hint(
-        slices: &jinn_slices::Slices,
-        routes: &KeyRoutes,
-        action: &'static str,
-    ) -> (RouteResult, Option<String>) {
-        let mut state = AppState::default_with_scope_focus();
-        let intent = jinn_slices::DynamicIntent::new(chat_log_scope(), action, action);
-        let result = routes
-            .action_for(
-                &intent,
-                ActionCtx {
-                    state: &mut state,
-                    slices,
-                    config: jinn_slices::empty_config_layer(),
-                    key_bytes: Vec::new(),
-                },
-            )
-            .unwrap_or_else(|| panic!("the `{action}` row serves its own intent"));
-        let hint = slices
-            .reader::<StatusBarState>(&status_bar_slot())
-            .and_then(|cell| cell.read().hint.clone());
-        (result, hint)
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn freehand_on_row_pushes_the_freehand_hint() {
-        // Given the log's rows and a status-bar cell.
-        let (slices, routes) = seeded_with_status_bar();
-
-        // When dispatching the `gmf` action.
-        let (_result, hint) = dispatch_with_hint(&slices, &routes, "freehand-on");
-
-        // Then the transient hint announces Freehand mode.
-        assert_eq!(hint.as_deref(), Some("Freehand mode"));
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn freehand_off_row_pushes_the_behavioral_hint() {
-        // Given the log's rows and a status-bar cell.
-        let (slices, routes) = seeded_with_status_bar();
-
-        // When dispatching the `gmb` action.
-        let (_result, hint) = dispatch_with_hint(&slices, &routes, "freehand-off");
-
-        // Then the transient hint announces behavioral mode.
-        assert_eq!(hint.as_deref(), Some("behavioral mode"));
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn freehand_rows_publish_only_the_mode_command() {
-        // Given the log's rows and a status-bar cell.
-        let (slices, routes) = seeded_with_status_bar();
-
-        // When dispatching the `gmf` action.
-        let (result, _hint) = dispatch_with_hint(&slices, &routes, "freehand-on");
-
-        // Then the row publishes the command alone — persistence is the
-        // session actor's response to it, not the row's.
-        assert_eq!(result.message_names, ["SetFreehand"]);
     }
 }

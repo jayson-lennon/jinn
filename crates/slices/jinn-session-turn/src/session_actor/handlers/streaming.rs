@@ -4,6 +4,7 @@
 //! reasoning/thinking tokens), and finalizing the stream with token accounting
 //! and queue draining on `StreamCompleted`.
 
+use marked_path::MarkedPathAccess;
 use std::collections::VecDeque;
 
 use jinn_context_assembly_msg::ContextOverrideChanged;
@@ -856,18 +857,55 @@ fn revert_rejected_transcript_edit(session: &mut ChatSessionState) {
     if !request_was_refused(session) {
         return;
     }
+    revert_pending_edit(
+        session,
+        "the provider refused the edited context; the previous context was restored",
+    );
+}
+
+/// Puts history back to the pre-edit state when an adopted edit is still
+/// pending, with `reason` recorded as the rejection entry, and re-writes
+/// the file to the last export. Pure on the session; the caller decides
+/// whether the pending edit should be reverted at all.
+pub(in crate::session_actor) fn revert_pending_edit(session: &mut ChatSessionState, reason: &str) {
     let Some(pre_edit) = session.transcript_mut().take_pre_edit() else {
         return;
     };
     session.restore_history(pre_edit);
-    session.push_entry(ChatEntry::transcript_rejected(
-        "the provider refused the edited context; the previous context was restored",
-    ));
+    session.push_entry(ChatEntry::transcript_rejected(reason));
     let path = jinn_llm_support::transcript_export::transcript_path(session.cwd()).ok();
     super::transcript::revert_file(
         session,
         path.as_ref().map(marked_path::MarkedPathBuf::as_ref),
     );
+}
+
+/// Leaves self-editing: puts history back if an edit is still pending,
+/// deletes the transcript file, and forgets the export record.
+///
+/// The history restore runs before the file is touched, so a pending edit
+/// is undone from the in-memory `pre_edit` and never from the file. The
+/// rejection entry names the switch, not a provider. After this the session
+/// holds nothing from its self-editing stint: the next dispatch assembles
+/// behavioral, and switching back on later writes the file fresh.
+pub(in crate::session_actor) fn leave_self_edit(session: &mut ChatSessionState) {
+    if let Some(pre_edit) = session.transcript_mut().take_pre_edit() {
+        session.restore_history(pre_edit);
+        session.push_entry(ChatEntry::transcript_rejected(
+            "the system template changed away from self-editing; the previous context was restored",
+        ));
+    }
+    match jinn_llm_support::transcript_export::transcript_path(session.cwd()) {
+        Ok(path) => {
+            if let Err(error) = std::fs::remove_file(path.as_path())
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "transcript file removal failed on leaving self-edit");
+            }
+        }
+        Err(report) => tracing::warn!(?report, "transcript path unresolvable on leaving self-edit"),
+    }
+    session.transcript_mut().clear();
 }
 
 /// Whether the last history entry is an error that blames the request —

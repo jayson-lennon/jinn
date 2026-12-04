@@ -11,21 +11,15 @@
 
 use std::collections::BTreeMap;
 
-use jinn_context::env_context::{
-    context_files_section, cwd_section, date_section, persona_section, static_section,
-};
 use jinn_context_assembly_msg::AssemblyInputs;
+use jinn_core_types::LlmMessage;
 use jinn_core_types::ToolDefinition;
-use jinn_core_types::{LlmMessage, SessionId};
 use jinn_kernel::protocol::{ChatEntry, PinPosition, entries_to_messages};
 use jinn_llm_support::token_estimator::{
     IMAGE_ATTACHMENT_TOKENS, TokenCounter, tool_schema_tokens,
 };
-use jinn_llm_support::tool_prompt::{build_tool_context_block, tool_guidance_block};
-use jinn_skills::format_skills_for_prompt;
 use jinn_slices::AssembledPrompt;
 use jinn_slices::SystemPrompt;
-use marked_path::{Absolute, MarkedPathBuf};
 
 /// Assembles a complete LLM prompt from caller-provided inputs, in a
 /// single pure pass.
@@ -62,7 +56,8 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         context_files,
         static_section: static_section_content,
         bare_system_prompt,
-        freehand,
+        system_template_source,
+        self_edit,
     } = inputs;
 
     let persona = persona.as_ref();
@@ -90,69 +85,56 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
         })
         .cloned()
         .collect();
-    let skills_block = format_skills_for_prompt(&filtered, loaded_skills);
 
-    // The skills list is the `skill` tool's guidance. It rides inside that
-    // tool's block, so it exists only when the tool survived the filter —
-    // a list the model cannot act on is noise.
-    let filtered_map: BTreeMap<String, ToolDefinition> = {
-        let mut map: BTreeMap<String, ToolDefinition> = tool_defs
-            .iter()
-            .cloned()
-            .map(|def| (def.name.clone(), def))
-            .collect();
-        if let Some(skill_def) = map.get_mut(SKILL_TOOL_NAME)
-            && !skills_block.is_empty()
-        {
-            skill_def.prompt_guidelines.push(skills_block);
-        }
-        map
-    };
-    let tool_block = build_tool_context_block(&filtered_map);
-
-    if *freehand {
-        let skill_guidance = filtered_map.get(SKILL_TOOL_NAME);
-        return assemble_freehand(session_id, cwd, history, tool_defs, skill_guidance, counter);
-    }
-
-    // Compose environment sections. The static section comes first: harness
-    // facts precede persona and project context. Builders returning an empty
-    // section are omitted entirely.
-    let env_sections = {
-        vec![
-            static_section(static_section_content.as_deref()),
-            persona_section(persona),
-            context_files_section(context_files),
-        ]
-        .into_iter()
-        .filter(|section| !section.is_empty())
-        .collect::<Vec<_>>()
-    };
+    let filtered_map: BTreeMap<String, ToolDefinition> = tool_defs
+        .iter()
+        .cloned()
+        .map(|def| (def.name.clone(), def))
+        .collect();
 
     // Split and normalize history before converting any partition. Tool loops
     // are selected as units so a pinned result cannot be separated from its call.
-    let (top_pins, bottom_pins, working_history) = split_history(history);
+    // A self-editing session keeps the whole run flat: pins have no meaning
+    // when the model owns the array.
+    let (top_pins, bottom_pins, working_history) = if *self_edit {
+        (Vec::new(), Vec::new(), history.clone())
+    } else {
+        split_history(history)
+    };
 
     // Convert pin entries to messages.
     let top_messages = entries_to_messages(&top_pins);
     let bottom_messages = entries_to_messages(&bottom_pins);
 
-    // Compose the system prompt in fixed section order. Empty sections are
-    // omitted entirely; the rest are joined with a blank line between them.
-    // Date and cwd are the harness-authored tail lines: a session that omits
-    // env chrome drops both, and with no content sections either the prompt
-    // is literally empty.
+    // The system prompt is the session's template rendered over the eight
+    // slots. A template that fails to render — a slot renamed, syntax
+    // broken mid-edit — falls back to the default template's source so a
+    // dispatch never dies on an edit; the error is logged with the slot name.
     let system_prompt = {
-        let mut system_parts: Vec<String> = Vec::new();
-        system_parts.extend(env_sections);
-        if let Some(block) = tool_block {
-            system_parts.push(block);
-        }
-        if !*bare_system_prompt {
-            system_parts.push(date_section());
-            system_parts.push(cwd_section(cwd));
-        }
-        SystemPrompt::new(system_parts.join("\n\n"))
+        let slots = crate::slots::build_slots(&crate::slots::SlotSources {
+            cwd,
+            static_section: static_section_content.as_deref(),
+            persona,
+            context_files,
+            filtered_tools: filtered_map,
+            skills: filtered,
+            loaded_skills,
+            bare_system_prompt: *bare_system_prompt,
+            self_edit: *self_edit,
+        });
+        let source = system_template_source
+            .as_deref()
+            .unwrap_or(DEFAULT_SYSTEM_TEMPLATE_SOURCE);
+        let text = match crate::render::render_system_prompt(source, &slots) {
+            Ok(text) => text,
+            Err(report) => {
+                let slot = report.downcast_ref::<crate::render::UnknownSlot>();
+                tracing::warn!(?slot, "system template failed to render; using the default");
+                crate::render::render_system_prompt(DEFAULT_SYSTEM_TEMPLATE_SOURCE, &slots)
+                    .unwrap_or_default()
+            }
+        };
+        SystemPrompt::new(text)
     };
 
     // Convert working history to messages. Bottom pins are inserted before
@@ -202,78 +184,13 @@ pub fn assemble(inputs: &AssemblyInputs, counter: &dyn TokenCounter) -> Assemble
     }
 }
 
-/// The Freehand system prompt as shipped in `res/prompts/freehand.md`, the
-/// same file the bundled catalogue installs into the user prompts dir.
-static FREEHAND_PROMPT: &str = include_str!(concat!(
+/// The default system template's source, compiled in as the fallback when a
+/// session's template cannot render. Installed into the user config dir by
+/// `jinn install`; the user's copy is what normally renders.
+pub(crate) static DEFAULT_SYSTEM_TEMPLATE_SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../res/prompts/freehand.md"
+    "/../../../res/system-templates/_behavioral.j2"
 ));
-
-/// The wire content-part type the prompt names for inserting an image.
-const FREEHAND_IMAGE_PART: &str = "image_url";
-
-/// The built-in tool whose guidance carries the skills list. Spelled here
-/// rather than imported: the assembly crate sits below the tools crate.
-const SKILL_TOOL_NAME: &str = "skill";
-
-/// Assembles a Freehand-mode prompt: the shipped descriptive text with its
-/// placeholders resolved, then — only when the `skill` tool survived the
-/// filter — that tool's guidance block, which carries the skills list. The
-/// tool definitions ride exactly as the session's filter and the provider
-/// gate left them. No static section, persona, context files, other tools'
-/// guidance, date, or cwd ride: those are the harness-authored sections a
-/// user cannot switch off, and the mode's whole claim is that none of them
-/// is decided for the model. The `skill` tool's guidance is the one block
-/// kept, because the list it carries is content the user enabled.
-///
-/// History is the whole in-context run — pins have no meaning when the
-/// model owns the array — converted the same way the behavioral path
-/// converts it.
-fn assemble_freehand(
-    session_id: &SessionId,
-    cwd: &MarkedPathBuf<Absolute>,
-    history: &[ChatEntry],
-    tool_defs: Vec<ToolDefinition>,
-    skill_guidance: Option<&ToolDefinition>,
-    counter: &dyn TokenCounter,
-) -> AssembledPrompt {
-    let transcript_path = cwd
-        .as_ref()
-        .join(jinn_llm_support::transcript_export::TRANSCRIPT_FILE_NAME);
-    let system_prompt = {
-        let text = FREEHAND_PROMPT
-            .replace("{transcript_path}", &transcript_path.to_string_lossy())
-            .replace("{image_part}", FREEHAND_IMAGE_PART);
-        let text = match skill_guidance {
-            Some(skill) if !skill.prompt_guidelines.is_empty() => format!(
-                "{}\n\n{}",
-                text.trim(),
-                tool_guidance_block(SKILL_TOOL_NAME, &skill.prompt_guidelines)
-            ),
-            _ => text.trim().to_owned(),
-        };
-        SystemPrompt::new(text)
-    };
-    // The whole in-context run, in order: a pinned entry is just an entry
-    // the model may prune like any other once the array is its own.
-    let messages = entries_to_messages(history);
-    let system_tokens = {
-        let system_text = u32::try_from(system_prompt.as_deref().map_or(0, |c| counter.count(c)))
-            .unwrap_or(u32::MAX);
-        let schema_tokens =
-            u32::try_from(tool_schema_tokens_seq(&tool_defs, counter)).unwrap_or(u32::MAX);
-        system_text.saturating_add(schema_tokens)
-    };
-    let estimated_tokens = count_messages(&messages, counter).saturating_add(system_tokens);
-    AssembledPrompt {
-        session_id: session_id.clone(),
-        system_prompt,
-        messages,
-        tool_definitions: tool_defs,
-        estimated_tokens,
-        system_tokens,
-    }
-}
 
 /// Splits history entries into TOP pins, BOTTOM pins, and working history.
 ///
@@ -1339,24 +1256,157 @@ mod tests {
                     .expect("bare-name join keeps the root absolute"),
                 content: "CONTEXT MARKER".to_owned(),
             }]);
-        state.write().active_session_mut().profile_mut().freehand = true;
+        {
+            let guard = state.read();
+            seed_shipped_templates(&guard);
+        }
+        state
+            .write()
+            .active_session_mut()
+            .profile_mut()
+            .system_template = "_freehand".to_owned();
         (state, session_id)
+    }
+
+    /// Puts the two shipped templates into the state's catalog cell, so a
+    /// session naming `_freehand` resolves to the real self-editing
+    /// template rather than falling back to the default.
+    pub(crate) fn seed_shipped_templates(state: &jinn_kernel::AppState) {
+        let slices = state.frontend.slices().expect("slices attached").clone();
+        let cell = slices
+            .reader::<jinn_system_templates_msg::SystemTemplates>(
+                &jinn_system_templates_msg::system_templates_slot(),
+            )
+            .expect("the catalog registers the template cell");
+        let behavioral = jinn_system_templates_msg::SystemTemplate {
+            name: "_behavioral".to_owned(),
+            source: DEFAULT_SYSTEM_TEMPLATE_SOURCE.to_owned(),
+            self_edit: false,
+        };
+        let freehand = jinn_system_templates_msg::SystemTemplate {
+            name: "_freehand".to_owned(),
+            source: include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../res/system-templates/_freehand.j2"
+            ))
+            .to_owned(),
+            self_edit: true,
+        };
+        cell.update(|slot| slot.replace_templates(vec![behavioral, freehand]));
+    }
+
+    /// Where the golden behavioral system prompt is captured, relative to
+    /// this crate. Written by [`capture_golden_behavioral_prompt`] under
+    /// `UPDATE_GOLDEN=1` while the legacy assembler still exists; read by the
+    /// template renderer's equality test afterwards.
+    pub(crate) const GOLDEN_BEHAVIORAL_PROMPT: &str = "tests/golden/behavioral_system_prompt.txt";
+
+    /// The date line the golden pins, substituted for the real one on both
+    /// sides of the comparison so the fixture is about bytes, not the clock.
+    pub(crate) const GOLDEN_DATE_LINE: &str = "Current date: <<GOLDEN_DATE>>";
+
+    /// A behavioral session with every prompt section present: static,
+    /// persona, context files, a tool with guidelines, and an enabled skill.
+    pub(crate) fn every_section_state() -> (State, SessionId) {
+        let (state, session_id) = state_with_history(vec![ChatEntry::user("run it")]);
+        {
+            let cell = state
+                .read()
+                .persona_selection()
+                .expect("persona cell attached");
+            let () = cell.update(|p| {
+                p.entries.push(jinn_slices::Persona {
+                    name: jinn_core_types::DEFAULT_PERSONA_NAME.to_owned(),
+                    description: "Test persona".to_owned(),
+                    body: "PERSONA MARKER".to_owned(),
+                    handoff_prompt: String::new(),
+                });
+            });
+        }
+        {
+            let cell = state.read().tool_registry().expect("tool cell attached");
+            cell.update(|r| {
+                r.global.insert("bash".to_owned(), make_tool("bash"));
+                r.global.insert("skill".to_owned(), make_skill_tool());
+            });
+        }
+        {
+            let mut guard = state.write();
+            let session = guard.active_session_mut();
+            session.set_discovered_static_section(Some("STATIC MARKER".to_owned()));
+            session.set_discovered_skills(vec![make_skill("test-skill")]);
+            session.set_discovered_context_files(vec![ContextFile {
+                path: jinn_testutil::volume_root()
+                    .join_all(["proj", "AGENTS.md"])
+                    .expect("bare-name join keeps the root absolute"),
+                content: "CONTEXT MARKER".to_owned(),
+            }]);
+        }
+        (state, session_id)
+    }
+
+    /// The system prompt with its date line replaced by the pinned marker.
+    pub(crate) fn with_pinned_date(system: &str) -> String {
+        system
+            .lines()
+            .map(|line| {
+                if line.starts_with("Current date: ") {
+                    GOLDEN_DATE_LINE.to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Captures the legacy assembler's behavioral system prompt to
+    /// [`GOLDEN_BEHAVIORAL_PROMPT`]. Run once with `UPDATE_GOLDEN=1`
+    /// before the legacy assembler is removed; it is a no-op otherwise.
+    #[rstest::rstest]
+    #[test]
+    fn capture_golden_behavioral_prompt() {
+        // Given a behavioral session with every section present.
+        let (state, session_id) = every_section_state();
+
+        // When assembling through the legacy path.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the exact bytes are recorded, so the template renderer can
+        // be held to them.
+        let pinned = with_pinned_date(&result.system_prompt.to_string());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN_BEHAVIORAL_PROMPT);
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::create_dir_all(path.parent().expect("fixture has a parent")).expect("mkdir");
+            std::fs::write(&path, &pinned).expect("write golden");
+        }
+        let recorded = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            pinned, recorded,
+            "golden drifted; re-run with UPDATE_GOLDEN=1 only if intended"
+        );
     }
 
     #[rstest::rstest]
     #[test]
-    fn freehand_prompt_is_the_shipped_text_with_the_transcript_path_resolved() {
-        // Given a Freehand session with every harness section present.
+    fn a_self_editing_session_gets_the_contract_and_no_identity() {
+        // Given a session on the self-editing template, with every harness
+        // section present on the state.
         let (state, session_id) = freehand_state_with_everything();
 
         // When assembling.
         let guard = state.read();
         let result = assemble_prompt(&guard, &session_id, &counter());
 
-        // Then the prompt is the shipped text, with the path resolved and
-        // no harness-authored section riding.
+        // Then the prompt is the contract with its path resolved, carries
+        // no identity sentence, and no harness-authored section rides.
         let system = result.system_prompt.to_string();
-        assert!(system.starts_with("You are a coding agent."));
+        assert!(
+            system.starts_with("You run inside a minimal framework"),
+            "{system}"
+        );
+        assert!(!system.contains("coding agent"), "{system}");
         assert!(!system.contains("{transcript_path}"));
         assert!(!system.contains("{image_part}"));
         assert!(system.contains("add it as image_url to "));
@@ -1364,7 +1414,93 @@ mod tests {
         assert!(!system.contains("STATIC MARKER"));
         assert!(!system.contains("PERSONA MARKER"));
         assert!(!system.contains("CONTEXT MARKER"));
-        assert!(!system.contains("Tool guidelines"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_self_editing_session_renders_the_contract_and_nothing_else() {
+        // Given a self-editing session with every harness section present
+        // and no `skill` tool registered.
+        let (state, session_id) = freehand_state_with_everything();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the prompt is exactly the shipped contract — no skills slot,
+        // since the tool it hangs on is absent, and nothing else.
+        let system = result.system_prompt.to_string();
+        let contract = crate::self_edit_contract::self_edit_contract(guard.active_session().cwd())
+            .expect("the fixture cwd yields a transcript path");
+        assert_eq!(system, contract.trim_end().to_owned());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_self_editing_session_with_the_skill_tool_renders_the_contract_then_skills() {
+        // Given a self-editing session with the `skill` tool registered and
+        // a discovered skill.
+        let (state, session_id) = freehand_state_with_everything();
+        {
+            let cell = state.read().tool_registry().expect("tool cell attached");
+            cell.update(|r| {
+                r.global.insert("skill".to_owned(), make_skill_tool());
+            });
+        }
+        state
+            .write()
+            .active_session_mut()
+            .set_discovered_skills(vec![make_skill("test-skill")]);
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then the prompt is the contract, one blank line, then the skills.
+        let system = result.system_prompt.to_string();
+        let contract = crate::self_edit_contract::self_edit_contract(guard.active_session().cwd())
+            .expect("the fixture cwd yields a transcript path");
+        let contract = contract.trim_end();
+        let after = system
+            .strip_prefix(contract)
+            .unwrap_or_else(|| panic!("the prompt does not start with the contract: {system}"));
+        assert!(
+            after.starts_with("\n\n<tool_guidance name=\"skill\">"),
+            "exactly one blank line between the contract and the skills slot: {after:?}"
+        );
+        assert!(
+            after.contains("<available_skills>"),
+            "the catalog rides the slot: {after}"
+        );
+        assert!(!after.contains("<tool_guidance name=\"bash\">"), "{after}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_self_editing_session_emits_no_reserved_arguments_footer() {
+        // Given a self-editing session whose `bash` has guidelines.
+        let (state, session_id) = freehand_state_with_everything();
+        {
+            let cell = state.read().tool_registry().expect("tool cell attached");
+            cell.update(|r| {
+                r.global.insert(
+                    "bash".to_owned(),
+                    ToolDefinition {
+                        prompt_guidelines: vec!["BASH GUIDANCE MARKER".to_owned()],
+                        ..make_tool("bash")
+                    },
+                );
+            });
+        }
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then neither bash's guidance nor the footer rides.
+        let system = result.system_prompt.to_string();
+        assert!(!system.contains("BASH GUIDANCE MARKER"), "{system}");
+        assert!(!system.contains("Reserved tool-call arguments"), "{system}");
     }
 
     #[rstest::rstest]
@@ -1597,7 +1733,10 @@ mod tests {
         let block_at = system
             .find("<tool_guidance name=\"skill\">")
             .expect("skill block");
-        assert!(system.starts_with("You are a coding agent."), "{system}");
+        assert!(
+            system.starts_with("You run inside a minimal framework"),
+            "{system}"
+        );
         assert!(system.contains("<available_skills>"), "{system}");
         assert!(system.contains("<name>demo</name>"), "{system}");
         assert_eq!(system.matches("<tool_guidance").count(), 1, "{system}");
@@ -1677,7 +1816,10 @@ mod tests {
         let system = result.system_prompt.to_string();
         assert!(!system.contains("<tool_guidance"), "{system}");
         assert!(!system.contains("BASH GUIDANCE MARKER"), "{system}");
-        assert!(system.starts_with("You are a coding agent."), "{system}");
+        assert!(
+            system.starts_with("You run inside a minimal framework"),
+            "{system}"
+        );
     }
 
     #[rstest::rstest]

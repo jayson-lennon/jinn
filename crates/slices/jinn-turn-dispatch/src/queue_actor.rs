@@ -343,21 +343,22 @@ impl QueueActor {
         model: Option<&str>,
     ) {
         let registry = self.services.provider_registry.clone();
+        // Read fresh at every dispatch from the template cell, so a template
+        // switch lands on the next request.
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
         let staged = self.state.with_session(|view| {
             let session = view.session.map().get(session_id)?;
-            let (freehand, history, cwd) = {
-                let profile = session.profile();
-                (
-                    profile.freehand,
-                    session.history().to_vec(),
-                    session.cwd().clone(),
-                )
+            let (self_edit, history, cwd) = {
+                let history = session.history().to_vec();
+                let cwd = session.cwd().clone();
+                (self_edit, history, cwd)
             };
             match stage_transcript(
                 &history,
                 &assembled.messages,
                 &cwd,
-                freehand,
+                self_edit,
                 model,
                 &registry,
             ) {

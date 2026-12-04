@@ -789,10 +789,12 @@ async fn the_session_preview_leaves_the_cursor_row_readable_on_a_small_terminal(
     );
     // And the cursor really is in the band the popup cannot be drawn in, so
     // this is measuring the fix rather than a geometry the bug never affected.
+    // The threshold is the popup's own: its shortest height plus the gap.
+    let needs_above = jinn_sidebar::sections::sessions::preview::popup_needs_rows_above();
     assert!(
-        selected_rows[0] < 7,
+        selected_rows[0] < needs_above,
         "this test is meant to place the cursor where the popup has no room \
-         above it, but the band landed on row {}",
+         above it ({needs_above} rows), but the band landed on row {}",
         selected_rows[0]
     );
 }

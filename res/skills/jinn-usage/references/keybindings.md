@@ -59,8 +59,6 @@ Context (see `context-management.md`):
 | `r`   | Reset the selected entry to default context handling                    |
 | `gci` | Isolate: force-include the selected entry's tool loop, exclude the rest |
 | `gcp` | Edit the auto-pruner accumulation token threshold                       |
-| `gmf` | Switch this session to Freehand mode (the model curates its own context) |
-| `gmb` | Switch this session back to behavioral mode                              |
 | `gs`  | Open this session's transcript snapshot picker (sessions with snapshots show `☐` before the title) |
 | `e`   | Expand / collapse the selected tool entry                               |
 | `h`   | Toggle visibility of excluded (collapsed) blocks                        |
@@ -98,6 +96,7 @@ Misc:
 | `<leader>sm` | Model/provider picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>ss` | Session browser                  |
 | `<leader>se` | Persona picker (`<enter>` session, `<c-enter>` seed+session) |
+| `<leader>sY` | System template picker (`<enter>` switches this session) |
 | `<leader>st` | Tool toggle picker               |
 | `<leader>sk` | Skill picker                     |
 | `<leader>sM` | MCP server picker/inspector      |
@@ -151,6 +150,12 @@ Sessions. Common to every section:
 | `<c-w>`           | Enter sidebar resize mode (`h`/`l` widen/narrow, `<esc>`/`<c-c>` done) |
 | `q`, `?`          | Quit / which-key                                               |
 | `<M-t>`           | Toggle the terminal overlay                                    |
+
+### System Template section (see `context-management.md`)
+
+| Key | Action                           |
+| --- | -------------------------------- |
+| `c`  | Open the system template picker |
 
 ### Persona section
 

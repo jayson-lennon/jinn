@@ -76,7 +76,7 @@ pub fn register_all_cells(slices: &Slices) {
 /// The `jinn-slices` infrastructure slots are not counted: they are
 /// registered lazily by the first caller that resolves one, and a harness
 /// that never renders never creates them.
-const EXPECTED_CELL_COUNT: usize = 52;
+const EXPECTED_CELL_COUNT: usize = 54;
 
 // ── The catalog ─────────────────────────────────────────────────────
 //
@@ -434,6 +434,22 @@ fn register_catalog(slices: &Slices) -> usize {
         count,
         jinn_token_count_msg::token_cache_slot(),
         jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::new()
+    );
+
+    // jinn-system-templates — the template catalog and its picker. The
+    // catalog must be minted before the session actor and the assembler
+    // resolve it; the picker before the picker slice activates.
+    register!(
+        slices,
+        count,
+        jinn_system_templates_msg::system_templates_slot(),
+        jinn_system_templates_msg::SystemTemplates::default()
+    );
+    register!(
+        slices,
+        count,
+        jinn_system_templates_msg::system_template_picker_slot(),
+        jinn_system_templates_msg::SystemTemplatePickerState::default()
     );
 
     // jinn-tools — the tool registry, both pickers, and the per-session

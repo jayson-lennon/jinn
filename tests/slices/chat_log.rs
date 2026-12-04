@@ -101,8 +101,6 @@ fn event_paths() -> Vec<(String, Vec<KeyEvent>)> {
         ("F".into(), vec![plain('F')]),
         ("y".into(), vec![plain('y')]),
         ("gci".into(), vec![plain('g'), plain('c'), plain('i')]),
-        ("gmf".into(), vec![plain('g'), plain('m'), plain('f')]),
-        ("gmb".into(), vec![plain('g'), plain('m'), plain('b')]),
         ("]c".into(), vec![plain(']'), plain('c')]),
         ("[c".into(), vec![plain('['), plain('c')]),
         ("]u".into(), vec![plain(']'), plain('u')]),

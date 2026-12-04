@@ -45,7 +45,11 @@ pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> Assemb
         context_files: session.discovered_context_files().to_vec(),
         static_section: session.discovered_static_section().map(str::to_owned),
         bare_system_prompt: session.is_bare_system_prompt(),
-        freehand: session.profile().freehand,
+        system_template_source: crate::inputs::system_template_source(
+            state,
+            &session.profile().system_template,
+        ),
+        self_edit: crate::inputs::session_self_edits(state, &session.profile().system_template),
     }
 }
 

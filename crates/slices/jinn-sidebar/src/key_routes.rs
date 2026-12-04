@@ -112,6 +112,7 @@ fn row(
 /// Attaches the sidebar's keybind rows onto the shared route table.
 /// Called once from the slice's `activate()`.
 pub fn attach_sidebar_rows(routes: &KeyRoutes) {
+    let system_template = jinn_sidebar_msg::SidebarSectionId::SystemTemplate.scope_id();
     let persona = jinn_sidebar_msg::SidebarSectionId::Persona.scope_id();
     let pins_scope = jinn_sidebar_msg::SidebarSectionId::Pins.scope_id();
     let bot_scope = jinn_sidebar_msg::SidebarSectionId::Bot.scope_id();
@@ -121,6 +122,7 @@ pub fn attach_sidebar_rows(routes: &KeyRoutes) {
     let library_scope = jinn_sidebar_msg::SidebarSectionId::Library.scope_id();
     let resize = resize_scope();
     let sections = [
+        system_template.clone(),
         persona.clone(),
         pins_scope.clone(),
         bot_scope.clone(),
@@ -130,6 +132,7 @@ pub fn attach_sidebar_rows(routes: &KeyRoutes) {
         library_scope.clone(),
     ];
     attach_shared_base_rows(routes, &sections);
+    attach_system_template_rows(routes, system_template);
     attach_persona_rows(routes, persona);
     attach_pins_rows(routes, &pins_scope);
     attach_sessions_rows(routes, &sessions_scope);
@@ -245,6 +248,18 @@ fn attach_shared_base_rows(routes: &KeyRoutes, sections: &[jinn_slices::SliceSco
             }),
         ));
     }
+}
+
+/// The system-template section's one row: opening the template picker.
+fn attach_system_template_rows(routes: &KeyRoutes, system_template: jinn_slices::SliceScopeId) {
+    routes.attach(row(
+        "system-template-edit",
+        system_template,
+        "c",
+        "general",
+        "change system template",
+        sync(super::sections::system_template_section::handle_sidebar_system_template_edit),
+    ));
 }
 
 /// The persona section's one row: opening the persona picker.

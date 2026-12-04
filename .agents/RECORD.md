@@ -92,7 +92,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) jinn uses `session_search` and `session_fetch` tools for cross-session recall.
 - (context) jinn carries planning state in pinned plan files.
 - (context) A forced system-prompt override replaces all generated system sections; Freehand mode instead drops only harness-authored sections. BECAUSE: a user-enabled skill is the user's decision, not harness chrome.
-- (freehand) Each session carries a persisted Freehand flag, toggled by `gmf` and `gmb` with a status hint. BECAUSE: the mode changes prompt, shell, transcript, and adoption per session, not per instance.
+- (freehand) A session self-edits when its selected system template renders the self-edit slot, derived on every read. BECAUSE: a stored mode is a second source of truth beside the template.
 - (freehand) A Freehand dispatch writes the assembled history to `transcript.json` before the provider request. BECAUSE: the model must see its own pending tool call in the file it edits mid-command.
 - (freehand) A non-append transcript edit is preceded by a snapshot of the pre-edit history. BECAUSE: an adopted edit overwrites history, and the model must not be able to cover its tracks.
 - (session) A transcript snapshot is a child session of origin `SelfEdit`, hidden from listings and read-only. BECAUSE: it must be openable to read without flooding the sidebar or being continued in place.
@@ -105,11 +105,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) The status footer is a projection-time decoration, never a chat entry. BECAUSE: a persisted user entry survives into later requests and inflates the turn count.
 - (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.
 - (freehand) A malformed transcript edit, or one the provider rejects, reverts history and surfaces an `Error` entry the model reads. BECAUSE: one bad edit must not end a run, and a rejection the model cannot see is not feedback.
-- (freehand) A Freehand system prompt is the descriptive runtime text plus only user-enabled skills and tools. BECAUSE: harness-injected context is the cage the paper removes, but a user-enabled skill is the user's decision.
-- (freehand) Freehand keeps the `skill` tool's guidance block and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
+- (freehand) A self-editing session's prompt carries only the self-edit contract and user-enabled skills. BECAUSE: harness-injected context is the cage the paper removes, and identity is the persona's job.
+- (freehand) A self-editing session keeps the skill tool's guidance and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
+- (freehand) Switching to a template without self-edit reverts a pending edit and removes the transcript file. BECAUSE: a pending edit has no acceptance path once the contract is gone.
 - (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
-- (context) Context assembly builds the system prompt from ordered per-section builders, omitting empty sections.
+- (context) Context assembly renders the system prompt from a template over optional string slots. BECAUSE: toggles are absent slots, not code branches, so one template serves every configuration.
+- (context) The assembly template context is exactly nine optional string slots. BECAUSE: a template can only arrange sections when there is no state to compute over.
+- (context) Each session persists its system template name and no mode. BECAUSE: the template alone decides what rides in the prompt and whether the session self-edits.
+- (context) System templates are user-editable files in the config dir. BECAUSE: user edits must win, which the installer's reconcile rule already guarantees.
 - (context) The assembled system prompt travels as an explicit field through dispatch and provider requests.
 - (context) Message array carries only chat history, and provider request builders never extract content from it.
 - (context) System-kind chat entries ride in context as `[System]`-prefixed `User` messages in order when pinned or forced-included, never in system prompt.
@@ -259,6 +263,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) Project skills override same-named global skills, the discovery walk collects ancestors least-local-first, most-local-wins is a later-overwrites-earlier pass.
 - (skills) Agent skills are discovered from `~/.agents/skills/*/SKILL.md` and `.agents/skills/*/SKILL.md`.
 - (skills) Project skills override global skills, most-local-wins.
+- (skills) The skills prompt slot exists only when the skill tool is in the request. BECAUSE: a catalog with no tool to load from is an unactionable list.
 - (skills) Prompt templates are markdown files with `+++` TOML frontmatter.
 - (skills) `#name` tokens in user text expand to a prompt template body.
 - (skills) Skill scanning discovers an ancestor project skill from a nested cwd.

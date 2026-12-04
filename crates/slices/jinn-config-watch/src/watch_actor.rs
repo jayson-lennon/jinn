@@ -476,6 +476,7 @@ fn resource_dirs_from_services(services: &Services) -> Vec<MarkedPathBuf<Absolut
         services.paths.prompts_dir(),
         services.paths.skills_dir(),
         services.paths.workflows_dir(),
+        services.paths.system_templates_dir(),
     ]
 }
 

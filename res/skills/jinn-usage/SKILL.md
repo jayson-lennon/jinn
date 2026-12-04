@@ -29,7 +29,7 @@ page onto the same sessions — so most features have a TUI and a web way.
    session row or on a message, the persona name or context figure in the
    status bar, the session dash, a push notification or the **Notifications**
    menu item, or its **Skills**, **Persona**, **Tools**, or **MCP servers**
-   modal; and an ask about using jinn **on a phone or away from the
+   modal, the **System Template** row at the top of the sidebar, and an ask about using jinn **on a phone or away from the
    terminal** — the web UI is that surface and its composer is where you
    reply; Discord is the alternative when the alerting must come from a
    chat app —)

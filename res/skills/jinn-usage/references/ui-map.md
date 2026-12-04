@@ -253,7 +253,7 @@ fixed column drawn here, and the `#` button goes away.
 | "Working…" / queue count / session kind | Streaming indicator row |
 | Which OpenRouter endpoint a session uses / the model's seeded endpoint | The endpoint picker (`<leader>sE`): `★` is the seed, `●` is this session's route; its status line names both (`Seed:`, `Session:`) |
 | Which model / persona / reasoning effort / decision model is the seed, and which this session uses | That picker (`<leader>sm`, `se`, `sr`, `sd`): `★` is the seed, `●` is this session's value; its status line names both (`Seed:`, `Session:`). The model market (`<leader>so`) marks the same two in its MODEL column |
-| Yank / hint messages ("yanked …"), including the "Freehand mode" / "behavioral mode" hint after `gmf` / `gmb` | Status bar, line 2 right side |
+| Yank / hint messages ("yanked …") | Status bar, line 2 right side |
 | Token-density strip / the `>` arrow | Minimap column |
 | The colored vertical line | Border column (focus accent) |
 | Pinned entries / isolate / audit | Chat log (selection) + Pins sidebar section + audit popup; on the web UI, a 📌 at the entry's left edge and the entry's `⋮` → Pin |

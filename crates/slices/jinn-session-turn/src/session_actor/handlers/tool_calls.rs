@@ -343,9 +343,11 @@ impl SessionPersistenceActor {
     /// dispatch reads `turn 2`.
     fn freehand_footer(&self, session_id: &jinn_core_types::SessionId) -> Option<String> {
         let registry = self.services.provider_registry.clone();
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
-            if !super::transcript::transcript_active(session, &registry) {
+            if !super::transcript::transcript_active(self_edit, session, &registry) {
                 return None;
             }
             let ledger = session.token_ledger();
@@ -369,22 +371,24 @@ impl SessionPersistenceActor {
         model: Option<&str>,
     ) {
         let registry = self.services.provider_registry.clone();
+        // Read fresh at every dispatch from the template cell — the one
+        // place the decision is made, so a template switch lands on the
+        // next request and never a turn later.
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
             let staged = {
-                let (freehand, history, cwd) = {
-                    let profile = session.profile();
-                    (
-                        profile.freehand,
-                        session.history().to_vec(),
-                        session.cwd().clone(),
-                    )
+                let (self_edit, history, cwd) = {
+                    let history = session.history().to_vec();
+                    let cwd = session.cwd().clone();
+                    (self_edit, history, cwd)
                 };
                 match stage_transcript(
                     &history,
                     &assembled.messages,
                     &cwd,
-                    freehand,
+                    self_edit,
                     model,
                     &registry,
                 ) {

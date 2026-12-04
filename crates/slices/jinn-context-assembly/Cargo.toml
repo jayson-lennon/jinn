@@ -28,6 +28,10 @@ serde_json = { workspace = true }
 error-stack = { workspace = true }
 marked-path = { workspace = true }
 tokio = { workspace = true }
+minijinja = { workspace = true }
+wherror = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
+derive_more = { workspace = true }
 
 [dev-dependencies]
 jinn-testutil = { workspace = true }

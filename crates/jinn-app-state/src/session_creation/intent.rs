@@ -14,7 +14,7 @@
 
 use crate::app_state::AppState;
 use jinn_config::ConfigLayer;
-use jinn_core_types::{SessionId, SessionProfile};
+use jinn_core_types::{DEFAULT_SYSTEM_TEMPLATE, SessionId, SessionProfile};
 use jinn_preferences_config::schemas::SessionLifecycle;
 use jinn_session_lifecycle_msg::CommandTemplate;
 use jinn_session_lifecycle_msg::command::{RunSessionSetup, RunSessionTeardown};
@@ -73,7 +73,7 @@ pub fn handle_session_lifecycle_setup(
         seed.tool_filter.clone(),
         seed.skill_filter.clone(),
         reasoning_effort,
-        false,
+        DEFAULT_SYSTEM_TEMPLATE.to_owned(),
     ));
     new_session.set_enabled_mcp_servers(seed.enabled_mcp.clone());
     let new_id = new_session.session_id().clone();

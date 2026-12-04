@@ -39,6 +39,9 @@ pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> Assemb
         .filter(|def| bot_sees_tool(session.is_bot, session.bot_has_parent, def))
         .collect();
 
+    let system_template_source = system_template_source(state, &session.system_template);
+    let self_edit = session_self_edits(state, &session.system_template);
+
     AssemblyInputs {
         session_id: session.session_id,
         cwd: session.cwd,
@@ -53,8 +56,39 @@ pub fn build_assembly_inputs(state: &AppState, session_id: &SessionId) -> Assemb
         context_files: session.context_files,
         static_section: session.static_section,
         bare_system_prompt: session.bare_system_prompt,
-        freehand: session.freehand,
+        system_template_source,
+        self_edit,
     }
+}
+
+/// The source of a session's system template, resolved through the
+/// template cell while the state guard is held: the selected template, or
+/// the default when that one is missing.
+pub(crate) fn system_template_source(state: &AppState, template_name: &str) -> Option<String> {
+    resolved_template(state, template_name).map(|t| t.source)
+}
+
+/// Whether the session on template `template_name` self-edits, derived
+/// from the template cell: the selection resolved the same way every
+/// reader resolves it, so a template edited on disk is honored at the very
+/// next dispatch. Nothing stores the answer beyond this capture.
+pub(crate) fn session_self_edits(state: &AppState, template_name: &str) -> bool {
+    resolved_template(state, template_name).is_some_and(|t| t.self_edit)
+}
+
+/// The template a selection resolves to through the cell: the named one,
+/// else the default. `None` only when the cell is absent or the catalog
+/// holds neither.
+fn resolved_template(
+    state: &AppState,
+    template_name: &str,
+) -> Option<jinn_system_templates_msg::SystemTemplate> {
+    let cell = state.frontend.slices().and_then(|slices| {
+        slices.reader::<jinn_system_templates_msg::SystemTemplates>(
+            &jinn_system_templates_msg::system_templates_slot(),
+        )
+    })?;
+    cell.read().resolve(template_name).cloned()
 }
 
 #[cfg(test)]

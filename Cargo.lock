@@ -3521,6 +3521,7 @@ dependencies = [
  "jinn-stream-rule-picker-msg",
  "jinn-stream-rules",
  "jinn-stream-rules-msg",
+ "jinn-system-templates",
  "jinn-term",
  "jinn-term-msg",
  "jinn-testutil",
@@ -3846,6 +3847,7 @@ dependencies = [
  "jinn-slices",
  "jinn-status-bar-msg",
  "jinn-stream-rule-picker-msg",
+ "jinn-system-templates-msg",
  "jinn-term-msg",
  "jinn-theme-msg",
  "jinn-token-count-msg",
@@ -3923,7 +3925,6 @@ dependencies = [
  "jinn-sidebar-msg",
  "jinn-skills-msg",
  "jinn-slices",
- "jinn-status-bar-msg",
  "jinn-testutil",
  "jinn-theme",
  "jinn-tools-msg",
@@ -4089,6 +4090,7 @@ dependencies = [
 name = "jinn-context-assembly"
 version = "1.38.0"
 dependencies = [
+ "derive_more",
  "error-stack",
  "jinn-bot-msg",
  "jinn-config",
@@ -4107,15 +4109,18 @@ dependencies = [
  "jinn-skills",
  "jinn-skills-msg",
  "jinn-slices",
+ "jinn-system-templates-msg",
  "jinn-testutil",
  "jinn-tools-msg",
  "marked-path",
+ "minijinja",
  "rstest",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "trouper",
+ "wherror",
 ]
 
 [[package]]
@@ -5548,6 +5553,8 @@ dependencies = [
  "jinn-session-store-msg",
  "jinn-skills-msg",
  "jinn-slices",
+ "jinn-system-templates",
+ "jinn-system-templates-msg",
  "jinn-testutil",
  "jinn-token-count-msg",
  "jinn-tools-msg",
@@ -5596,6 +5603,7 @@ dependencies = [
  "jinn-skills",
  "jinn-slices",
  "jinn-status-bar",
+ "jinn-system-templates-msg",
  "jinn-term",
  "jinn-term-msg",
  "jinn-testutil",
@@ -5838,6 +5846,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "jinn-system-templates"
+version = "1.38.0"
+dependencies = [
+ "error-stack",
+ "jinn-app-state",
+ "jinn-boot-msg",
+ "jinn-cell-catalog",
+ "jinn-context-assembly",
+ "jinn-core-types",
+ "jinn-kernel",
+ "jinn-picker",
+ "jinn-preferences-config",
+ "jinn-selection-widget",
+ "jinn-session-history-msg",
+ "jinn-session-state",
+ "jinn-slices",
+ "jinn-system-templates-msg",
+ "jinn-testutil",
+ "jinn-theme",
+ "marked-path",
+ "ratatui",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "trouper",
+ "wherror",
+]
+
+[[package]]
+name = "jinn-system-templates-msg"
+version = "1.38.0"
+dependencies = [
+ "jinn-core-types",
+ "jinn-picker",
+ "jinn-selection-widget",
+ "jinn-slices",
+ "jinn-theme",
+ "ratatui",
+ "rstest",
+ "serde",
+ "trouper",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "jinn-term"
 version = "1.38.0"
 dependencies = [
@@ -6045,6 +6099,7 @@ dependencies = [
  "jinn-skills-msg",
  "jinn-slices",
  "jinn-stream-rules",
+ "jinn-system-templates",
  "jinn-term-msg",
  "jinn-testutil",
  "jinn-theme",
@@ -6164,6 +6219,7 @@ dependencies = [
  "jinn-session-store-msg",
  "jinn-session-turn",
  "jinn-slices",
+ "jinn-system-templates",
  "jinn-testutil",
  "jinn-token-count-msg",
  "jinn-turn-dispatch-msg",
@@ -6820,6 +6876,15 @@ dependencies = [
  "smallvec",
  "tagptr",
  "triomphe",
+]
+
+[[package]]
+name = "minijinja"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

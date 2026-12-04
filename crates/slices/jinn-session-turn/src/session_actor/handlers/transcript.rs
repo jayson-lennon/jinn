@@ -76,9 +76,13 @@ impl SessionPersistenceActor {
     /// The snapshot is built under the lock and written outside it, so the
     /// store's I/O never holds the session map.
     pub(in crate::session_actor) async fn adopt_transcript_edit(&self, session_id: &SessionId) {
+        // Derived before the lock is taken: the answer is read from the
+        // template cell, and is fresh for this continuation.
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
         let staged = self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
-            if !transcript_active(session, &self.services.provider_registry) {
+            if !transcript_active(self_edit, session, &self.services.provider_registry) {
                 return None;
             }
             let path = transcript_path(session.cwd()).ok();
@@ -229,14 +233,18 @@ impl Plan {
 }
 
 /// Whether adoption applies to this session right now.
+///
+/// `self_edit` is the caller's on-demand answer for the session — the
+/// template's, derived fresh each call, never a stored flag.
 pub(super) fn transcript_active(
+    self_edit: bool,
     session: &ChatSessionState,
     registry: &jinn_kernel::ProviderRegistryService,
 ) -> bool {
-    let profile = session.profile();
-    if !profile.freehand {
+    if !self_edit {
         return false;
     }
+    let profile = session.profile();
     let model = match &profile.model {
         jinn_core_types::ModelSelection::Single(model) => Some(model.clone()),
         jinn_core_types::ModelSelection::Alloy { models, .. } => models.first().cloned(),
@@ -375,9 +383,42 @@ mod tests {
         let dir = jinn_testutil::tempdir();
         let state = actor.state.clone();
         let session_id = state.read().session.active_session_id().clone();
+        // The catalog decides whether the session self-edits, so the fixture
+        // seeds both shipped templates and names one per `freehand`.
+        {
+            let slices = state
+                .read()
+                .frontend
+                .slices()
+                .expect("slices attached")
+                .clone();
+            let cell = slices
+                .reader::<jinn_system_templates_msg::SystemTemplates>(
+                    &jinn_system_templates_msg::system_templates_slot(),
+                )
+                .expect("the catalog registers the template cell");
+            cell.update(|slot| {
+                slot.replace_templates(vec![
+                    jinn_system_templates_msg::SystemTemplate {
+                        name: jinn_system_templates::DEFAULT_SYSTEM_TEMPLATE.to_owned(),
+                        source: String::new(),
+                        self_edit: false,
+                    },
+                    jinn_system_templates_msg::SystemTemplate {
+                        name: "_freehand".to_owned(),
+                        source: String::new(),
+                        self_edit: true,
+                    },
+                ]);
+            });
+        }
         state.with_session(|view| {
             let session = view.session.map().get_or_create(&session_id);
-            session.profile_mut().freehand = freehand;
+            session.profile_mut().system_template = if freehand {
+                "_freehand".to_owned()
+            } else {
+                jinn_system_templates::DEFAULT_SYSTEM_TEMPLATE.to_owned()
+            };
             session.profile_mut().model =
                 jinn_core_types::ModelSelection::Single(format!("test/{model}"));
             session.set_cwd(dir.path.clone());

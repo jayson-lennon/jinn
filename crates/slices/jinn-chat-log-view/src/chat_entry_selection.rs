@@ -6,7 +6,6 @@
 //! action lands in this module. The kernel holds no chat-log intent
 //! variant and names nothing below.
 
-pub mod freehand;
 pub mod ignore_sweep;
 pub mod intent;
 pub mod isolate;

@@ -84,11 +84,22 @@ pub fn build_tool_context_block(tools: &BTreeMap<String, ToolDefinition>) -> Opt
     }
 
     let mut block = blocks.join("\n\n");
-    block.push_str("\n\nReserved tool-call arguments:\n");
+    block.push_str("\n\n");
+    block.push_str(&reserved_arguments_block());
+    Some(block)
+}
+
+/// The reserved-argument conventions as their own block: a heading and one
+/// bullet per argument, trailing newline included. The same bytes the full
+/// tool context appends after its guidance blocks, so a caller that renders
+/// guidance elsewhere still emits the footer exactly as the full block would.
+#[must_use]
+pub fn reserved_arguments_block() -> String {
+    let mut block = String::from("Reserved tool-call arguments:\n");
     for line in reserved_argument_lines() {
         let _ = std::fmt::Write::write_fmt(&mut block, format_args!("- {line}\n"));
     }
-    Some(block)
+    block
 }
 
 /// One tool's guidelines wrapped in their `<tool_guidance>` block.

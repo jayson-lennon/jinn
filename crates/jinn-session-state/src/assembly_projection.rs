@@ -43,11 +43,13 @@ pub struct AssemblySessionProjection {
     /// `None` renders no section.
     pub static_section: Option<String>,
     /// Whether the assembled prompt omits the harness-authored tail lines
-    /// (date, cwd). Persisted with the session.
+    /// (date, cwd). Persisted with the session; the input builders turn it
+    /// into an empty slot rather than passing a flag onward.
     pub bare_system_prompt: bool,
-    /// `true` when the session runs in Freehand mode. Persisted with the
-    /// session; read by the assembly input builders.
-    pub freehand: bool,
+    /// The name of the system template the session renders, by file stem.
+    /// Resolved to source by the assembly input builders, which can reach
+    /// the template cell.
+    pub system_template: String,
 
     /// Whether this session is a bot, which decides whether it is
     /// offered the bot-only tools.
@@ -75,7 +77,7 @@ impl AssemblySessionProjection {
             context_files: session.discovered_context_files().to_vec(),
             static_section: session.discovered_static_section().map(str::to_owned),
             bare_system_prompt: session.is_bare_system_prompt(),
-            freehand: session.profile().freehand,
+            system_template: session.profile().system_template.clone(),
             is_bot: session.is_bot(),
             bot_has_parent: session.parent_session().is_some(),
         }

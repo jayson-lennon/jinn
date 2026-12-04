@@ -173,12 +173,51 @@ completed tool **result** of a pinned loop, and one row per tool call still
 missing its result. Pin a saved plan or a skill load and the loop
 contributes one row; pin state still applies to the whole loop.
 
-## Freehand mode: `gmf` / `gmb`
+## System templates
 
-Freehand mode turns context management over to the model, per session.
-Press `gmf` to switch the active session into it and `gmb` to switch back;
-the status bar shows a transient "Freehand mode" / "behavioral mode" hint
-on each switch, and the choice is saved with the session.
+The system prompt is a template, and each session names the one it renders.
+The **System Template** section sits at the very top of the sidebar with one
+row — the active session's template. Press `c` there (or `<leader>sY` from
+anywhere) to open the picker; `<enter>` switches the session to the
+highlighted template and the choice is saved with the session.
+
+jinn ships two, in `system-templates/` under your config directory, and they
+are yours to edit or extend: a file you add there appears in the picker at
+once (the directory is watched live), and `jinn install` never overwrites a
+template you have changed. A session whose template was deleted falls back
+to `_behavioral`, which the sidebar shows.
+
+- **`_behavioral`** — the default: your `_static.md`, the persona, project
+  context files, tool guidance, the skills list, the reserved-argument
+  conventions, the date, and the working directory, in that order.
+- **`_freehand`** — only the transcript contract and, when the `skill` tool
+  is enabled, the skills list. No persona, project context, other tools'
+  guidance, date, or working directory.
+
+A template is a [minijinja](https://docs.rs/minijinja) file over nine
+optional sections — `static_section`, `self_edit`, `persona`,
+`context_files`, `tool_guidance`, `skills`, `reserved_arguments`, `date`,
+`cwd` — and nothing else. A section is either present or absent, so
+`{% if persona %}{{ persona }}{% endif %}` is the whole of the control flow
+a template needs; a section that is absent leaves no gap. No filters,
+functions, or loops are available, and a section name that is misspelt
+fails the render rather than quietly coming out empty. The blank line
+between two sections belongs inside the `{% if %}` block after its section,
+so it disappears with it.
+
+**Self-editing follows the template.** There is no Freehand mode to switch
+on: a session self-edits when its template contains the `self_edit`
+section, and stops the moment you move it to one that does not — on the
+very next request, even in the middle of a tool loop. `_behavioral` does
+not carry it; `_freehand` does. Switching a session away from a template
+that self-edits while an edit is pending restores the pre-edit history,
+deletes `transcript.json`, and tells the model so in an error entry.
+
+## Freehand mode
+
+Freehand mode turns context management over to the model, per session. Put
+a session on the `_freehand` template to enter it and on `_behavioral` to
+leave it (see "System templates" above).
 
 In Freehand mode jinn:
 

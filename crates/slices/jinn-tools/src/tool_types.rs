@@ -204,17 +204,15 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// Whether the calling session runs in Freehand mode, read from its
-    /// profile. `false` when no state or session is bound — the behavioral
-    /// default every tool already assumes.
+    /// Whether the calling session self-edits: its system template renders
+    /// the self-edit slot. `false` when no state or session is bound — the
+    /// behavioral default every tool already assumes.
     #[must_use]
-    pub fn session_is_freehand(&self) -> bool {
+    pub fn session_self_edits(&self) -> bool {
         self.state.as_ref().is_some_and(|state| {
-            let guard = state.read();
-            self.session_id
-                .as_ref()
-                .and_then(|id| guard.session.get(id))
-                .is_some_and(|session| session.profile().freehand)
+            self.session_id.as_ref().is_some_and(|id| {
+                jinn_system_templates::session::session_self_edits_locked(state, id)
+            })
         })
     }
 }

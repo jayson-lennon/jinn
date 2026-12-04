@@ -43,7 +43,7 @@ use jinn_session_history_msg::SubmitHistoryMutations;
 use jinn_session_history_msg::TaskListUpdated;
 use jinn_session_history_msg::{
     ChatEntryPinChanged, PinChatEntry, PushChatEntry, ResetSessionContext, SetEntryContextOverride,
-    SetFreehand, UnpinChatEntry,
+    UnpinChatEntry,
 };
 use jinn_session_msg::{
     GiveUpProviderRetries, MarkSessionInteracted, RetryStalledSession, TurnCompleted,
@@ -192,7 +192,7 @@ impl SessionPersistenceActor {
             .handles::<UnpinChatEntry>()
             .handles::<SetEntryContextOverride>()
             .handles::<ResetSessionContext>()
-            .handles::<SetFreehand>()
+            .handles::<jinn_system_templates_msg::SetSystemTemplate>()
             // Events (also broadcast targets — every publish of these
             // schemas reaches this actor, whatever slice emitted it).
             .handles::<StreamToken>()
@@ -210,6 +210,7 @@ impl SessionPersistenceActor {
             .handles::<SkillsLoaded>()
             .handles::<PromptTemplatesLoaded>()
             .handles::<PersonasLoaded>()
+            .handles::<jinn_system_templates_msg::SystemTemplatesLoaded>()
             // Deep mailbox with Block: this actor is the single sink for
             // every streaming token burst. Block backpressures rather than
             // drops, so the terminal `StreamCompleted` can never be lost.
@@ -274,9 +275,23 @@ impl MsgHandler<ResetSessionContext> for SessionPersistenceActor {
     }
 }
 
-impl MsgHandler<SetFreehand> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &SetFreehand, _ctx: &mut MsgCtx<'_>) {
-        self.handle_set_freehand(msg).await;
+impl MsgHandler<jinn_system_templates_msg::SetSystemTemplate> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_system_templates_msg::SetSystemTemplate,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.handle_set_system_template(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_system_templates_msg::SystemTemplatesLoaded> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_system_templates_msg::SystemTemplatesLoaded,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_system_templates_loaded(msg);
     }
 }
 
