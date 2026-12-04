@@ -22,6 +22,7 @@ pub mod http;
 pub mod json;
 pub mod llm;
 pub mod proc;
+pub mod session;
 pub mod stdio;
 pub mod time;
 pub mod toml;
@@ -277,6 +278,7 @@ pub fn inject_all_with_tool_registration(
     env::inject(lua, &jinn)?;
     http::inject(lua, &jinn, caps)?;
     llm::inject(lua, &jinn, caps)?;
+    session::inject(lua, &jinn, caps)?;
     browser::inject(lua, &jinn, caps)?;
     proc::inject(lua, &jinn, caps)?;
     stdio::inject(lua, &jinn, caps)?;

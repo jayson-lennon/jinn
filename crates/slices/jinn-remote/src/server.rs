@@ -1,13 +1,13 @@
-//! The axum control surface — four routes over loopback HTTP.
+//! The axum control surface — six routes over loopback HTTP.
 //!
 //! [`router`] builds the application; [`ServerShared`] is the state the
 //! handlers reach through axum's `State` extractor: the live session
 //! state, the bus, this instance's identity for `/health`, and the run
 //! context `/run` builds sessions from.
 //!
-//! Delivery logic lives in [`crate::delivery`] and run logic in
-//! [`crate::run`]; the handlers here are the HTTP layer only — parse
-//! the request, call it, map the outcome.
+//! Delivery logic lives in [`crate::delivery`], run logic in
+//! [`crate::run`], and export logic in [`crate::export`]; the handlers here
+//! are the HTTP layer only — parse the request, call it, map the outcome.
 
 use axum::Json;
 use axum::Router;
@@ -18,6 +18,8 @@ use axum::routing::post;
 use jinn_kernel::State;
 use jinn_remote_msg::EndpointsResponse;
 use jinn_remote_msg::ErrorBody;
+use jinn_remote_msg::ExportRequest;
+use jinn_remote_msg::ExportResponse;
 use jinn_remote_msg::HealthResponse;
 use jinn_remote_msg::RunRequest;
 use jinn_remote_msg::RunResponse;
@@ -86,6 +88,7 @@ pub fn router(shared: ServerShared) -> Router {
         .route("/send", post(send))
         .route("/run", post(run))
         .route("/decide", post(decide))
+        .route("/export", post(export))
         .with_state(shared)
 }
 
@@ -181,6 +184,42 @@ async fn send(
     })?;
     match crate::delivery::handle_send(&shared.state, &shared.bus, &request).await {
         Ok(ack) => Ok(Json(ack)),
+        Err(error) => {
+            let status =
+                StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            Err((
+                status,
+                Json(ErrorBody {
+                    error: error.sentence(),
+                }),
+            ))
+        }
+    }
+}
+
+/// `POST /export` — one known session, written to one file on this
+/// instance.
+///
+/// The file lands on the instance's disk; the body names its absolute path.
+/// An unknown session is a 404, a destination the export slice refuses (an
+/// extension with no renderer) a 400, and a failed write a 500 — each
+/// carrying the export slice's own sentence.
+async fn export(
+    AxumState(shared): AxumState<ServerShared>,
+    request: Result<Json<ExportRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ExportResponse>, (StatusCode, Json<ErrorBody>)> {
+    let Json(request) = request.map_err(|rejection| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorBody {
+                error: format!("malformed request body: {rejection}"),
+            }),
+        )
+    })?;
+    match crate::export::handle_export(&shared.run.services, &shared.state, &shared.bus, &request)
+        .await
+    {
+        Ok(reply) => Ok(Json(reply)),
         Err(error) => {
             let status =
                 StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

@@ -1535,6 +1535,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) An escaped `\|` inside a quoted literal never counts as a pipe.
 - (stream-rules) Every shipped command-word guard anchors its word to an envelope head or chain operator.
 - (stream-rules) Guard pipe anchors require a preceding non-backslash non-pipe character, so escaped `\|` in quoted grep/regex is never a command separator. BECAUSE: An earlier `[;&|][ \t]+` anchor matched `\| ` inside scripts, interrupting ordinary greps naming the guarded word.
+- (stream-rules) The root-path redirect guard fires only on named system directories. BECAUSE: the JSON-escaped closing quote is indistinguishable from a quote-glued redirect, so the path alone discriminates.
 - (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
 
 - (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context, skills block.
@@ -1608,3 +1609,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (export) The HTML export folds each turn's intermediate entries into one disclosure, keeping the final assistant reply visible. BECAUSE: a reader wants my-turn, your-turn, with tool work one click away.
 - (export) The export links only http, https, and ftp addresses, in prose and Sources alike. BECAUSE: link addresses are model output, and the file is deliberately script-free.
 - (export) Sources entries export as linked bullets from structured citations, never from flattened text. BECAUSE: flattening keeps titles and drops every URL.
+- (export) Any known session exports by id, loaded from the store when not in memory. BECAUSE: activating an archived session unarchives it, and export must not mutate the archive.
+- (export) The remote slice's `POST /export` is the only non-TUI path to an export. BECAUSE: one door keeps CLI and Luau front ends on one code path.

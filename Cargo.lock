@@ -4390,17 +4390,21 @@ dependencies = [
 name = "jinn-export"
 version = "1.37.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "error-stack",
  "jiff",
+ "jinn-app-state",
  "jinn-core-types",
  "jinn-export-msg",
  "jinn-kernel",
  "jinn-session-history-msg",
  "jinn-session-state",
+ "jinn-session-store-msg",
  "jinn-slices",
  "jinn-testutil",
  "marked-path",
+ "parking_lot",
  "pulldown-cmark",
  "rstest",
  "tokio",
@@ -4414,14 +4418,23 @@ dependencies = [
 name = "jinn-export-msg"
 version = "1.37.0"
 dependencies = [
+ "async-trait",
+ "error-stack",
+ "jinn-app-state",
  "jinn-core-types",
+ "jinn-kernel",
+ "jinn-session-state",
+ "jinn-session-store-msg",
  "jinn-slices",
  "jinn-testutil",
  "marked-path",
+ "parking_lot",
  "rstest",
  "serde",
  "serde_json",
+ "tokio",
  "trouper",
+ "wherror",
 ]
 
 [[package]]
@@ -5149,6 +5162,8 @@ dependencies = [
  "jinn-chat-input-msg",
  "jinn-config",
  "jinn-core-types",
+ "jinn-export",
+ "jinn-export-msg",
  "jinn-inference-msg",
  "jinn-kernel",
  "jinn-luau",

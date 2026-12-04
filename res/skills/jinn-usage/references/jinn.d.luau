@@ -378,6 +378,39 @@ declare jinn: {
 		decide: (request: DecideRequest) -> DecideReply,
 	},
 
+	--- One session, written to one self-contained file on the instance's
+	--- disk, and the file's absolute path handed back. Reaches the
+	--- instance's `POST /export`; the file lands where the instance runs,
+	--- never where the script runs.
+	---
+	--- `session_id` is required; a missing or wrongly-typed one raises
+	--- naming the field before any request is sent. `path` is optional:
+	--- absent writes `chat-export.html` in the session's working directory
+	--- (climbing to `chat-export-2.html` while the name is taken). An
+	--- absolute `path` is used as given, a leading `~` expands to the home
+	--- directory, and anything else is relative to the **session's** working
+	--- directory. The format follows the extension: `.html`/`.htm` or
+	--- `.md`/`.markdown`; any other is refused.
+	---
+	--- Any session the instance knows exports by id — loaded, unloaded, or
+	--- archived — and an archived one is not activated. Find ids with
+	--- `jinn.remote`'s `GET /sessions`, or read `JINN_SESSION_ID` for the
+	--- session that launched the script.
+	---
+	--- RAISES on every failure shape — transport, a non-200 (with the
+	--- instance's `error` sentence, a 404 for an unknown session), and a
+	--- 200 whose body carries no path. The wait does not count against
+	--- `--timeout`, like `jinn.llm.request`.
+	---
+	--- ```lua
+	--- local ok, reply = pcall(jinn.session.export, { session_id = jinn.env.get("JINN_SESSION_ID") })
+	--- if not ok then jinn.stdio.eprint(tostring(reply):match("^[^\n]*")) return 1 end
+	--- jinn.proc.run{ program = "s3cmd", args = { "put", reply.path, "s3://bucket/" } }
+	--- ```
+	session: {
+		export: (request: { session_id: string, path: string? }) -> { path: string },
+	},
+
 	--- Run a child process. No shell: `program` is exec'd directly, so no
 	--- globbing, no pipes, no `$VAR`. RAISES `cannot run \`program\`: …`
 	--- when it cannot be spawned. Output is captured, not streamed; a

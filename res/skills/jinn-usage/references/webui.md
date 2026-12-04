@@ -630,6 +630,10 @@ UI, say it is TUI-only and name the surface that has it.
   them. The web composer sends that text verbatim and attaches a file
   through the `+` button. The `#prompt` token works on both — see
   **Prompt templates** above.
+- **The `/export` slash command.** The TUI's chat input runs it. The web
+  composer sends `/export` to the model as text; to export from the web,
+  ask the agent to run `jinn remote export --session <id>` in bash — see
+  `sessions-and-subagents.md` for both script-side doors.
 - **Model alloys and the reasoning-effort picker.** The TUI's model picker
   carries them. The web's model market seeds an endpoint: **Use this model**
   switches the session to the model and seeds the highlighted endpoint, and

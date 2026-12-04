@@ -367,6 +367,31 @@ pub enum RemoteCommands {
         instance: Option<u32>,
     },
 
+    /// Write one session to a self-contained file and print its path.
+    ///
+    /// Any session the instance knows exports by id — loaded, unloaded, or
+    /// archived — and an archived one is not activated. The file lands on
+    /// the instance's disk, never the caller's. The written path goes to
+    /// stdout; the instance's one-sentence refusal goes to stderr.
+    Export {
+        /// The session to export (`GET /sessions` on the instance lists the
+        /// live ones; the TUI and web UI show every session's id).
+        #[arg(long)]
+        session: String,
+
+        /// The destination. Absent writes `chat-export.html` in the
+        /// session's working directory. An absolute path is used verbatim
+        /// and anything else is relative to the session's working
+        /// directory — never the caller's. The format follows the
+        /// extension: `.html`/`.htm` or `.md`/`.markdown`.
+        #[arg(long)]
+        path: Option<String>,
+
+        /// The instance pid to ask; the newest when absent.
+        #[arg(long)]
+        instance: Option<u32>,
+    },
+
     /// Run one provider request in a fresh session and print the reply.
     ///
     /// The session is built from the flags (tools, skills, MCP servers,
@@ -1174,6 +1199,87 @@ mod tests {
             panic!("remote send should parse");
         };
         assert_eq!(instance, Some(4242));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_export_parses_bare() {
+        // Given an export argv naming only the session.
+        let cli = Cli::parse_from(["jinn", "remote", "export", "--session", "abc"]);
+
+        // Then the session rides the variant with no path and no instance.
+        let Some(Commands::Remote {
+            subcommand:
+                RemoteCommands::Export {
+                    session,
+                    path,
+                    instance,
+                },
+        }) = cli.command
+        else {
+            panic!("remote export should parse");
+        };
+        assert_eq!(session, "abc");
+        assert_eq!(path, None);
+        assert_eq!(instance, None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_export_parses_a_path() {
+        // Given an export argv naming a destination.
+        let cli = Cli::parse_from([
+            "jinn",
+            "remote",
+            "export",
+            "--session",
+            "abc",
+            "--path",
+            "notes/chat.md",
+        ]);
+
+        // Then the destination rides the variant verbatim.
+        let Some(Commands::Remote {
+            subcommand: RemoteCommands::Export { path, .. },
+        }) = cli.command
+        else {
+            panic!("remote export should parse");
+        };
+        assert_eq!(path.as_deref(), Some("notes/chat.md"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_export_parses_an_instance_pid() {
+        // Given an export argv targeting an explicit instance.
+        let cli = Cli::parse_from([
+            "jinn",
+            "remote",
+            "export",
+            "--session",
+            "abc",
+            "--instance",
+            "4242",
+        ]);
+
+        // Then the pid rides the variant.
+        let Some(Commands::Remote {
+            subcommand: RemoteCommands::Export { instance, .. },
+        }) = cli.command
+        else {
+            panic!("remote export should parse");
+        };
+        assert_eq!(instance, Some(4242));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn remote_export_requires_the_session_flag() {
+        // Given an export argv with no --session.
+        let result = Cli::try_parse_from(["jinn", "remote", "export"]);
+
+        // Then clap refuses it.
+        assert!(result.is_err());
     }
 
     #[rstest::rstest]
