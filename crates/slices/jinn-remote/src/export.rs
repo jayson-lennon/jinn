@@ -260,11 +260,8 @@ pub async fn handle_export(
         session_id: session_id.clone(),
         outcome,
     });
-    bus.publish(ExportSessionToFile {
-        session_id: session_id.clone(),
-        path,
-    })
-    .await;
+    bus.publish(ExportSessionToFile::silent(session_id.clone(), path))
+        .await;
 
     match tokio::time::timeout(EXPORT_WAIT, receiver).await {
         Ok(Ok(ExportOutcome::Completed(path))) => Ok(ExportResponse {

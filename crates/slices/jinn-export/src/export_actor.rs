@@ -205,13 +205,15 @@ impl ExportActor {
 
         match result {
             Ok(path) => {
-                Self::report_written(&msg.session_id, &path, ctx);
+                if msg.report_in_chat {
+                    Self::report_written(&msg.session_id, &path, ctx);
+                }
                 ctx.publish(ExportCompleted {
                     session_id: msg.session_id.clone(),
                     path,
                 });
             }
-            Err(report) => Self::report_error(&msg.session_id, &report, ctx),
+            Err(report) => Self::report_error(&msg.session_id, &report, msg.report_in_chat, ctx),
         }
     }
 
@@ -261,21 +263,27 @@ impl ExportActor {
 
     /// Reports a failure in the chat and on the bus.
     ///
-    /// The chat gets the `Error` entry the user reads; the bus gets
+    /// The chat gets a transient notice the user reads; the bus gets
     /// [`ExportFailed`] with the stage that failed, for the caller that is
-    /// not reading the chat. Both name the same sentence.
+    /// not reading the chat. Both name the same sentence. Transient for the
+    /// same reason the success notice is: an export result is a UI notice,
+    /// never part of the conversation, and a failing one repeated by a
+    /// script must not accumulate persisted `Error` entries.
     fn report_error(
         session_id: &SessionId,
         report: &Report<ExportWriteError>,
+        report_in_chat: bool,
         ctx: &mut MsgCtx<'_>,
     ) {
         let sentence = report.to_string();
         warn!(%sentence, "session export failed");
-        ctx.publish(PushChatEntry {
-            session_id: session_id.clone(),
-            entry: ChatEntry::error(format!("Export failed: {sentence}")),
-            pin: None,
-        });
+        if report_in_chat {
+            ctx.publish(PushChatEntry {
+                session_id: session_id.clone(),
+                entry: ChatEntry::transient(format!("Export failed: {sentence}")),
+                pin: None,
+            });
+        }
         ctx.publish(ExportFailed {
             session_id: session_id.clone(),
             reason: report.current_context().reason(),
@@ -776,6 +784,68 @@ mod bus_tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn a_silent_export_publishes_completion_without_a_chat_notice() {
+        // Given a spawned export actor over a real bus, with recorders on
+        // the chat push and the completion event.
+        let dir = jinn_testutil::tempdir();
+        let (harness, session_id) = actor_over(&dir.path).await;
+        let pushes = harness.spawn_recorder::<PushChatEntry>().await;
+        let completions = harness.spawn_recorder::<ExportCompleted>().await;
+
+        // When publishing a silent export — the control surface's form.
+        let msg = ExportSessionToFile::silent(
+            session_id.clone(),
+            dir.path
+                .join("out.html")
+                .expect("temp root joins a bare name"),
+        );
+        harness.publish(msg).await;
+
+        // Then the outcome is published: the completion is what the route awaits.
+        let done = jinn_testutil::wait::wait_for_messages(
+            &completions,
+            1,
+            std::time::Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].session_id, session_id);
+        // And nothing was pushed into the session's chat — a later read of
+        // the recorder stays empty once the export has completed.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(pushes.is_empty(), "a silent export pushed a chat entry");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_failed_chat_export_reports_a_transient_notice_never_a_persisted_error() {
+        // Given a spawned actor over a temp-dir session.
+        let dir = jinn_testutil::tempdir();
+        let (harness, session_id) = actor_over(&dir.path).await;
+        let rec = harness.spawn_recorder::<PushChatEntry>().await;
+
+        // When publishing a chat-reported export to an unsupported extension.
+        let msg = ExportSessionToFile::in_chat(
+            session_id,
+            dir.path
+                .join("chat.txt")
+                .expect("temp root joins a bare name"),
+        );
+        harness.publish(msg).await;
+
+        // Then the chat notice is transient, so the persistence layer drops
+        // it and a script's repeated failures never accumulate in the session.
+        let pushed =
+            jinn_testutil::wait::wait_for_messages(&rec, 1, std::time::Duration::from_secs(5))
+                .await;
+        assert!(matches!(
+            pushed[0].entry.kind,
+            jinn_core_types::ChatEntryKind::Transient(_)
+        ));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn a_published_export_command_writes_a_file() {
         // Given a spawned export actor over a real bus, and a session whose
         // working directory is a temp dir.
@@ -784,13 +854,12 @@ mod bus_tests {
         let rec = harness.spawn_recorder::<PushChatEntry>().await;
 
         // When publishing an export request for that directory.
-        let msg = ExportSessionToFile {
+        let msg = ExportSessionToFile::in_chat(
             session_id,
-            path: dir
-                .path
+            dir.path
                 .join("out.html")
                 .expect("temp root joins a bare name"),
-        };
+        );
         harness.publish(msg).await;
 
         // Then the chat carries a notice naming the written file. The wait
@@ -828,13 +897,12 @@ mod bus_tests {
 
         // When publishing a request for an extension with no exporter.
         harness
-            .publish(ExportSessionToFile {
+            .publish(ExportSessionToFile::in_chat(
                 session_id,
-                path: dir
-                    .path
+                dir.path
                     .join("chat.txt")
                     .expect("temp root joins a bare name"),
-            })
+            ))
             .await;
 
         // Then the chat carries an error naming the missing exporter. The
@@ -873,13 +941,12 @@ mod bus_tests {
 
         // When publishing a request naming a session that is not loaded.
         harness
-            .publish(ExportSessionToFile {
-                session_id: SessionId::new(),
-                path: dir
-                    .path
+            .publish(ExportSessionToFile::in_chat(
+                SessionId::new(),
+                dir.path
                     .join("out.html")
                     .expect("temp root joins a bare name"),
-            })
+            ))
             .await;
 
         // Then the chat says so rather than staying silent. The wait is on
@@ -919,10 +986,10 @@ mod bus_tests {
 
         // When publishing an export request for that stored session.
         harness
-            .publish(ExportSessionToFile {
-                session_id: session_id.clone(),
-                path: target.clone(),
-            })
+            .publish(ExportSessionToFile::in_chat(
+                session_id.clone(),
+                target.clone(),
+            ))
             .await;
 
         // Then the file is written from the stored snapshot.
@@ -947,13 +1014,12 @@ mod bus_tests {
         // When publishing a request naming a session nothing knows.
         let unknown = SessionId::new();
         harness
-            .publish(ExportSessionToFile {
-                session_id: unknown.clone(),
-                path: dir
-                    .path
+            .publish(ExportSessionToFile::in_chat(
+                unknown.clone(),
+                dir.path
                     .join("out.html")
                     .expect("temp root joins a bare name"),
-            })
+            ))
             .await;
 
         // Then one failure event names the session and the unknown-session stage.
@@ -972,13 +1038,12 @@ mod bus_tests {
 
         // When publishing a request for an extension with no exporter.
         harness
-            .publish(ExportSessionToFile {
+            .publish(ExportSessionToFile::in_chat(
                 session_id,
-                path: dir
-                    .path
+                dir.path
                     .join("chat.txt")
                     .expect("temp root joins a bare name"),
-            })
+            ))
             .await;
 
         // Then one failure event names the unsupported-extension stage.
@@ -997,13 +1062,12 @@ mod bus_tests {
 
         // When publishing a request that writes a file.
         harness
-            .publish(ExportSessionToFile {
+            .publish(ExportSessionToFile::in_chat(
                 session_id,
-                path: dir
-                    .path
+                dir.path
                     .join("out.html")
                     .expect("temp root joins a bare name"),
-            })
+            ))
             .await;
 
         // Then the completion event arrives, and no failure event does.

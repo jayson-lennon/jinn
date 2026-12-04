@@ -421,8 +421,15 @@ async fn a_stored_session_exports_without_being_loaded_or_written_back() {
         target.exists(),
         "no file was written for the stored session"
     );
-    // And the session was never loaded into live state by the export.
-    assert!(server.state.read().session.get(&session_id).is_none());
+    // And the session was never loaded into live state by the export: a
+    // route-driven export pushes no chat notice, so there is nothing to
+    // materialize the session for. Settled first, so a push that was merely
+    // still in flight would be caught rather than raced past.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        server.state.read().session.get(&session_id).is_none(),
+        "the export brought the stored session into live state"
+    );
     // And nothing was written back to the store.
     assert_eq!(
         server

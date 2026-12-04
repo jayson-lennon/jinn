@@ -91,6 +91,14 @@ pub fn resolve_export_path(
     if argument.is_empty() {
         return Ok(default_export_path(cwd));
     }
+    // A destination that is an existing directory means "the default name,
+    // inside it". This is how a bare `/export` arrives: the chat input has
+    // only an absolute path to send, so it sends the session's cwd.
+    if let Ok(dir) = MarkedPathBuf::<Absolute>::new(argument)
+        && dir.as_path().is_dir()
+    {
+        return Ok(default_export_path(&dir));
+    }
     if argument == "~" {
         return home_dir();
     }
@@ -283,6 +291,26 @@ mod tests {
             home.join_all(["exports", "out.md"])
                 .expect("name joins keep the base absolute")
         );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_directory_destination_picks_the_default_name_inside_it() {
+        // Given a temp dir standing in for a session cwd, and a `notes/`
+        // subdirectory inside it.
+        let dir = jinn_testutil::tempdir();
+        let notes = dir.path.join("notes").expect("temp root joins a bare name");
+        std::fs::create_dir_all(notes.as_path()).expect("notes/ exists");
+
+        // When resolving the directory itself as the destination — how a
+        // bare `/export` arrives, sending the session's cwd.
+        let path = resolve_export_path(notes.to_string().as_str(), &dir.path).expect("resolves");
+
+        // Then the result is the default name inside that directory.
+        let expected = notes
+            .join("chat-export.html")
+            .expect("temp root joins a bare name");
+        assert_eq!(path, expected);
     }
 
     #[rstest::rstest]

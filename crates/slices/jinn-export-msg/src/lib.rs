@@ -35,16 +35,50 @@ use serde::{Deserialize, Serialize};
 /// format is chosen from the resolved path's extension.
 ///
 /// The actor snapshots the session under the state read lock, releases it,
-/// then renders and writes on a blocking worker. Success pushes a transient
-/// chat notice naming the written file and publishes [`ExportCompleted`];
-/// failure pushes an `Error` chat entry on the session.
+/// then renders and writes on a blocking worker. Success publishes
+/// [`ExportCompleted`] and failure publishes [`ExportFailed`]; whether the
+/// chat also gets a notice is the caller's choice, through
+/// [`Self::report_in_chat`].
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
 #[schema(description = "Ask the export slice to write a session to a file.")]
 pub struct ExportSessionToFile {
     /// The session to export.
     pub session_id: SessionId,
-    /// Destination path, as typed. Empty means "pick a default filename".
+    /// Destination path, as typed. A directory means "pick the default
+    /// filename inside it".
     pub path: MarkedPathBuf<Absolute>,
+    /// Whether the actor pushes a transient notice into the session's chat.
+    ///
+    /// The chat input sets it: the notice is the user's only feedback. The
+    /// control surface's `/export` clears it: its caller reads the HTTP
+    /// reply, and a push would bring an unloaded session into memory just
+    /// to show it a line nobody is looking at.
+    #[serde(default)]
+    pub report_in_chat: bool,
+}
+
+impl ExportSessionToFile {
+    /// The command as the chat input sends it: the session's chat gets a
+    /// transient notice naming the written file, or the failure.
+    #[must_use]
+    pub fn in_chat(session_id: SessionId, path: MarkedPathBuf<Absolute>) -> Self {
+        Self {
+            session_id,
+            path,
+            report_in_chat: true,
+        }
+    }
+
+    /// The command as a script or the CLI sends it: no chat notice, the
+    /// outcome rides [`ExportCompleted`] or [`ExportFailed`] alone.
+    #[must_use]
+    pub fn silent(session_id: SessionId, path: MarkedPathBuf<Absolute>) -> Self {
+        Self {
+            session_id,
+            path,
+            report_in_chat: false,
+        }
+    }
 }
 
 impl jinn_slices::BusMessage for ExportSessionToFile {}
@@ -122,18 +156,33 @@ mod tests {
             .join("out.html")
             .expect("temp root joins a bare name");
         let session_id = SessionId::new();
-        let cmd = ExportSessionToFile {
-            session_id: session_id.clone(),
-            path: expected.clone(),
-        };
+        let cmd = ExportSessionToFile::in_chat(session_id.clone(), expected.clone());
 
         // When serializing and deserializing.
         let json = serde_json::to_string(&cmd).expect("serialize");
         let back: ExportSessionToFile = serde_json::from_str(&json).expect("deserialize");
 
-        // Then the roundtrip preserves both fields.
+        // Then the roundtrip preserves every field.
         assert_eq!(back.session_id, session_id);
         assert_eq!(back.path, expected);
+        assert!(back.report_in_chat);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_export_command_without_the_report_field_defaults_to_no_chat_notice() {
+        // Given a body from an older publisher that carries no `report_in_chat`.
+        let json = serde_json::json!({
+            "session_id": "01933dc5-2b14-7e21-8f52-3d1d8f4e7f9a",
+            "path": "/tmp/out.html",
+        });
+
+        // When deserializing it.
+        let back: ExportSessionToFile = serde_json::from_value(json).expect("deserialize");
+
+        // Then no chat notice is requested: a publisher that never heard of
+        // the flag gets the silent behaviour, never a surprise push.
+        assert!(!back.report_in_chat);
     }
 
     #[rstest::rstest]
@@ -167,11 +216,11 @@ mod tests {
         let schema = <ExportSessionToFile as trouper::schema::Schema>::schema_def();
 
         // When inspecting its name, kind, and fields.
-        // Then it is a command named ExportSessionToFile with both fields.
+        // Then it is a command named ExportSessionToFile with all three fields.
         assert_eq!(schema.name, "ExportSessionToFile");
         assert!(matches!(schema.kind, trouper::schema::SchemaKind::Command));
         let names: Vec<&str> = schema.fields.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, vec!["session_id", "path"]);
+        assert_eq!(names, vec!["session_id", "path", "report_in_chat"]);
     }
 
     #[rstest::rstest]
