@@ -2,6 +2,12 @@
 
 ## (development)
 
+- (decisions) A question's `type` is now optional on the `decide` tool, `POST /decide`, and `jinn.llm.decide`. Models routinely left it out and were refused.
+  - Left out, the kind is read from the shape of `criteria`: an object with `true` and `false` keys is `noul`, any other object is `choice`, and an array is `score`. A question that states its `type` is held to it.
+  - A question that can't be read fails naming its key and the reason, e.g. ``question `is_bug`: missing field `instructions` ``. Every parse failure used to read the same fixed sentence, whatever the actual fault.
+  - `box` and any other unknown `type` are refused with "jinn supports `noul`, `choice`, and `score` only", and never reach the provider.
+  - The `decide` tool's description and guidelines carry one worked example per kind.
+
 ## 2026-12-05 v1.40.0
 
 - Update prompts/docs.
