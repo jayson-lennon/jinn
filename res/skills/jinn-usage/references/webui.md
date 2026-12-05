@@ -99,8 +99,7 @@ mode. An installed app picks up a jinn update by reloading itself — see
   - While the page waits for its first list, and again while the server
     loads its saved sessions at startup, whichever list is showing ends
     with a muted **loading sessions…** row: three breathing dots, below
-    the rows already loaded. It has no timeout. It clears when the server
-    says the list is complete.
+    the rows already loaded, until the server says the list is complete.
 
   The **Sessions** list is a tree. A session forked from, spawned under,
   or bootstrapped as a bot under another is indented one level under its
@@ -114,8 +113,8 @@ mode. An installed app picks up a jinn update by reloading itself — see
 - **Session loading** — clicking a session row, or picking one from the
   **Archive** picker, raises a full-page **Loading session…** overlay at
   once: a card with three breathing dots, over everything. It covers the
-  whole page. `Esc` does nothing on it, and a second click cannot fire a
-  second switch under it. It clears when that session's transcript
+  whole page, so a second click lands on nothing until it clears. It
+  clears when that session's transcript
   arrives: in a few milliseconds for a session already in memory, longer
   for one read from disk. If no answer comes within thirty seconds the
   overlay clears and a toast names the timeout. The page stays on the
@@ -283,7 +282,7 @@ the TUI's. From top to bottom:
   a **Navigating…** overlay (the same dots) that blocks the UI until the
   entry is reached. Its **Cancel** button closes the overlay and stops
   the load, leaving the transcript where it was. A jump that lands at
-  once shows no overlay.
+  once skips the overlay.
 - **Tasks** — every phase with its tasks beneath it, the active phase
   accented and completed tasks struck through, or **No tasks yet**.
 
@@ -369,9 +368,8 @@ so the transcript fills the screen; it is for reading a long reply on a
 phone turned to landscape. The only thing left on screen is a **✕** at
 the transcript's top-right corner, and tapping it or pressing `Esc`
 brings the rest back. A session switch from elsewhere — the TUI, a
-notification tap — stays in full screen and shows the new session; the
-mode is not remembered, so a reloaded page starts with every control in
-place. What
+notification tap — stays in full screen and shows the new session. Full screen lasts for
+the page: a reloaded page starts with every control in place. What
 **Notifications** does is under **Notifications** below. A scrim click,
 `Esc`, or picking an item closes it.
 
@@ -420,7 +418,7 @@ Each device, and each address, is signed up on its own: turning
 notifications on at `http://192.168.1.10:8388/` from a phone and at an
 HTTPS tunnel address from a laptop is two sign-ups, and each device is
 notified at the address it signed up on. Open jinn at the address you
-want the banner to take you to. There is nothing to configure.
+want the banner to take you to.
 
 Which devices are signed up is kept in `webui-push.toml` in jinn's data
 directory. Deleting that file signs out every device; each one asks to
@@ -514,8 +512,7 @@ says **No projects are configured** while the answer is still coming.
     filter becomes a deny list over the disabled rows. The mark flips
     immediately and the modal **stays open**.
   - Dismissing the modal (`Esc` or a backdrop click) only closes it.
-    There is **no revert**; a mis-click is undone by clicking the row
-    again.
+    A mis-click is undone by clicking the row again.
 - **MCP servers** — the menu's **MCP servers** item opens one row per
   `[mcp.<name>]` entry in `jinn.toml`, sorted case-insensitively by
   name: a `●` (enabled) or `○` (disabled) mark, the server name, its
@@ -591,7 +588,7 @@ The retry delay grows on every unanswered connect (250 ms doubling to 8 s)
 and resets only once a connect has been answered, so a stalling server is
 left alone. A reconnect that missed nothing is answered at once, and a
 brief drop on an idle page clears in a moment. It keeps retrying for as
-long as the page is open; there is no give-up state.
+long as the page is open.
 
 If the page reconnects to a jinn that was **updated** while it was open —
 a tab left in the background across a restart, or an installed app
@@ -604,7 +601,7 @@ seconds shows a **Loading. Slow link** banner under the status bar; it
 clears when the answer lands. The sidebar and the model label fill in
 while the transcript is still on its way, and a session switch clears
 the transcript and shows **Loading transcript…** until the new session's
-arrives, never the previous session's words.
+arrives.
 
 ## TUI-only features
 
@@ -625,7 +622,7 @@ UI, say it is TUI-only and name the surface that has it.
   picker and the model market's detail page set a route for this session
   (`<enter>`) or seed it for new sessions too (`<c-enter>`). The web's
   **Use this model** on an endpoint row switches the session and seeds the
-  endpoint; there is no session-only key.
+  endpoint together.
 - **The `@path` and `/command` input tokens.** The TUI's chat input expands
   them. The web composer sends that text verbatim and attaches a file
   through the `+` button. The `#prompt` token works on both — see

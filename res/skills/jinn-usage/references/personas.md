@@ -3,9 +3,9 @@
 A persona is the session's identity: the `persona` section of the system
 prompt's template (`system-templates.md`). Every session runs one: sessions default to `coding-assistant`
 and fall back to it if their persona is deleted. A persona with an empty
-body (`empty`, below) is still a persona — the `persona` section is simply
-left out, and its `<compaction>` block is the generic summary line, so
-"no persona" is a name you select rather than a state to configure. Select with the persona
+body (`empty`, below) is still a persona, and the `persona` section is
+simply left out; its `<compaction>` block is the generic summary line.
+Select with the persona
 picker (`<leader>se`, or `c` in the sidebar's persona section). In the
 web UI, click the persona name in the status bar, or the `☰` menu's
 **Persona** item (`webui.md` → [Status
@@ -16,11 +16,11 @@ and install path are in `extending-jinn.md`.
 
 | Persona           | What it does for you                                                                                      | Reach for it when                            |
 | ----------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `coding-assistant` | Explores codebases to gather information, provides context when asked about features, and is critical of ideas: it recommends *against* an implementation with obvious issues or style drift | coding and step-by-step tasks (the default) |
+| `coding-assistant` | Names the job, says you cannot see the source code so it explains what it references, and stops whatever it is doing when you ask a question. How it explores, plans, and verifies is the model's call | coding and step-by-step tasks (the default) |
 | `general`         | "You are a helpful assistant" plus a few lines on batching tool calls and planning before acting           | general chat; or as the base to hand-write your own |
 | `learning-tutor`  | Teaches a topic: spawns a background bot to research it (grounding answers over guessing), generates visual guides and examples, adapts the teaching method to you | learning something new |
 | `brainstorm`      | A Socratic facilitator: attacks your idea, forces other perspectives, and deliberately stops short of picking for you | discovering, validating, or refining an idea |
-| `empty`           | Nothing but a one-line `<compaction>` block ("Generate a context compaction summary of this session."), so the system prompt carries no `<persona>` block at all | the bare model — a one-off provider request, a raw classification, a test |
+| `empty`           | Only a one-line `<compaction>` block ("Generate a context compaction summary of this session."), so the `persona` section is the one left out | the bare model — a one-off provider request, a raw classification, a test |
 
 Pairings worth knowing: `learning-tutor` asks you to think out loud;
 dictation (`<M-i>`) or long pasted answers feed the curriculum. The
@@ -32,7 +32,8 @@ cousins. `coding-assistant` carries the coding workflow prompts
 
 A persona is markdown with `+++` frontmatter. Four shipped personas
 double as study material: `general` (12 lines) shows the minimal shape;
-`coding-assistant` (18) adds directives; `brainstorm` (66) shows a
+`coding-assistant` (37) adds an environment fact and one override on top
+of a compaction block; `brainstorm` (66) shows a
 structured persona with phases and behavioral constraints;
 `learning-tutor` (205) shows a full operating manual with research
 integration and a bot definition. Read the one closest to your goal,
@@ -91,16 +92,16 @@ Record:
 When handoff compaction fires in a session on that persona, the block's
 text **replaces** the shipped handoff recap prompt wholesale — it is the
 entire instruction the model receives for writing its recap. This block is
-the **only** place the model ever learns how to write a recap: the system
-prompt carries no compaction instructions, and the block is injected as
-the recap turn's instruction, not into assembly. A persona that process
+the **only** place the model ever learns how to write a recap: it is
+injected as the recap turn's instruction, apart from the assembled system
+prompt. A persona that processes
 compaction its own way (a tutor recording curriculum
 position; a brainstorm recording theses and critiques) states its own
 recap structure here.
 
 The block is extracted at parse time and stripped from the body, so the
-model meets it only as the recap instruction. Tags match exactly
-(`<compaction>`, no attributes). An unclosed tag counts as missing.
+model meets it only as the recap instruction. The tag is exactly
+`<compaction>` and its closing `</compaction>` is required.
 
 **A persona without a well-formed block raises an error.** Switching to
 it — or starting jinn / loading a session on it — pushes an error entry

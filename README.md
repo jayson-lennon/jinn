@@ -435,7 +435,7 @@ As indicated in the [persona](#persona) section, personas describe how the agent
 
 ### coding-assistant
 
-The default persona tuned for coding or step-by-step tasks. It will explore codebases to gather information, provides needed context when asked about features, and is critical of ideas (it will recommend _against_ an implementation if it has obvious issues or doesn't follow the existing codebase style).
+The default persona tuned for coding or step-by-step tasks. It is deliberately short: it says you cannot see the source code, so the agent explains what it references, and it stops whatever it is doing when you ask a question mid-task. It prescribes no workflow. How the agent explores, plans, and verifies is left to the model.
 
 You should still follow the [agentic coding](#agentic-coding) guidelines while using this persona.
 

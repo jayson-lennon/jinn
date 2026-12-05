@@ -66,9 +66,8 @@ build an applet from scratch. Either way:
   came from stay on the canvas; the applet keeps the copy it was made
   from. Ask the agent to re-promote (a fresh copy) when you want the
   improvements.
-- An applet reports no clicks. The applets server sends the page exactly
-  as saved and has no route to receive a click report, so the
-  `<canvas-metrics>` list only ever comes from a live canvas page.
+- Click metrics come only from a live canvas page. The applets server
+  sends the page exactly as saved, so an opened applet is a static copy.
 - Asking the agent to **export** an applet produces one self-contained
   HTML file in the session's working directory, named after the applet
   (`scene-camera-lab.html`), that opens straight from the file with no

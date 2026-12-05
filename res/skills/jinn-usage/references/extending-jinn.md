@@ -257,7 +257,7 @@ description = "Review the current change."
 Review the pending diff. Focus on correctness and clarity. ...
 ```
 
-jinn ships twelve prompt templates (`plan`, `approve-plan`, `_handoff`
+jinn ships thirteen prompt templates (`plan`, `approve-plan`, `_handoff`
 among them), reconciled into place on launch. Type `#` in the input to see
 what's available, and `#foo#` to expand `foo` early for editing before
 sending.
@@ -319,12 +319,12 @@ persona               # the active persona's body
 context_files         # discovered project-context files, under # Project Context
 tool_guidance         # one <tool_guidance> block per tool with guidelines
 skills                # the skills list + the skill tool's own guidance
-reserved_arguments    # the max_duration_secs / dump_to_path conventions
+reserved_arguments    # the per-call timeout and dump-to-file arguments (see system-templates.md)
 date                  # current date
 cwd                   # the session's working directory
 ```
 
-A section is present or absent — never half-filled. An absent section
+A section is present or absent. An absent section
 leaves no gap, because the blank line after each one lives inside its
 `{% if %}` block. The same template therefore serves every configuration:
 disabling tools empties `tool_guidance` and `reserved_arguments`,
@@ -339,7 +339,7 @@ To write your own template, copy `behavioral.j2` out of
 `~/.config/jinn/system-templates/`, give it a new `name` in its `+++`
 frontmatter, and edit the body. It appears in the `<leader>sY` picker at
 once. `{% if section %}` is the only control flow there is; a misspelt
-section name fails the render rather than coming out empty.
+section name fails the render.
 
 AGENTS.md discovery: each directory from the session's working directory
 up to the project root may contribute one file: the first of `AGENTS.md`
