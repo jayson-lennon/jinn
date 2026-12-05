@@ -11,6 +11,13 @@
 //! a model reads lines, not a JSON blob. A question the provider refuses
 //! reads `refused`, never a number.
 //!
+//! **A question need not state its kind.** When a question carries no
+//! `type`, it is inferred from the shape of `criteria` — so a model that
+//! forgets the tag is still answered. A question that cannot be read fails
+//! with serde's own reason, naming the question's key, so the model is told
+//! which question to fix and why rather than a fixed sentence to retry
+//! against blind.
+//!
 //! The tool reaches the wire through the [`DecisionHandle`] the
 //! orchestrator resolves from `Services.decision` at dispatch. It holds no
 //! key, no client, and no registry of its own. With no model named and
@@ -19,6 +26,7 @@
 
 use std::collections::BTreeMap;
 
+use jinn_core_types::QuestionMap;
 use jinn_core_types::decision::DecisionQuestion;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 
@@ -28,6 +36,36 @@ use super::tool_types::{ToolContext, unprefixed_failure};
 /// The tool's name, as the model spells it in a tool call.
 pub const TOOL_NAME: &str = "decide";
 
+/// What the tool does and when to reach for it, as the model reads it.
+const DESCRIPTION_PROSE: &str = "Asks a decision model typed questions about a piece of state \
+    and returns calibrated probabilities instead of prose. Three question kinds: `noul` (a \
+    yes/no predicate — answers the probability it is true), `choice` (pick one of the named \
+    options — answers the pick and each option's probability), and `score` (a position on an \
+    ordered scale — answers the level and the score). Ask when you want a grounded verdict \
+    rather than guessing: is this a bug, which team owns this, how urgent is this. One call \
+    carries any mix of questions; each answer comes back on its own line, keyed by the \
+    question you wrote. A question the provider refuses reads `refused`.";
+
+/// One worked example per question kind, as the model should write it.
+/// Shown in the tool's description and repeated in its guidelines, so the
+/// shape is on both surfaces a model reads before calling.
+const EXAMPLES: &str = "Examples — noul: {\"is_bug\": {\"type\": \"noul\", \"instructions\": \
+    \"Is this a bug?\", \"criteria\": {\"true\": \"it describes broken behaviour\", \"false\": \
+    \"it works as designed\"}}}; choice: {\"team\": {\"type\": \"choice\", \"instructions\": \
+    \"Which team owns this?\", \"criteria\": {\"billing\": \"money issues\", \"support\": \
+    \"how-to questions\"}}}; score: {\"urgency\": {\"type\": \"score\", \"instructions\": \
+    \"How urgent is this?\", \"criteria\": [\"can wait\", \"this week\", \"now\"]}}. The \
+    `type` may be left out: it is read from the shape of `criteria`.";
+
+/// The description the model is shown: the prose, then the examples.
+fn description() -> String {
+    let mut description = String::with_capacity(DESCRIPTION_PROSE.len() + 1 + EXAMPLES.len());
+    description.push_str(DESCRIPTION_PROSE);
+    description.push(' ');
+    description.push_str(EXAMPLES);
+    description
+}
+
 /// The argument shape the model is shown: the state, the questions, and an
 /// optional model that overrides the picked one.
 #[derive(Debug, serde::Deserialize)]
@@ -35,7 +73,7 @@ struct Arguments {
     /// The state the questions are about: a string, an object, or an array.
     state: serde_json::Value,
     /// The questions, keyed by the name the answers are keyed by.
-    questions: BTreeMap<String, DecisionQuestion>,
+    questions: QuestionMap,
     /// A decision model in `provider/model` form. `None` uses the picked
     /// decision model.
     #[serde(default)]
@@ -47,18 +85,9 @@ struct Arguments {
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: TOOL_NAME.to_owned(),
-        description: "Asks a decision model typed questions about a piece of state and returns \
-            calibrated probabilities instead of prose. Three question kinds: `noul` (a yes/no \
-            predicate — answers the probability it is true), `choice` (pick one of the named \
-            options — answers the pick and each option's probability), and `score` (a position \
-            on an ordered scale — answers the level and the score). Ask when you want a \
-            grounded verdict rather than guessing: is this a bug, which team owns this, how \
-            urgent is this. One call carries any mix of questions; each answer comes back on \
-            its own line, keyed by the question you wrote. A question the provider refuses \
-            reads `refused`."
-            .to_owned(),
+        description: description(),
         prompt_snippet: None,
-        prompt_guidelines: vec![],
+        prompt_guidelines: vec![EXAMPLES.to_owned()],
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -131,17 +160,17 @@ pub fn definition() -> ToolDefinition {
 /// Runs the tool: parse, resolve, ask, record, render.
 pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     Box::pin(async move {
-        let Some(args) = parse_arguments(&call) else {
-            return unprefixed_failure(
-                &call,
-                "failed to parse arguments: expected `state` and `questions`",
-            );
+        let args = match parse_arguments(&call) {
+            Ok(args) => args,
+            Err(reason) => {
+                return unprefixed_failure(&call, format!("failed to parse arguments: {reason}"));
+            }
         };
         let Some(handle) = ctx.decision.as_ref() else {
             return unprefixed_failure(&call, "decision models are not available in this instance");
         };
         let picked = picked_decision_model(&ctx);
-        let questions = args.questions;
+        let questions: BTreeMap<String, DecisionQuestion> = args.questions.into();
         let started = std::time::Instant::now();
         let outcome = match handle
             .decide(
@@ -193,9 +222,10 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     })
 }
 
-/// Parses the call's arguments, or `None` when they do not match the shape.
-fn parse_arguments(call: &ToolCall) -> Option<Arguments> {
-    serde_json::from_str(&call.arguments).ok()
+/// Parses the call's arguments, or serde's own reason when they do not
+/// match the shape — a failed question is named by its key there.
+fn parse_arguments(call: &ToolCall) -> Result<Arguments, String> {
+    serde_json::from_str(&call.arguments).map_err(|error| error.to_string())
 }
 
 /// The decision model a call that names none uses: the calling session's

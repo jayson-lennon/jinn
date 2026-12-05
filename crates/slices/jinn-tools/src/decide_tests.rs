@@ -24,6 +24,7 @@ use jinn_kernel::common::decision_resolution::{
 use jinn_kernel::common::state::State;
 use jinn_preferences_config::app_state_file::AppStateFile;
 use jinn_session_state::ChatSessionState;
+use serde_json::json;
 
 use crate::decide::{self, TOOL_NAME};
 use crate::tool_types::ToolContext;
@@ -34,6 +35,18 @@ struct Asked {
     requested: Option<String>,
     picked: Option<String>,
     question_keys: Vec<String>,
+    /// `(key, kind)` per question, in key order — the kind as it reached
+    /// the handle, which is where an inferred one is proven.
+    question_kinds: Vec<(String, &'static str)>,
+}
+
+/// The wire word for a question's kind, as the handle would encode it.
+fn kind_of(question: &DecisionQuestion) -> &'static str {
+    match question {
+        DecisionQuestion::Noul { .. } => "noul",
+        DecisionQuestion::Choice { .. } => "choice",
+        DecisionQuestion::Score { .. } => "score",
+    }
 }
 
 /// A [`DecisionHandle`] that records the call and answers from a script.
@@ -101,6 +114,10 @@ impl DecisionHandle for ScriptedHandle {
             requested: requested.map(ToOwned::to_owned),
             picked: picked.map(ToOwned::to_owned),
             question_keys: questions.keys().cloned().collect(),
+            question_kinds: questions
+                .iter()
+                .map(|(key, question)| (key.clone(), kind_of(question)))
+                .collect(),
         });
         match &self.script {
             Script::Reply(rows) => Ok(DecisionOutcome {
@@ -394,6 +411,261 @@ async fn malformed_arguments_fail_before_the_handle_is_asked() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn malformed_arguments_carry_serdes_reason_not_a_fixed_sentence() {
+    // Given a call with a state but no questions at all.
+    let handle = ScriptedHandle::with(noul_reply());
+
+    // When the tool runs.
+    let result = decide::execute(call(&serde_json::json!({ "state": 1 })), ctx(handle, None)).await;
+
+    // Then the failure names the field that is actually missing, and no
+    // longer the one fixed sentence every fault used to read.
+    assert!(
+        result.content.contains("missing field `questions`"),
+        "got: {}",
+        result.content
+    );
+    assert!(
+        !result.content.contains("expected `state` and `questions`"),
+        "got: {}",
+        result.content
+    );
+}
+
+/// A call carrying `questions` only, so each test spells just its question.
+fn args_with_questions(questions: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "state": "checkout shows a blank screen", "questions": questions })
+}
+
+#[rstest::rstest]
+#[case(
+    "is_bug",
+    json!({ "instructions": "Is this a bug?", "criteria": {"true": "broken", "false": "fine"} }),
+    "noul"
+)]
+#[case(
+    "team",
+    json!({ "instructions": "Which team?", "criteria": {"billing": "money"} }),
+    "choice"
+)]
+#[case(
+    "urgency",
+    json!({ "instructions": "How urgent?", "criteria": ["can wait", "now"] }),
+    "score"
+)]
+#[tokio::test]
+async fn a_question_with_no_type_reaches_the_handle_as_the_kind_its_criteria_names(
+    #[case] key: &str,
+    #[case] question: serde_json::Value,
+    #[case] kind: &'static str,
+) {
+    // Given a call whose question states no `type`.
+    let handle = ScriptedHandle::with(Script::Reply(vec![]));
+
+    // When the tool runs.
+    let _ = decide::execute(
+        call(&args_with_questions(&serde_json::json!({ key: question }))),
+        ctx(handle.clone(), None),
+    )
+    .await;
+
+    // Then the handle was asked, and the question reached it as that kind.
+    let asked = handle.asked();
+    assert_eq!(asked.question_kinds, vec![(key.to_owned(), kind)]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_inferred_question_is_answered() {
+    // Given a handle that answers the one question.
+    let handle = ScriptedHandle::with(noul_reply());
+
+    // When a call states no `type` on its question.
+    let result = decide::execute(
+        call(&args_with_questions(&json!({
+            "is_bug": { "instructions": "Is this a bug?", "criteria": {"true": "broken", "false": "fine"} }
+        }))),
+        ctx(handle, None),
+    )
+    .await;
+
+    // Then the call succeeds with the rendered answer.
+    assert!(result.success, "got: {}", result.content);
+    assert_eq!(result.content, "is_bug: 0.92");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_box_question_is_rejected_naming_the_supported_kinds_before_the_handle_is_asked() {
+    // Given a call whose question names the `box` kind.
+    let handle = ScriptedHandle::with(noul_reply());
+
+    // When the tool runs.
+    let result = decide::execute(
+        call(&args_with_questions(&json!({
+            "button": { "type": "box", "instructions": "Where is the button?" }
+        }))),
+        ctx(handle.clone(), None),
+    )
+    .await;
+
+    // Then it fails naming `box` beside the three supported kinds, and the
+    // handle — and so the provider — was never asked.
+    assert!(!result.success);
+    assert!(result.content.contains("`box`"), "got: {}", result.content);
+    assert!(
+        result
+            .content
+            .contains("jinn supports `noul`, `choice`, and `score` only"),
+        "got: {}",
+        result.content
+    );
+    assert!(handle.asked.lock().expect("asked lock").is_none());
+}
+
+#[rstest::rstest]
+#[case(
+    "is_bug",
+    json!({ "instructions": "Is this a bug?" }),
+    "has no `type` and no `criteria`"
+)]
+#[case(
+    "is_bug",
+    json!({ "instructions": "Is this a bug?", "criteria": "yes" }),
+    "a `criteria` that is a string"
+)]
+#[case(
+    "is_bug",
+    json!({ "instructions": "Is this a bug?", "criteria": {} }),
+    "a `criteria` that is an empty object"
+)]
+#[case(
+    "urgency",
+    json!({ "instructions": "How urgent?", "criteria": [] }),
+    "a `criteria` that is an empty array"
+)]
+#[case(
+    "is_bug",
+    json!({ "type": "noul" }),
+    "missing field `instructions`"
+)]
+#[case(
+    "team",
+    json!({ "type": "choice", "instructions": "Which team?" }),
+    "missing field `criteria`"
+)]
+#[case(
+    "is_bug",
+    json!({ "type": "banana", "instructions": "Is this a bug?" }),
+    "names the kind `banana`"
+)]
+#[case(
+    "team",
+    json!({ "type": "choice", "instructions": "Which team?", "criteria": ["a", "b"] }),
+    "expected a map"
+)]
+#[tokio::test]
+async fn a_failed_question_names_its_key_and_serdes_reason(
+    #[case] key: &str,
+    #[case] question: serde_json::Value,
+    #[case] reason: &str,
+) {
+    // Given a call whose one question cannot be read.
+    let handle = ScriptedHandle::with(noul_reply());
+
+    // When the tool runs.
+    let result = decide::execute(
+        call(&args_with_questions(&serde_json::json!({ key: question }))),
+        ctx(handle.clone(), None),
+    )
+    .await;
+
+    // Then the failure names the question's key and serde's own reason,
+    // and the handle was never asked.
+    assert!(!result.success);
+    assert!(
+        result.content.contains(&format!("question `{key}`")),
+        "got: {}",
+        result.content
+    );
+    assert!(result.content.contains(reason), "got: {}", result.content);
+    assert!(handle.asked.lock().expect("asked lock").is_none());
+}
+
+#[rstest::rstest]
+#[test]
+fn the_definition_carries_one_worked_example_per_kind() {
+    // Given the advertised definition.
+    let definition = decide::definition();
+
+    // When reading its description.
+    let description = &definition.description;
+
+    // Then each kind is shown with its `type` and the shape its `criteria` takes.
+    assert!(
+        description.contains(r#""type": "noul""#),
+        "got: {description}"
+    );
+    assert!(
+        description.contains(r#""type": "choice""#),
+        "got: {description}"
+    );
+    assert!(
+        description.contains(r#""type": "score""#),
+        "got: {description}"
+    );
+    assert!(
+        description.contains(r#""criteria": {"true""#),
+        "got: {description}"
+    );
+    assert!(
+        description.contains(r#""criteria": {"billing""#),
+        "got: {description}"
+    );
+    assert!(
+        description.contains(r#""criteria": ["can wait""#),
+        "got: {description}"
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn the_guidelines_carry_one_worked_example_per_kind() {
+    // Given the advertised definition.
+    let definition = decide::definition();
+
+    // When reading its prompt guidelines.
+    let guidelines = definition.prompt_guidelines.join(" ");
+
+    // Then each kind is shown with its `type` and the shape its `criteria` takes.
+    assert!(
+        guidelines.contains(r#""type": "noul""#),
+        "got: {guidelines}"
+    );
+    assert!(
+        guidelines.contains(r#""type": "choice""#),
+        "got: {guidelines}"
+    );
+    assert!(
+        guidelines.contains(r#""type": "score""#),
+        "got: {guidelines}"
+    );
+    assert!(
+        guidelines.contains(r#""criteria": {"true""#),
+        "got: {guidelines}"
+    );
+    assert!(
+        guidelines.contains(r#""criteria": {"billing""#),
+        "got: {guidelines}"
+    );
+    assert!(
+        guidelines.contains(r#""criteria": ["can wait""#),
+        "got: {guidelines}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn a_finished_call_is_recorded_under_the_session_as_a_tool_call() {
     // Given a session the tool runs inside, and a handle that answers.
     let handle = ScriptedHandle::with(noul_reply());
@@ -471,4 +743,29 @@ async fn a_context_with_no_session_records_under_no_caller() {
 
     // Then the record's caller is None, so the node lands top-level.
     assert_eq!(handle.recorded()[0].caller, None);
+}
+
+#[rstest::rstest]
+#[test]
+fn the_description_joins_the_prose_and_the_examples_with_one_space() {
+    // Given the advertised definition.
+    let definition = decide::definition();
+
+    // When reading across the seam between the prose and the examples.
+    let seam = &definition.description[..];
+
+    // Then the prose's last word is followed by exactly one space and the
+    // examples' first word — no doubled space, no run-together words.
+    assert!(
+        seam.contains("reads `refused`. Examples — noul:"),
+        "got: {}",
+        &seam[seam
+            .find("reads `refused`")
+            .map_or(0, |i| i.saturating_sub(4))..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_owned()
+    );
+    assert!(!seam.contains("  "), "no doubled space anywhere: {seam}");
 }

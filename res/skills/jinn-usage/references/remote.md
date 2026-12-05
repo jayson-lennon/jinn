@@ -248,9 +248,13 @@ was asked and what answered — nested under the session the
 `X-Jinn-Session` header names, or top-level when it names none. Open it
 to see the call; the status bar names the model that answered. `model` is
 optional; absent, the picked decision model
-(`<leader>sd`) is used. Three question types: `noul` (yes/no), `choice`
+(<leader>sd`) is used. Three question types: `noul` (yes/no), `choice`
 (pick one of `criteria`'s keys), `score` (an index into `criteria`'s
-levels, lowest first).
+levels, lowest first). `"type"` is optional: left out, it is read from the
+shape of `criteria` — an object with `true` and `false` keys is a `noul`,
+any other object is a `choice`, and an array is a `score`. A question
+that states a `type` is held to it, and jinn answers `noul`, `choice`, and
+`score` only; `box` and any other word are a 400 naming the question's key.
 
 ```bash
 PORT=$(jinn remote instances | awk 'NR==2{print $2}')
