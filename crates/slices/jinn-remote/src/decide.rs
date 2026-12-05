@@ -19,6 +19,12 @@
 //! other provider is refused with a sentence that says so, rather than
 //! sent somewhere that cannot answer.
 //!
+//! **Questions.** A question may leave its `type` unstated: the kind is
+//! read from the shape of its `criteria`, so one JSON shape works here, in
+//! the `decide` tool, and in `jinn.llm.decide`. A question that cannot be
+//! read is refused with serde's own reason, prefixed with the question's
+//! key — the body never reaches the provider.
+//!
 //! **The handle.** [`RemoteDecisionHandle`] is the one production
 //! [`DecisionHandle`]: it owns the HTTP client, resolves the model through
 //! the kernel's resolver, and asks OpenRouter. The slice sets it on
@@ -31,7 +37,7 @@ use std::sync::Arc;
 
 use error_stack::{Report, ResultExt as _};
 use jinn_core_types::decision::{DecisionAnswer, DecisionQuestion, DecisionState};
-use jinn_core_types::{DecisionCall, SessionId, ToolCallId};
+use jinn_core_types::{DecisionCall, QuestionMap, SessionId, ToolCallId};
 use jinn_kernel::common::decision_resolution::{
     DecisionHandle, DecisionOutcome, DecisionResolveError, ResolvedDecision, resolve_decision_model,
 };
@@ -43,7 +49,9 @@ use serde::{Deserialize, Serialize};
 /// The request body of `POST /decide`.
 ///
 /// `state` and `questions` are required; `model` is optional and defaults
-/// to the picked decision model.
+/// to the picked decision model. A question need not state its `type`: the
+/// kind is read from the shape of its `criteria`, and a question that
+/// cannot be read is refused naming its key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DecideRequest {
     /// The decision model's id, in `{provider}/{model}` form. `None` uses
@@ -53,7 +61,7 @@ pub struct DecideRequest {
     /// The state the questions are about, passed to the model verbatim.
     pub state: DecisionState,
     /// The questions, keyed by the name the answers are keyed by.
-    pub questions: BTreeMap<String, DecisionQuestion>,
+    pub questions: QuestionMap,
 }
 
 /// The 200 body of `POST /decide`.
@@ -237,7 +245,7 @@ pub async fn handle_decide(
         .await?;
     let call = DecisionCall {
         state: request.state.clone(),
-        questions: request.questions.clone(),
+        questions: request.questions.clone().into(),
         answers: outcome.reply.answers.clone(),
         served_model: outcome.reply.model.clone(),
         resolved_model: Some(outcome.resolved.id),

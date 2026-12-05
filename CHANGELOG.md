@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Fixed decision model integration.
+
 ## 2026-12-05 v1.40.0
 
 - Update prompts/docs.

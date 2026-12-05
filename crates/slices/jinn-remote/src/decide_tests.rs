@@ -8,7 +8,10 @@
     reason = "test code"
 )]
 
+use std::collections::BTreeMap;
+
 use jinn_config::testutil::config_layer;
+use jinn_core_types::QuestionMap;
 use jinn_core_types::decision::{DecisionAnswer, DecisionQuestion};
 use jinn_kernel::AppState;
 use jinn_kernel::Services;
@@ -19,6 +22,7 @@ use jinn_provider_config::ProviderRegistry;
 use jinn_provider_config::ProviderRegistryService;
 use jinn_provider_config::ProvidersConfig;
 use jinn_slices::bus::BusService;
+use serde_json::json;
 
 use jinn_core_types::ChatEntryKind;
 use jinn_core_types::chat_entry::ChatEntry;
@@ -52,9 +56,11 @@ fn request(model: Option<&str>) -> DecideRequest {
     DecideRequest {
         model: model.map(ToOwned::to_owned),
         state: serde_json::json!({ "ticket": "checkout shows a blank screen" }),
-        questions: [("is_bug".to_owned(), noul("Is this a bug report?"))]
-            .into_iter()
-            .collect(),
+        questions: QuestionMap::from(
+            [("is_bug".to_owned(), noul("Is this a bug report?"))]
+                .into_iter()
+                .collect::<BTreeMap<String, DecisionQuestion>>(),
+        ),
     }
 }
 
@@ -1046,4 +1052,309 @@ async fn a_node_is_announced_and_persisted_by_the_seed() {
         created.zip(persisted).is_some_and(|(c, p)| c < p),
         "created before persisted: {names:?}"
     );
+}
+
+/// `POST /decide` through the real axum router: the body is extracted the
+/// way a curl's is, so a decode failure surfaces through `JsonRejection`
+/// exactly as a caller sees it.
+mod route {
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::http::StatusCode;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    /// The upstream host's answer to a well-formed request: one noul
+    /// answer under whatever key the request asked. The mock is created
+    /// per test so it can carry its own body matcher and expectation.
+    const UPSTREAM_REPLY: &str =
+        r#"{"answers":{"is_bug":{"type":"noul","noul":0.96}},"model":"typesafe/jev-1.14"}"#;
+
+    /// A router over a context whose registry points at `base_url`, with
+    /// the production handle set the way `activate` sets it and `MODEL`
+    /// picked. Returns the router.
+    async fn router_at(base_url: &str) -> axum::Router {
+        let ctx = ctx_at(base_url).await;
+        pick_model(&ctx, MODEL);
+        let _ = ctx.services.decision.set(RemoteDecisionHandle::new(
+            ctx.services.clone(),
+            ctx.http.clone(),
+            ctx.state.clone(),
+            ctx.bus.clone(),
+        ));
+        crate::server::router(crate::server::ServerShared::new(
+            ctx.state.clone(),
+            ctx.bus.clone(),
+            4242,
+            8080,
+            "test".to_owned(),
+            ctx,
+        ))
+    }
+
+    /// Posts `body` to `/decide`, returning the status and the body text.
+    async fn post_decide(router: axum::Router, body: &str) -> (StatusCode, String) {
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/decide")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_owned()))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("response");
+        let status = response.status();
+        let text = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("body reads");
+        (status, String::from_utf8_lossy(&text).into_owned())
+    }
+
+    /// A request body naming `MODEL`, with `questions` as given.
+    fn body(questions: &serde_json::Value) -> String {
+        serde_json::json!({
+            "model": MODEL,
+            "state": "checkout shows a blank screen",
+            "questions": questions
+        })
+        .to_string()
+    }
+
+    /// An upstream mock that accepts any body and answers `UPSTREAM_REPLY`.
+    async fn answering_upstream() -> mockito::ServerGuard {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("POST", "/api/alpha/decisions")
+            .with_status(200)
+            .with_body(UPSTREAM_REPLY)
+            .create_async()
+            .await;
+        server
+    }
+
+    #[rstest::rstest]
+    #[case(
+        json!({"is_bug": {"instructions": "Is this a bug?", "criteria": {"true": "broken", "false": "fine"}}}),
+        "noul"
+    )]
+    #[case(
+        json!({"is_bug": {"instructions": "Which team?", "criteria": {"billing": "money"}}}),
+        "choice"
+    )]
+    #[case(
+        json!({"is_bug": {"instructions": "How urgent?", "criteria": ["can wait", "now"]}}),
+        "score"
+    )]
+    #[tokio::test]
+    async fn a_question_with_no_type_is_sent_upstream_with_its_inferred_tag(
+        #[case] questions: serde_json::Value,
+        #[case] kind: &str,
+    ) {
+        // Given an upstream that accepts only a body whose question carries
+        // the inferred tag — never one without it.
+        let mut server = mockito::Server::new_async().await;
+        let tagged = server
+            .mock("POST", "/api/alpha/decisions")
+            .match_body(mockito::Matcher::PartialJson(
+                serde_json::json!({"questions": {"is_bug": {"type": kind}}}),
+            ))
+            .with_status(200)
+            .with_body(UPSTREAM_REPLY)
+            .create_async()
+            .await;
+        let router = router_at(&server.url()).await;
+
+        // When a request states no `type` on its question.
+        let (status, _) = post_decide(router, &body(&questions)).await;
+
+        // Then it is answered, and the body upstream carried the tag.
+        assert_eq!(status, StatusCode::OK);
+        tagged.assert_async().await;
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_request_with_no_type_is_answered_with_the_answers() {
+        // Given an upstream that answers, and a request stating no `type`.
+        let server = answering_upstream().await;
+        let router = router_at(&server.url()).await;
+
+        // When the request is posted.
+        let (status, text) = post_decide(
+            router,
+            &body(&json!({"is_bug": {
+                "instructions": "Is this a bug?",
+                "criteria": {"true": "broken", "false": "fine"}
+            }})),
+        )
+        .await;
+
+        // Then it is a 200 carrying the answer under the question's key.
+        assert_eq!(status, StatusCode::OK);
+        let reply: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(reply["answers"]["is_bug"]["type"], json!("noul"));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_box_question_is_refused_and_the_provider_is_never_asked() {
+        // Given an upstream that would answer were it ever asked.
+        let mut server = mockito::Server::new_async().await;
+        let never = server
+            .mock("POST", "/api/alpha/decisions")
+            .with_status(200)
+            .with_body(UPSTREAM_REPLY)
+            .expect(0)
+            .create_async()
+            .await;
+        let router = router_at(&server.url()).await;
+
+        // When a request names the `box` kind.
+        let (status, text) = post_decide(
+            router,
+            &body(&json!({"button": {"type": "box", "instructions": "Where is the button?"}})),
+        )
+        .await;
+
+        // Then it is refused naming `box` beside the supported kinds, and
+        // the provider was not asked.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(text.contains("`box`"), "got: {text}");
+        assert!(
+            text.contains("jinn supports `noul`, `choice`, and `score` only"),
+            "got: {text}"
+        );
+        never.assert_async().await;
+    }
+
+    #[rstest::rstest]
+    #[case(
+        "is_bug",
+        json!({"instructions": "Is this a bug?"}),
+        "has no `type` and no `criteria`"
+    )]
+    #[case(
+        "is_bug",
+        json!({"instructions": "Is this a bug?", "criteria": "yes"}),
+        "a `criteria` that is a string"
+    )]
+    #[case(
+        "is_bug",
+        json!({"instructions": "Is this a bug?", "criteria": 7}),
+        "a `criteria` that is a number"
+    )]
+    #[case(
+        "is_bug",
+        json!({"instructions": "Is this a bug?", "criteria": true}),
+        "a `criteria` that is a boolean"
+    )]
+    #[case(
+        "is_bug",
+        json!({"instructions": "Is this a bug?", "criteria": null}),
+        "a `criteria` that is null"
+    )]
+    #[case(
+        "is_bug",
+        json!({"instructions": "Is this a bug?", "criteria": {}}),
+        "a `criteria` that is an empty object"
+    )]
+    #[case(
+        "urgency",
+        json!({"instructions": "How urgent?", "criteria": []}),
+        "a `criteria` that is an empty array"
+    )]
+    #[case(
+        "is_bug",
+        json!({"type": "noul"}),
+        "missing field `instructions`"
+    )]
+    #[case(
+        "team",
+        json!({"type": "choice", "instructions": "Which team?"}),
+        "missing field `criteria`"
+    )]
+    #[case(
+        "urgency",
+        json!({"type": "score", "instructions": "How urgent?"}),
+        "missing field `criteria`"
+    )]
+    #[case(
+        "is_bug",
+        json!({"type": "banana", "instructions": "Is this a bug?"}),
+        "names the kind `banana`"
+    )]
+    #[case(
+        "team",
+        json!({"type": "choice", "instructions": "Which team?", "criteria": ["a", "b"]}),
+        "expected a map"
+    )]
+    #[case(
+        "urgency",
+        json!({"type": "score", "instructions": "How urgent?", "criteria": {"low": "l"}}),
+        "expected a sequence"
+    )]
+    #[case(
+        "is_bug",
+        json!({"type": "noul", "instructions": "Is it late?", "criteria": {"true": "past the deadline"}}),
+        "missing field `false`"
+    )]
+    #[tokio::test]
+    async fn an_unreadable_question_is_a_400_naming_its_key(
+        #[case] key: &str,
+        #[case] question: serde_json::Value,
+        #[case] reason: &str,
+    ) {
+        // Given an upstream that would answer were it ever asked.
+        let mut server = mockito::Server::new_async().await;
+        let never = server
+            .mock("POST", "/api/alpha/decisions")
+            .with_status(200)
+            .with_body(UPSTREAM_REPLY)
+            .expect(0)
+            .create_async()
+            .await;
+        let router = router_at(&server.url()).await;
+
+        // When a request carries a question that cannot be read.
+        let (status, text) =
+            post_decide(router, &body(&serde_json::json!({ key: question }))).await;
+
+        // Then it is a 400 whose body names the question's key and serde's
+        // own reason, and the provider was not asked.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(text.contains(&format!("question `{key}`")), "got: {text}");
+        assert!(text.contains(reason), "got: {text}");
+        never.assert_async().await;
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_tagged_question_still_reaches_the_provider_as_written() {
+        // Given an upstream that accepts only the tag the request wrote.
+        let mut server = mockito::Server::new_async().await;
+        let tagged = server
+            .mock("POST", "/api/alpha/decisions")
+            .match_body(mockito::Matcher::PartialJson(
+                serde_json::json!({"questions": {"is_bug": {"type": "noul"}}}),
+            ))
+            .with_status(200)
+            .with_body(UPSTREAM_REPLY)
+            .create_async()
+            .await;
+        let router = router_at(&server.url()).await;
+
+        // When a request states the kind, as every request did before.
+        let (status, _) = post_decide(
+            router,
+            &body(&json!({"is_bug": {"type": "noul", "instructions": "Is this a bug?"}})),
+        )
+        .await;
+
+        // Then it is answered as before.
+        assert_eq!(status, StatusCode::OK);
+        tagged.assert_async().await;
+    }
 }

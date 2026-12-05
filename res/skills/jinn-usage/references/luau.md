@@ -346,6 +346,12 @@ answer's `choice` is one of those keys), and `score` (`criteria` lists the
 levels lowest first; the answer's `score` is an index into it). Every
 numeric answer carries an optional `confidence`.
 
+`type` is optional: left out, it is read from the shape of `criteria` —
+an object with `true` and `false` keys is a `noul`, any other object is a
+`choice`, and an array is a `score`. A question that states a `type` is
+held to it, and jinn answers `noul`, `choice`, and `score` only — `box`
+and any other word raise, naming the question's key and the reason.
+
 **Check `type` before reading a number.** A question the provider declined
 comes back as `{ type = "refusal" }` under its key and the call does not
 raise — "not answered" is never a safe or negative verdict, so a refusal

@@ -64,7 +64,7 @@ pub use chat_history::ChatHistory;
 pub use context_override::ContextOverride;
 pub use decision::{
     DecisionAnswer, DecisionCall, DecisionCallSource, DecisionQuestion, DecisionState,
-    DecisionUsage, NoulCriteria,
+    DecisionUsage, NoulCriteria, QuestionMap,
 };
 pub use endpoint::Endpoint;
 pub use entry_timing::EntryTiming;

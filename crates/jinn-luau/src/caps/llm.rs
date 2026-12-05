@@ -796,4 +796,138 @@ mod tests {
         assert!(message.contains("questions"), "got: {message}");
         assert!(!message.contains("failed"), "got: {message}");
     }
+
+    /// A `decide` table carrying one question built by `question`, under
+    /// the key the builder sets — so a test spells just its question.
+    fn decide_table_with(lua: &Lua, question: impl FnOnce(&Lua, &Table)) -> Table {
+        let questions = lua.create_table().expect("questions");
+        question(lua, &questions);
+        let table = lua.create_table().expect("table");
+        table
+            .raw_set("state", "checkout shows a blank screen")
+            .expect("state");
+        table.raw_set("questions", questions).expect("questions");
+        table
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_passes_a_question_with_no_type_through_and_is_answered() {
+        // Given a mock `/decide` that accepts only a body whose question
+        // carries no `type` — proving the cap added none and dropped
+        // nothing — and answers it.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/decide")
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+                "questions": {"is_bug": {"instructions": "Is this a bug report?"}}
+            })))
+            .with_status(200)
+            .with_body(DECIDE_REPLY)
+            .create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, decide) = lua_with_decide(&caps);
+
+        // When calling `jinn.llm.decide` with a question that states no kind.
+        let table = decide_table_with(&lua, |lua, questions| {
+            let is_bug = lua.create_table().expect("is_bug");
+            is_bug
+                .raw_set("instructions", "Is this a bug report?")
+                .expect("instructions");
+            questions.raw_set("is_bug", is_bug).expect("is_bug");
+        });
+        let reply: Table = decide.call(table).expect("decide runs");
+
+        // Then the answer is under the question's key.
+        let answer: Table = reply
+            .get::<Table>("answers")
+            .expect("answers")
+            .get("is_bug")
+            .expect("is_bug");
+        let noul: f64 = answer.get("noul").expect("noul");
+        assert!((noul - 0.96).abs() < 1e-9);
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_raises_a_box_question_with_the_supported_kinds_and_the_key() {
+        // Given a mock `/decide` answering as the route does for a `box`
+        // question: a 400 whose error names the key and the three kinds.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/decide")
+            .with_status(400)
+            .with_body(
+                r#"{"error":"malformed request body: question `button`: names the kind `box`, but jinn supports `noul`, `choice`, and `score` only"}"#,
+            )
+            .create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, decide) = lua_with_decide(&caps);
+
+        // When calling `jinn.llm.decide` with a `box` question.
+        let table = decide_table_with(&lua, |lua, questions| {
+            let button = lua.create_table().expect("button");
+            button.raw_set("type", "box").expect("type");
+            button
+                .raw_set("instructions", "Where is the button?")
+                .expect("instructions");
+            questions.raw_set("button", button).expect("button");
+        });
+        let error = decide
+            .call::<Table>(table)
+            .expect_err("a box question raises");
+
+        // Then the message carries the status, the question's key, and the
+        // three supported kinds.
+        let message = error.to_string();
+        assert!(message.contains("400"), "got: {message}");
+        assert!(message.contains("question `button`"), "got: {message}");
+        assert!(
+            message.contains("jinn supports `noul`, `choice`, and `score` only"),
+            "got: {message}"
+        );
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn llm_decide_raises_an_uninferrable_question_naming_its_key() {
+        // Given a mock `/decide` answering as the route does for a question
+        // with neither a `type` nor a `criteria`.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("POST", "/decide")
+            .with_status(400)
+            .with_body(
+                r#"{"error":"malformed request body: question `is_bug`: has no `type` and no `criteria`, so its kind cannot be inferred"}"#,
+            )
+            .create();
+        let (caps, _dir) = caps_on(mock_port(&server));
+        let (lua, decide) = lua_with_decide(&caps);
+
+        // When calling `jinn.llm.decide` with a question that names no kind.
+        let table = decide_table_with(&lua, |lua, questions| {
+            let is_bug = lua.create_table().expect("is_bug");
+            is_bug
+                .raw_set("instructions", "Is this a bug report?")
+                .expect("instructions");
+            questions.raw_set("is_bug", is_bug).expect("is_bug");
+        });
+        let error = decide
+            .call::<Table>(table)
+            .expect_err("an uninferrable question raises");
+
+        // Then the message names the question's key and says why.
+        let message = error.to_string();
+        assert!(message.contains("question `is_bug`"), "got: {message}");
+        assert!(
+            message.contains("has no `type` and no `criteria`"),
+            "got: {message}"
+        );
+        mock.assert();
+    }
 }
