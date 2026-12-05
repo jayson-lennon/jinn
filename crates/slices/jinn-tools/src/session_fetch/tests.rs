@@ -292,6 +292,40 @@ async fn transcript_renders_header_and_positioned_lines() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_snapshot_by_id_or_as_current_renders_its_own_title() {
+    // Given a transcript snapshot: its window carries its own title, and it
+    // is both the id the model can pass and the session the model is in.
+    const SNAPSHOT: &str = "0199aaaa-0000-7000-8000-000000000003";
+    let mut snapshot_window = window(vec![entry(2, ChatEntry::user("before the rewrite"))]);
+    snapshot_window.session_id = SessionId::try_from_string(SNAPSHOT).unwrap();
+    snapshot_window.title = Some("live session — before the rewrite".to_owned());
+    let dir = jinn_testutil::tempdir();
+    let snapshot_id = SessionId::try_from_string(SNAPSHOT).unwrap();
+    let make_ctx = || ToolContext {
+        session_id: Some(snapshot_id.clone()),
+        ..ctx_with(StubStore::with_window(snapshot_window.clone()), &dir.path).0
+    };
+
+    // When the model fetches it by its id, and again as the current session.
+    let by_id = run(
+        make_ctx(),
+        serde_json::json!({ "limit": 1, "session_id": SNAPSHOT }),
+    )
+    .await;
+    let as_current = run(make_ctx(), serde_json::json!({ "limit": 1 })).await;
+
+    // Then each header names the snapshot by its own title — the row's, not
+    // a nameless entry in a filtered list.
+    for content in [by_id.content, as_current.content] {
+        assert!(
+            content.contains("session \"live session — before the rewrite\""),
+            "{content}"
+        );
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn gap_in_window_is_announced() {
     // Given a window whose ordinals skip (outer truncation aside).
     let window = window(vec![

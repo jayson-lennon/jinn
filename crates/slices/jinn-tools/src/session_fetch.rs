@@ -99,8 +99,7 @@ pub fn definition() -> ToolDefinition {
  an entry id — it is a running count that shifts as the session grows, and passing one as \
  entry_id is rejected. Entries currently \
  excluded from the model's context are flagged [excluded from context] — useful for \
- understanding why something was forgotten. Always address \
- entries by entry id, never by position.\n\nOmit session_id to read the current session.\n\n\
+ understanding why something was forgotten.\n\nOmit session_id to read the current session.\n\n\
  Examples:\n  session_fetch({\"entry_id\": \"e-7f3a…\", \"context\": 10})\n  \
  session_fetch({\"session_id\": \"0196a3b2-…\", \"limit\": 15})"
             .to_owned(),
@@ -403,3 +402,22 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    #[rstest::rstest]
+    fn description_no_longer_carries_the_id_rule() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then the address-by-id rule is not there as a separate sentence.
+        let d = description();
+        assert!(!d.contains("Always address"), "{d}");
+    }
+}

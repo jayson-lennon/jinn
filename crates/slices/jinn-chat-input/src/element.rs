@@ -34,7 +34,7 @@ pub struct ChatInputBoxElement;
 /// region who draws it rather than looking the element up by name.
 pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>) {
     let state = ctx.state();
-    if state.active_session().is_decision_record() {
+    if state.active_session().is_read_only() {
         paint_read_only(frame, area, state);
         return;
     }
@@ -151,9 +151,9 @@ impl UiElement for ChatInputBoxElement {
     }
 }
 
-/// Draws the input of a decision record: a muted `read-only record` line
+/// Draws the input of a read-only session: a muted `read-only` line
 /// where the prompt would be, no mode badge, and no cursor. There is
-/// nothing to type into — the node is something a user opens to read.
+/// nothing to type into — the session is something a user opens to read.
 fn paint_read_only(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let theme = &state.frontend.theme;
     let block = Block::default()
@@ -162,7 +162,7 @@ fn paint_read_only(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let line = Line::from(vec![
         Span::styled("> ", Style::default().fg(theme.muted_text)),
         Span::styled(
-            "read-only record",
+            "read-only",
             Style::default()
                 .fg(theme.muted_text)
                 .add_modifier(Modifier::ITALIC),

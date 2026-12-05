@@ -1981,3 +1981,25 @@ fn a_single_session_tree_renders_no_tree_working_time() {
         rows[1]
     );
 }
+
+#[rstest::rstest]
+#[test]
+fn render_shows_ordinary_turn_stats_for_a_transcript_snapshot() {
+    // Given a transcript snapshot as the active session: read-only, but with
+    // a full history, so not a decision record.
+    let mut element = StatusBarElement;
+    let mut state = AppState::default();
+    state
+        .active_session_mut()
+        .set_origin(jinn_session_msg::SessionOrigin::SelfEdit);
+
+    // When rendering.
+    let terminal = render_element(&mut element, &state, 50, 2);
+    let buffer = terminal.backend().buffer().clone();
+    let row = buffer_row(&buffer, 1, 50);
+
+    // Then the row is the ordinary info line: it carries the turn symbol
+    // and the working-time clock, which the decision record's line has
+    // no room for.
+    assert!(row.contains("\u{21BB}0 00:00:00"), "row: {row}");
+}

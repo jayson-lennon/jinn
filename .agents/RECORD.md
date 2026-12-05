@@ -91,13 +91,37 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (context) jinn carries durable cross-session facts in AGENTS.md and CLAUDE.md files, personas, and skills.
 - (context) jinn uses `session_search` and `session_fetch` tools for cross-session recall.
 - (context) jinn carries planning state in pinned plan files.
-- (context) A forced system-prompt override replaces all generated system sections.
+- (context) A forced system-prompt override replaces all generated system sections; Freehand mode instead drops only harness-authored sections. BECAUSE: a user-enabled skill is the user's decision, not harness chrome.
+- (freehand) A session self-edits when its selected system template renders the self-edit slot, derived on every read. BECAUSE: a stored mode is a second source of truth beside the template.
+- (freehand) A Freehand dispatch writes the assembled history to `transcript.json` before the provider request. BECAUSE: the model must see its own pending tool call in the file it edits mid-command.
+- (freehand) A non-append transcript edit is preceded by a snapshot of the pre-edit history. BECAUSE: an adopted edit overwrites history, and the model must not be able to cover its tracks.
+- (session) A transcript snapshot is a child session of origin `SelfEdit`, hidden from listings and read-only. BECAUSE: it must be openable to read without flooding the sidebar or being continued in place.
+- (session) A session with transcript snapshots shows a `☐` before its title in the sidebar. BECAUSE: without a sign, the `gs` picker has no visible entry point.
+- (session) The sidebar's snapshot marker is read from the store, never cached on the session. BECAUSE: a cached count goes stale on prune and misses pre-existing sessions.
+- (freehand) A failed snapshot save refuses the edit. BECAUSE: an edit without its snapshot leaves a hole in the trail.
+- (session) A fork taken from a transcript snapshot is parented to the snapshot's own parent. BECAUSE: the snapshot is unlisted, so a fork parented to it would surface as a root.
+- (search) `session_search` resolves a transcript snapshot by id or as the current session, and only enumerated scopes leave it out. BECAUSE: a snapshot's contents can differ from its parent's, so the model must be able to read it.
+- (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the change notice and status footer. BECAUSE: the model must learn its own edit landed, or it misreads the edit as unasked.
+- (freehand) The change notice and status footer are projection-time decorations, never chat entries. BECAUSE: a persisted entry survives into later requests and inflates the turn count.
+- (freehand) The footer's turn index counts model dispatches, not user turns. BECAUSE: the paper's turn is one model call, and jinn's is one user exchange.
+- (freehand) A malformed transcript edit, or one the provider rejects, reverts history and surfaces an `Error` entry the model reads. BECAUSE: one bad edit must not end a run, and a rejection the model cannot see is not feedback.
+- (freehand) A self-editing session's prompt carries only the self-edit contract and user-enabled skills. BECAUSE: harness-injected context is the cage the paper removes, and identity is the persona's job.
+- (freehand) A self-editing session keeps the skill tool's guidance and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
+- (freehand) Switching to a template without self-edit reverts a pending edit and removes the transcript file. BECAUSE: a pending edit has no acceptance path once the contract is gone.
+- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
-- (context) Context assembly builds the system prompt from ordered per-section builders, omitting empty sections.
+- (context) Context assembly renders the system prompt from a template over optional string slots. BECAUSE: toggles are absent slots, not code branches, so one template serves every configuration.
+- (context) The assembly template context is exactly nine optional string slots. BECAUSE: a template can only arrange sections when there is no state to compute over.
+- (context) Each session persists its system template name and no mode. BECAUSE: the template alone decides what rides in the prompt and whether the session self-edits.
+- (context) System templates are user-editable frontmatter files in the config dir, named by their frontmatter. BECAUSE: a description rides the picker, and persona set the precedent that the frontmatter name is the identity.
+- (freehand) The change notice reports entry counts before and after, never the kind of edit. BECAUSE: the model's own tool calls show what it did, and a derived verb can be wrong.
+- (context) A new session's system template comes from the seed, not the active session's. BECAUSE: inheriting the active session made every per-session switch the next session's start.
+- (pickers) The system template picker's plain confirm binds only the active session; modified also seeds it. BECAUSE: a per-session template tweak must not move every new session's start.
+- (sidebar) A self-editing template is marked with the streaming color in the picker, its row, and the snapshot icon. BECAUSE: one color keys the whole self-edit vocabulary, and the theme owns every color.
 - (context) The assembled system prompt travels as an explicit field through dispatch and provider requests.
 - (context) Message array carries only chat history, and provider request builders never extract content from it.
 - (context) System-kind chat entries ride in context as `[System]`-prefixed `User` messages in order when pinned or forced-included, never in system prompt.
-- (context) Context assembly partitions history into top, bottom, and working groups, preserving tool-call/result loops atomically.
+- (context) Context assembly partitions behavioral-mode history into top, bottom, and working groups, preserving tool-call/result loops atomically. BECAUSE: a Freehand transcript is a flat model-edited array with no pin positions.
 - (context) Task-list tool results include the next-step line.
 - (context) Context assembly inserts only pin and working-history messages.
 - (context) Context assembly does not inject a synthetic task-list snapshot.
@@ -152,7 +176,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (history) History workers are limited to compaction and auto-prune strategies, with no auto-steer worker.
 - (history) A per-session steering buffer exists for mid-turn message injection.
 - (history) Drained steering entries become normal User entries with default context override and are never pinned.
-- (history) Only history editor API writes chat history, chunks assistant tool-call/result loops atomically, expands entry-keyed operations to whole chunks with pin>user>worker-precedence.
+- (history) Only history editor API writes chat history, and Freehand transcript adoption routes through `restore_history`. BECAUSE: a second writer bypassing the editor would break tool-loop atomicity.
+- (history) The history editor chunks assistant tool-call/result loops atomically, expanding entry-keyed operations to whole chunks with pin>user>worker-precedence.
 - (history) The `x` context toggle or pinning on a member applies to its whole tool loop.
 - (identity) **This repository** uses Fossil for version control.
 - (identity) The app supports git, hg, jj, and fossil via marker detection.
@@ -242,13 +267,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) Project skills override same-named global skills, the discovery walk collects ancestors least-local-first, most-local-wins is a later-overwrites-earlier pass.
 - (skills) Agent skills are discovered from `~/.agents/skills/*/SKILL.md` and `.agents/skills/*/SKILL.md`.
 - (skills) Project skills override global skills, most-local-wins.
+- (skills) The skills prompt slot exists only when the skill tool is in the request. BECAUSE: a catalog with no tool to load from is an unactionable list.
 - (skills) Prompt templates are markdown files with `+++` TOML frontmatter.
 - (skills) `#name` tokens in user text expand to a prompt template body.
 - (skills) Skill scanning discovers an ancestor project skill from a nested cwd.
 - (skills) Re-scanning the cwd clears previously discovered skills first.
 - (skills) Skill scanning is triggered by session lifecycle events: created, cwd-changed, setup-completed, and manual `ScanSkills` commands.
 - (skills) Skill supplementals live in spec-standard scripts/, references/, and assets/ directories beside SKILL.md.
-- (skills) The `<available_skills>` block and skill tool result surface each skill's absolute base_dir, so relative links resolve without derivation.
+- (skills) The `<available_skills>` block is the `skill` tool's guidance, rendered only when that tool is enabled, each entry carrying its absolute base_dir. BECAUSE: a list the model cannot act on is noise, and the tool toggle already decides whether it can.
+- (skills) A skill description is capped at 1,000 characters in the prompt, truncated at a sentence boundary. BECAUSE: a per-description cap is a format rule, while a shared budget would let one skill hide another.
 - (skills) The `skill` tool loads skill bodies by name from the discovered set, returning them or "already loaded" rather than reloading.
 - (skills) Session skill filter and tool filter share one mode-plus-glob filter type.
 - (skills) `skill` tool loads project-local skills from discovered file paths and refuses disabled or nonexistent skills.
@@ -1538,8 +1565,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) The root-path redirect guard fires only on named system directories. BECAUSE: the JSON-escaped closing quote is indistinguishable from a quote-glued redirect, so the path alone discriminates.
 - (sidebar) Floating task-list, session, bot, close-session, and archive-tree sidebar-row surfaces anchor through the column's document layout to their rows while scrolling. BECAUSE: Scrolling document's hidden section rows make recomputed anchors drift off their rows by scroll distance.
 
-- (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context, skills block.
-- (context) After the skills block, context assembly adds current date and working directory unless env chrome is omitted.
+- (context) Context assembly builds the system prompt in fixed order from `_static.md`, persona body, project context files, tool context. BECAUSE: the skills list is the `skill` tool's guidance and rides inside the tool context, not as its own section.
+- (context) After the tool context, context assembly adds current date and working directory unless env chrome is omitted. BECAUSE: the skills list moved into the tool context, so the env tail follows it directly.
+- (tools) Each tool's guidelines render in their own `<tool_guidance name>` block; `description` carries only the contract. BECAUSE: an unlabeled bullet list cannot say which tool a rule belongs to.
+- (tools) `prompt_snippet` is no longer rendered; `description` already rides in `tools[]`. BECAUSE: the snippet list duplicated every description's first sentence.
+- (tools) The reserved-arguments section is the only place the model learns `max_duration_secs`, which no schema declares. BECAUSE: the dispatcher peeks it from every call, so it has no owning tool to fold into.
 - (context) Context assembly omits empty sections. BECAUSE: every section is content-driven except the two harness-authored tail lines.
 - (context) A session that omits env chrome with nothing else assembles an empty system prompt. BECAUSE: the flag is the one way to ask for a literally empty prompt.
 - (context) A session's `bare_system_prompt` flag persists with the session, so reloads assemble the same system prompt. BECAUSE: a prompt-affecting property held only in memory silently changes the prompt on reload.

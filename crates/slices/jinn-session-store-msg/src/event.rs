@@ -45,6 +45,36 @@ pub struct SessionPickerEntriesLoaded;
 
 impl jinn_slices::BusMessage for SessionPickerEntriesLoaded {}
 
+/// The transcript-snapshot picker's rows were written from the store.
+///
+/// Like [`SessionPickerEntriesLoaded`], a bare announcement: the rows are in
+/// the picker's cell, and a push-only surface learns through this event that
+/// they are fresh.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The transcript-snapshot picker's rows were written from the store.")]
+pub struct TranscriptSnapshotsLoaded;
+
+impl jinn_slices::BusMessage for TranscriptSnapshotsLoaded {}
+
+/// The set of transcript snapshots in the store changed: one was saved, or
+/// some were deleted or archived.
+///
+/// A fact the writer that knows publishes — the session actor after a
+/// snapshot save, the prune actor after a delete batch, the store after an
+/// archive — and the store actor handles by refreshing the counts cell.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The store's set of transcript snapshots changed.")]
+pub struct TranscriptSnapshotsChanged;
+
+impl jinn_slices::BusMessage for TranscriptSnapshotsChanged {}
+
+/// The transcript-snapshot counts cell was replaced from the store.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The transcript-snapshot counts were written from the store.")]
+pub struct TranscriptSnapshotCountsLoaded;
+
+impl jinn_slices::BusMessage for TranscriptSnapshotCountsLoaded {}
+
 /// Emitted after a session's library membership changes.
 ///
 /// Library membership is a durable flag on the session, so this event tells
@@ -68,7 +98,8 @@ mod tests {
 
     use super::{
         SessionLibraryMembershipChanged, SessionLoadCompleted, SessionPickerEntriesLoaded,
-        StartupHydrationFinished,
+        StartupHydrationFinished, TranscriptSnapshotCountsLoaded, TranscriptSnapshotsChanged,
+        TranscriptSnapshotsLoaded,
     };
     use jinn_core_types::SessionId;
 
@@ -85,6 +116,51 @@ mod tests {
         // Then the wire form is the bare unit, and it reads back as the event.
         assert_eq!(json, "null");
         let _: StartupHydrationFinished = restored;
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn transcript_snapshots_loaded_round_trips() {
+        // Given the field-less event.
+        let event = TranscriptSnapshotsLoaded;
+
+        // When it is serialized and deserialized.
+        let json = serde_json::to_string(&event).unwrap();
+        let restored: TranscriptSnapshotsLoaded = serde_json::from_str(&json).unwrap();
+
+        // Then the wire form is the bare unit, and it reads back as the event.
+        assert_eq!(json, "null");
+        let _: TranscriptSnapshotsLoaded = restored;
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn transcript_snapshots_changed_round_trips() {
+        // Given the field-less event.
+        let event = TranscriptSnapshotsChanged;
+
+        // When it is serialized and deserialized.
+        let json = serde_json::to_string(&event).unwrap();
+        let restored: TranscriptSnapshotsChanged = serde_json::from_str(&json).unwrap();
+
+        // Then the wire form is the bare unit, and it reads back as the event.
+        assert_eq!(json, "null");
+        let _: TranscriptSnapshotsChanged = restored;
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn transcript_snapshot_counts_loaded_round_trips() {
+        // Given the field-less event.
+        let event = TranscriptSnapshotCountsLoaded;
+
+        // When it is serialized and deserialized.
+        let json = serde_json::to_string(&event).unwrap();
+        let restored: TranscriptSnapshotCountsLoaded = serde_json::from_str(&json).unwrap();
+
+        // Then the wire form is the bare unit, and it reads back as the event.
+        assert_eq!(json, "null");
+        let _: TranscriptSnapshotCountsLoaded = restored;
     }
 
     #[rstest::rstest]

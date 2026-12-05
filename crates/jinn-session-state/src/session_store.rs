@@ -115,6 +115,59 @@ pub trait SessionStore: Send + Sync + 'static {
             .collect())
     }
 
+    /// Load the transcript snapshots taken of one live session, newest first.
+    ///
+    /// A snapshot is a child row of origin [`jinn_session_msg::SessionOrigin::SelfEdit`],
+    /// which every summary carries as `is_snapshot`. The default filters
+    /// [`Self::load_summaries`] on the parent link and that flag, so a
+    /// backend without a dedicated query stays correct, just slower; the
+    /// SQLite backend overrides it with one indexed read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionStoreError`] if the database cannot be read.
+    async fn transcript_snapshots_of(
+        &self,
+        parent: &SessionId,
+    ) -> Result<Vec<SessionSummary>, Report<SessionStoreError>> {
+        let summaries = self.load_summaries().await?;
+        Ok(summaries
+            .into_iter()
+            .filter(|summary| {
+                summary.is_snapshot && summary.parent_session.as_ref() == Some(parent)
+            })
+            .collect())
+    }
+
+    /// How many transcript snapshots each live session has, keyed by parent.
+    ///
+    /// One read answers the sidebar's snapshot marker for every row at once.
+    /// The default groups [`Self::load_summaries`] on the parent link and the
+    /// `is_snapshot` flag, so a backend without a dedicated query stays
+    /// correct, just slower; the SQLite backend overrides it with one
+    /// grouped query. A session with no snapshots is absent, not `0`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionStoreError`] if the database cannot be read.
+    async fn transcript_snapshot_counts(
+        &self,
+    ) -> Result<std::collections::HashMap<SessionId, usize>, Report<SessionStoreError>> {
+        let mut counts = std::collections::HashMap::new();
+        for summary in self
+            .load_summaries()
+            .await?
+            .into_iter()
+            .filter(|summary| summary.is_snapshot)
+        {
+            let Some(parent) = summary.parent_session else {
+                continue;
+            };
+            *counts.entry(parent).or_insert(0) += 1;
+        }
+        Ok(counts)
+    }
+
     /// Load summaries for every session, loaded and archived alike.
     ///
     /// The whole-store read the archive picker runs. It is a separate method

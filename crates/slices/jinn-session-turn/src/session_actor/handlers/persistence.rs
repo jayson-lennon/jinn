@@ -10,6 +10,24 @@ use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_session_msg::{MarkSessionInteracted, UserInteracted};
 
 impl SessionPersistenceActor {
+    /// Saves a transcript snapshot and reports whether it landed.
+    ///
+    /// Unlike [`Self::save_active_session`], the store's answer is returned
+    /// rather than logged: a Freehand edit must not be adopted unless the
+    /// snapshot of what preceded it is durably written, so the caller has to
+    /// know. The snapshot is a record that never works, so there is no work
+    /// time to stamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the write fails.
+    pub(in crate::session_actor) async fn save_session_snapshot(
+        &self,
+        snapshot: &jinn_session_state::SessionSnapshot,
+    ) -> Result<(), error_stack::Report<jinn_session_state::SessionStoreError>> {
+        self.services.session_store.save(snapshot).await
+    }
+
     /// Saves a coherent snapshot of a session to disk, stamped with the
     /// work-time cell's current record.
     ///

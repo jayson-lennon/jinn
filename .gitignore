@@ -72,3 +72,6 @@ webui/client2/e2e/test-results/
 
 # Playwright's run-status output from a suite run at the repo root.
 test-results/
+
+# Freehand mode transcript
+transcript.json

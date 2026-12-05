@@ -10,6 +10,8 @@
 //! so the kernel holds no skill-picker scope, keybind, or identifier.
 
 pub mod format;
+
+pub use format::{SKILL_DESCRIPTION_MAX_CHARS, truncate_description};
 pub mod frontmatter;
 pub mod scan;
 pub mod skill;

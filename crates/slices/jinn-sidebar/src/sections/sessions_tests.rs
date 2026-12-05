@@ -491,6 +491,44 @@ fn busy_phase_session_is_not_idle() {
 }
 
 #[rstest::rstest]
+#[test]
+fn a_fork_of_a_snapshot_nests_under_the_original_session() {
+    // Given a live session, a transcript snapshot of it, and a fork taken
+    // from the snapshot that is parented to the live session, as forks from
+    // snapshots are.
+    let mut state = AppState::default_with_scope_focus();
+    let live_id = state.active_session().session_id().clone();
+    let snapshot_id = jinn_core_types::SessionId::new();
+    let mut snapshot = jinn_session_state::ChatSessionState::new();
+    snapshot.set_session_id(snapshot_id.clone());
+    snapshot.set_origin(jinn_session_msg::SessionOrigin::SelfEdit);
+    snapshot.set_parent_session(live_id.clone());
+    state.session.insert(snapshot);
+    let fork_id = jinn_core_types::SessionId::new();
+    let mut fork = jinn_session_state::ChatSessionState::new();
+    fork.set_session_id(fork_id.clone());
+    fork.set_origin(jinn_session_msg::SessionOrigin::Fork);
+    fork.set_parent_session(live_id.clone());
+    state.session.insert(fork);
+
+    // When collecting the sidebar's rows.
+    let sessions = sorted_open_sessions(&state);
+
+    // Then the fork is a child of the live session, and the snapshot it was
+    // taken from is not a row at all.
+    let fork_row = sessions
+        .iter()
+        .find(|entry| entry.id == fork_id)
+        .expect("the fork is listed");
+    assert_eq!(fork_row.parent_id, Some(live_id.clone()));
+    assert_eq!(fork_row.depth, 1);
+    assert!(
+        sessions.iter().all(|entry| entry.id != snapshot_id),
+        "the snapshot must not be a row"
+    );
+}
+
+#[rstest::rstest]
 fn idle_phase_is_idle() {
     // Given a session at rest in the phase sense.
     let state = AppState::default_with_scope_focus();
@@ -1099,6 +1137,7 @@ fn style_entry(
         bot_fires_on_parent_completion: false,
         has_live_term: false,
         is_in_flight: false,
+        has_snapshots: false,
     }
 }
 
@@ -3974,6 +4013,62 @@ fn session_list_key_changes_when_a_session_becomes_in_flight() {
         before, after,
         "the memo key must change or the cached tree is never rebuilt"
     );
+}
+
+#[rstest::rstest]
+fn session_list_key_changes_when_the_counts_cell_names_the_session() {
+    // Given one loaded session the counts cell does not yet name.
+    let (state, id) = state_with_one_selected_idle_session();
+    let before = crate::sections::sessions::state::session_list_key(&state);
+
+    // When the store's refresh lands and counts one snapshot of it.
+    let cell = state
+        .frontend
+        .slices()
+        .and_then(|slices| {
+            slices.reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+                &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+            )
+        })
+        .expect("the catalog registers the counts cell");
+    cell.update(|counts| {
+        counts.0.insert(id.clone(), 1);
+    });
+    let after = crate::sections::sessions::state::session_list_key(&state);
+
+    // Then the key changed, so the row is rebuilt and the marker appears.
+    assert_ne!(
+        before, after,
+        "the memo key must change or the marker never renders"
+    );
+}
+
+#[rstest::rstest]
+fn a_session_named_in_the_counts_cell_shows_the_marker_in_the_tree() {
+    // Given one loaded session the counts cell names.
+    let (state, id) = state_with_one_selected_idle_session();
+    let cell = state
+        .frontend
+        .slices()
+        .and_then(|slices| {
+            slices.reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+                &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+            )
+        })
+        .expect("the catalog registers the counts cell");
+    cell.update(|counts| {
+        counts.0.insert(id.clone(), 1);
+    });
+
+    // When the sessions tree is built.
+    let tree = sorted_open_sessions(&state);
+
+    // Then its row carries the marker flag.
+    let row = tree
+        .iter()
+        .find(|entry| entry.id == id)
+        .expect("the session is listed");
+    assert!(row.has_snapshots);
 }
 
 #[rstest::rstest]

@@ -445,13 +445,9 @@ pub enum RemoteCommands {
         #[arg(long)]
         reasoning_effort: Option<String>,
 
-        /// Discover the user's `_static.md` into the run's system prompt.
-        /// Off by default: a run starts with nothing.
-        #[arg(long)]
-        static_section: bool,
-
-        /// Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd into the
-        /// system prompt. Off by default.
+        /// Discover environment files into the run's system prompt: the
+        /// user's `_static.md` and `AGENTS.md`/`CLAUDE.md` from the run's
+        /// cwd. Off by default: a run starts with nothing.
         #[arg(long)]
         context_files: bool,
 
@@ -1022,7 +1018,6 @@ mod tests {
             "reviewer",
             "--reasoning-effort",
             "high",
-            "--static-section",
             "--context-files",
             "--timeout",
             "120",
@@ -1044,7 +1039,6 @@ mod tests {
                     persona,
                     cwd,
                     reasoning_effort,
-                    static_section,
                     context_files,
                     timeout,
                     instance,
@@ -1063,7 +1057,6 @@ mod tests {
         assert_eq!(persona.as_deref(), Some("reviewer"));
         assert_eq!(cwd.as_deref(), None);
         assert_eq!(reasoning_effort.as_deref(), Some("high"));
-        assert!(static_section);
         assert!(context_files);
         assert_eq!(timeout, 120);
         assert_eq!(instance, Some(42));

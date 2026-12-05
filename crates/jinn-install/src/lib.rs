@@ -195,15 +195,16 @@ pub fn destinations_from_paths(app_paths: &jinn_common::app_paths::AppPaths) -> 
         app_paths.workflows_dir().as_marked_path(),
         app_paths.skills_dir().as_marked_path(),
         app_paths.smolvm_dir().as_marked_path(),
+        app_paths.system_templates_dir().as_marked_path(),
     )
 }
 
-/// Relative destinations for the six resource kinds.
+/// Relative destinations for the seven resource kinds.
 ///
-/// Each field is a root directory: themes/personas/prompts/workflows/smolvm
-/// live under the config dir (`~/.config/jinn`), skills live under the agent
-/// dir (`~/.agents/skills`). Passed by value into the reconciler so tests can
-/// point at temp dirs.
+/// Each field is a root directory: themes/personas/prompts/workflows/smolvm/
+/// system-templates live under the config dir (`~/.config/jinn`), skills live
+/// under the agent dir (`~/.agents/skills`). Passed by value into the
+/// reconciler so tests can point at temp dirs.
 #[derive(Debug, Clone)]
 pub struct Destinations {
     themes: MarkedPathBuf<Absolute>,
@@ -212,10 +213,11 @@ pub struct Destinations {
     workflows: MarkedPathBuf<Absolute>,
     skills: MarkedPathBuf<Absolute>,
     smolvm: MarkedPathBuf<Absolute>,
+    system_templates: MarkedPathBuf<Absolute>,
 }
 
 impl Destinations {
-    /// Creates a destination set from the six root directories.
+    /// Creates a destination set from the seven root directories.
     #[must_use]
     pub fn new(
         themes: MarkedPath<Absolute>,
@@ -224,6 +226,7 @@ impl Destinations {
         workflows: MarkedPath<Absolute>,
         skills: MarkedPath<Absolute>,
         smolvm: MarkedPath<Absolute>,
+        system_templates: MarkedPath<Absolute>,
     ) -> Self {
         Self {
             themes: themes.to_owned(),
@@ -232,6 +235,7 @@ impl Destinations {
             workflows: workflows.to_owned(),
             skills: skills.to_owned(),
             smolvm: smolvm.to_owned(),
+            system_templates: system_templates.to_owned(),
         }
     }
 
@@ -264,6 +268,11 @@ impl Destinations {
     /// The root directory smolvm machine manifests install into.
     pub(crate) fn smolvm(&self) -> MarkedPath<'_, Absolute> {
         self.smolvm.as_marked_path()
+    }
+
+    /// The root directory system prompt templates install into.
+    pub(crate) fn system_templates(&self) -> MarkedPath<'_, Absolute> {
+        self.system_templates.as_marked_path()
     }
 }
 

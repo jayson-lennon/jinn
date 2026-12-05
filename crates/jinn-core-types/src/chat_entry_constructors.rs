@@ -12,7 +12,7 @@
 //! inspection are different questions. Everything else on `ChatEntry` answers
 //! "what does this entry look like"; these answer "make me one".
 
-use super::chat_entry::{AttachmentOutcome, ChatEntry, ChatEntryKind};
+use super::chat_entry::{AttachmentOutcome, ChatEntry, ChatEntryKind, TRANSCRIPT_REJECTED_PREFIX};
 use super::chat_entry_id::ChatEntryId;
 use super::context_override::ContextOverride;
 use super::tool_result_status::ToolResultStatus;
@@ -137,6 +137,22 @@ impl ChatEntry {
 
     /// Create a new error chat entry with the current timestamp.
     #[must_use]
+    /// A transcript-rejection error: the harness telling the model its
+    /// edit to `transcript.json` was refused and why.
+    ///
+    /// The one error the model must read, so it rides in context. Marked by
+    /// [`TRANSCRIPT_REJECTED_PREFIX`], which the message projection reads to
+    /// emit the text bare — none of the "the user shared this" framing a
+    /// user-pinned error gets.
+    pub fn transcript_rejected<T>(reason: T) -> Self
+    where
+        T: Into<String>,
+    {
+        let reason: String = reason.into();
+        Self::error(format!("{TRANSCRIPT_REJECTED_PREFIX}{reason}"))
+            .with_context_override(ContextOverride::ForcedInclude)
+    }
+
     pub fn error<T>(text: T) -> Self
     where
         T: Into<String>,

@@ -63,9 +63,13 @@ struct ActorFixture {
     /// normalizes the persisted persona against it, so a test asserting
     /// that seed reads the same cell the actor reads.
     personas: jinn_slices::cell::TypedCell<jinn_persona_msg::Personas>,
+    templates: jinn_slices::cell::TypedCell<jinn_system_templates_msg::SystemTemplates>,
     /// The sidebar sections cell, from the same `Slices` — the archive path
     /// reads the cursor's last row from it to land the active pointer.
     sections_cell: jinn_slices::cell::TypedCell<jinn_sidebar_msg::SidebarSections>,
+    /// The snapshot-counts cell, from the same `Slices` — the refresh under
+    /// test writes this cell, so a test reads the actor's own.
+    counts: jinn_slices::cell::TypedCell<jinn_session_store_msg::TranscriptSnapshotCounts>,
 }
 
 impl ActorFixture {
@@ -83,6 +87,13 @@ impl ActorFixture {
     /// The personas cell.
     fn personas_cell(&self) -> jinn_slices::cell::TypedCell<jinn_persona_msg::Personas> {
         self.personas.clone()
+    }
+
+    /// The system-templates cell.
+    fn templates_cell(
+        &self,
+    ) -> jinn_slices::cell::TypedCell<jinn_system_templates_msg::SystemTemplates> {
+        self.templates.clone()
     }
 }
 
@@ -126,6 +137,12 @@ async fn actor_fixture() -> ActorFixture {
         .slices
         .reader::<jinn_persona_msg::Personas>(&jinn_persona_msg::personas_slot())
         .expect("the cell catalog registers the personas slot");
+    let templates = services
+        .slices
+        .reader::<jinn_system_templates_msg::SystemTemplates>(
+            &jinn_system_templates_msg::system_templates_slot(),
+        )
+        .expect("the cell catalog registers the system-templates slot");
     // The sidebar sections cell, from the same `Slices` — the same reason as
     // `status_bar`. An archive of the active session lands the pointer on the
     // row this cell's cursor last occupied, so a test pinning that rule
@@ -134,6 +151,12 @@ async fn actor_fixture() -> ActorFixture {
         .slices
         .reader::<jinn_sidebar_msg::SidebarSections>(&jinn_sidebar_msg::sidebar_sections_slot())
         .expect("the cell catalog registers the sidebar sections slot");
+    let counts = services
+        .slices
+        .reader::<jinn_session_store_msg::TranscriptSnapshotCounts>(
+            &jinn_session_store_msg::transcript_snapshot_counts_slot(),
+        )
+        .expect("the cell catalog registers the snapshot-counts slot");
     let state = State::new(AppState::default());
     // The actor reads the cursor row through the frontend's attached
     // registry, so the fixture's frontend carries the actor's own — without
@@ -168,7 +191,9 @@ async fn actor_fixture() -> ActorFixture {
         actor_path,
         library_cell,
         personas,
+        templates,
         sections_cell,
+        counts,
     }
 }
 
@@ -1177,6 +1202,53 @@ async fn archiving_a_tree_archives_a_member_that_is_not_live() {
     assert!(
         archived,
         "a tree member absent from the live map must still be archived"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn archiving_the_live_session_takes_a_fork_made_from_its_snapshot() {
+    // Given a live session, a transcript snapshot of it, and a fork taken
+    // from the snapshot — parented to the live session, as such forks are —
+    // all persisted.
+    let fixture = actor_fixture().await;
+    let live_id = SessionId::new();
+    let mut live = ChatSessionState::new();
+    live.set_session_id(live_id.clone());
+    live.mark_interacted();
+    live.push_entry(jinn_core_types::ChatEntry::user("before the rewrite"));
+    let snapshot = live
+        .capture_snapshot()
+        .snapshot_before_edit(SessionId::new());
+    let mut fork = snapshot.forked_from(SessionId::new(), 0);
+    fork.metadata.parent_session = Some(live_id.clone());
+    let fork_id = fork.session_id().clone();
+    for session in [live.capture_snapshot(), snapshot, fork] {
+        fixture.store.save(&session).await.expect("save session");
+    }
+
+    // When the live session's tree is archived.
+    fixture
+        .harness
+        .publish(ArchiveSessionTree {
+            root: live_id.clone(),
+        })
+        .await;
+
+    // Then the fork made from the snapshot is archived with the tree, as any
+    // child of the live session is.
+    let archived = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+        fixture
+            .store
+            .load_session(&fork_id)
+            .await
+            .expect("load fork")
+            .is_some_and(|fork| fork.metadata.session_state == SessionState::Archived)
+    })
+    .await;
+    assert!(
+        archived,
+        "a fork of a snapshot is a child of the live session"
     );
 }
 
@@ -3279,6 +3351,107 @@ mod fork_tests {
         );
     }
 
+    /// A live session and a transcript snapshot of it, both in memory, with
+    /// the snapshot active and its load guard armed: the state a user is in
+    /// after opening a snapshot from its `<leader>sS` picker and pressing fork.
+    /// Returns the live session's id and the snapshot's.
+    fn snapshot_source(fixture: &ActorFixture, entry_count: usize) -> (SessionId, SessionId) {
+        let live_id = live_source(fixture, entry_count);
+        let snapshot_id = SessionId::new();
+        let mut state = fixture.state.write();
+        let snapshot = state
+            .session
+            .get(&live_id)
+            .expect("the live source is in memory")
+            .capture_snapshot()
+            .snapshot_before_edit(snapshot_id.clone());
+        let mut in_memory = ChatSessionState::new();
+        in_memory.set_session_id(snapshot_id.clone());
+        in_memory.set_origin(jinn_session_msg::SessionOrigin::SelfEdit);
+        in_memory.set_parent_session(live_id.clone());
+        for entry in &snapshot.entries {
+            in_memory.push_entry(entry.clone());
+        }
+        state.session.remove(&snapshot_id);
+        state.session.insert(in_memory);
+        state.session.set_active(snapshot_id.clone());
+        state.session.begin_load(snapshot_id.clone());
+        (live_id, snapshot_id)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn forking_a_snapshot_parents_the_fork_to_the_original() {
+        // Given a live session, a transcript snapshot of it, and the
+        // snapshot active as the session being forked from.
+        let fixture = actor_fixture().await;
+        let (live_id, snapshot_id) = snapshot_source(&fixture, 3);
+
+        // When the user forks the snapshot from its last entry.
+        fixture
+            .harness
+            .publish(SessionForkRequested {
+                source_session_id: snapshot_id.clone(),
+                at_ordinal: 2,
+            })
+            .await;
+        let arrived = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            fixture.state.read().session.active_session_id() != &snapshot_id
+        })
+        .await;
+
+        // Then the fork opens, is an ordinary fork, and is a child of the
+        // live session the snapshot records — not of the unlisted snapshot.
+        assert!(arrived, "the fork should switch to the child it created");
+        let state = fixture.state.read();
+        let fork_id = state.session.active_session_id().clone();
+        let fork = state.session.get(&fork_id).expect("the fork is in memory");
+        assert_eq!(fork.origin(), jinn_session_msg::SessionOrigin::Fork);
+        assert_eq!(fork.parent_session().clone(), Some(live_id.clone()));
+        assert_eq!(fork.history().len(), 3);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn forking_a_live_session_parents_the_fork_to_it() {
+        // Given a live session, active, with a transcript snapshot of it
+        // that is not the source.
+        let fixture = actor_fixture().await;
+        let live_id = live_source(&fixture, 3);
+        let mut snapshot = fixture
+            .state
+            .read()
+            .session
+            .get(&live_id)
+            .expect("the live source is in memory")
+            .capture_snapshot()
+            .snapshot_before_edit(SessionId::new());
+        snapshot.metadata.title = Some("the snapshot".to_owned());
+        fixture.store.save(&snapshot).await.expect("save snapshot");
+
+        // When the user forks the live session from its last entry.
+        fixture
+            .harness
+            .publish(SessionForkRequested {
+                source_session_id: live_id.clone(),
+                at_ordinal: 2,
+            })
+            .await;
+        let arrived = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            fixture.state.read().session.active_session_id() != &live_id
+        })
+        .await;
+
+        // Then the fork is a child of the live session, as it always was.
+        assert!(arrived, "the fork should switch to the child it created");
+        let state = fixture.state.read();
+        let fork = state
+            .session
+            .get(state.session.active_session_id())
+            .expect("the fork");
+        assert_eq!(fork.parent_session().clone(), Some(live_id.clone()));
+    }
+
     #[rstest::rstest]
     #[tokio::test]
     async fn a_fork_settles_within_its_own_budget_not_the_layout_deadline() {
@@ -3753,6 +3926,35 @@ fn seed_persisted_persona(fixture: &ActorFixture, persona: &str) {
         .expect("persist persona");
 }
 
+/// Seeds the persisted template the seeded builder reads.
+fn seed_persisted_template(fixture: &ActorFixture, template: &str) {
+    let mut app_state = fixture.app_state_storage.read();
+    app_state.system_template = Some(template.to_owned());
+    fixture
+        .app_state_storage
+        .save(&app_state)
+        .expect("persist template");
+}
+
+/// Puts `names` into the system-templates cell, as the template slice's scan
+/// would, through the fixture's own `Slices` so the seed's normalization is
+/// observable.
+fn seed_template_catalog(fixture: &ActorFixture, names: &[&str]) {
+    fixture.templates_cell().update(|cell| {
+        cell.replace_templates(
+            names
+                .iter()
+                .map(|name| jinn_system_templates_msg::SystemTemplate {
+                    name: (*name).to_owned(),
+                    description: String::new(),
+                    source: String::new(),
+                    self_edit: false,
+                })
+                .collect(),
+        );
+    });
+}
+
 /// Puts `names` into the personas cell, as the persona slice's scan would.
 ///
 /// The cell comes from the fixture's own `Slices` — the same registry the
@@ -3772,6 +3974,67 @@ fn seed_persona_catalog(fixture: &ActorFixture, names: &[&str]) {
                 .collect(),
         );
     });
+}
+
+async fn run_startup(fixture: &ActorFixture) {
+    fixture
+        .harness
+        .publish(EnvironmentLoaded {
+            config: empty_providers_config(),
+        })
+        .await;
+    jinn_testutil::wait::await_inbox_drained(
+        fixture.harness.system(),
+        &fixture.actor_path,
+        Duration::from_secs(10),
+    )
+    .await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn welcome_session_seeds_the_persisted_template() {
+    // Given a persisted template seed and a catalog that carries it.
+    let fixture = actor_fixture().await;
+    seed_template_catalog(&fixture, &["behavioral", "freehand"]);
+    seed_persisted_template(&fixture, "freehand");
+
+    // When startup runs.
+    run_startup(&fixture).await;
+
+    // Then the welcome session starts on the seeded template.
+    assert_eq!(
+        fixture
+            .state
+            .read()
+            .active_session()
+            .profile()
+            .system_template,
+        "freehand"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn welcome_session_seed_normalizes_a_template_the_catalog_lacks() {
+    // Given a persisted template the catalog no longer carries.
+    let fixture = actor_fixture().await;
+    seed_template_catalog(&fixture, &["behavioral"]);
+    seed_persisted_template(&fixture, "deleted-template");
+
+    // When startup runs.
+    run_startup(&fixture).await;
+
+    // Then the welcome session starts on the default template instead.
+    assert_eq!(
+        fixture
+            .state
+            .read()
+            .active_session()
+            .profile()
+            .system_template,
+        "behavioral"
+    );
 }
 
 #[rstest::rstest]
@@ -4064,6 +4327,47 @@ fn listed_count(fixture: &ActorFixture) -> usize {
         .iter()
         .filter(|(_, session)| session.is_listed())
         .count()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_replacement_session_starts_on_the_seeded_template() {
+    // Given a fixture with a persisted template seed, and a store whose
+    // only listed session is about to be archived.
+    let fixture = actor_fixture().await;
+    seed_template_catalog(&fixture, &["behavioral", "freehand"]);
+    seed_persisted_template(&fixture, "freehand");
+    let session_id = insert_listed_session(&fixture, "the only listed one").await;
+    flag_all_but_one_as_members(&fixture, &session_id);
+
+    // When the membership command moves it into the library.
+    fixture
+        .harness
+        .publish(SetSessionLibrary {
+            session_id: session_id.clone(),
+            in_library: true,
+        })
+        .await;
+    let inserted = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+        fixture
+            .state
+            .read()
+            .session
+            .iter()
+            .any(|(id, session)| session.is_listed() && id != &session_id)
+    })
+    .await;
+    assert!(inserted, "the replacement session must be inserted");
+
+    // Then the replacement starts on the seeded template.
+    let state = fixture.state.read();
+    let fresh = state
+        .session
+        .iter()
+        .find(|(id, session)| session.is_listed() && **id != session_id)
+        .map(|(_, session)| session)
+        .expect("a replacement session exists");
+    assert_eq!(fresh.profile().system_template, "freehand");
 }
 
 #[rstest::rstest]
@@ -4380,6 +4684,7 @@ fn visible_listed(fixture: &ActorFixture) -> Vec<SessionId> {
                 bot_fires_on_parent_completion: false,
                 has_live_term: false,
                 is_in_flight: false,
+                has_snapshots: false,
             })
             .collect(),
         &std::collections::HashMap::new(),
@@ -4998,4 +5303,100 @@ async fn an_archived_library_member_loads_and_unarchives() {
         "the archived member loads"
     );
     assert_eq!(state.session.active_session_id(), &session_id);
+}
+
+/// A live session named `title` with one entry, ready to store.
+fn stored_session(id: &SessionId, title: &str) -> jinn_session_state::SessionSnapshot {
+    let mut session = ChatSessionState::new();
+    session.set_session_id(id.clone());
+    session.set_title(title.to_owned());
+    session.push_entry(jinn_core_types::ChatEntry::user("hello"));
+    session.capture_snapshot()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn startup_fills_the_snapshot_counts_from_the_store() {
+    // Given a live session with one snapshot already in the store, and the
+    // counts cell still empty.
+    let fixture = actor_fixture().await;
+    let parent = SessionId::new();
+    fixture
+        .store
+        .save(&stored_session(&parent, "live"))
+        .await
+        .expect("save parent");
+    fixture
+        .store
+        .save(&stored_session(&parent, "live").snapshot_before_edit(SessionId::new()))
+        .await
+        .expect("save snapshot");
+    let cell = fixture.counts.clone();
+    assert_eq!(
+        cell.read().count_of(&parent),
+        0,
+        "nothing has refreshed yet"
+    );
+    let loaded = fixture
+        .harness
+        .spawn_recorder::<jinn_session_store_msg::TranscriptSnapshotCountsLoaded>()
+        .await;
+
+    // When the actor boots.
+    fixture
+        .harness
+        .publish(EnvironmentLoaded {
+            config: empty_providers_config(),
+        })
+        .await;
+    await_recorded(&loaded, 1, Duration::from_secs(1)).await;
+
+    // Then the cell names the session with its snapshot count.
+    assert_eq!(cell.read().count_of(&parent), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_snapshots_changed_fact_refreshes_the_counts_cell() {
+    // Given a booted actor whose counts cell predates a snapshot.
+    let fixture = actor_fixture().await;
+    let parent = SessionId::new();
+    fixture
+        .store
+        .save(&stored_session(&parent, "live"))
+        .await
+        .expect("save parent");
+    let loaded = fixture
+        .harness
+        .spawn_recorder::<jinn_session_store_msg::TranscriptSnapshotCountsLoaded>()
+        .await;
+    fixture
+        .harness
+        .publish(EnvironmentLoaded {
+            config: empty_providers_config(),
+        })
+        .await;
+    await_recorded(&loaded, 1, Duration::from_secs(1)).await;
+    let cell = fixture.counts.clone();
+    assert_eq!(
+        cell.read().count_of(&parent),
+        0,
+        "the parent has no snapshot yet"
+    );
+    let mut snapshot = stored_session(&parent, "live").snapshot_before_edit(SessionId::new());
+    snapshot.metadata.created_at = jiff::Timestamp::from_second(10).expect("fixed second");
+    fixture.store.save(&snapshot).await.expect("save snapshot");
+
+    // When the writer that saved it announces the change.
+    fixture
+        .harness
+        .publish(jinn_session_store_msg::TranscriptSnapshotsChanged)
+        .await;
+    // `await_recorded` drains as it collects, so the startup refresh's own
+    // event is already gone: one more event means this refresh landed.
+    let loaded = await_recorded(&loaded, 1, Duration::from_secs(1)).await;
+
+    // Then the cell is re-read from the store and names the session.
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(cell.read().count_of(&parent), 1);
 }

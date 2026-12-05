@@ -28,6 +28,7 @@ jinn-provider-selection-msg = { workspace = true }
 jinn-quake-bar-msg = { workspace = true }
 jinn-session-lifecycle-msg = { workspace = true }
 jinn-session-store-msg = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
 jinn-sidebar-msg = { workspace = true }
 jinn-skills-msg = { workspace = true }
 jinn-stream-rule-picker-msg = { workspace = true }

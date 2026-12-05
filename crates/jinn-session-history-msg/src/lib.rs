@@ -158,6 +158,22 @@ pub struct ResetSessionContext {
 
 impl jinn_slices::BusMessage for ResetSessionContext {}
 
+/// Switch a session between Freehand mode and behavioral mode.
+///
+/// Freehand mode is a per-session property of the profile, never of
+/// config: the session actor owns the flip and persists it, so every
+/// surface that offers the toggle publishes this one command.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Switch a session between Freehand mode and behavioral mode.")]
+pub struct SetFreehand {
+    /// The session to switch.
+    pub session_id: SessionId,
+    /// `true` for Freehand mode, `false` for behavioral mode.
+    pub enabled: bool,
+}
+
+impl jinn_slices::BusMessage for SetFreehand {}
+
 /// A chat entry's pin state changed.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
 #[schema(description = "A chat entry's pin state changed.")]

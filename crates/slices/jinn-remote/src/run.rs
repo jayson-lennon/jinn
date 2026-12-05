@@ -31,8 +31,8 @@ use std::time::Duration;
 use jinn_chat_input_msg::EnqueueUserMessage;
 use jinn_core_types::ModelSelection;
 use jinn_core_types::NameFilter;
-use jinn_core_types::SessionProfile;
 use jinn_core_types::chat_entry::ChatEntry;
+use jinn_core_types::{DEFAULT_SYSTEM_TEMPLATE, SessionProfile};
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::ChatEntryKind;
 use jinn_kernel::Services;
@@ -308,6 +308,7 @@ async fn build_profile(
         Some(tool_filter),
         skill_filter,
         request.reasoning_effort,
+        DEFAULT_SYSTEM_TEMPLATE.to_owned(),
     ))
 }
 

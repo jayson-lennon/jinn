@@ -21,6 +21,9 @@ use crate::session_tree_entry::{SessionTreeEntry, apply_project_column_width};
 /// entry, the entries are sorted so whole trees move as a unit
 /// ([`sort_entries_tree_aware`]), and the project column is padded to the
 /// list's widest name.
+///
+/// A transcript snapshot is not a row: the store lists it so prune and
+/// tree-archive can see it, but it is reached through its own picker.
 #[must_use]
 pub fn session_tree_entries(
     summaries: Vec<SessionSummary>,
@@ -28,6 +31,7 @@ pub fn session_tree_entries(
 ) -> Vec<SessionTreeEntry> {
     let mut entries: Vec<SessionTreeEntry> = summaries
         .into_iter()
+        .filter(|summary| !summary.is_snapshot)
         .map(|summary| {
             SessionTreeEntry::new(
                 summary.session_id,

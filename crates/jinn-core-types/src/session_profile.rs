@@ -54,6 +54,33 @@ pub struct SessionProfile {
     /// Reasoning effort selected when this session was created.
     #[serde(default)]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// The system template the session's prompt renders from, by file stem.
+    ///
+    /// The template alone decides what rides in the prompt and whether the
+    /// session self-edits: a session on a template that emits the self-edit
+    /// slot writes `transcript.json`, adopts edits, and rides the status
+    /// footer; a session on any other template does none of that. Nothing
+    /// about self-editing is stored here — the answer is derived from the
+    /// in-memory template every time a reader asks.
+    ///
+    /// A session saved before this key existed deserializes to the default
+    /// template, and a session on the default writes no key at all.
+    #[serde(
+        default = "default_system_template",
+        skip_serializing_if = "is_default_system_template"
+    )]
+    pub system_template: String,
+}
+
+/// The template every session starts on and falls back to.
+pub const DEFAULT_SYSTEM_TEMPLATE: &str = "behavioral";
+
+fn default_system_template() -> String {
+    DEFAULT_SYSTEM_TEMPLATE.to_owned()
+}
+
+fn is_default_system_template(name: &str) -> bool {
+    name == DEFAULT_SYSTEM_TEMPLATE
 }
 
 impl Default for SessionProfile {
@@ -64,6 +91,7 @@ impl Default for SessionProfile {
             tool_filter: None,
             skill_filter: None,
             reasoning_effort: None,
+            system_template: default_system_template(),
         }
     }
 }
@@ -92,6 +120,7 @@ impl SessionProfile {
         tool_filter: Option<NameFilter>,
         skill_filter: Option<NameFilter>,
         reasoning_effort: Option<ReasoningEffort>,
+        system_template: String,
     ) -> Self {
         Self {
             model,
@@ -99,6 +128,7 @@ impl SessionProfile {
             tool_filter,
             skill_filter,
             reasoning_effort,
+            system_template,
         }
     }
 }
@@ -155,6 +185,7 @@ mod tests {
             Some(filter.clone()),
             None,
             None,
+            DEFAULT_SYSTEM_TEMPLATE.to_owned(),
         );
 
         // When serialized and deserialized.
@@ -180,6 +211,7 @@ mod tests {
             None,
             Some(filter.clone()),
             None,
+            DEFAULT_SYSTEM_TEMPLATE.to_owned(),
         );
 
         // When serialized and deserialized.
@@ -206,6 +238,7 @@ mod tests {
             Some(filter.clone()),
             None,
             None,
+            DEFAULT_SYSTEM_TEMPLATE.to_owned(),
         );
 
         // When serialized then deserialized.
@@ -277,6 +310,98 @@ mod tests {
 
         // Then the saved effort is preserved.
         assert_eq!(reloaded.reasoning_effort, Some(ReasoningEffort::High));
+    }
+
+    #[rstest::rstest]
+    fn system_template_defaults_tobehavioral() {
+        // Given a default profile.
+        let profile = SessionProfile::default();
+
+        // When reading the system template.
+        // Then it is the behavioral template.
+        assert_eq!(profile.system_template, DEFAULT_SYSTEM_TEMPLATE);
+    }
+
+    #[rstest::rstest]
+    fn system_template_round_trips_through_serialization() {
+        // Given a profile on a non-default template.
+        let profile = SessionProfile {
+            system_template: "freehand".to_owned(),
+            ..SessionProfile::from_config("ollama/llama3".to_owned())
+        };
+
+        // When serializing then deserializing.
+        let json = serde_json::to_string(&profile).expect("serialize");
+        let reloaded: SessionProfile = serde_json::from_str(&json).expect("deserialize");
+
+        // Then the selection survives the round trip.
+        assert_eq!(reloaded.system_template, "freehand");
+    }
+
+    #[rstest::rstest]
+    fn a_profile_stores_no_mode_besides_the_template_name() {
+        // Given a profile on the self-editing template.
+        let profile = SessionProfile {
+            system_template: "freehand".to_owned(),
+            ..SessionProfile::from_config("ollama/llama3".to_owned())
+        };
+
+        // When serialized.
+        let json = serde_json::to_string(&profile).expect("serialize");
+
+        // Then no key names a mode — the only trace is the template name.
+        // (`freehand` is a template name, so the substring "freehand" can
+        // legitimately appear; a *key* naming a mode is what must not.)
+        assert!(json.contains("\"system_template\":\"freehand\""), "{json}");
+        assert!(!json.contains("\"freehand\":"), "{json}");
+        assert!(!json.contains("\"self_edit\":"), "{json}");
+        assert!(!json.contains("\"mode\":"), "{json}");
+    }
+
+    #[rstest::rstest]
+    fn a_profile_carrying_a_stray_snapshot_count_still_loads() {
+        // Given a profile persisted with a key a later version no longer reads.
+        let json = serde_json::to_string(&SessionProfile::from_config("ollama/llama3".to_owned()))
+            .expect("serialize");
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("parse");
+        value
+            .as_object_mut()
+            .expect("a profile is an object")
+            .insert("snapshot_count".to_owned(), serde_json::Value::from(3));
+        let legacy = value.to_string();
+
+        // When deserialized.
+        let profile: SessionProfile = serde_json::from_str(&legacy).expect("deserialize");
+
+        // Then it loads, and the stray key is not written back.
+        let rewritten = serde_json::to_string(&profile).expect("serialize");
+        assert!(!rewritten.contains("snapshot_count"), "{rewritten}");
+    }
+
+    #[rstest::rstest]
+    fn legacy_json_without_a_template_deserializes_to_the_default() {
+        // Given JSON from a version before the template selection existed.
+        let json = r#"{"model":{"single":"ollama/llama3"},"persona_name":"coding-assistant"}"#;
+
+        // When deserializing.
+        let profile: SessionProfile = serde_json::from_str(json).expect("deserialize");
+
+        // Then it lands on the default template.
+        assert_eq!(profile.system_template, DEFAULT_SYSTEM_TEMPLATE);
+    }
+
+    #[rstest::rstest]
+    fn a_legacyfreehand_flag_is_ignored_and_not_written_back() {
+        // Given a profile persisted with the retired Freehand flag.
+        let json = r#"{"model":{"single":"ollama/llama3"},"persona_name":"coding-assistant","freehand":true}"#;
+
+        // When deserialized.
+        let profile: SessionProfile = serde_json::from_str(json).expect("deserialize");
+
+        // Then it loads on the default template, and the retired key is dropped.
+        assert_eq!(profile.system_template, DEFAULT_SYSTEM_TEMPLATE);
+        let rewritten = serde_json::to_string(&profile).expect("serialize");
+        assert!(!rewritten.contains("freehand"), "{rewritten}");
     }
 
     #[rstest::rstest]

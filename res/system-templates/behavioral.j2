@@ -1,0 +1,35 @@
++++
+name = "behavioral"
+description = "The full prompt: static section, persona, project context, tool guidance, skills, and environment."
++++
+{% if static_section %}
+{{ static_section }}
+
+{% endif %}
+{% if persona %}
+{{ persona }}
+
+{% endif %}
+{% if context_files %}
+{{ context_files }}
+
+{% endif %}
+{% if tool_guidance %}
+{{ tool_guidance }}
+
+{% endif %}
+{% if skills %}
+{{ skills }}
+
+{% endif %}
+{% if reserved_arguments %}
+{{ reserved_arguments }}
+
+{% endif %}
+{% if date %}
+{{ date }}
+
+{% endif %}
+{% if cwd %}
+{{ cwd }}
+{% endif %}

@@ -1,5 +1,6 @@
-//! A decision node is read-only: a submit is refused with a transient line,
-//! and the input draws as a record rather than a prompt.
+//! A read-only session — a decision record or a transcript snapshot — refuses
+//! a submit with a transient line, and the input draws as a record rather
+//! than a prompt.
 
 #![allow(
     clippy::expect_used,
@@ -23,6 +24,19 @@ fn decision_record_state() -> AppState {
     state
         .active_session_mut()
         .push_entry(ChatEntry::tool_call("tc_1", "decide", "{}"));
+    state
+}
+
+/// The active session as a transcript snapshot: a `SelfEdit` child of some
+/// live session, holding that session's history as it stood before a rewrite.
+fn snapshot_state() -> AppState {
+    let mut state = AppState::default();
+    state
+        .active_session_mut()
+        .set_origin(SessionOrigin::SelfEdit);
+    state
+        .active_session_mut()
+        .push_entry(ChatEntry::user("the pre-edit message"));
     state
 }
 
@@ -53,7 +67,7 @@ fn a_submit_on_a_decision_record_pushes_one_transient_line() {
     let lines = transient_texts(&state);
     assert_eq!(
         lines,
-        vec!["This is a record of a decision call, not a conversation.".to_owned()]
+        vec!["This session is read-only. Fork from a message to continue it.".to_owned()]
     );
 }
 
@@ -116,7 +130,7 @@ fn the_input_of_a_decision_record_draws_as_read_only() {
         .draw(|frame| crate::element::paint(frame, frame.area(), &ctx))
         .expect("draw");
 
-    // Then the buffer reads `read-only record`, and the cursor was left
+    // Then the buffer reads `read-only`, and the cursor was left
     // where it was: the read-only draw places none.
     let buffer = terminal.backend().buffer().clone();
     let text: String = (0..buffer.area.height)
@@ -127,9 +141,77 @@ fn the_input_of_a_decision_record_draws_as_read_only() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("read-only record"), "buffer: {text}");
+    assert!(text.contains("read-only"), "buffer: {text}");
     assert_eq!(
         terminal.get_cursor_position().expect("cursor position"),
         sentinel
     );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_submit_on_a_snapshot_pushes_the_fork_path_line() {
+    // Given a transcript snapshot as the active session.
+    let mut state = snapshot_state();
+
+    // When submitting.
+    let _ =
+        crate::intent::handle_submit_message(&mut state, &jinn_config::testutil::config_layer(""));
+
+    // Then exactly one transient line was pushed, naming the way forward.
+    let lines = transient_texts(&state);
+    assert_eq!(
+        lines,
+        vec!["This session is read-only. Fork from a message to continue it.".to_owned()]
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn submit_validation_refuses_a_snapshot_as_read_only() {
+    // Given a transcript snapshot as the active session.
+    let state = snapshot_state();
+
+    // When validating a submit.
+    let result = crate::validator::validate_submit_message(&state);
+
+    // Then it is refused as read-only, whatever the buffer holds.
+    assert!(matches!(
+        result,
+        Err(crate::validator::SubmitMessageError::ReadOnly)
+    ));
+}
+
+#[rstest::rstest]
+#[test]
+fn the_input_of_a_snapshot_draws_read_only() {
+    // Given a transcript snapshot as the active session, rendered the way
+    // the decision-record test renders one.
+    let state = snapshot_state();
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 3)).expect("terminal");
+    let slices = jinn_slices::Slices::new();
+    let overlay_views = jinn_slices::OverlayViews::<jinn_slices::RenderFacts>::new();
+    let ctx = jinn_kernel::common::render_ctx::RenderCtx::new_with_default_config(
+        &state,
+        &slices,
+        &overlay_views,
+    );
+
+    // When painting the input.
+    terminal
+        .draw(|frame| crate::element::paint(frame, frame.area(), &ctx))
+        .expect("draw");
+
+    // Then it is the read-only line, not a prompt.
+    let buffer = terminal.backend().buffer().clone();
+    let text: String = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("read-only"), "buffer: {text}");
 }

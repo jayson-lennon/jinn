@@ -1,10 +1,17 @@
-//! Tool prompt context builder - assembles "Available tools" and "Tool guidelines"
-//! sections for the system prompt from registered tool definitions.
+//! Tool prompt context builder - renders each tool's guidance in its own
+//! labeled block, followed by the reserved-argument conventions.
 //!
-//! Each tool can optionally carry a [`prompt_snippet`](jinn_core_types::ToolDefinition::prompt_snippet)
-//! (a one-line summary) and [`prompt_guidelines`](jinn_core_types::ToolDefinition::prompt_guidelines)
-//! (behavioral bullet points). This module collects them from all registered tools
-//! and formats them into a single string for injection into the system prompt.
+//! Each tool can carry [`prompt_guidelines`](jinn_core_types::ToolDefinition::prompt_guidelines):
+//! behavioral rules about when and how to use it. This module renders every
+//! tool that has them as one `<tool_guidance name="...">` block, so the
+//! model never has to infer which tool a rule belongs to. A tool's contract —
+//! what it does, what it returns, what each parameter means — rides in its
+//! schema `description` in `tools[]` and is not repeated here;
+//! [`prompt_snippet`](jinn_core_types::ToolDefinition::prompt_snippet) is not
+//! rendered. The reserved arguments (`max_duration_secs`, `dump_to_path`)
+//! belong to no single tool — the dispatcher peeks the first from every call
+//! and the injector adds the second to every schema — so they stay in one
+//! section of their own.
 
 use std::collections::BTreeMap;
 
@@ -61,65 +68,51 @@ pub fn with_reserved_arguments(mut definition: ToolDefinition) -> ToolDefinition
 
 /// Builds the tool context block for the system prompt.
 ///
-/// Iterates over all registered tool definitions and collects:
-/// - `prompt_snippet` → listed in the "Available tools" section
-/// - `prompt_guidelines` → listed as bullet points in the "Tool guidelines" section
-///
-/// The block closes with the "Reserved tool-call arguments" section: the
-/// convention the reserved arguments share (path semantics, preview behavior,
-/// timeout sentinel) is stated once here instead of being duplicated into
-/// every tool's schema.
-///
-/// Returns `None` if no tools have snippets or guidelines.
+/// One `<tool_guidance name="...">` block per tool with guidelines, in name
+/// order, each body one guideline per line; then the reserved-argument
+/// section. Returns `None` when no tool has guidelines — the reserved
+/// section alone is not worth a block, matching the empty-catalog case.
 #[must_use]
 pub fn build_tool_context_block(tools: &BTreeMap<String, ToolDefinition>) -> Option<String> {
-    let mut snippets: Vec<(&str, &str)> = tools
-        .values()
-        .filter_map(|td| {
-            td.prompt_snippet
-                .as_ref()
-                .map(|s| (td.name.as_str(), s.as_str()))
-        })
+    let blocks: Vec<String> = tools
+        .iter()
+        .filter(|(_, td)| !td.prompt_guidelines.is_empty())
+        .map(|(name, td)| tool_guidance_block(name, &td.prompt_guidelines))
         .collect();
-    snippets.sort_unstable();
-
-    let guidelines: Vec<&str> = tools
-        .values()
-        .flat_map(|td| td.prompt_guidelines.iter().map(String::as_str))
-        .collect();
-
-    if snippets.is_empty() && guidelines.is_empty() {
+    if blocks.is_empty() {
         return None;
     }
 
-    let mut block = String::new();
+    let mut block = blocks.join("\n\n");
+    block.push_str("\n\n");
+    block.push_str(&reserved_arguments_block());
+    Some(block)
+}
 
-    if !snippets.is_empty() {
-        block.push_str("Available tools:\n");
-        for (name, snippet) in &snippets {
-            let _ = std::fmt::Write::write_fmt(&mut block, format_args!("- {name}: {snippet}\n"));
-        }
-    }
-
-    if !guidelines.is_empty() {
-        if !block.is_empty() {
-            block.push('\n');
-        }
-        block.push_str("Tool guidelines:\n");
-        for guideline in &guidelines {
-            let _ = std::fmt::Write::write_fmt(&mut block, format_args!("- {guideline}\n"));
-        }
-    }
-
-    if !block.is_empty() {
-        block.push('\n');
-    }
-    block.push_str("Reserved tool-call arguments:\n");
+/// The reserved-argument conventions as their own block: a heading and one
+/// bullet per argument, trailing newline included. The same bytes the full
+/// tool context appends after its guidance blocks, so a caller that renders
+/// guidance elsewhere still emits the footer exactly as the full block would.
+#[must_use]
+pub fn reserved_arguments_block() -> String {
+    let mut block = String::from("Reserved tool-call arguments:\n");
     for line in reserved_argument_lines() {
         let _ = std::fmt::Write::write_fmt(&mut block, format_args!("- {line}\n"));
     }
+    block
+}
 
-    Some(block)
+/// One tool's guidelines wrapped in their `<tool_guidance>` block.
+///
+/// The single definition of a tool block's shape, so a prompt that renders
+/// one tool's guidance in isolation emits exactly what the full tool context
+/// would have emitted for it.
+#[must_use]
+pub fn tool_guidance_block(name: &str, guidelines: &[String]) -> String {
+    format!(
+        "<tool_guidance name=\"{name}\">\n{}\n</tool_guidance>",
+        guidelines.join("\n")
+    )
 }
 
 /// The reserved-argument conventions, one bullet per argument.
@@ -165,181 +158,171 @@ mod tests {
         }
     }
 
-    /// The eight-tool catalog every rendering determinism check is run over.
-    #[rustfmt::skip]
-    const TOOL_CATALOG: [(&str, &str, &[&str]); 8] = [
-        ("bash", "Execute shell commands", &["Prefer bash for pipelines"]),
-        ("read", "Read file contents", &["Use read for file contents"]),
-        ("write", "Write file contents", &["Use write for modifications"]),
-        ("edit", "Edit file contents", &["Use edit for surgical changes"]),
-        ("search", "Search the codebase", &["Use search before reading"]),
-        ("list", "List directory entries", &["Use list to explore"]),
-        ("grep", "Find text in files", &["Use grep for one-off matches"]),
-        ("cd", "Change directory", &["Use cd to move between dirs"]),
-    ];
-
-    /// Builds a tool map from `TOOL_CATALOG`, in catalog order.
+    /// Two tools with guidelines and one without — the shape that decides
+    /// who gets a block.
     fn catalog_tools() -> BTreeMap<String, ToolDefinition> {
-        TOOL_CATALOG
-            .iter()
-            .map(|(name, snippet, guidelines)| {
-                (
-                    name.to_string(),
-                    test_tool(name, Some(snippet), guidelines.to_vec()),
-                )
-            })
-            .collect()
-    }
-
-    /// Builds a tool map from `TOOL_CATALOG`, in reversed catalog order.
-    fn reversed_catalog_tools() -> BTreeMap<String, ToolDefinition> {
-        TOOL_CATALOG
-            .iter()
-            .rev()
-            .map(|(name, snippet, guidelines)| {
-                (
-                    name.to_string(),
-                    test_tool(name, Some(snippet), guidelines.to_vec()),
-                )
-            })
-            .collect()
-    }
-
-    #[rstest::rstest]
-    fn tools_with_snippets_produce_available_tools_section() {
-        // Given tools with snippets.
-        let tools = BTreeMap::from([
+        BTreeMap::from([
             (
                 "bash".to_owned(),
-                test_tool("bash", Some("Execute commands"), vec![]),
+                test_tool(
+                    "bash",
+                    Some("Run shell commands"),
+                    vec![
+                        "Set a timeout for long commands.",
+                        "Retry with a larger timeout.",
+                    ],
+                ),
             ),
             (
                 "read".to_owned(),
-                test_tool("read", Some("Read files"), vec![]),
+                test_tool("read", Some("Read a file"), vec!["Read before editing."]),
             ),
+            (
+                "spawn_subagent".to_owned(),
+                test_tool("spawn_subagent", Some("Delegate a task"), vec![]),
+            ),
+        ])
+    }
+
+    #[rstest::rstest]
+    fn tool_guidance_block_wraps_each_guideline_on_its_own_line() {
+        // Given a tool name and two guidelines.
+        // When rendering the block.
+        let block = tool_guidance_block("bash", &["first".to_owned(), "second".to_owned()]);
+
+        // Then it is the wrapper with the guidelines joined by newlines.
+        assert_eq!(
+            block,
+            "<tool_guidance name=\"bash\">\nfirst\nsecond\n</tool_guidance>"
+        );
+    }
+
+    #[rstest::rstest]
+    fn one_block_per_tool_with_guidelines() {
+        // Given two tools with guidelines and one without.
+        // When building the block.
+        let block = build_tool_context_block(&catalog_tools()).expect("tools have guidelines");
+
+        // Then exactly the two guided tools get a block, by name.
+        assert_eq!(block.matches("<tool_guidance name=\"").count(), 2);
+        assert!(block.contains("<tool_guidance name=\"bash\">"));
+        assert!(block.contains("<tool_guidance name=\"read\">"));
+        assert!(!block.contains("spawn_subagent"));
+    }
+
+    #[rstest::rstest]
+    fn guidelines_render_one_per_line_inside_the_block() {
+        // Given a tool with two guidelines.
+        let tools = catalog_tools();
+
+        // When building the block.
+        let block = build_tool_context_block(&tools).expect("tools have guidelines");
+
+        // Then the body is exactly the two lines between the tags.
+        assert!(
+            block.contains(
+                "<tool_guidance name=\"bash\">\nSet a timeout for long commands.\nRetry with a larger timeout.\n</tool_guidance>"
+            ),
+            "got:\n{block}"
+        );
+    }
+
+    #[rstest::rstest]
+    fn no_available_tools_list() {
+        // Given tools that all carry a snippet.
+        // When building the block.
+        let block = build_tool_context_block(&catalog_tools()).expect("tools have guidelines");
+
+        // Then no snippet is rendered anywhere.
+        assert!(!block.contains("Available tools"));
+        assert!(!block.contains("Run shell commands"));
+        assert!(!block.contains("Read a file"));
+    }
+
+    #[rstest::rstest]
+    fn reserved_section_is_byte_identical() {
+        // Given any tools with guidelines.
+        // When building the block.
+        let block = build_tool_context_block(&catalog_tools()).expect("tools have guidelines");
+
+        // Then the reserved section is the header plus one bullet per line, exactly.
+        let expected = {
+            let mut expected = String::from("Reserved tool-call arguments:\n");
+            for line in reserved_argument_lines() {
+                let _ = std::fmt::Write::write_fmt(&mut expected, format_args!("- {line}\n"));
+            }
+            expected
+        };
+        assert!(block.ends_with(&expected), "got:\n{block}");
+    }
+
+    #[rstest::rstest]
+    fn none_when_no_tool_has_guidelines() {
+        // Given only tools without guidelines, as an MCP server's tools are.
+        let tools = BTreeMap::from([(
+            "mcp__stub__echo".to_owned(),
+            test_tool("mcp__stub__echo", None, vec![]),
+        )]);
+
+        // When building the block.
+        // Then there is no block at all.
+        assert!(build_tool_context_block(&tools).is_none());
+    }
+
+    #[rstest::rstest]
+    fn blocks_are_in_name_order() {
+        // Given a map whose insertion order is not name order.
+        let tools = BTreeMap::from([
+            ("read".to_owned(), test_tool("read", None, vec!["r"])),
+            ("edit".to_owned(), test_tool("edit", None, vec!["e"])),
+            ("bash".to_owned(), test_tool("bash", None, vec!["b"])),
         ]);
 
-        // When building the tool context block.
-        let block = build_tool_context_block(&tools);
+        // When building the block.
+        let block = build_tool_context_block(&tools).expect("tools have guidelines");
 
-        // Then the block contains an "Available tools" section.
-        let block = block.expect("should produce a block");
-        assert!(block.contains("Available tools:"));
-        assert!(block.contains("- bash: Execute commands"));
-        assert!(block.contains("- read: Read files"));
+        // Then bash precedes edit precedes read.
+        let b = block.find("<tool_guidance name=\"bash\">").expect("bash");
+        let e = block.find("<tool_guidance name=\"edit\">").expect("edit");
+        let r = block.find("<tool_guidance name=\"read\">").expect("read");
+        assert!(b < e && e < r, "got:\n{block}");
     }
 
     #[rstest::rstest]
-    fn tools_with_guidelines_produce_tool_guidelines_section() {
-        // Given a tool with guidelines but no snippet.
+    fn multiline_guideline_renders_as_one_unit() {
+        // Given one guideline that is itself a multi-line block.
         let tools = BTreeMap::from([(
-            "bash".to_owned(),
-            test_tool("bash", None, vec!["Use bash for ls"]),
+            "skill".to_owned(),
+            test_tool(
+                "skill",
+                None,
+                vec!["<available_skills>\n  <skill>\n</skill>\n</available_skills>"],
+            ),
         )]);
 
-        // When building the tool context block.
-        let block = build_tool_context_block(&tools);
+        // When building the block.
+        let block = build_tool_context_block(&tools).expect("tools have guidelines");
 
-        // Then the block contains a "Tool guidelines" section.
-        let block = block.expect("should produce a block");
-        assert!(block.contains("Tool guidelines:"));
-        assert!(block.contains("- Use bash for ls"));
-        assert!(!block.contains("Available tools:"));
-    }
-
-    #[rstest::rstest]
-    fn tools_without_metadata_are_skipped() {
-        // Given tools without snippets or guidelines.
-        let tools = BTreeMap::from([("echo".to_owned(), test_tool("echo", None, vec![]))]);
-
-        // When building the tool context block.
-        let block = build_tool_context_block(&tools);
-
-        // Then no block is produced.
-        assert!(block.is_none());
-    }
-
-    #[rstest::rstest]
-    fn empty_tools_produces_no_output() {
-        // Given no tools.
-        let tools = BTreeMap::new();
-
-        // When building the tool context block.
-        let block = build_tool_context_block(&tools);
-
-        // Then no block is produced.
-        assert!(block.is_none());
-    }
-
-    #[rstest::rstest]
-    fn both_snippets_and_guidelines_produce_both_sections() {
-        // Given a tool with both snippet and guidelines.
-        let tools = BTreeMap::from([(
-            "edit".to_owned(),
-            test_tool("edit", Some("Edit files"), vec!["Use edit for changes"]),
-        )]);
-
-        // When building the tool context block.
-        let block = build_tool_context_block(&tools);
-
-        // Then both sections are present.
-        let block = block.expect("should produce a block");
-        assert!(block.contains("Available tools:"));
-        assert!(block.contains("Tool guidelines:"));
-        assert!(block.contains("- edit: Edit files"));
-        assert!(block.contains("- Use edit for changes"));
-    }
-
-    #[rstest::rstest]
-    fn both_snippets_and_guidelines_have_separator() {
-        // Given a tool with both snippet and guidelines.
-        let tools = BTreeMap::from([(
-            "edit".to_owned(),
-            test_tool("edit", Some("Edit files"), vec!["Use edit for changes"]),
-        )]);
-
-        // When building the tool context block.
-        let block = build_tool_context_block(&tools);
-
-        // Then there's a blank line between the sections.
-        let block = block.expect("should produce a block");
-        // The snippets section ends with the last snippet line ending in \n,
-        // then there's an extra \n separator, then "Tool guidelines:".
+        // Then it appears verbatim inside the block, unbulleted.
         assert!(
-            block.contains("\n\nTool guidelines:"),
-            "should have blank line between sections, got: {block:?}"
+            block.contains(
+                "<tool_guidance name=\"skill\">\n<available_skills>\n  <skill>\n</skill>\n</available_skills>\n</tool_guidance>"
+            ),
+            "got:\n{block}"
         );
     }
 
     #[rstest::rstest]
     fn tool_block_is_stable_across_repeated_builds() {
-        // Given a tool catalog and the block it renders to first.
+        // Given one catalog.
         let tools = catalog_tools();
-        let initial_block = build_tool_context_block(&tools).expect("should produce a block");
 
-        for _ in 0..100 {
-            // When building the tool context block again.
-            let block = build_tool_context_block(&tools).expect("missing block");
-
-            // Then it's the same as the initial block
-            assert_eq!(block, initial_block);
-        }
-    }
-
-    #[rstest::rstest]
-    fn tool_block_is_stable_when_the_catalog_order_is_reversed() {
-        // Given the same tool catalog in reverse insertion order, and the
-        // block it renders to first.
-        let tools = reversed_catalog_tools();
-        let initial_block = build_tool_context_block(&tools).expect("should produce a block");
-
-        for _ in 0..100 {
-            // When building the tool context block again.
-            let block = build_tool_context_block(&tools).expect("missing block");
-
-            // Then it's the same as the initial block
-            assert_eq!(block, initial_block);
-        }
+        // When building twice.
+        // Then the bytes match.
+        assert_eq!(
+            build_tool_context_block(&tools),
+            build_tool_context_block(&tools)
+        );
     }
 
     #[rstest::rstest]

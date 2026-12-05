@@ -48,8 +48,7 @@ the file content; never include the prefix itself.
 The edit fails if `old_string` is not unique in the file: provide a larger
 string with more surrounding context, or use `replace_all` to change every
 instance (useful for renaming a variable).
-
-Prefer editing existing files; never write new files unless required."#
+"#
             .to_owned(),
         prompt_snippet: Some("Edit a file by replacing exact text".to_owned()),
         prompt_guidelines: vec![
@@ -977,5 +976,40 @@ mod tests {
             final_content == "ANCHOR\n" || final_content == "complete write output\n",
             "torn or merged state: {final_content:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_no_longer_carries_the_preference() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then the prefer-edit rule is not there.
+        let d = description();
+        assert!(!d.contains("Prefer editing existing files"), "{d}");
+    }
+
+    #[rstest::rstest]
+    fn guideline_still_carries_the_preference() {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then the prefer-edit rule appears exactly once.
+        let n = guidelines()
+            .iter()
+            .filter(|g| g.contains("Prefer `edit` over `write`"))
+            .count();
+        assert_eq!(n, 1, "appears {n} times in {:?}", guidelines());
     }
 }

@@ -66,6 +66,7 @@ use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::common::services::Services;
 use jinn_kernel::common::services::bus_service::BusService;
 use jinn_kernel::common::state::State;
+use jinn_llm_support::transcript_export::stage_transcript;
 use jinn_provider_selection::attachment_gate::evaluate_attachment_gate;
 use jinn_provider_selection_msg::resolve_effort;
 use jinn_session_history_msg::HistoryAppended;
@@ -295,6 +296,7 @@ impl QueueActor {
 
         let estimated_tokens = assembled.estimated_tokens();
 
+        self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin,
             model_used,
@@ -327,6 +329,56 @@ impl QueueActor {
 
     /// Reads the active session's resolved model, reasoning effort, and
     /// routing endpoint for dispatch.
+    /// Writes `transcript.json` for this dispatch when the session is in
+    /// Freehand mode on an OpenAI-compatible model, and records what was
+    /// written. A no-op for every other session: nothing is written and
+    /// nothing is recorded.
+    ///
+    /// Runs *before* the request is published so the file already carries
+    /// the assistant turn whose tool call the model is about to run.
+    fn stage_transcript_for(
+        &self,
+        session_id: &SessionId,
+        assembled: &jinn_slices::AssembledPrompt,
+        model: Option<&str>,
+    ) {
+        let registry = self.services.provider_registry.clone();
+        // Read fresh at every dispatch from the template cell, so a template
+        // switch lands on the next request.
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        let staged = self.state.with_session(|view| {
+            let session = view.session.map().get(session_id)?;
+            let (self_edit, history, cwd) = {
+                let history = session.history().to_vec();
+                let cwd = session.cwd().clone();
+                (self_edit, history, cwd)
+            };
+            match stage_transcript(
+                &history,
+                &assembled.messages,
+                &cwd,
+                self_edit,
+                model,
+                &registry,
+            ) {
+                Ok(staged) => staged,
+                Err(error) => {
+                    tracing::warn!(%error, "freehand transcript export failed");
+                    None
+                }
+            }
+        });
+        let Some(staged) = staged else {
+            return;
+        };
+        self.state.with_session(|view| {
+            if let Some(session) = view.session.map().get_mut(session_id) {
+                session.record_transcript_export(staged.hash, staged.text.0, staged.span);
+            }
+        });
+    }
+
     ///
     /// The routing endpoint is a per-model default in `providers.toml`, not
     /// session state, so it is looked up in the registry the process booted
@@ -444,6 +496,7 @@ impl QueueActor {
 
         let estimated_tokens = assembled.estimated_tokens();
 
+        self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin,
             model_used,
@@ -572,6 +625,7 @@ impl QueueActor {
             })
         };
 
+        self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin: StreamOrigin::User,
             model_used,

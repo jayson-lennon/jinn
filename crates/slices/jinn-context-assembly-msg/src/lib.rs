@@ -50,15 +50,24 @@ pub struct AssemblyInputs {
     /// default keeps older serialized inputs deserializing.
     #[serde(default)]
     pub static_section: Option<String>,
-    /// `true` when the session omits the harness-authored tail lines —
-    /// the current date and the working directory — from the system
-    /// prompt. Every content section (persona, tools, skills, context
-    /// files) is unaffected; each is already gated on its own presence.
-    /// Persisted with the session, so a reloaded one assembles the same
-    /// prompt it was built with. The serde default keeps older
+    /// `true` when the session omits the date and cwd lines. The slot
+    /// builders turn it into two empty slots; the template never sees a
+    /// flag, only absent sections. The serde default keeps older
     /// serialized inputs deserializing.
     #[serde(default)]
     pub bare_system_prompt: bool,
+    /// The source of the system template the session renders, resolved at
+    /// input time: the session's selected template, or the default when
+    /// that one is missing. `None` only when no template resolves, which a
+    /// session cannot render from. The serde default keeps older
+    /// serialized inputs deserializing.
+    #[serde(default)]
+    pub system_template_source: Option<String>,
+    /// Whether the session self-edits, derived from its template when the
+    /// inputs were captured and carried for this one dispatch. Nothing
+    /// stores it beyond the dispatch: the next capture asks again.
+    #[serde(default)]
+    pub self_edit: bool,
 }
 
 /// Ask message: assemble a prompt from these inputs.

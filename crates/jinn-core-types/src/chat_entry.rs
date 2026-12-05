@@ -125,6 +125,7 @@ impl AttachmentOutcome {
 }
 
 /// A single entry in the chat history.
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatEntry {
     /// Unique identifier for this entry.
@@ -194,6 +195,11 @@ pub struct ChatEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_requested: Option<String>,
 }
+
+/// Marks an [`ChatEntryKind::Error`] the harness addresses to the model: an
+/// edit to the Freehand transcript was refused. The projection reads it to
+/// emit the text bare instead of the user-pinned framing.
+pub const TRANSCRIPT_REJECTED_PREFIX: &str = "transcript.json rejected: ";
 
 /// The kind of chat entry.
 #[derive(Debug, Clone, PartialEq)]

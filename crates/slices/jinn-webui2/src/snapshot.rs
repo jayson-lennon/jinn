@@ -179,7 +179,7 @@ fn rows_from(
             parent_session: session.parent_session().clone(),
             origin: row_origin(session.origin()),
             depth: 0,
-            read_only: session.is_decision_record(),
+            read_only: session.is_read_only(),
         };
         // Two lists, one rule: a member is the Library's and never the
         // tree's, and the tree takes every other loaded session. An archived
@@ -206,7 +206,11 @@ fn rows_from(
 /// variant, and the two spellings are pinned to each other by a test.
 fn row_origin(origin: SessionOrigin) -> SessionRowOrigin {
     match origin {
-        SessionOrigin::User => SessionRowOrigin::User,
+        // A transcript snapshot never reaches here: `is_listed` is false and
+        // it is not a library member, so the row filter drops it before this
+        // mapping. Its arm exists for exhaustiveness and maps to the plain
+        // origin.
+        SessionOrigin::User | SessionOrigin::SelfEdit => SessionRowOrigin::User,
         SessionOrigin::Fork => SessionRowOrigin::Fork,
         SessionOrigin::Subagent => SessionRowOrigin::Subagent,
         SessionOrigin::Bot => SessionRowOrigin::Bot,
@@ -254,6 +258,7 @@ impl ListedRows {
             bot_fires_on_parent_completion: false,
             has_live_term: false,
             is_in_flight: false,
+            has_snapshots: false,
         });
         self.rows.insert(id.clone(), row);
     }

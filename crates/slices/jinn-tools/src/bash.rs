@@ -20,9 +20,10 @@ use jinn_kernel::common::process_kill::kill_process_tree;
 use jinn_kernel::common::services::bus_service::BusService;
 use jinn_tools_msg::{ToolExecutionOutput, ToolExecutionStarted, ToolOutputKind};
 
-use jinn_tools_msg::truncation::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_tail,
-};
+use jinn_tools_msg::truncation::{format_size, resolve_limits, truncate_tail};
+
+#[cfg(test)]
+use jinn_tools_msg::truncation::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
 
 use super::BoxedToolFuture;
 use marked_path::{Absolute, MarkedPathBuf};
@@ -120,10 +121,10 @@ fn parse_args(raw: &str) -> Result<String, serde_json::Error> {
     Ok(command)
 }
 
-/// Maximum bytes to buffer before truncating accumulated streaming output.
-/// This is a streaming-only threshold to prevent unbounded memory growth.
-/// The final truncation uses the shared limits from the truncation module.
-const STREAM_BUFFER_MAX_BYTES: usize = DEFAULT_MAX_BYTES * 2;
+/// The marker left at the head of accumulated output the streaming buffer has
+/// cut, so the model is told the head is gone rather than handed a silent tail.
+const STREAM_CUT_MARKER: &str =
+    "[harness] earlier output was discarded to bound memory; showing the tail]\n";
 
 /// Flush the streaming event buffer early when it exceeds this size,
 /// preventing unbounded memory growth between timer ticks.
@@ -134,10 +135,18 @@ const STREAM_FLUSH_THRESHOLD: usize = 4096;
 /// and prevent dropped keystrokes from terminal emulator overload.
 const STREAM_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 
-/// Truncates accumulated streaming output to prevent unbounded memory growth.
-/// Uses the shared tail-truncation logic.
-fn truncate_streaming_output(content: &str) -> String {
-    truncate_tail(content, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES).content
+/// Truncates accumulated streaming output to the configured limits so a long
+/// running command cannot grow memory without bound, leaving a marker in place
+/// of the discarded head. The marker is replaced, never stacked, when the
+/// buffer cuts again.
+fn truncate_streaming_output(content: &str, max_lines: usize, max_bytes: usize) -> String {
+    let body = content.strip_prefix(STREAM_CUT_MARKER).unwrap_or(content);
+    let cut = truncate_tail(body, max_lines, max_bytes).content;
+    if cut.len() < body.len() {
+        format!("{STREAM_CUT_MARKER}{cut}")
+    } else {
+        cut
+    }
 }
 
 /// Where a tool's streamed output goes: the bus to publish on, the session
@@ -296,31 +305,45 @@ where
 /// Accumulates lines into an internal buffer, emitting a `ToolExecutionOutput`
 /// event when the buffer exceeds [`STREAM_FLUSH_THRESHOLD`] or when explicitly
 /// flushed (timer tick or loop exit). Also guards against unbounded memory
-/// growth by truncating the caller's `accumulated` string in-place when it
-/// exceeds [`STREAM_BUFFER_MAX_BYTES`].
+/// growth by truncating the caller's `accumulated` string in-place to the
+/// configured limits once it exceeds twice the byte limit. With no byte limit
+/// the threshold saturates and nothing is ever cut.
 struct StreamingBatcher {
     buffer: String,
+    max_lines: usize,
+    max_bytes: usize,
 }
 
 impl StreamingBatcher {
+    /// A batcher with the shipped limits, for tests that have no
+    /// configuration to apply.
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_limits(DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES)
+    }
+
+    /// A batcher that cuts accumulated output against `max_lines` /
+    /// `max_bytes`, the same figures the final truncation uses.
+    fn with_limits(max_lines: usize, max_bytes: usize) -> Self {
         Self {
             buffer: String::new(),
+            max_lines,
+            max_bytes,
         }
     }
 
     /// Appends a line to both the flush buffer and the caller's accumulated output.
     ///
-    /// If `accumulated` exceeds [`STREAM_BUFFER_MAX_BYTES`], it is truncated
-    /// in-place using [`truncate_streaming_output`].
+    /// If `accumulated` exceeds twice the byte limit, it is truncated
+    /// in-place to the configured limits with [`truncate_streaming_output`].
     fn push_line(&mut self, line: &str, accumulated: &mut String) {
         accumulated.push_str(line);
         accumulated.push('\n');
         self.buffer.push_str(line);
         self.buffer.push('\n');
 
-        if accumulated.len() > STREAM_BUFFER_MAX_BYTES {
-            let truncated = truncate_streaming_output(accumulated);
+        if accumulated.len() > self.max_bytes.saturating_mul(2) {
+            let truncated = truncate_streaming_output(accumulated, self.max_lines, self.max_bytes);
             *accumulated = truncated;
         }
     }
@@ -353,6 +376,7 @@ async fn read_child_output_and_wait(
     accumulated: &mut String,
     target: StreamTarget<'_>,
     tool_call_id: &ToolCallId,
+    limits: (usize, usize),
 ) -> Result<std::process::ExitStatus, std::io::Error> {
     // WHY tokio::sync::mpsc HERE, NOT kanal:
     // kanal's `ReceiveStream` used inside `tokio::select!` has a known
@@ -368,7 +392,7 @@ async fn read_child_output_and_wait(
     let stdout_handle = spawn_line_reader(tokio::io::BufReader::new(stdout), tx.clone());
     let stderr_handle = spawn_line_reader(tokio::io::BufReader::new(stderr), tx);
 
-    let mut batcher = StreamingBatcher::new();
+    let mut batcher = StreamingBatcher::with_limits(limits.0, limits.1);
     let mut timer = tokio::time::interval(STREAM_FLUSH_INTERVAL);
     timer.tick().await; // Consume the immediate first tick.
 
@@ -438,14 +462,18 @@ fn spawn_shell_command(
     shell: &str,
     session_id: Option<&SessionId>,
     remote_port: Option<u16>,
+    login: bool,
 ) -> std::io::Result<KillOnDrop> {
     // The shell was resolved at launch: Git Bash over the WSL `bash.exe`
     // launcher on Windows, `/bin/bash` or bare `bash` on Unix (this tool
     // promises bash semantics, and $SHELL may be fish, dash, or zsh —
     // shells that reject bash syntax such as brace expansion and `$$`).
+    // A Freehand session runs the command in a login shell (`-lc`) so the
+    // user's profile is sourced and the model finds the `PATH` and
+    // environment its user has; every other session runs `-c`.
     let mut std_cmd = std::process::Command::new(shell);
     std_cmd
-        .arg("-c")
+        .arg(if login { "-lc" } else { "-c" })
         .arg(command)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -533,6 +561,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             &shell,
             ctx.session_id.as_ref(),
             ctx.remote_port,
+            ctx.session_self_edits(),
         );
 
         let mut child = match spawn_result {
@@ -562,8 +591,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
         };
 
         // Extract truncation limits from context.
-        let max_lines = ctx.max_output_lines.unwrap_or(DEFAULT_MAX_LINES);
-        let max_bytes = ctx.max_output_bytes.unwrap_or(DEFAULT_MAX_BYTES);
+        let (max_lines, max_bytes) = resolve_limits(ctx.max_output_lines, ctx.max_output_bytes);
 
         // Read stdout and stderr concurrently using tokio async IO.
         let mut accumulated = String::new();
@@ -580,6 +608,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             &mut accumulated,
             target,
             &call.id,
+            (max_lines, max_bytes),
         );
 
         let exit_result: Result<std::process::ExitStatus, std::io::Error> = read_fut.await;
@@ -1011,6 +1040,51 @@ mod tests {
         );
     }
 
+    /// Asks bash, spawned through the tool's own spawn path with `login`,
+    /// whether it is a login shell, and returns its trimmed answer.
+    #[cfg(unix)]
+    async fn login_shell_flag(login: bool) -> String {
+        use tokio::io::AsyncReadExt as _;
+        let dir = jinn_testutil::tempdir();
+        let mut child = spawn_shell_command(
+            "shopt login_shell",
+            &dir.path,
+            &shell_for_tests(),
+            None,
+            None,
+            login,
+        )
+        .expect("spawn should succeed");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).await.expect("read stdout");
+        out.trim().to_owned()
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn login_shell_flag_is_on_when_spawned_as_login() {
+        // Given a spawn with `login = true`.
+        // When asking bash whether it is a login shell.
+        let flag = login_shell_flag(true).await;
+
+        // Then bash reports a login shell.
+        assert_eq!(flag.split_once('\t').map(|(_, v)| v), Some("on"));
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn login_shell_flag_is_off_when_spawned_without_login() {
+        // Given a spawn with `login = false`, the behavioral default.
+        // When asking bash whether it is a login shell.
+        let flag = login_shell_flag(false).await;
+
+        // Then bash reports a non-login shell.
+        assert_eq!(flag.split_once('\t').map(|(_, v)| v), Some("off"));
+    }
+
     #[cfg(unix)]
     #[rstest::rstest]
     #[tokio::test]
@@ -1018,8 +1092,9 @@ mod tests {
         // Given a shell spawned through the tool's own spawn path, kept
         // alive long enough to inspect.
         let dir = jinn_testutil::tempdir();
-        let child = spawn_shell_command("sleep 5", &dir.path, &shell_for_tests(), None, None)
-            .expect("spawn should succeed");
+        let child =
+            spawn_shell_command("sleep 5", &dir.path, &shell_for_tests(), None, None, false)
+                .expect("spawn should succeed");
 
         // When reading the session ids of the test process and the shell
         // via libc. `ps` cannot be used here: procps has `sid`, BSD ps has
@@ -1341,25 +1416,93 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn push_line_truncates_accumulated_at_max_bytes() {
-        // Given a fresh batcher.
-        let mut batcher = StreamingBatcher::new();
+    fn push_line_cuts_accumulated_to_the_byte_limit_once_past_double() {
+        // Given a batcher with a 10 KB byte limit and no line limit.
+        let mut batcher = StreamingBatcher::with_limits(usize::MAX, 10 * 1024);
         let mut accumulated = String::new();
 
-        // When pushing enough data to exceed STREAM_BUFFER_MAX_BYTES.
-        // STREAM_BUFFER_MAX_BYTES = DEFAULT_MAX_BYTES * 2 = 50KB * 2 = 100KB.
-        let line = "x".repeat(2048); // 2KB per line
-        for _ in 0..55 {
-            // 55 * 2KB = 110KB > 100KB
+        // When pushing 25 KB in 1 KB lines, past the 20 KB threshold.
+        for i in 0..25 {
+            let line = format!("{i:03}{}", "x".repeat(1020));
             batcher.push_line(&line, &mut accumulated);
         }
 
-        // Then accumulated was truncated (less than the untruncated 110KB).
+        // Then accumulated holds the tail behind the marker, bounded by twice
+        // the limit (it grows back toward the threshold between cuts).
         assert!(
-            accumulated.len() < 110 * 1024,
-            "accumulated should be truncated, but is {} bytes",
+            accumulated.starts_with("[harness] earlier output was discarded"),
+            "{accumulated}"
+        );
+        assert!(
+            accumulated.len() <= 2 * 10 * 1024 + STREAM_CUT_MARKER.len(),
+            "{}",
             accumulated.len()
         );
+        assert!(
+            accumulated.contains("024"),
+            "the newest line survives: {accumulated}"
+        );
+        assert!(!accumulated.contains("000xxx"), "the oldest line is gone");
+    }
+
+    #[rstest::rstest]
+    fn push_line_leaves_one_marker_no_matter_how_many_cuts() {
+        // Given a batcher that has already cut once.
+        let mut batcher = StreamingBatcher::with_limits(usize::MAX, 4 * 1024);
+        let mut accumulated = String::new();
+        for i in 0..12 {
+            batcher.push_line(&format!("{i:03}{}", "y".repeat(1020)), &mut accumulated);
+        }
+        assert!(accumulated.starts_with(STREAM_CUT_MARKER), "{accumulated}");
+
+        // When pushing enough to cross the threshold several more times.
+        for i in 12..40 {
+            batcher.push_line(&format!("{i:03}{}", "y".repeat(1020)), &mut accumulated);
+        }
+
+        // Then exactly one marker leads the output.
+        assert_eq!(
+            accumulated.matches(STREAM_CUT_MARKER).count(),
+            1,
+            "{accumulated}"
+        );
+        assert!(
+            accumulated.contains("039"),
+            "the newest line survives: {accumulated}"
+        );
+    }
+
+    #[rstest::rstest]
+    fn push_line_with_no_byte_limit_never_cuts() {
+        // Given a batcher with no limits at all.
+        let mut batcher = StreamingBatcher::with_limits(usize::MAX, usize::MAX);
+        let mut accumulated = String::new();
+
+        // When pushing far past the old hardcoded 100 KB threshold.
+        let line = "z".repeat(4096);
+        for _ in 0..60 {
+            batcher.push_line(&line, &mut accumulated);
+        }
+
+        // Then every byte is kept and no marker appears.
+        assert_eq!(accumulated.len(), 60 * (4096 + 1));
+        assert!(!accumulated.contains("harness"));
+    }
+
+    #[rstest::rstest]
+    fn push_line_under_the_threshold_keeps_output_whole() {
+        // Given a batcher with a 50 KB byte limit.
+        let mut batcher = StreamingBatcher::with_limits(usize::MAX, 50 * 1024);
+        let mut accumulated = String::new();
+
+        // When pushing 30 KB, under the 100 KB threshold.
+        for i in 0..30 {
+            batcher.push_line(&format!("{i:03}{}", "w".repeat(1020)), &mut accumulated);
+        }
+
+        // Then nothing is cut and nothing is marked.
+        assert_eq!(accumulated.len(), 30 * 1024);
+        assert!(!accumulated.contains("harness"));
     }
 
     #[rstest::rstest]
@@ -1387,6 +1530,58 @@ mod tests {
         assert!(result.success);
         assert_eq!(result.content, "hello world\n");
         assert!(result.full_content.is_none());
+    }
+
+    #[rstest::rstest]
+    fn zero_byte_limit_keeps_a_large_output_whole() {
+        // Given 120 KB of output, well over the 50 KB default, and a resolved
+        // limit of "no cap" (what `max_output_bytes = 0` resolves to).
+        let big = "x".repeat(120 * 1024);
+        let (lines, bytes) = resolve_limits(Some(0), Some(0));
+
+        // When formatting the exit result.
+        let result = format_exit_result(
+            &Ok(success_status()),
+            &big,
+            ToolCallId::from("call_1"),
+            "bash".to_owned(),
+            lines,
+            bytes,
+        );
+
+        // Then every byte arrives and no truncation is recorded.
+        assert_eq!(result.content.len(), 120 * 1024);
+        assert!(result.truncation.is_none());
+    }
+
+    #[rstest::rstest]
+    fn default_byte_limit_cuts_the_same_output_with_a_notice() {
+        // Given the same 120 KB and the shipped limits.
+        let big = "x".repeat(120 * 1024);
+
+        // When formatting the exit result.
+        let result = format_exit_result(
+            &Ok(success_status()),
+            &big,
+            ToolCallId::from("call_1"),
+            "bash".to_owned(),
+            DEFAULT_MAX_LINES,
+            DEFAULT_MAX_BYTES,
+        );
+
+        // Then the content is cut to the byte limit and the model is told.
+        assert!(result.content.len() < 120 * 1024);
+        assert!(result.truncation.is_some());
+    }
+
+    /// A successful exit status, obtained portably for formatting tests.
+    fn success_status() -> std::process::ExitStatus {
+        let (program, args) = jinn_testutil::platform::success_command();
+        std::process::Command::new(program)
+            .args(&args)
+            .current_dir(jinn_testutil::platform::local_cwd())
+            .status()
+            .expect("success command should run")
     }
 
     #[rstest::rstest]
@@ -1491,38 +1686,6 @@ mod tests {
                 .content
                 .contains("no trailing newline\nCommand exited with code 3")
         );
-    }
-
-    #[rstest::rstest]
-    fn truncate_streaming_output_returns_non_empty() {
-        // Given a string that's well within limits.
-        let content = "hello\nworld\n";
-
-        // When truncating.
-        let result = truncate_streaming_output(content);
-
-        // Then the content is returned as-is.
-        assert_eq!(result, content);
-    }
-
-    #[rstest::rstest]
-    fn push_line_at_exact_stream_buffer_max_does_not_truncate_prematurely() {
-        // Given a batcher and accumulated exactly at STREAM_BUFFER_MAX_BYTES - 1.
-        let mut batcher = StreamingBatcher::new();
-        let mut accumulated = String::new();
-
-        // Push lines until just below the threshold.
-        let line = "a".repeat(1000);
-        for _ in 0..(STREAM_BUFFER_MAX_BYTES / 1001) {
-            batcher.push_line(&line, &mut accumulated);
-        }
-        let _len_before = accumulated.len();
-
-        // When pushing one more line that pushes over the threshold.
-        batcher.push_line("extra", &mut accumulated);
-
-        // Then accumulated grew (or was truncated).
-        assert_ne!(accumulated.len(), 0);
     }
 
     #[rstest::rstest]

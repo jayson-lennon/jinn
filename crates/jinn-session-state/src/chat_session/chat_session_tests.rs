@@ -3254,6 +3254,86 @@ fn a_library_member_is_not_listed() {
 }
 
 #[rstest::rstest]
+fn a_transcript_snapshot_is_not_listed() {
+    // Given a loaded session whose origin marks it as a transcript snapshot.
+    let mut session = ChatSessionState::new();
+    session.set_origin(SessionOrigin::SelfEdit);
+
+    // When asking whether the Sessions list would show it.
+    // Then it is not: a snapshot is a record, reachable only through its
+    // live session's snapshot picker.
+    assert!(!session.is_listed());
+}
+
+#[rstest::rstest]
+#[case(SessionOrigin::User)]
+#[case(SessionOrigin::Fork)]
+#[case(SessionOrigin::Subagent)]
+fn every_other_origin_is_listed_when_loaded(#[case] origin: SessionOrigin) {
+    // Given a loaded session of an origin that runs.
+    let mut session = ChatSessionState::new();
+    session.set_origin(origin);
+
+    // When asking whether the Sessions list would show it.
+    // Then it is listed: only the snapshot origin is hidden.
+    assert!(session.is_listed());
+}
+
+#[rstest::rstest]
+#[test]
+fn a_snapshot_session_is_read_only() {
+    // Given a session whose origin marks it as a transcript snapshot.
+    let mut session = ChatSessionState::new();
+    session.set_origin(SessionOrigin::SelfEdit);
+
+    // When asking whether a message may be submitted here.
+    // Then it may not: a snapshot is a record of what the context was.
+    assert!(session.is_read_only());
+}
+
+#[rstest::rstest]
+#[test]
+fn a_fork_of_a_snapshot_is_not_read_only() {
+    // Given a fork taken from one of a snapshot's messages: a session whose
+    // origin is `Fork`, as every fork's is whatever it was forked from.
+    let mut fork = ChatSessionState::new();
+    fork.set_origin(SessionOrigin::Fork);
+
+    // When asking whether a message may be submitted in it.
+    // Then it may: the fork is a live session of its own, whatever its source.
+    assert!(!fork.is_read_only());
+}
+
+#[rstest::rstest]
+#[test]
+fn a_decision_record_is_both_read_only_and_a_decision_record() {
+    // Given an automated session whose first entry is a decide call.
+    let mut session = ChatSessionState::new();
+    session.set_origin(SessionOrigin::Automated);
+    session.push_entry(ChatEntry::tool_call("tc_1", "decide", "{}"));
+
+    // When asking both questions.
+    // Then it is read-only, and it is the decision record the status bar
+    // and the context sizer look for.
+    assert!(session.is_read_only());
+    assert!(session.is_decision_record());
+}
+
+#[rstest::rstest]
+#[test]
+fn a_snapshot_is_read_only_but_not_a_decision_record() {
+    // Given a session whose origin marks it as a transcript snapshot.
+    let mut session = ChatSessionState::new();
+    session.set_origin(SessionOrigin::SelfEdit);
+
+    // When asking both questions.
+    // Then it is read-only, but not a decision record: its status bar and
+    // its context sizing are the ordinary ones.
+    assert!(session.is_read_only());
+    assert!(!session.is_decision_record());
+}
+
+#[rstest::rstest]
 fn an_archived_session_is_not_listed() {
     // Given a session archived out of memory.
     let mut session = ChatSessionState::new();

@@ -24,6 +24,7 @@ pub mod session_row_style;
 pub mod sessions;
 pub mod sidebar;
 pub mod sidebar_state_actor;
+pub mod system_template_section;
 pub mod task_list_section;
 
 #[cfg(test)]
@@ -44,6 +45,9 @@ pub use sidebar::navigate_sidebar;
 
 /// Registers all built-in sidebar sections into the given sidebar.
 pub fn register_sections(sidebar: &mut Sidebar) {
+    // First in the column: which template a session renders governs
+    // everything below it. `REGISTRATION_ORDER` must agree.
+    sidebar.register(Box::new(system_template_section::SystemTemplateSection));
     sidebar.register(Box::new(persona_section::PersonaSection));
     sidebar.register(Box::new(bots_section::BotsSection));
     sidebar.register(Box::new(pins::PinsSection));

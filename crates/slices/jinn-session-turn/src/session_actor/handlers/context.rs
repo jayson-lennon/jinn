@@ -17,6 +17,7 @@ use jinn_session_history_msg::{
 };
 use jinn_session_store_msg::PersistSession;
 use jinn_slices::PhaseView;
+use jinn_system_templates_msg::SystemTemplatesLoaded;
 
 use super::super::SessionPersistenceActor;
 
@@ -269,6 +270,62 @@ impl SessionPersistenceActor {
                     .read()
                     .normalize_name(session.persona_name(), DEFAULT_PERSONA_NAME);
                 session.set_persona_name(normalized);
+            }
+        });
+    }
+
+    /// A fresh template catalog: replace the cell, then rewrite every live
+    /// session whose selected template stopped resolving to the name it now
+    /// resolves to, so a dangling name never survives a scan.
+    pub(in crate::session_actor) fn on_system_templates_loaded(
+        &self,
+        payload: &SystemTemplatesLoaded,
+    ) {
+        if payload.error.is_some() {
+            tracing::warn!(
+                error = ?payload.error,
+                "system-template scan reported an error"
+            );
+            return;
+        }
+
+        let Some(cell) = self
+            .services
+            .slices
+            .reader::<jinn_system_templates_msg::SystemTemplates>(
+                &jinn_system_templates_msg::system_templates_slot(),
+            )
+        else {
+            tracing::warn!("system-templates slice not activated; dropping SystemTemplatesLoaded");
+            return;
+        };
+        cell.update(|catalog| catalog.replace_templates(payload.templates.clone()));
+
+        let dangling: Vec<jinn_core_types::SessionId> = {
+            let state = self.state.read();
+            state
+                .session
+                .iter()
+                .filter(|(_, session)| {
+                    cell.read()
+                        .template(&session.profile().system_template)
+                        .is_none()
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        if dangling.is_empty() {
+            return;
+        }
+        self.state.with_session(|view| {
+            for session_id in dangling {
+                let Some(session) = view.session.map().get_mut(&session_id) else {
+                    continue;
+                };
+                let normalized = cell
+                    .read()
+                    .normalize_name(&session.profile().system_template);
+                session.profile_mut().system_template = normalized;
             }
         });
     }

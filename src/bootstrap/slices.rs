@@ -306,6 +306,28 @@ async fn activate_independent_slices(ctx: &mut Ctx<'_>) -> Result<(), ActivateEr
 /// # Errors
 ///
 /// Returns an error if a fallible system-level activation fails.
+/// Activates the system-templates slice: the catalog cell every prompt
+/// renders through, its picker, and the rescan actor that keeps both live.
+/// Runs before the session actor spawns, since that actor resolves the cell.
+///
+/// # Errors
+///
+/// Returns an error when the cell catalog did not register either cell.
+fn activate_system_templates(ctx: &mut Ctx<'_>) -> Result<(), ActivateError> {
+    let services = ctx.services().clone();
+    let templates_dir = services.paths.system_templates_dir();
+    jinn_system_templates::activate(&mut ctx.host(), &templates_dir)
+        .map_err(ActivateError::SystemTemplates)?;
+    jinn_system_templates::activate_picker(&mut ctx.host())
+        .map_err(ActivateError::SystemTemplates)?;
+    let trouper_system = services.trouper_system.clone();
+    jinn_system_templates::rescan_actor::SystemTemplatesRescanActor::spawn(
+        &trouper_system,
+        services,
+    );
+    Ok(())
+}
+
 async fn activate_system_actors(
     ctx: &mut Ctx<'_>,
 ) -> Result<(jinn_boot::BootHandles, jinn_discord::ActivatedDiscord), ActivateError> {
@@ -552,6 +574,10 @@ async fn activate_auxiliary_slices(
         &jinn_session_store_msg::session_picker_slot(),
     );
     jinn_session_store::activate_session_picker(&mut ctx.host(), &session_picker_cell);
+    // The transcript-snapshot picker resolves its cell the same way. Its rows
+    // come from the store actor on a published load, so it needs no cell
+    // handed in — only the overlay and the `gs` opener wired to the scope.
+    jinn_session_store::activate_transcript_snapshot_picker(&mut ctx.host());
 
     // The remaining picker registrations, grouped with the slices that
     // own them. Each one is separate from its slice's `activate` because
@@ -682,6 +708,10 @@ pub async fn activate_all(ctx: &mut Ctx<'_>) -> Result<Activated, ActivateError>
     // free within the block, subject to the constraints noted inline.
     activate_independent_slices(ctx).await?;
 
+    // The template catalog: every prompt renders through it, and the
+    // system-level actors below resolve the cell, so it fills first.
+    activate_system_templates(ctx)?;
+
     // ── The system-level actors ─────────────────────────────────────
     // Spawned last: they consume cells the blocks above minted and
     // subscribe to events those actors emit.
@@ -699,6 +729,10 @@ pub enum ActivateError {
     Dashboard(#[from] jinn_dashboard::ActivationError),
     /// The session-init partition set failed to install.
     SessionInit(error_stack::Report<jinn_session_init::SliceActivateError>),
+    /// The system-templates catalog or picker cell was not registered.
+    /// Fatal: every prompt renders through that catalog, so launch stops
+    /// where the cause is visible. The slice's report rides typed.
+    SystemTemplates(error_stack::Report<jinn_system_templates::SystemTemplatesActivateError>),
     /// The discord section was present but malformed.
     #[error(debug)]
     Discord(#[from] jinn_config::ConfigSectionError),

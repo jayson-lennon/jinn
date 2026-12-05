@@ -118,6 +118,7 @@ sidebar, `<M-s>` jumps straight to Sessions, `<c-h>`/`<esc>` leaves.
 
 | Section | Shows | See |
 | --- | --- | --- |
+| System Template | The active session's system template, `[EDIT]`-prefixed in cyan when it self-edits | `system-templates.md` |
 | Persona | The session's active persona | `personas.md` |
 | Bots | Child bot sessions and their latest reports | `bots.md` |
 | Pins | Pinned context entries | `context-management.md` |

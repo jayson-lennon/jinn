@@ -57,7 +57,7 @@ pub use attachment::Attachment;
 pub use bot_source_path::BotSourcePath;
 pub use chat_entry::{
     AttachmentOutcome, ChangeSource, ChatEntry, ChatEntryKind, ContextChangeEvent, PinPosition,
-    ResolvedToken,
+    ResolvedToken, TRANSCRIPT_REJECTED_PREFIX,
 };
 pub use chat_entry_id::ChatEntryId;
 pub use chat_history::ChatHistory;
@@ -75,7 +75,7 @@ pub use model_selection::{AlloyData, AlloyStrategy, ModelSelection, NO_PROVIDER_
 pub use provider_resolution::ModelNameResolver;
 pub use reasoning::ReasoningEffort;
 pub use session_id::SessionId;
-pub use session_profile::{DEFAULT_PERSONA_NAME, SessionProfile};
+pub use session_profile::{DEFAULT_PERSONA_NAME, DEFAULT_SYSTEM_TEMPLATE, SessionProfile};
 pub use tool_call_id::ToolCallId;
 pub use tool_result_status::ToolResultStatus;
 pub use tool_types::{

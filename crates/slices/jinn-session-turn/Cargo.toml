@@ -17,6 +17,7 @@ jinn-context = { workspace = true }
 jinn-context-assembly-msg = { workspace = true }
 jinn-core-types = { workspace = true }
 jinn-llm-support = { workspace = true }
+jinn-provider-config = { workspace = true }
 jinn-context-assembly = { workspace = true }
 jinn-persona-msg = { workspace = true }
 jinn-provider-selection = { workspace = true }
@@ -24,6 +25,8 @@ jinn-provider = { workspace = true }
 jinn-session-history-msg = { workspace = true }
 jinn-session-msg = { workspace = true }
 jinn-session-state = { workspace = true }
+jinn-system-templates = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
 jinn-skills-msg = { workspace = true }
 jinn-session-store-msg = { workspace = true }
 jinn-token-count-msg = { workspace = true }

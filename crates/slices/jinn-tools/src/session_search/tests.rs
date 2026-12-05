@@ -188,6 +188,7 @@ fn summary(id: &str, title: &str, project: Option<&str>) -> SessionSummary {
         session_state: jinn_session_store_msg::SessionState::Loaded,
         in_library: false,
         is_bot: false,
+        is_snapshot: false,
         parent_session: None,
         project: project.map(|p| {
             let root = std::env::current_dir().expect("process cwd is readable");
@@ -402,6 +403,133 @@ async fn all_scope_searches_every_session() {
     let mut ids = params.session_ids.clone();
     ids.sort();
     assert_eq!(ids, vec![current_id(), other_id()]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn all_scope_leaves_out_transcript_snapshots() {
+    // Given one persisted session and a transcript snapshot of it.
+    let dir = jinn_testutil::tempdir();
+    let snapshot_id = SessionId::new();
+    let mut snapshot = summary(&snapshot_id.to_string(), "before", None);
+    snapshot.is_snapshot = true;
+    let (ctx, stub) = stub_ctx(
+        StubStore::new().with_summaries(vec![summary(CURRENT, "one", None), snapshot]),
+        Some(current_id()),
+        &dir.path,
+    );
+
+    // When searching with scope "all".
+    run(
+        ctx,
+        serde_json::json!({ "query": "needle", "scope": "all" }),
+    )
+    .await;
+
+    // Then the snapshot's id was never passed to the store.
+    let params = stub.last_params().expect("search ran");
+    assert_eq!(params.session_ids, vec![current_id()]);
+}
+
+/// A transcript snapshot's summary: flagged, with a title of its own.
+fn snapshot_summary(id: &str, title: &str) -> SessionSummary {
+    let mut snapshot = summary(id, title, None);
+    snapshot.is_snapshot = true;
+    snapshot
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_explicit_snapshot_id_returns_its_hits_with_its_real_title() {
+    // Given a transcript snapshot of the current session, holding one hit,
+    // and a stub whose search answers with that hit.
+    const SNAPSHOT: &str = "0199aaaa-0000-7000-8000-000000000003";
+    let outcome = SearchOutcome {
+        total_matches: 1,
+        per_session: vec![(SessionId::try_from_string(SNAPSHOT).unwrap(), 1)],
+        hits: vec![hit(
+            SNAPSHOT,
+            "s-1",
+            "user",
+            "the <<needle>> before the rewrite",
+            false,
+        )],
+    };
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = stub_ctx(
+        StubStore::new().with_outcome(outcome).with_summaries(vec![
+            summary(CURRENT, "live session", None),
+            snapshot_summary(SNAPSHOT, "live session — before the rewrite"),
+        ]),
+        Some(current_id()),
+        &dir.path,
+    );
+
+    // When the model searches that snapshot by its id.
+    let result = run(
+        ctx,
+        serde_json::json!({ "query": "needle", "session_id": SNAPSHOT }),
+    )
+    .await;
+
+    // Then its hits render under the snapshot's own title, not an empty one.
+    assert!(result.success, "{}", result.content);
+    assert!(
+        result.content.contains(&format!(
+            "`{SNAPSHOT}` \"live session — before the rewrite\""
+        )),
+        "{}",
+        result.content
+    );
+    assert!(
+        !result.content.contains(&format!("`{SNAPSHOT}` \"\"")),
+        "the snapshot rendered nameless: {}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn current_scope_inside_a_snapshot_keeps_its_title() {
+    // Given a transcript snapshot as the current session, and a stub whose
+    // search answers with one hit in it.
+    const SNAPSHOT: &str = "0199aaaa-0000-7000-8000-000000000003";
+    let snapshot_id = SessionId::try_from_string(SNAPSHOT).unwrap();
+    let outcome = SearchOutcome {
+        total_matches: 1,
+        per_session: vec![(snapshot_id.clone(), 1)],
+        hits: vec![hit(
+            SNAPSHOT,
+            "s-1",
+            "user",
+            "the <<needle>> before the rewrite",
+            false,
+        )],
+    };
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = stub_ctx(
+        StubStore::new()
+            .with_outcome(outcome)
+            .with_summaries(vec![snapshot_summary(
+                SNAPSHOT,
+                "live session — before the rewrite",
+            )]),
+        Some(snapshot_id),
+        &dir.path,
+    );
+
+    // When the model searches the session it is in, with no scope.
+    let result = run(ctx, serde_json::json!({ "query": "needle" })).await;
+
+    // Then the hits render under the snapshot's own title.
+    assert!(result.success, "{}", result.content);
+    assert!(
+        result
+            .content
+            .contains("\"live session — before the rewrite\""),
+        "{}",
+        result.content
+    );
 }
 
 #[rstest::rstest]

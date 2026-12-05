@@ -319,6 +319,18 @@ impl AppPaths {
             .expect("name joins keep the base absolute")
     }
 
+    /// System prompt templates directory (`~/.config/jinn/system-templates`).
+    ///
+    /// The directory the System Template picker scans and the prompt
+    /// assembler renders from; `jinn install` seeds it, and a user's edits
+    /// to a template win over the bundled copy.
+    #[must_use]
+    pub fn system_templates_dir(&self) -> MarkedPathBuf<Absolute> {
+        self.config_dir
+            .join_all([APP_NAME, "system-templates"])
+            .expect("name joins keep the base absolute")
+    }
+
     /// Model cache file (`~/.cache/jinn/model_cache.json`).
     #[must_use]
     pub fn cache_path(&self) -> MarkedPathBuf<Absolute> {

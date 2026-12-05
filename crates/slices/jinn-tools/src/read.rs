@@ -9,9 +9,7 @@ use crate::tool_types::unprefixed_failure;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 
 use super::visible_lines;
-use jinn_tools_msg::truncation::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_head,
-};
+use jinn_tools_msg::truncation::{format_size, resolve_limits, truncate_head};
 
 use super::BoxedToolFuture;
 use crate::tool_paths::resolve_path;
@@ -79,8 +77,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
 
         // Apply head-truncation to the result.
         let total_file_lines = content.lines().count();
-        let max_lines = ctx.max_output_lines.unwrap_or(DEFAULT_MAX_LINES);
-        let max_bytes = ctx.max_output_bytes.unwrap_or(DEFAULT_MAX_BYTES);
+        let (max_lines, max_bytes) = resolve_limits(ctx.max_output_lines, ctx.max_output_bytes);
         let truncation_result = truncate_head(&annotated, max_lines, max_bytes);
 
         if truncation_result.truncated {

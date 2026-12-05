@@ -166,8 +166,8 @@ security is the user's call. See the README's Security section.
 
 A skill is a directory with a `SKILL.md`: YAML frontmatter (`name`,
 `description`) plus markdown instructions. jinn lists every discovered
-skill's name, description, and path in the system prompt's `<skills>`
-block. Bodies load only on demand; descriptions are always in context.
+skill's name, description, and path in the system prompt's `skills`
+section. Bodies load only on demand; descriptions are always in context.
 
 This is a **cheaper surface than MCP** in many cases. A skill that
 bundles a `scripts/` directory and tells the agent to run them via `bash`
@@ -272,8 +272,8 @@ The catalog of builtin personas and guidance for writing your own live in
 ### What it is
 
 A persona is markdown with `+++` TOML frontmatter, exactly like a prompt,
-in `~/.config/jinn/personas/`. The body replaces the `<persona>` block of
-the system prompt. Sessions default to `coding-assistant` and fall back
+in `~/.config/jinn/personas/`. The body fills the `persona` section of
+the system prompt's template. Sessions default to `coding-assistant` and fall back
 to it if their persona is deleted.
 
 ### Installing one
@@ -304,22 +304,42 @@ enters context when you send it.
 
 ### System prompt assembly
 
-Every session's system prompt is built from seven blocks, in order:
+The system prompt is rendered from a **system template** — a
+[minijinja](https://docs.rs/minijinja) file over nine optional sections.
+Every session names the template it renders (`behavioral` by default), and
+the session's own facts fill the sections in. The full reference — the
+shipped templates, the picker, the template language, and Freehand — is
+`system-templates.md`.
+
+The default template, `behavioral`, lays the sections out in this order:
 
 ```
-<static>        # the user's _static.md — harness facts, under # jinn (omit if absent)
-<persona>       # the active persona's body (omit if it has none, e.g. `empty`)
-<AGENTS.md>     # discovered project-context files, under # Project Context
-<tool context>  # available tools + tool guidelines
-<skills>        # every discovered skill's name, description, path
-<date>          # current date, injected at assembly time
-<cwd>           # the session's working directory
+static_section       # the user's _static.md — harness facts, under # jinn
+persona               # the active persona's body
+context_files         # discovered project-context files, under # Project Context
+tool_guidance         # one <tool_guidance> block per tool with guidelines
+skills                # the skills list + the skill tool's own guidance
+reserved_arguments    # the max_duration_secs / dump_to_path conventions
+date                  # current date
+cwd                   # the session's working directory
 ```
 
-Every block is content-driven and omitted when empty, so a session on the
-`empty` persona with no tools, skills, or context files assembles just the
-date and cwd. A `POST /run` session omits those two as well and assembles
-a literally empty prompt; see `remote.md`.
+A section is present or absent — never half-filled. An absent section
+leaves no gap, because the blank line after each one lives inside its
+`{% if %}` block. The same template therefore serves every configuration:
+disabling tools empties `tool_guidance` and `reserved_arguments`,
+disabling skills empties `skills`, and a persona with no body (`empty`)
+empties `persona`. A session on `empty` with no tools, skills, or context
+files assembles just the date and cwd. A `POST /run` session starts with
+nothing enabled, omits those two as well, and so assembles no prompt at
+all; it renders `behavioral`, so a line added to that template is the one
+thing that reaches a run; see `remote.md`.
+
+To write your own template, copy `behavioral.j2` out of
+`~/.config/jinn/system-templates/`, give it a new `name` in its `+++`
+frontmatter, and edit the body. It appears in the `<leader>sY` picker at
+once. `{% if section %}` is the only control flow there is; a misspelt
+section name fails the render rather than coming out empty.
 
 AGENTS.md discovery: each directory from the session's working directory
 up to the project root may contribute one file: the first of `AGENTS.md`
@@ -328,19 +348,20 @@ stops at the VCS root (`.git`, `.fslckout`, …) or `$HOME`. Closer files
 override ancestors. Rescans happen on session create/load and on cwd
 change (`<c-r>` in the skill picker forces one).
 
-The tool-context block is generated from the tools registered in the
+The `tool_guidance` section is generated from the tools registered in the
 session: a one-line summary and behavioral guideline per tool, filtered
 to the tools actually available (disabled tools and provider-mismatched
 server tools are excluded from both the prompt and the API call). The
-`<skills>` block lists name/description/path only; bodies load on
-demand.
+`skills` section lists name/description/path plus the `skill` tool's
+guidance; bodies load on demand.
 
-**Minimizing the prompt:** the persona, date, and cwd blocks are fixed.
-Everything else shrinks by disabling it: tools off (`<leader>st`),
-skills off (`<leader>sk`), MCP servers off (`<leader>sM`, or `auto_enable
-= false` for new sessions), and a project directory free of
-`AGENTS.md`/`CLAUDE.md`. A session with everything disabled carries just
-persona + date + cwd.
+**Minimizing the prompt:** pick `freehand` from the `<leader>sY` picker to
+strip everything but the transcript contract (and the skills list). To
+trim `behavioral` instead: tools off (`<leader>st`), skills off
+(`<leader>sk`), MCP servers off (`<leader>sM`, or `auto_enable = false`
+for new sessions), a project directory free of `AGENTS.md`/`CLAUDE.md`,
+and the `empty` persona (`<leader>se`). A session with all of that off
+carries just date and cwd.
 
 ---
 

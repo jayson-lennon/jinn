@@ -36,6 +36,32 @@ impl Attachment {
         Self::Image { media_type, data }
     }
 
+    /// Parses a `data:<media_type>;base64,<payload>` URL into an image
+    /// attachment — the inverse of [`Self::data_url`].
+    ///
+    /// Returns `None` for anything that is not a base64 data URL: a remote
+    /// `http(s)://` URL, a relative path, or a non-base64 data URL. Only
+    /// inline bytes round-trip; a model that references a remote image is
+    /// told so by the importer rather than silently dropped.
+    #[must_use]
+    pub fn from_data_url(url: &str) -> Option<Self> {
+        let rest = url.strip_prefix("data:")?;
+        let (media_type, payload) = rest.split_once(";base64,")?;
+        if media_type.is_empty() || payload.is_empty() {
+            return None;
+        }
+        let data = {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(payload)
+                .ok()?
+        };
+        Some(Self::Image {
+            media_type: media_type.to_owned(),
+            data,
+        })
+    }
+
     /// Returns the MIME media type of this attachment.
     #[must_use]
     pub fn media_type(&self) -> &str {

@@ -681,6 +681,7 @@ mod tests {
     const ALPHA_V1: &[u8] = b"alpha-contents-v1";
     const ALPHA_V2: &[u8] = b"alpha-contents-v2";
     const BETA_V1: &[u8] = b"beta-contents-v1";
+    const BEHAVIORAL_SHIPPED: &[u8] = b"{% if persona %}{{ persona }}{% endif %}";
 
     /// Spells a `res/`-relative manifest key the way production does —
     /// through the typed relative path, whose separators are the platform's
@@ -713,6 +714,7 @@ mod tests {
             let workflows = jinn_testutil::tempdir();
             let skills = jinn_testutil::tempdir();
             let smolvm = jinn_testutil::tempdir();
+            let system_templates = jinn_testutil::tempdir();
             let state = jinn_testutil::tempdir();
             let manifest_path = state
                 .path
@@ -725,13 +727,23 @@ mod tests {
                 workflows.path.as_marked_path(),
                 skills.path.as_marked_path(),
                 smolvm.path.as_marked_path(),
+                system_templates.path.as_marked_path(),
             );
             Self {
                 themes_root: themes.path.clone(),
                 skills_root: skills.path.clone(),
                 destinations,
                 manifest_path,
-                _temps: vec![themes, personas, prompts, workflows, skills, smolvm, state],
+                _temps: vec![
+                    themes,
+                    personas,
+                    prompts,
+                    workflows,
+                    skills,
+                    smolvm,
+                    system_templates,
+                    state,
+                ],
             }
         }
 
@@ -926,6 +938,45 @@ mod tests {
         // And the entry is dropped: the file is user-owned from here on.
         let manifest = fixture.manifest_on_disk();
         assert!(!manifest.contains_key(&key("themes/alpha.toml")));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_user_edited_system_template_survives_the_reconcile() {
+        // Given a template on disk that the user has customized, under a
+        // manifest entry for the shipped bytes, and a binary shipping the
+        // shipped bytes.
+        let fixture = Fixture::fresh();
+        fixture.seed_disk(
+            "system-templates/behavioral.j2",
+            b"{{ persona }}\n\nmy own footer",
+        );
+        fixture.craft_manifest(&[(
+            "system-templates/behavioral.j2",
+            &hash_hex(BEHAVIORAL_SHIPPED),
+        )]);
+        let expected = vec![ExpectedFile {
+            path: MarkedPathBuf::<Relative>::new("system-templates/behavioral.j2")
+                .expect("relative path"),
+            bytes: BEHAVIORAL_SHIPPED,
+        }];
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then the user's template survives untouched and becomes theirs.
+        assert_eq!(
+            fixture.read_disk("system-templates/behavioral.j2"),
+            b"{{ persona }}\n\nmy own footer",
+            "a user-edited template is never clobbered"
+        );
+        assert_eq!(report.counts().kept_user_edited, 1);
+        assert!(
+            !fixture
+                .manifest_on_disk()
+                .contains_key(&key("system-templates/behavioral.j2")),
+            "the file is user-owned from here on"
+        );
     }
 
     #[rstest::rstest]

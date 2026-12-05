@@ -4,6 +4,7 @@
 //! reasoning/thinking tokens), and finalizing the stream with token accounting
 //! and queue draining on `StreamCompleted`.
 
+use marked_path::MarkedPathAccess;
 use std::collections::VecDeque;
 
 use jinn_context_assembly_msg::ContextOverrideChanged;
@@ -808,11 +809,24 @@ fn apply_completion_entries(
     event: &StreamCompleted,
     output_tokens: Option<u32>,
 ) {
+    if event.reason == StreamCompletedReason::Finished {
+        // The provider answered the request, so an adopted Freehand
+        // transcript edit it carried is accepted: the held pre-edit copy
+        // is dropped. Runs before the ledger work so a missing token record
+        // (a session restored mid-stream) cannot leave it held.
+        session.transcript_mut().take_pre_edit();
+    }
     if event.reason == StreamCompletedReason::Canceled {
         session.push_entry(ChatEntry::error("Cancelled"));
     } else if event.reason == StreamCompletedReason::Error {
         // Error entry is pushed by the LLM actor via PushChatEntry before
         // emitting StreamCompleted(Error). Nothing to push here.
+        //
+        // A Freehand transcript edit adopted since the last export is
+        // provisional until the provider answers, and this is the refusal:
+        // the edited array is what the API just rejected, so history goes
+        // back to what the edit replaced. No-op when nothing is held.
+        revert_rejected_transcript_edit(session);
     } else if let Some(output_tokens) = output_tokens {
         // Finalize the last record if one exists (i.e., prompt assembled first).
         // If no record exists (e.g., session restored mid-stream), skip silently.
@@ -831,6 +845,95 @@ fn apply_completion_entries(
         }
     }
 }
+
+/// Puts history back when a provider error refused an adopted Freehand
+/// transcript edit, and re-writes the file to the last export. Pure on the
+/// session, so it runs under the completion fold's write lock.
+///
+/// Only an error that says the request itself was refused counts. An auth
+/// or quota failure is about the account, not the edit: reverting there
+/// would throw away a valid edit and still leave the session stuck.
+fn revert_rejected_transcript_edit(session: &mut ChatSessionState) {
+    if !request_was_refused(session) {
+        return;
+    }
+    revert_pending_edit(
+        session,
+        "the provider refused the edited context; the previous context was restored",
+    );
+}
+
+/// Puts history back to the pre-edit state when an adopted edit is still
+/// pending, with `reason` recorded as the rejection entry, and re-writes
+/// the file to the last export. Pure on the session; the caller decides
+/// whether the pending edit should be reverted at all.
+pub(in crate::session_actor) fn revert_pending_edit(session: &mut ChatSessionState, reason: &str) {
+    let Some(pre_edit) = session.transcript_mut().take_pre_edit() else {
+        return;
+    };
+    session.restore_history(pre_edit);
+    session.push_entry(ChatEntry::transcript_rejected(reason));
+    let path = jinn_llm_support::transcript_export::transcript_path(session.cwd()).ok();
+    super::transcript::revert_file(
+        session,
+        path.as_ref().map(marked_path::MarkedPathBuf::as_ref),
+    );
+}
+
+/// Leaves self-editing: puts history back if an edit is still pending,
+/// deletes the transcript file, and forgets the export record.
+///
+/// The history restore runs before the file is touched, so a pending edit
+/// is undone from the in-memory `pre_edit` and never from the file. The
+/// rejection entry names the switch, not a provider. After this the session
+/// holds nothing from its self-editing stint: the next dispatch assembles
+/// behavioral, and switching back on later writes the file fresh.
+pub(in crate::session_actor) fn leave_self_edit(session: &mut ChatSessionState) {
+    if let Some(pre_edit) = session.transcript_mut().take_pre_edit() {
+        session.restore_history(pre_edit);
+        session.push_entry(ChatEntry::transcript_rejected(
+            "the system template changed away from self-editing; the previous context was restored",
+        ));
+    }
+    match jinn_llm_support::transcript_export::transcript_path(session.cwd()) {
+        Ok(path) => {
+            if let Err(error) = std::fs::remove_file(path.as_path())
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "transcript file removal failed on leaving self-edit");
+            }
+        }
+        Err(report) => tracing::warn!(?report, "transcript path unresolvable on leaving self-edit"),
+    }
+    session.transcript_mut().clear();
+}
+
+/// Whether the last history entry is an error that blames the request —
+/// the two deterministic refusals the transcript protocol reverts on: a
+/// malformed message array, or one too long for the model's context. Every
+/// other error (auth, quota, an unreachable provider) leaves an adopted
+/// edit alone.
+fn request_was_refused(session: &ChatSessionState) -> bool {
+    let Some(last) = session.history().last() else {
+        return false;
+    };
+    let ChatEntryKind::Error(text) = &last.kind else {
+        return false;
+    };
+    REQUEST_REFUSED_MARKERS
+        .iter()
+        .any(|marker| text.contains(marker))
+}
+
+/// Substrings of an error entry that mean the provider refused the request
+/// body: the in-stream error types the OpenAI-compatible dialect reports as
+/// deterministic, and the HTTP statuses jinn's own classifier attaches.
+const REQUEST_REFUSED_MARKERS: &[&str] = &[
+    "invalid_request_error",
+    "context_length_exceeded",
+    "HTTP 400",
+    "HTTP 413",
+];
 
 /// Derives a turn's outcome from the session's last history entry.
 ///

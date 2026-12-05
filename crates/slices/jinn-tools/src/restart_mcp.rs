@@ -34,16 +34,20 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(75);
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "restart_mcp_server".to_owned(),
-        description: "Restart a dead or broken MCP server so its tools work again. \
-            Call this when an `mcp__<server>__*` tool call fails (the server has likely died). \
-            Pass the server's name (e.g. `excalimate`) — a full `mcp__<server>__<tool>` tool name \
-            is also accepted and silently resolved. This waits until the server has finished \
-            restarting (up to 60s for slow-boot servers), then returns whether it is back online. \
-            After a successful restart, retry the original tool call. \
-            **If this tool reports failure, STOP and wait for user instruction — do not retry.**"
-            .to_owned(),
+        description:
+            "Restart an MCP server and wait until it has finished restarting (up to 60s for \
+            slow-boot servers), then return whether it is back online. Takes the server's name \
+            (e.g. `excalimate`); a full `mcp__<server>__<tool>` tool name is also accepted and \
+            silently resolved."
+                .to_owned(),
         prompt_snippet: None,
-        prompt_guidelines: vec![],
+        prompt_guidelines: vec![
+            "Call this when an `mcp__<server>__*` tool call fails — the server has likely died."
+                .to_owned(),
+            "After a successful restart, retry the original tool call.".to_owned(),
+            "If this tool reports failure, STOP and wait for user instruction — do not retry."
+                .to_owned(),
+        ],
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -365,20 +369,57 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn definition_has_teaching_description_with_stop_instruction() {
+    fn guidelines_teach_when_to_call_and_to_stop() {
         // Given the tool definition.
-        // When reading its description.
+        // When reading its guidelines.
         let def = definition();
 
-        // Then it teaches when to call and includes the STOP instruction.
-        assert_eq!(def.name, "restart_mcp_server");
+        // Then they teach when to call and include the STOP instruction.
+        let text = def.prompt_guidelines.join(" ");
         assert!(
-            def.description.contains("mcp__"),
-            "should teach the model to call on mcp tool failure"
+            text.contains("mcp__"),
+            "should teach the model to call on mcp tool failure: {text}"
         );
         assert!(
-            def.description.contains("STOP"),
-            "should include the STOP-and-wait instruction"
+            text.contains("STOP"),
+            "should include the STOP-and-wait instruction: {text}"
         );
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_is_the_contract() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then none of the workflow rules live there.
+        let d = description();
+        for rule in ["Call this when", "retry the original", "STOP and wait"] {
+            assert!(!d.contains(rule), "description still carries {rule:?}: {d}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case("tool call fails — the server has likely died")]
+    #[case("retry the original tool call")]
+    #[case("STOP and wait for user instruction — do not retry")]
+    fn guidelines_hold_the_workflow(#[case] rule: &str) {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then each workflow rule appears exactly once.
+        let n = guidelines().iter().filter(|g| g.contains(rule)).count();
+        assert_eq!(n, 1, "{rule:?} appears {n} times in {:?}", guidelines());
     }
 }

@@ -1,13 +1,30 @@
 //! Skills formatting - produces the `<available_skills>` XML block for the LLM prompt.
 //!
 //! Uses the Agent Skills standard format. See: <https://agentskills.io/integrate-skills>
+//!
+//! The block is data: which skills exist and where they live. The prose that
+//! tells the model how to act on it is the `skill` tool's own guidance and
+//! lives in that tool's definition; the block is rendered inside that tool's
+//! guidance only when the tool is enabled.
+
+use std::borrow::Cow;
 
 use jinn_llm_support::token_estimator::TokenCounter;
 use jinn_skills_msg::Skill;
 
-/// Formats the available skills list as an XML block for inclusion in the LLM prompt.
+/// The most a skill's description may occupy in the prompt, in characters.
 ///
-/// Returns an empty string if the skills list is empty.
+/// A per-description cap, not a shared budget: nothing a user enables is
+/// ever dropped for length, and one verbose skill can never hide another.
+/// Over the cap, the description is cut at its last sentence boundary so the
+/// trigger-rich front — where authors are told to front-load keywords —
+/// survives intact.
+pub const SKILL_DESCRIPTION_MAX_CHARS: usize = 1_000;
+
+/// Formats the available skills list as an `<available_skills>` XML block.
+///
+/// Returns an empty string if the skills list is empty. Descriptions longer
+/// than [`SKILL_DESCRIPTION_MAX_CHARS`] are cut at a sentence boundary.
 ///
 /// Format follows the Agent Skills standard:
 ///
@@ -31,15 +48,7 @@ where
         return String::new();
     }
 
-    let mut lines = vec![
-        String::new(),
-        "The following skills provide specialized instructions for specific tasks.".to_owned(),
-        "Use the skill tool to load a skill's file when the task matches its description.".to_owned(),
-        "Skills marked loaded='true' are already in context as a pinned tool result — do not call the skill tool for them.".to_owned(),
-        "Skills bundle reference materials in spec-standard scripts/, references/, and assets/ directories beside SKILL.md. Each skill's <base_dir> holds that directory's absolute path; resolve any relative path in a skill body against it.".to_owned(),
-        String::new(),
-        "<available_skills>".to_owned(),
-    ];
+    let mut lines = vec!["<available_skills>".to_owned()];
 
     let mut skills = skills.to_vec();
     skills.sort_unstable();
@@ -54,7 +63,7 @@ where
         lines.push(format!("    <name>{}</name>", escape_xml(&skill.name)));
         lines.push(format!(
             "    <description>{}</description>",
-            escape_xml(&skill.description)
+            escape_xml(&truncate_description(&skill.description))
         ));
         lines.push(format!(
             "    <location>{}</location>",
@@ -69,6 +78,38 @@ where
 
     lines.push("</available_skills>".to_owned());
     lines.join("\n")
+}
+
+/// Caps a skill description at [`SKILL_DESCRIPTION_MAX_CHARS`] characters.
+///
+/// Under the cap the text is borrowed untouched. Over it, the text is cut at
+/// the last sentence end (`.`, `!`, `?`) at or before the cap, else at the
+/// last whitespace, else exactly at the cap; `…` is appended. Counted in
+/// characters, not bytes, so a description's length does not depend on how
+/// its punctuation is encoded.
+#[must_use]
+pub fn truncate_description(text: &str) -> Cow<'_, str> {
+    if text.chars().count() <= SKILL_DESCRIPTION_MAX_CHARS {
+        return Cow::Borrowed(text);
+    }
+    let cut = text
+        .char_indices()
+        .nth(SKILL_DESCRIPTION_MAX_CHARS)
+        .map_or(text.len(), |(i, _)| i);
+    let head = text.get(..cut).unwrap_or(text);
+    let end = sentence_end(head)
+        .or_else(|| head.rfind(char::is_whitespace))
+        .unwrap_or(head.len());
+    let kept = head.get(..end).unwrap_or(head).trim_end();
+    Cow::Owned(format!("{kept}…"))
+}
+
+/// The byte offset just past the last sentence-ending punctuation in `head`.
+fn sentence_end(head: &str) -> Option<usize> {
+    head.char_indices()
+        .rev()
+        .find(|(_, c)| matches!(c, '.' | '!' | '?'))
+        .map(|(i, c)| i + c.len_utf8())
 }
 
 /// Escapes special XML characters in a string.
@@ -200,7 +241,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn format_includes_usage_instructions() {
+    fn formatter_emits_only_the_available_skills_block() {
         // Given one skill.
         let dir = jinn_testutil::tempdir();
         let skills = vec![test_skill(&dir.path, "test", "Test skill")];
@@ -208,16 +249,11 @@ mod tests {
         // When formatting.
         let result = format_skills_for_prompt(&skills, &std::collections::HashSet::new());
 
-        // Then usage instructions are included.
-        assert!(result.contains("Use the skill tool"));
-        assert!(
-            result.contains("spec-standard"),
-            "preamble should describe spec-standard reference dirs, got: {result}"
-        );
-        assert!(
-            result.contains("<base_dir>"),
-            "preamble should point at <base_dir> for relative-link resolution, got: {result}"
-        );
+        // Then the output is the block and nothing else — no intro prose.
+        assert!(result.starts_with("<available_skills>"), "{result}");
+        assert!(result.ends_with("</available_skills>"), "{result}");
+        assert!(!result.contains("Use the skill tool"), "{result}");
+        assert!(!result.contains("The following skills"), "{result}");
     }
 
     #[rstest::rstest]
@@ -353,8 +389,8 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn format_loaded_instruction_only_appears_once() {
-        // Given several skills.
+    fn loaded_attribute_appears_only_on_loaded_skills() {
+        // Given three skills, two of them loaded.
         let dir = jinn_testutil::tempdir();
         let root = &dir.path;
         let skills = vec![
@@ -362,40 +398,20 @@ mod tests {
             test_skill(root, "b", "B"),
             test_skill(root, "c", "C"),
         ];
-        let mut loaded = std::collections::HashSet::new();
-        loaded.insert("a".to_owned());
-        loaded.insert("c".to_owned());
+        let loaded = std::collections::HashSet::from(["a".to_owned(), "c".to_owned()]);
 
         // When formatting.
         let result = format_skills_for_prompt(&skills, &loaded);
 
-        // Then the instruction line appears exactly once.
-        assert_eq!(
-            result.matches("Skills marked loaded='true'").count(),
-            1,
-            "instruction line should appear exactly once: {result}"
+        // Then exactly the two loaded skills carry the attribute.
+        assert_eq!(result.matches(" loaded=\"true\"").count(), 2, "{result}");
+        assert!(
+            result.contains("<skill loaded=\"true\">\n    <name>a</name>"),
+            "{result}"
         );
-    }
-
-    #[rstest::rstest]
-    fn format_preamble_instruction_appears_exactly_once() {
-        // Given several skills.
-        let dir = jinn_testutil::tempdir();
-        let root = &dir.path;
-        let skills = vec![
-            test_skill(root, "a", "A"),
-            test_skill(root, "b", "B"),
-            test_skill(root, "c", "C"),
-        ];
-
-        // When formatting.
-        let result = format_skills_for_prompt(&skills, &std::collections::HashSet::new());
-
-        // Then the spec-standard reference-materials instruction appears exactly once.
-        assert_eq!(
-            result.matches("spec-standard").count(),
-            1,
-            "reference-materials instruction should appear exactly once: {result}"
+        assert!(
+            !result.contains("<skill loaded=\"true\">\n    <name>b</name>"),
+            "{result}"
         );
     }
 
@@ -412,6 +428,92 @@ mod tests {
         assert!(
             !result.contains("<skill loaded="),
             "no <skill> tag should carry the loaded attribute when set is empty: {result}"
+        );
+    }
+
+    /// A sentence of roughly `n` chars: a letter run padded with words, ending in a period.
+    fn sentence(n: usize) -> String {
+        let mut out = String::new();
+        while out.chars().count() < n {
+            out.push_str("word ");
+        }
+        let mut sentence = out.trim_end().to_owned();
+        sentence.push('.');
+        sentence
+    }
+
+    #[rstest::rstest]
+    fn description_under_the_cap_is_untouched() {
+        // Given a description well under the cap.
+        let text = sentence(800);
+
+        // When truncating.
+        // Then the text is borrowed byte-identical.
+        assert!(matches!(&truncate_description(&text), Cow::Borrowed(t) if *t == text));
+    }
+
+    #[rstest::rstest]
+    fn overlong_description_truncates_at_a_sentence_boundary() {
+        // Given three sentences totalling well over the cap, the first two under it.
+        let s1 = sentence(400);
+        let s2 = sentence(400);
+        let s3 = sentence(600);
+        let text = format!("{s1} {s2} {s3}");
+
+        // When truncating.
+        let out = truncate_description(&text).into_owned();
+
+        // Then the result is the first two sentences plus an ellipsis.
+        assert_eq!(out, format!("{s1} {s2}…"));
+        assert!(out.chars().count() <= SKILL_DESCRIPTION_MAX_CHARS + 1);
+    }
+
+    #[rstest::rstest]
+    fn overlong_description_without_a_sentence_boundary_cuts_at_a_word() {
+        // Given one word-spaced sentence with no terminal punctuation, over the cap.
+        let text = "word ".repeat(300);
+
+        // When truncating.
+        let out = truncate_description(&text).into_owned();
+
+        // Then it ends with an ellipsis and no partial word.
+        assert!(out.ends_with("word…"), "{out}");
+        assert!(
+            out.chars().count() <= SKILL_DESCRIPTION_MAX_CHARS + 1,
+            "{out}"
+        );
+    }
+
+    #[rstest::rstest]
+    fn cap_counts_chars_not_bytes() {
+        // Given exactly 1,000 three-byte em-dashes.
+        let text = "—".repeat(SKILL_DESCRIPTION_MAX_CHARS);
+
+        // When truncating.
+        // Then it is under the cap — 1,000 chars, 3,000 bytes.
+        assert!(matches!(truncate_description(&text), Cow::Borrowed(_)));
+    }
+
+    #[rstest::rstest]
+    fn truncation_applies_before_escaping() {
+        // Given a description whose `&` characters would each grow to `&amp;` on escaping.
+        let text = format!("{} & {}", sentence(997), sentence(50));
+
+        // When formatting.
+        let dir = jinn_testutil::tempdir();
+        let skills = vec![test_skill(&dir.path, "amp", &text)];
+        let result = format_skills_for_prompt(&skills, &std::collections::HashSet::new());
+
+        // Then the cut is at the raw text's sentence boundary, before any escape widened it.
+        let desc = result
+            .split("<description>")
+            .nth(1)
+            .and_then(|rest| rest.split("</description>").next())
+            .expect("description element");
+        assert!(desc.ends_with("…"), "{desc}");
+        assert!(
+            !desc.contains('&'),
+            "the over-cap tail with the ampersand is gone: {desc}"
         );
     }
 }

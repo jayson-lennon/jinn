@@ -34,6 +34,7 @@ fn member(title: &str, archived: bool) -> SessionSummary {
         },
         in_library: true,
         is_bot: false,
+        is_snapshot: false,
         parent_session: None,
         project: None,
     }

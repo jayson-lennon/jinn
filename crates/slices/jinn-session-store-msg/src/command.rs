@@ -67,6 +67,24 @@ pub struct LoadSessionPickerEntries;
 
 impl jinn_slices::BusMessage for LoadSessionPickerEntries {}
 
+/// Load a Freehand session's transcript snapshots into the snapshot picker.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Load a session's transcript snapshots from the session store.")]
+pub struct LoadTranscriptSnapshots {
+    /// The live session whose snapshots to list.
+    pub session_id: SessionId,
+}
+
+impl jinn_slices::BusMessage for LoadTranscriptSnapshots {}
+
+/// Re-read every live session's transcript-snapshot count into the counts
+/// cell.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Refresh the transcript-snapshot counts from the session store.")]
+pub struct RefreshTranscriptSnapshotCounts;
+
+impl jinn_slices::BusMessage for RefreshTranscriptSnapshotCounts {}
+
 /// Archive a session without running its teardown lifecycle.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
 #[schema(description = "Archive a session without running teardown.")]
@@ -126,8 +144,8 @@ mod tests {
 
     use super::{
         ArchiveSession, ArchiveSessionTree, LoadLibraryEntries, LoadSessionPickerEntries,
-        LoadSessionTree, PersistSession, SessionForkRequested, SessionLoadRequested,
-        SetSessionLibrary,
+        LoadSessionTree, LoadTranscriptSnapshots, PersistSession, RefreshTranscriptSnapshotCounts,
+        SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
     };
     use jinn_core_types::SessionId;
 
@@ -147,6 +165,9 @@ mod tests {
                 at_ordinal: 7,
             },
             LoadSessionPickerEntries,
+            LoadTranscriptSnapshots {
+                session_id: id.clone(),
+            },
             LoadSessionTree {
                 session_id: id.clone(),
             },
@@ -162,6 +183,7 @@ mod tests {
             PersistSession {
                 session_id: other_id.clone(),
             },
+            RefreshTranscriptSnapshotCounts,
         );
 
         // When serializing and deserializing the wire tuple.
@@ -170,12 +192,14 @@ mod tests {
             SessionLoadRequested,
             SessionForkRequested,
             LoadSessionPickerEntries,
+            LoadTranscriptSnapshots,
             LoadSessionTree,
             ArchiveSession,
             ArchiveSessionTree,
             SetSessionLibrary,
             LoadLibraryEntries,
             PersistSession,
+            RefreshTranscriptSnapshotCounts,
         )>(&json)
         .unwrap();
 
@@ -186,9 +210,11 @@ mod tests {
         assert_eq!(round.1.at_ordinal, 7);
         assert_eq!(round.3.session_id, id);
         assert_eq!(round.4.session_id, id);
-        assert_eq!(round.5.root, id);
-        assert!(round.6.in_library);
-        assert_eq!(round.6.session_id, id);
-        assert_eq!(round.8.session_id, other_id);
+        assert_eq!(round.5.session_id, id);
+        assert_eq!(round.6.root, id);
+        assert!(round.7.in_library);
+        assert_eq!(round.7.session_id, id);
+        assert_eq!(round.9.session_id, other_id);
+        let _: RefreshTranscriptSnapshotCounts = round.10;
     }
 }

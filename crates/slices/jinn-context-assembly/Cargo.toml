@@ -26,10 +26,14 @@ tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 error-stack = { workspace = true }
+marked-path = { workspace = true }
 tokio = { workspace = true }
+minijinja = { workspace = true }
+wherror = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
+derive_more = { workspace = true }
 
 [dev-dependencies]
-marked-path.workspace = true
 jinn-testutil = { workspace = true }
 jinn-session-msg = { workspace = true }
 rstest = { workspace = true }

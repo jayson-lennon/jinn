@@ -51,6 +51,10 @@ pub(crate) enum Kind {
     /// directory the bundled `smolvm` MCP server resolves its `--smolfile`
     /// default from.
     Smolvm,
+    /// A system prompt template, installed to the system-templates root —
+    /// the directory the System Template picker scans and the prompt
+    /// assembler renders from.
+    SystemTemplate,
 }
 
 impl Kind {
@@ -63,6 +67,7 @@ impl Kind {
             Kind::Workflow => "workflows",
             Kind::Skill => "skills",
             Kind::Smolvm => "smolvm",
+            Kind::SystemTemplate => "system-templates",
         }
     }
 
@@ -75,11 +80,13 @@ impl Kind {
             Kind::Workflow => destinations.workflows(),
             Kind::Skill => destinations.skills(),
             Kind::Smolvm => destinations.smolvm(),
+            Kind::SystemTemplate => destinations.system_templates(),
         }
     }
 
     /// This kind's position in the install order: themes, then personas,
-    /// then prompts, then workflows, then skills, then smolvm.
+    /// then prompts, then workflows, then skills, then smolvm, then system
+    /// templates.
     const fn rank(self) -> u8 {
         match self {
             Kind::Theme => 0,
@@ -88,6 +95,7 @@ impl Kind {
             Kind::Workflow => 3,
             Kind::Skill => 4,
             Kind::Smolvm => 5,
+            Kind::SystemTemplate => 6,
         }
     }
 }
@@ -195,13 +203,14 @@ fn resource(file: &'static File<'static>) -> Result<Bundled, Report<InstallError
 /// kind; neither does a file sitting directly in `res/`, which has no top-level
 /// directory to name a kind.
 fn split_kind(path: &Path) -> Result<(Kind, &Path), UnknownKind> {
-    const KINDS: [Kind; 6] = [
+    const KINDS: [Kind; 7] = [
         Kind::Theme,
         Kind::Persona,
         Kind::Prompt,
         Kind::Workflow,
         Kind::Skill,
         Kind::Smolvm,
+        Kind::SystemTemplate,
     ];
 
     KINDS
@@ -253,10 +262,52 @@ mod tests {
             Kind::Workflow,
             Kind::Skill,
             Kind::Smolvm,
+            Kind::SystemTemplate,
         ] {
             let count = catalogue.iter().filter(|b| b.kind == kind).count();
             assert!(count > 0, "kind {kind:?} ships no files");
         }
+    }
+
+    #[rstest::rstest]
+    #[case("behavioral.j2")]
+    #[case("freehand.j2")]
+    #[case("empty.j2")]
+    fn every_system_template_ships_in_the_catalogue(#[case] file: &str) {
+        // Given the derived catalogue.
+
+        // When finding a shipped system template by its file name.
+        let entry = bundled_catalogue()
+            .expect("derive catalogue")
+            .into_iter()
+            .find(|b| {
+                b.kind == Kind::SystemTemplate && b.relative.as_path().to_string_lossy() == file
+            })
+            .expect("system-templates/{file} must ship in the catalogue");
+
+        // Then its content is a guarded template: every slot in a shipped
+        // template sits inside an `{% if %}` block.
+        let content = std::str::from_utf8(entry.contents).expect("bundled resources are utf-8");
+        let unguarded = content
+            .lines()
+            .fold((false, false), |(inside_if, found_unguarded), line| {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("{% if ") {
+                    return (true, found_unguarded);
+                }
+                if trimmed.starts_with("{% endif %}") {
+                    return (false, found_unguarded);
+                }
+                (
+                    inside_if,
+                    found_unguarded || (trimmed.contains("{{") && !inside_if),
+                )
+            })
+            .1;
+        assert!(
+            !unguarded,
+            "{file} has a slot outside an {{% if %}} guard:\n{content}"
+        );
     }
 
     #[rstest::rstest]
@@ -332,6 +383,11 @@ mod tests {
     #[case("personas/general.md", Kind::Persona, "general.md")]
     #[case("prompts/plan.md", Kind::Prompt, "plan.md")]
     #[case("smolvm/alpine.toml", Kind::Smolvm, "alpine.toml")]
+    #[case(
+        "system-templates/behavioral.j2",
+        Kind::SystemTemplate,
+        "behavioral.j2"
+    )]
     fn top_level_directory_selects_the_kind_and_relative_path(
         #[case] embedded: &str,
         #[case] kind: Kind,

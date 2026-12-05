@@ -97,7 +97,7 @@ pub fn aggregate_tree_stats<S: ::std::hash::BuildHasher>(
     stats.session_count = members
         .live
         .iter()
-        .filter(|session| !session.is_decision_record())
+        .filter(|session| !session.is_read_only())
         .count()
         + members.frozen.len();
     stats.member_count = members.live.len() + members.frozen.len();

@@ -298,12 +298,12 @@ pub fn handle_submit_message(
 
     match validator::validate_submit_message(state) {
         Ok(()) => {}
-        Err(validator::SubmitMessageError::ReadOnlyRecord) => {
-            // A decision record has no conversation to continue. The line is
+        Err(validator::SubmitMessageError::ReadOnly) => {
+            // A read-only session has no conversation to continue. The line is
             // transient — shown, never persisted, never sent to a model — and
             // is the whole of the UX: the user learns why nothing happened.
             state.active_session_mut().push_entry(ChatEntry::transient(
-                "This is a record of a decision call, not a conversation.",
+                "This session is read-only. Fork from a message to continue it.",
             ));
             return IntentResult::empty();
         }

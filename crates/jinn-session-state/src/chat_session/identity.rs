@@ -193,12 +193,30 @@ impl ChatSessionState {
         );
     }
 
-    /// Whether this session is the record of a decision call — a node a
-    /// user opens to read, never one they type into.
+    /// Whether this session is one a user opens to read, never one they
+    /// type into.
+    ///
+    /// This is the question every continuation check asks — whether a
+    /// message may be submitted here. Two kinds of session answer yes: a
+    /// decision record ([`Self::is_decision_record`]) and a transcript
+    /// snapshot, which is a session's history as it stood before a rewrite.
+    /// A snapshot is still a session — openable, scrollable, searchable —
+    /// and its contents can differ entirely from its parent's; it is the
+    /// continuing that is refused, because a conversation resumed there
+    /// would fork the record itself.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.is_decision_record() || self.origin() == SessionOrigin::SelfEdit
+    }
+
+    /// Whether this session is the record of a decision call.
     ///
     /// The presence of the record is the fact: an `Automated` session whose
     /// first entry is a `decide` tool call. `/run` sessions are also
-    /// `Automated`, so the origin alone would not tell them apart.
+    /// `Automated`, so the origin alone would not tell them apart. This is
+    /// narrower than [`Self::is_read_only`]: it asks what the session *is*,
+    /// for the places that show a decision call's own figures, not whether
+    /// it can be continued.
     #[must_use]
     pub fn is_decision_record(&self) -> bool {
         self.origin() == SessionOrigin::Automated
@@ -303,15 +321,18 @@ impl ChatSessionState {
 
     /// Whether this session belongs to the sidebar's Sessions list.
     ///
-    /// A listed session is one that is in memory (`Loaded`) and is not a
-    /// Library member: the Sessions tree lists live conversations, while a
-    /// member has been *moved* to the Library section and is hidden from it.
-    /// Every consumer that filters the session map into the Sessions list
-    /// must ask this instead of restating the conjunction, so the list, the
-    /// memoization key, and the cursor's index space cannot disagree.
+    /// A listed session is one that is in memory (`Loaded`), is not a
+    /// Library member, and is not a transcript snapshot: the Sessions tree
+    /// lists live conversations, while a member has been *moved* to the
+    /// Library section and a snapshot is a record of one. Every consumer
+    /// that filters the session map into the Sessions list must ask this
+    /// instead of restating the conjunction, so the list, the memoization
+    /// key, and the cursor's index space cannot disagree.
     #[must_use]
     pub fn is_listed(&self) -> bool {
-        self.core.storage.session_state == SessionState::Loaded && !self.core.storage.in_library
+        self.core.storage.session_state == SessionState::Loaded
+            && !self.core.storage.in_library
+            && self.origin() != SessionOrigin::SelfEdit
     }
 
     /// Whether this session belongs to the sidebar's Library section.

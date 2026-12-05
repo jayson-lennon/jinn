@@ -40,6 +40,9 @@
 )]
 
 pub mod assemble;
+pub mod render;
+pub mod self_edit_contract;
+pub mod slots;
 
 #[cfg(test)]
 pub(crate) mod assembly_test_bridge;

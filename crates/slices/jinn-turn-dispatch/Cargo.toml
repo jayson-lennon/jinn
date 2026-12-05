@@ -5,6 +5,7 @@ edition.workspace = true
 description = "The turn-dispatch slice: the queue actor that owns turn draining and dispatch."
 
 [dependencies]
+jinn-system-templates = { workspace = true }
 jinn-turn-dispatch-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
 # The trouper runtime: ServiceActors, topics, schemas.
@@ -22,6 +23,7 @@ jinn-provider-selection-msg = { workspace = true }
 jinn-kernel = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
 jinn-context-assembly = { workspace = true }
+jinn-llm-support = { workspace = true }
 jinn-slices = { workspace = true }
 serde_json = { workspace = true }
 error-stack = { workspace = true }

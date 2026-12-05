@@ -17,10 +17,11 @@ use marked_path::MarkedPathAccess;
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "write".to_owned(),
-        description: "Writes a file to the local filesystem, overwriting the existing file \n            if one exists at the provided path. Parent directories are created automatically.\n\n\n            Prefer editing existing files; never create new files unless required, and never \n            create documentation files (*.md, README) unless the user explicitly asks.".to_owned(),
+        description: "Writes a file to the local filesystem, overwriting the existing file if one exists at the provided path. Parent directories are created automatically.".to_owned(),
         prompt_snippet: Some("Create or overwrite a file".to_owned()),
         prompt_guidelines: vec![
             "Only use `write` for new files or complete rewrites — use `edit` for changes.".to_owned(),
+            "Never create documentation files (*.md, README) unless the user explicitly asks.".to_owned(),
         ],
         parameters: serde_json::json!({
             "type": "object",
@@ -1173,5 +1174,41 @@ mod tests {
         // Then the write succeeds (49 lines, under the threshold).
         assert!(result.success, "expected success, got: {}", result.content);
         assert!(file_path.exists());
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_no_longer_carries_the_rules() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then neither write-usage rule is there.
+        let d = description();
+        for rule in ["Prefer editing existing files", "*.md"] {
+            assert!(!d.contains(rule), "description still carries {rule:?}: {d}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case("Only use `write` for new files or complete rewrites")]
+    #[case("Never create documentation files (*.md, README) unless the user explicitly asks")]
+    fn guidelines_carry_both_rules(#[case] rule: &str) {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then each rule appears exactly once.
+        let n = guidelines().iter().filter(|g| g.contains(rule)).count();
+        assert_eq!(n, 1, "{rule:?} appears {n} times in {:?}", guidelines());
     }
 }

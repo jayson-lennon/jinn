@@ -95,6 +95,8 @@ Misc:
 | `<leader>sm` | Model/provider picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>ss` | Session browser                  |
 | `<leader>se` | Persona picker (`<enter>` session, `<c-enter>` seed+session) |
+| `<leader>sY` | System template picker (`<enter>` session, `<c-enter>` seed+session) |
+| `<leader>sS` | Transcript snapshot picker for this session (sessions with snapshots show `☐` before the title) |
 | `<leader>st` | Tool toggle picker               |
 | `<leader>sk` | Skill picker                     |
 | `<leader>sM` | MCP server picker/inspector      |
@@ -148,6 +150,12 @@ Sessions. Common to every section:
 | `<c-w>`           | Enter sidebar resize mode (`h`/`l` widen/narrow, `<esc>`/`<c-c>` done) |
 | `q`, `?`          | Quit / which-key                                               |
 | `<M-t>`           | Toggle the terminal overlay                                    |
+
+### System Template section (see `context-management.md`)
+
+| Key | Action                           |
+| --- | -------------------------------- |
+| `c`  | Open the system template picker |
 
 ### Persona section
 

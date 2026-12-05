@@ -15,10 +15,15 @@ use super::BoxedToolFuture;
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "skill".to_owned(),
-        description: "Load a specific agent skill's content into the conversation context. The skill content is returned in this tool result and pinned in the conversation history for the rest of the conversation. Use this tool when the current task matches a skill's description from the available skills list. Do not call this tool if the skill is already loaded (marked loaded='true' in the available skills list)."
+        description: "Load a skill's content by name. The skill body is returned in this tool result and pinned in the conversation history for the rest of the conversation; a skill that is already loaded returns \"already loaded\" rather than reloading."
             .to_owned(),
         prompt_snippet: None,
-        prompt_guidelines: vec![],
+        prompt_guidelines: vec![
+            "The following skills provide specialized instructions for specific tasks.".to_owned(),
+            "Use the skill tool to load a skill's file when the task matches its description.".to_owned(),
+            "Skills marked loaded='true' are already in context as a pinned tool result — do not call the skill tool for them.".to_owned(),
+            "Skills bundle reference materials in spec-standard scripts/, references/, and assets/ directories beside SKILL.md. Each skill's <base_dir> holds that directory's absolute path; resolve any relative path in a skill body against it.".to_owned(),
+        ],
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -679,5 +684,55 @@ mod tests {
             "an allow-mode refusal must not send the model to the picker; got: {:?}",
             result.content
         );
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    #[rstest::rstest]
+    fn description_is_the_contract() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then none of the when-to-use rules live there.
+        let d = description();
+        for rule in ["Use this tool when", "Do not call this tool if"] {
+            assert!(!d.contains(rule), "description still carries {rule:?}: {d}");
+        }
+    }
+
+    #[rstest::rstest]
+    fn guidelines_lead_with_the_intro() {
+        // Given the tool's definition.
+        // When reading the first guideline.
+        // Then it is the "what skills are" sentence.
+        let gs = definition().prompt_guidelines;
+        let first = gs.first().expect("skill tool carries guidelines");
+        assert!(
+            first.starts_with("The following skills provide specialized instructions"),
+            "{gs:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case("Use the skill tool to load a skill's file")]
+    #[case("Skills marked loaded='true'")]
+    #[case("<base_dir>")]
+    fn guidelines_hold_each_intro_sentence(#[case] rule: &str) {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then each intro sentence appears exactly once.
+        let n = definition()
+            .prompt_guidelines
+            .iter()
+            .filter(|g| g.contains(rule))
+            .count();
+        assert_eq!(n, 1, "{rule:?} appears {n} times");
     }
 }

@@ -226,15 +226,12 @@ fn move_down_at_last_pin_enters_sessions() {
 }
 
 #[rstest::rstest]
-fn move_up_at_persona_sticks() {
-    // Given persona focused.
+fn move_up_at_system_template_sticks() {
+    // Given the System Template section focused — the top of the column.
     let mut state = AppState::default_with_scope_focus();
     state
         .frontend
-        .scope_push(jinn_sidebar_msg::SidebarSectionId::Persona.focus_scope());
-    state
-        .frontend
-        .update_sections(|s| s.persona.cursor = Some(0));
+        .update_sections(|s| s.system_template.cursor = Some(0));
 
     // When navigating up.
     let _ = navigate_sidebar(
@@ -243,13 +240,13 @@ fn move_up_at_persona_sticks() {
         jinn_slices::empty_config_layer(),
     );
 
-    // Then focus stays on Persona.
+    // Then focus stays on System Template.
     assert_eq!(
         state
             .frontend
             .sidebar_section()
-            .unwrap_or(jinn_sidebar_msg::SidebarSectionId::Persona),
-        jinn_sidebar_msg::SidebarSectionId::Persona
+            .unwrap_or(jinn_sidebar_msg::SidebarSectionId::SystemTemplate),
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate
     );
 }
 
@@ -459,30 +456,30 @@ fn jump_next_from_sessions_at_boundary_does_nothing() {
 }
 
 #[rstest::rstest]
-fn jump_prev_from_persona_at_boundary_does_nothing() {
-    // Given persona focused (first section).
+fn jump_prev_from_system_template_at_boundary_does_nothing() {
+    // Given the System Template section focused (the first section).
     let mut state = AppState::default_with_scope_focus();
     state
         .frontend
-        .scope_push(jinn_sidebar_msg::SidebarSectionId::Persona.focus_scope());
+        .scope_push(jinn_sidebar_msg::SidebarSectionId::SystemTemplate.focus_scope());
     state
         .frontend
-        .update_sections(|s| s.persona.cursor = Some(0));
+        .update_sections(|s| s.system_template.cursor = Some(0));
 
-    // When jumping to prev section (no section before Persona).
+    // When jumping to prev section (no section before System Template).
     let _ = jump_to_section(
         &SidebarIntent::MoveUp,
         &mut state,
         jinn_slices::empty_config_layer(),
     );
 
-    // Then focus stays on Persona.
+    // Then focus stays on System Template.
     assert_eq!(
         state
             .frontend
             .sidebar_section()
-            .unwrap_or(jinn_sidebar_msg::SidebarSectionId::Persona),
-        jinn_sidebar_msg::SidebarSectionId::Persona
+            .unwrap_or(jinn_sidebar_msg::SidebarSectionId::SystemTemplate),
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate
     );
 }
 
@@ -624,6 +621,7 @@ fn library_renders_between_mcp_and_sessions() {
                 session_state: jinn_session_store_msg::SessionState::Loaded,
                 in_library: true,
                 is_bot: false,
+                is_snapshot: false,
                 parent_session: None,
                 project: None,
             }];
@@ -725,11 +723,21 @@ fn leading_sections_stay_at_the_top_when_the_document_is_short() {
         );
     });
 
-    // Then Persona is at the very top of the column, not pushed to the bottom
-    // alongside Sessions.
+    // Then System Template is at the very top of the column, not pushed to
+    // the bottom alongside Sessions, and Persona sits directly beneath it.
     let buf = terminal.backend().buffer();
+    let template_row = find_row_containing(buf, width, height, "System Template");
+    assert_eq!(
+        template_row,
+        Some(0),
+        "System Template should anchor to row 0"
+    );
     let persona_row = find_row_containing(buf, width, height, "Persona");
-    assert_eq!(persona_row, Some(0), "Persona should anchor to row 0");
+    assert_eq!(
+        persona_row,
+        Some(4),
+        "Persona should follow System Template"
+    );
 }
 
 #[rstest::rstest]
@@ -781,14 +789,14 @@ fn a_blank_gap_separates_the_sessions_block_from_the_sections_above_it() {
 
 #[rstest::rstest]
 fn sessions_header_below_persona_when_sidebar_is_short() {
-    // Given a sidebar with all sections and a short area (8 rows).
+    // Given a sidebar with all sections and a short area (10 rows).
     // Empty sections (Pins, TaskList, McpServers) collapse to 0 height, so the
-    // default layout renders Persona(4) + Sessions(2) only.
+    // default layout renders System Template(4) + Persona(4) + Sessions(2).
     let mut sidebar = sidebar_with_all_sections();
     let state = AppState::default_with_scope_focus();
 
     let width = 30u16;
-    let height = 8u16;
+    let height = 10u16;
     let backend = TestBackend::new(width, height);
     let _terminal = Terminal::new(backend).unwrap();
 
@@ -801,10 +809,11 @@ fn sessions_header_below_persona_when_sidebar_is_short() {
         );
     });
 
-    // Then Sessions footer appears below Persona (clamped to not overlap).
-    // Persona = 4 rows, content_height(Sessions) = 2 (1 entry + footer).
-    // bottom_y = 8 - 2 = 6, section_y = max(6, 4) = 6.
-    // Footer is at row 7 (last line of the 2-row block at row 6-7).
+    // Then Sessions footer appears below the leading sections (clamped to
+    // not overlap). System Template = 4 rows, Persona = 4 rows,
+    // content_height(Sessions) = 2 (1 entry + footer).
+    // bottom_y = 10 - 2 = 8, section_y = max(8, 8) = 8 — pushed below the
+    // leading sections, which own rows 0-7.
     let buf = terminal.backend().buffer();
     let sessions_row = find_row_containing(buf, width, height, "Sessions");
     assert!(
@@ -813,8 +822,8 @@ fn sessions_header_below_persona_when_sidebar_is_short() {
     );
     assert_eq!(
         sessions_row,
-        Some(7),
-        "Sessions footer should be at row 7 (just below Persona, clamped)"
+        Some(9),
+        "Sessions footer should be at row 9 (just below Persona, clamped)"
     );
 }
 
@@ -1864,12 +1873,12 @@ fn move_up_from_a_populated_bots_section_at_its_top_row_enters_persona() {
 }
 
 #[rstest::rstest]
-fn repeated_move_up_walks_every_populated_section_up_to_persona() {
+fn repeated_move_up_walks_every_populated_section_up_to_system_template() {
     use jinn_sidebar_msg::SidebarSectionId;
 
     // Given Sessions focused — the lowest populated section — with pins and
-    // a bot so Sessions → Pins → Bots → Persona all have
-    // content, and TaskList and McpServers empty in between.
+    // a bot so Sessions → Pins → Bots → Persona → System Template all
+    // have content, and TaskList and McpServers empty in between.
     let mut state = state_with_bot_in_section();
     let entry = ChatEntry::user("pinned");
     let entry_id = entry.id.clone();
@@ -1905,17 +1914,18 @@ fn repeated_move_up_walks_every_populated_section_up_to_persona() {
     }
 
     // Then the walk visits every populated section in draw order and
-    // stops at Persona: the bots section must hand the cursor up
-    // rather than trapping it.
+    // stops at System Template, the top of the column: the bots section
+    // must hand the cursor up rather than trapping it.
     assert_eq!(
         visited,
         vec![
             SidebarSectionId::Sessions,
             SidebarSectionId::Pins,
             SidebarSectionId::Bot,
-            SidebarSectionId::Persona
+            SidebarSectionId::Persona,
+            SidebarSectionId::SystemTemplate
         ],
-        "k must walk up through every populated section and stop at Persona"
+        "k must walk up through every populated section and stop at System Template"
     );
 }
 
@@ -2055,6 +2065,7 @@ fn preview_bottom_edge_sits_two_rows_above_the_library_cursor() {
             session_state: jinn_session_store_msg::SessionState::Loaded,
             in_library: true,
             is_bot: false,
+            is_snapshot: false,
             parent_session: None,
             project: None,
         };

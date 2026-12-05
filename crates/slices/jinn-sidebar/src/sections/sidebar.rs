@@ -12,7 +12,7 @@ use super::section_trait::{
 };
 use super::{
     bots_section, library_section, mcp_servers_section, persona_section, pins, sessions,
-    task_list_section,
+    system_template_section, task_list_section,
 };
 use jinn_kernel::common::app_state::AppState;
 use jinn_kernel::protocol::IntentResult;
@@ -199,6 +199,10 @@ fn dispatch_navigate(
     config: &jinn_slices::ConfigLayer,
 ) -> (SectionNavResult, IntentResult) {
     match section {
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate => (
+            system_template_section::navigate(intent, state),
+            IntentResult::empty(),
+        ),
         jinn_sidebar_msg::SidebarSectionId::Persona => (
             persona_section::navigate(intent, state),
             IntentResult::empty(),
@@ -232,6 +236,9 @@ fn dispatch_navigate(
 /// elsewhere in the column is a cursor the user cannot follow.
 fn next_section(id: SidebarSectionId) -> Option<SidebarSectionId> {
     match id {
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate => {
+            Some(jinn_sidebar_msg::SidebarSectionId::Persona)
+        }
         jinn_sidebar_msg::SidebarSectionId::Persona => {
             Some(jinn_sidebar_msg::SidebarSectionId::Bot)
         }
@@ -256,7 +263,10 @@ fn next_section(id: SidebarSectionId) -> Option<SidebarSectionId> {
 /// [`next_section`].
 fn prev_section(id: SidebarSectionId) -> Option<SidebarSectionId> {
     match id {
-        jinn_sidebar_msg::SidebarSectionId::Persona => None,
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate => None,
+        jinn_sidebar_msg::SidebarSectionId::Persona => {
+            Some(jinn_sidebar_msg::SidebarSectionId::SystemTemplate)
+        }
         jinn_sidebar_msg::SidebarSectionId::Bot => {
             Some(jinn_sidebar_msg::SidebarSectionId::Persona)
         }
@@ -282,7 +292,8 @@ fn section_has_content(
     config: &jinn_slices::ConfigLayer,
 ) -> bool {
     match id {
-        jinn_sidebar_msg::SidebarSectionId::Persona => true,
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate
+        | jinn_sidebar_msg::SidebarSectionId::Persona => true,
         jinn_sidebar_msg::SidebarSectionId::Pins => !state.sorted_pinned_ids().is_empty(),
         jinn_sidebar_msg::SidebarSectionId::Bot => bots_section::has_content(state),
         jinn_sidebar_msg::SidebarSectionId::TaskList => {
@@ -303,6 +314,7 @@ fn section_has_content(
 
 pub(crate) fn clear_cursor(id: SidebarSectionId, state: &mut AppState) {
     state.frontend.update_sections(|s| match id {
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate => s.system_template.cursor = None,
         jinn_sidebar_msg::SidebarSectionId::Persona => s.persona.cursor = None,
         jinn_sidebar_msg::SidebarSectionId::Pins => s.pins.clear_selection(),
         jinn_sidebar_msg::SidebarSectionId::Bot => s.bot.selected_id = None,
@@ -325,6 +337,10 @@ fn receive_cursor(
     config: &jinn_slices::ConfigLayer,
 ) -> IntentResult {
     match id {
+        jinn_sidebar_msg::SidebarSectionId::SystemTemplate => {
+            system_template_section::receive_cursor(state, enter_from);
+            IntentResult::empty()
+        }
         jinn_sidebar_msg::SidebarSectionId::Persona => {
             persona_section::receive_cursor(state, enter_from);
             IntentResult::empty()
@@ -358,6 +374,9 @@ fn receive_cursor(
 fn section_has_cursor(id: SidebarSectionId, state: &AppState) -> bool {
     state.frontend.with_sections(
         |s| match id {
+            jinn_sidebar_msg::SidebarSectionId::SystemTemplate => {
+                s.system_template.cursor.is_some()
+            }
             jinn_sidebar_msg::SidebarSectionId::Persona => s.persona.cursor.is_some(),
             jinn_sidebar_msg::SidebarSectionId::Pins => s.pins.selected_id().is_some(),
             jinn_sidebar_msg::SidebarSectionId::Bot => s.bot.selected_id.is_some(),

@@ -202,6 +202,10 @@ pub(crate) const LIVE_TERM_SYMBOL: &str = "◼ ";
 const BOT_PREPPING_SYMBOL: &str = "⏸ ";
 /// Marks a bot that runs when its parent's turn completes.
 const BOT_PARENT_TRIGGER_SYMBOL: &str = "⇉ ";
+/// Marks a session that has taken transcript snapshots, so `gs` has a trail
+/// to open. An empty box: the earlier contexts it holds are not the one on
+/// screen.
+const SNAPSHOT_SYMBOL: &str = "\u{2610} ";
 
 /// Renders a session entry line (indicator + arrow + tree + styled title).
 fn assemble_session_line(
@@ -244,10 +248,18 @@ fn assemble_session_line(
     } else {
         ""
     };
+    // Last of the symbols, against the title: it says something about this
+    // session's history rather than about a bot's state.
+    let snapshot_symbol = if entry.has_snapshots {
+        SNAPSHOT_SYMBOL
+    } else {
+        ""
+    };
     let symbol_len = (subagent_symbol.graphemes(true).count())
         + term_symbol.graphemes(true).count()
         + prepping_symbol.graphemes(true).count()
-        + parent_trigger_symbol.graphemes(true).count();
+        + parent_trigger_symbol.graphemes(true).count()
+        + snapshot_symbol.graphemes(true).count();
     let budget = max_title_len.saturating_sub(tree_len);
     let display_title = {
         let title_budget = budget.saturating_sub(symbol_len);
@@ -280,6 +292,15 @@ fn assemble_session_line(
         spans.push(Span::styled(
             term_symbol.to_owned(),
             Style::default().fg(theme.success),
+        ));
+    }
+    if !snapshot_symbol.is_empty() {
+        // The streaming cyan — the one color that keys the whole self-edit
+        // vocabulary (the picker's `self-edit` tag, the sidebar's `[EDIT]`,
+        // and this marker).
+        spans.push(Span::styled(
+            snapshot_symbol.to_owned(),
+            Style::default().fg(theme.streaming),
         ));
     }
     spans.push(Span::styled(display_title, style));

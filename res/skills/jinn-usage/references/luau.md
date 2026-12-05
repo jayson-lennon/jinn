@@ -179,8 +179,7 @@ means _none of that thing_.
 | `persona`          | A persona body in the system prompt; absent is `empty`                                              | `"reviewer"`                                    |
 | `cwd`              | The directory the run is rooted in; absolute. Absent: the parent session's cwd, else the instance's | `"/home/me/repo"`                               |
 | `reasoning_effort` | The model's reasoning level                                                                         | `"high"`                                        |
-| `static_section`   | The user's `_static.md` in the system prompt                                                        | `true`                                          |
-| `context_files`    | `AGENTS.md`/`CLAUDE.md` from the run's cwd                                                          | `true`                                          |
+| `context_files`    | Environment discovery: the user's `_static.md` and `AGENTS.md`/`CLAUDE.md` from the run's cwd    | `true`                                          |
 | `endpoint`         | A routing tag from `jinn remote endpoints <model>`; routes this run through it instead of the seed | `"gmicloud/fp8"`                   |
 | `timeout_secs`     | How long the instance holds the turn (default 600)                                                  | `900`                                           |
 
@@ -201,8 +200,7 @@ local ok, reply = pcall(jinn.llm.request, {
     persona = "reviewer",                     -- a persona body in the system prompt; absent is `empty`
     cwd = "/home/me/repo",                   -- the directory the run is rooted in; absent is the calling session's
     reasoning_effort = "high",                -- the model's reasoning level
-    static_section = true,                    -- include the user's _static.md
-    context_files = true,                     -- include AGENTS.md/CLAUDE.md from the run's cwd
+    context_files = true,                     -- environment discovery: _static.md and the cwd's context files
     endpoint = "example/fp4",                -- a tag from `jinn remote endpoints <model>`; routes through it for this run
     timeout_secs = 900,                       -- how long the instance holds the turn
 })

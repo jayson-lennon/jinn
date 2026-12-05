@@ -11,6 +11,9 @@ use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_llm_support::status_footer_decoration::decorate_harness_notice;
+use jinn_llm_support::status_footer_decoration::decorate_status_footer;
+use jinn_llm_support::transcript_export::stage_transcript;
 use jinn_session_state::ChatSessionState;
 use jinn_token_count_msg::TokenRecord;
 use jinn_tools_msg::{
@@ -193,7 +196,10 @@ impl SessionPersistenceActor {
     /// a continuation whose generation was cancelled is refused here and
     /// publishes nothing, instead of being published and torn down
     /// downstream by the inference actor's tombstone.
-    async fn assemble_and_send_continuation(&self, session_id: &jinn_core_types::SessionId) {
+    pub(super) async fn assemble_and_send_continuation(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+    ) {
         let stamp = jiff::Timestamp::now();
         // The continuation joins the live turn through the ledger, minting
         // its stream id. A turn the cancel drained (or that already
@@ -209,7 +215,7 @@ impl SessionPersistenceActor {
             return;
         };
 
-        let assembled = {
+        let mut assembled = {
             let inputs = {
                 let guard = self.state.read();
                 build_assembly_inputs(&guard, session_id)
@@ -275,7 +281,19 @@ impl SessionPersistenceActor {
             })
         };
 
+        // Read before the footer is written in: `<c>` is the size of the
+        // context the meter describes, not including the meter.
         let estimated_tokens = assembled.estimated_tokens();
+
+        // Freehand: the status footer rides inside the last tool result —
+        // the meter reading for the observation it came with. Written once,
+        // here, so the export below and the request carry the same bytes.
+        if let Some((footer, notice)) = self.freehand_footer(session_id) {
+            if let Some(notice) = notice {
+                decorate_harness_notice(&mut assembled.messages, &notice);
+            }
+            decorate_status_footer(&mut assembled.messages, &footer);
+        }
 
         // A pending handoff turn is the recap request: tools stay defined
         // (prefix continuity) but the API layer forbids calls — the recap
@@ -288,6 +306,8 @@ impl SessionPersistenceActor {
             .try_session(session_id)
             .is_some_and(jinn_kernel::ChatSessionState::is_handoff_pending)
             .then_some(jinn_inference_msg::ToolChoiceKind::None);
+
+        self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
 
         tracing::info!(
             session_id = %session_id,
@@ -311,6 +331,92 @@ impl SessionPersistenceActor {
             tool_choice,
         })
         .await;
+    }
+
+    /// Writes `transcript.json` for this continuation when the session is
+    /// in Freehand mode on an OpenAI-compatible model, and records what was
+    /// written. A no-op for every other session.
+    ///
+    /// Runs *before* the request is published so the file already carries
+    /// the assistant turn whose tool call the model is about to run.
+    /// The Freehand status line for this continuation and any pending change
+    /// notice, or `None` when the session is not self-editing on a
+    /// transcript-capable backend.
+    ///
+    /// `<t>` is the dispatch count: the ledger holds one record per request
+    /// and this continuation's record is already on it, so the second
+    /// dispatch reads `turn 2`.
+    ///
+    /// The notice is taken here, once. It rides the last tool result in the
+    /// request rather than the footer's trailing one: a refusal ends the
+    /// request with the rejection's own entry, and the notice still has to
+    /// reach the model.
+    fn freehand_footer(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+    ) -> Option<(String, Option<String>)> {
+        let registry = self.services.provider_registry.clone();
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            if !super::transcript::transcript_active(self_edit, session, &registry) {
+                return None;
+            }
+            let ledger = session.token_ledger();
+            let elapsed_min = ledger.first().map_or(0, |record| {
+                super::streaming::elapsed_ms(record.timestamp) / 60_000
+            });
+            let footer = super::transcript::status_footer(
+                ledger.len() as u32,
+                session.context_size().unwrap_or_default(),
+                elapsed_min,
+            );
+            let notice = session.transcript_mut().pending_notice.take();
+            Some((footer, notice))
+        })
+    }
+
+    fn stage_transcript_for(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        assembled: &jinn_slices::AssembledPrompt,
+        model: Option<&str>,
+    ) {
+        let registry = self.services.provider_registry.clone();
+        // Read fresh at every dispatch from the template cell — the one
+        // place the decision is made, so a template switch lands on the
+        // next request and never a turn later.
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            let staged = {
+                let (self_edit, history, cwd) = {
+                    let history = session.history().to_vec();
+                    let cwd = session.cwd().clone();
+                    (self_edit, history, cwd)
+                };
+                match stage_transcript(
+                    &history,
+                    &assembled.messages,
+                    &cwd,
+                    self_edit,
+                    model,
+                    &registry,
+                ) {
+                    Ok(staged) => staged,
+                    Err(error) => {
+                        tracing::warn!(%error, "freehand transcript export failed");
+                        None
+                    }
+                }
+            };
+            let Some(staged) = staged else {
+                return;
+            };
+            session.record_transcript_export(staged.hash, staged.text.0, staged.span);
+        });
     }
 
     /// Every open call in the turn has closed — the turn's work set is
@@ -409,6 +515,11 @@ impl SessionPersistenceActor {
             });
             return;
         }
+
+        // Freehand: take the model's edit of `transcript.json` before the
+        // queued mutations drain, then say where things stand. Both are
+        // no-ops for a behavioral session.
+        self.adopt_transcript_edit(session_id).await;
 
         self.apply_pending_mutations_and_steering(session_id).await;
 

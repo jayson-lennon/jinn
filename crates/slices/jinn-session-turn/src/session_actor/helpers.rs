@@ -100,6 +100,9 @@ pub(crate) struct PopulatedFakeStore {
     archived: parking_lot::Mutex<Vec<jinn_core_types::SessionId>>,
     saved: parking_lot::Mutex<Vec<jinn_session_state::SessionSnapshot>>,
     fail_load_summaries: parking_lot::Mutex<bool>,
+    /// When set, every `save` fails: the seam for a caller that has to know
+    /// a write did not land.
+    fail_save: parking_lot::Mutex<bool>,
     /// The lock-release probe: when armed with the actor's state handle,
     /// every `save` attempts one `try_write` and records whether it
     /// succeeded. A save that ran while the actor still held the write lock
@@ -127,6 +130,7 @@ impl PopulatedFakeStore {
                 session_state: jinn_session_store_msg::SessionState::Loaded,
                 in_library: s.in_library(),
                 is_bot: s.is_bot(),
+                is_snapshot: false,
                 parent_session: s.parent_session().clone(),
                 project: s.project().cloned(),
             })
@@ -142,6 +146,7 @@ impl PopulatedFakeStore {
             archived: Mutex::new(Vec::new()),
             saved: Mutex::new(Vec::new()),
             fail_load_summaries: Mutex::new(false),
+            fail_save: Mutex::new(false),
             write_probe: Mutex::new(None),
         }
     }
@@ -156,6 +161,11 @@ impl PopulatedFakeStore {
         *self.write_probe.lock() = Some(WriteProbe { state, can_write });
     }
 
+    /// Makes every subsequent `save` fail, until cleared.
+    pub(super) fn set_fail_save(&self, fail: bool) {
+        *self.fail_save.lock() = fail;
+    }
+
     pub(super) fn last_saved_session(
         &self,
         id: &jinn_core_types::SessionId,
@@ -166,6 +176,19 @@ impl PopulatedFakeStore {
             .rev()
             .find(|s| s.session_id() == id)
             .cloned()
+    }
+
+    /// Every snapshot saved as a child of `parent`, oldest first.
+    pub(super) fn saved_children_of(
+        &self,
+        parent: &jinn_core_types::SessionId,
+    ) -> Vec<jinn_session_state::SessionSnapshot> {
+        self.saved
+            .lock()
+            .iter()
+            .filter(|s| s.metadata.parent_session.as_ref() == Some(parent))
+            .cloned()
+            .collect()
     }
 }
 
@@ -180,6 +203,11 @@ impl jinn_session_state::SessionStore for PopulatedFakeStore {
         &self,
         snapshot: &jinn_session_state::SessionSnapshot,
     ) -> Result<(), error_stack::Report<jinn_session_state::SessionStoreError>> {
+        if *self.fail_save.lock() {
+            return Err(error_stack::Report::new(
+                jinn_session_state::SessionStoreError,
+            ));
+        }
         // The lock-release probe runs inside the store's save — the point
         // the save flow reaches only after the capture clone has fully
         // resolved. A try_write here fails exactly when the actor's write
@@ -284,6 +312,7 @@ impl jinn_session_state::SessionStore for PopulatedFakeStore {
                 session_state: jinn_session_store_msg::SessionState::Loaded,
                 in_library: false,
                 is_bot: false,
+                is_snapshot: false,
                 parent_session: Some(source_session_id.clone()),
                 project: source.metadata.project.clone(),
             });

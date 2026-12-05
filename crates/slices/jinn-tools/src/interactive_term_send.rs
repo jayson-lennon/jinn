@@ -38,11 +38,6 @@ pub fn definition() -> ToolDefinition {
         description: "Send input to this session's running `interactive_term` terminal: type text, \
             press named keys, or both — then receive the updated rendered screen. \
             \
-            SNAPSHOT: call this with NO arguments at any time to re-render and read the \
-            terminal's current screen without sending anything — use it to check on progress, \
-            poll a long-running program, or re-read a screen you scrolled past. Never pipe or \
-            redirect terminal output to capture it; the screen snapshot IS the output. \
-            \
             Named keys: \"enter\", \"esc\", \"tab\", \"backspace\", \"delete\", \"up\", \"down\", \
             \"left\", \"right\", \"home\", \"end\", \"pageup\", \"pagedown\", \"ctrl+<letter>\" \
             (e.g. \"ctrl+c\"), \"alt+<key>\", or any single character. \
@@ -217,4 +212,41 @@ fn format_exited(tool_call_id: &ToolCallId, tool_name: &str, screen: &TermScreen
     );
     result.content = format!("The session has already {code}.\n\n{}", result.content);
     result
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_is_the_contract() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then none of the behavioral rules live there.
+        let d = description();
+        for rule in ["SNAPSHOT", "Never pipe or redirect", "check on progress"] {
+            assert!(!d.contains(rule), "description still carries {rule:?}: {d}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case("include \"enter\": true")]
+    #[case("call with NO arguments to re-render")]
+    #[case("user has control, STOP and wait")]
+    fn guidelines_hold_every_rule(#[case] rule: &str) {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then each behavioral rule appears exactly once.
+        let n = guidelines().iter().filter(|g| g.contains(rule)).count();
+        assert_eq!(n, 1, "{rule:?} appears {n} times in {:?}", guidelines());
+    }
 }

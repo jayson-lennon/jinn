@@ -17,6 +17,8 @@ pub enum AppStateUpdate {
     SetTheme(Option<String>),
     /// Set the active persona name.
     SetPersona(Option<String>),
+    /// Set the system template new sessions start on.
+    SetSystemTemplate(Option<String>),
     /// Set the sidebar width.
     SetSidebarWidth(Option<u16>),
     /// Set the last-selected reasoning effort.
@@ -34,6 +36,7 @@ impl AppStateUpdate {
             Self::SetLastModel(v) => v.clone_into(&mut state.last_model),
             Self::SetTheme(v) => v.clone_into(&mut state.theme_name),
             Self::SetPersona(v) => v.clone_into(&mut state.persona_name),
+            Self::SetSystemTemplate(v) => v.clone_into(&mut state.system_template),
             Self::SetSidebarWidth(v) => {
                 state.sidebar_width = *v;
             }

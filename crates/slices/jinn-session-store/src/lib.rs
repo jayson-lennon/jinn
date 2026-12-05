@@ -21,6 +21,9 @@ pub mod session_picker_routes;
 pub mod session_prune_actor;
 pub mod session_store_actor;
 pub mod sqlite;
+pub mod transcript_snapshot_picker_actions;
+pub mod transcript_snapshot_picker_render;
+pub mod transcript_snapshot_picker_routes;
 pub mod working_time;
 
 // The search/transcript data model belongs to the store family's msg crate
@@ -95,6 +98,51 @@ pub fn activate(
     SessionStoreHandles { session_store }
 }
 
+/// Attaches the transcript-snapshot picker's overlay and keys.
+///
+/// The picker's cell is read here rather than handed in: nothing spawns for
+/// it — the store actor fills it on a published load — so activation only
+/// wires the scope, the overlay, and the rows.
+///
+/// # Panics
+///
+/// Panics if the slot is already registered — double activation is a wiring
+/// bug.
+#[expect(
+    clippy::expect_used,
+    reason = "bootstrap assertion: a broken harness must abort launch, not run degraded"
+)]
+pub fn activate_transcript_snapshot_picker(host: &mut SliceHost<'_, jinn_slices::RenderFacts>) {
+    let cell: TypedCell<jinn_session_store_msg::TranscriptSnapshotPickerState> = host
+        .slices()
+        .reader(&jinn_session_store_msg::transcript_snapshot_picker_slot())
+        .expect("the cell catalog registers the transcript-snapshot-picker slot before any slice activates");
+    let scope = jinn_session_store_msg::transcript_snapshot_picker_scope();
+    host.register_overlay(
+        scope.clone(),
+        std::sync::Arc::new(
+            transcript_snapshot_picker_render::transcript_snapshot_picker_overlay_rect,
+        ),
+    );
+    host.register_overlay_selectable(&scope);
+    host.register_overlay_slot(
+        scope,
+        jinn_session_store_msg::transcript_snapshot_picker_slot(),
+    );
+    host.register_overlay_view(
+        jinn_session_store_msg::transcript_snapshot_picker_scope(),
+        std::sync::Arc::new(transcript_snapshot_picker_render::render_transcript_snapshot_picker),
+    );
+    transcript_snapshot_picker_routes::attach_transcript_snapshot_picker_rows(
+        host.key_routes(),
+        &cell,
+    );
+    transcript_snapshot_picker_routes::register_transcript_snapshot_picker_input_hook(
+        host.key_routes(),
+        &cell,
+    );
+}
+
 /// Attaches the session picker's overlay, keys, and filter hook.
 ///
 /// Split from [`activate`]: the actor that publishes into the cell is
@@ -140,3 +188,5 @@ mod session_store_actor_tests;
 mod session_store_tests_support;
 #[cfg(test)]
 mod sqlite_tests;
+#[cfg(test)]
+mod transcript_snapshot_picker_tests;

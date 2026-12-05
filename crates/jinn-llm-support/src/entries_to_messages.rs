@@ -51,9 +51,29 @@ fn push_tool_call_message(messages: &mut Vec<LlmMessage>, tool_call: ToolCall) {
 }
 
 /// Formats an error entry as a user message, using actionable framing for
-/// `ForcedInclude` entries and the legacy `[Error]` prefix otherwise.
+/// `ForcedInclude` entries, bare for a transcript rejection, and the legacy
+/// `[Error]` prefix otherwise.
 fn error_to_user_message(text: &str, context_override: ContextOverride) -> LlmMessage {
-    let content = match context_override {
+    LlmMessage::User {
+        content: error_text_for_model(text, context_override),
+        attachments: Vec::new(),
+    }
+}
+
+/// The text an error entry carries to the model, by override: bare for a
+/// transcript rejection, the user-shared framing when the user forced it
+/// in, and the `[Error]` prefix otherwise. The single source for the wire
+/// and for the token estimate, so the two cannot drift.
+#[must_use]
+pub fn error_text_for_model(text: &str, context_override: ContextOverride) -> String {
+    match context_override {
+        // A transcript rejection is the harness addressing the model, not the
+        // user sharing something: the reason rides bare, with its marker.
+        ContextOverride::ForcedInclude
+            if text.starts_with(jinn_core_types::TRANSCRIPT_REJECTED_PREFIX) =>
+        {
+            text.to_owned()
+        }
         ContextOverride::ForcedInclude => {
             format!("The user has shared the following output for you to address:\n\n{text}")
         }
@@ -63,10 +83,6 @@ fn error_to_user_message(text: &str, context_override: ContextOverride) -> LlmMe
         ContextOverride::Default | ContextOverride::ForcedExclude => {
             format!("[Error] {text}")
         }
-    };
-    LlmMessage::User {
-        content,
-        attachments: Vec::new(),
     }
 }
 
@@ -228,7 +244,7 @@ pub fn entries_to_messages(entries: &[ChatEntry]) -> Vec<LlmMessage> {
 /// This is the safety net for states the write-time history editor cannot
 /// produce: legacy persisted sessions and hypothetical future bugs. Normal
 /// editor-produced histories never trip it.
-pub(super) fn enforce_valid_tool_sequences(messages: &mut Vec<LlmMessage>) {
+pub fn enforce_valid_tool_sequences(messages: &mut Vec<LlmMessage>) {
     let mut out: Vec<LlmMessage> = Vec::with_capacity(messages.len());
     // Open batch: (declaring assistant's index in `out`, unresolved call ids,
     // resolved tool messages held until the batch validates).
@@ -365,5 +381,80 @@ fn push_stripped_assistant(out: &mut Vec<LlmMessage>, content: String) {
             content,
             tool_calls: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        reason = "test code"
+    )]
+    use jinn_core_types::{ChatEntry, ContextOverride, TRANSCRIPT_REJECTED_PREFIX};
+    use jinn_provider::LlmMessage;
+
+    use super::entries_to_messages;
+
+    /// The model-facing text of every user-role message in a history.
+    fn user_texts(history: &[ChatEntry]) -> Vec<String> {
+        entries_to_messages(history)
+            .iter()
+            .filter_map(|message| match message {
+                LlmMessage::User { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[rstest::rstest]
+    fn a_transcript_rejection_reaches_the_model_as_its_bare_reason() {
+        // Given a rejection the harness addresses to the model.
+        let history = vec![
+            ChatEntry::user("hi"),
+            ChatEntry::transcript_rejected("InvalidContent(\"bad\")"),
+        ];
+
+        // When projecting to messages.
+        let texts = user_texts(&history);
+
+        // Then the model reads the reason itself, with no framing around it.
+        assert_eq!(
+            texts[1],
+            "transcript.json rejected: InvalidContent(\"bad\")"
+        );
+        assert!(!texts[1].contains("the user has shared"));
+    }
+
+    #[rstest::rstest]
+    fn a_user_pinned_error_keeps_its_actionable_framing() {
+        // Given an ordinary error the user forced into context.
+        let history = vec![
+            ChatEntry::user("hi"),
+            ChatEntry::error("merge conflict report")
+                .with_context_override(ContextOverride::ForcedInclude),
+        ];
+
+        // When projecting to messages.
+        let texts = user_texts(&history);
+
+        // Then it still reads as something the user shared.
+        assert!(texts[1].starts_with("The user has shared the following output"));
+    }
+
+    #[rstest::rstest]
+    fn the_marker_alone_does_not_put_an_error_in_context() {
+        // Given an excluded entry whose text merely starts with the marker.
+        let history = vec![
+            ChatEntry::user("hi"),
+            ChatEntry::error(format!("{TRANSCRIPT_REJECTED_PREFIX}x")),
+        ];
+
+        // When projecting to messages.
+        let texts = user_texts(&history);
+
+        // Then it is dropped: inclusion is the constructor's override, not the text.
+        assert_eq!(texts, vec!["hi".to_owned()]);
     }
 }

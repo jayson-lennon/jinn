@@ -170,6 +170,12 @@ pub fn persona_rows(_state: &AppState) -> u16 {
     PERSONA_ROWS
 }
 
+/// The system-template section is header + blank + entry + gap, like the
+/// persona section it is modeled on.
+pub fn system_template_rows(_state: &AppState) -> u16 {
+    PERSONA_ROWS
+}
+
 /// Pins section content height in rows; zero when nothing is pinned.
 #[must_use]
 pub fn pins_rows(state: &AppState) -> u16 {
@@ -230,7 +236,8 @@ pub fn sessions_rows(state: &AppState) -> u16 {
 /// renders them top-down. Sessions is the document tail — it always draws rows
 /// (the session map keeps the active session present), so the bottom anchor
 /// resolves to it.
-pub const REGISTRATION_ORDER: [SidebarSectionId; 7] = [
+pub const REGISTRATION_ORDER: [SidebarSectionId; 8] = [
+    SidebarSectionId::SystemTemplate,
     SidebarSectionId::Persona,
     SidebarSectionId::Bot,
     SidebarSectionId::Pins,
@@ -244,6 +251,7 @@ pub const REGISTRATION_ORDER: [SidebarSectionId; 7] = [
 #[must_use]
 pub fn content_height_of(state: &AppState, config: &ConfigLayer, id: SidebarSectionId) -> u16 {
     match id {
+        SidebarSectionId::SystemTemplate => system_template_rows(state),
         SidebarSectionId::Persona => persona_rows(state),
         SidebarSectionId::Pins => pins_rows(state),
         SidebarSectionId::Bot => super::bots_section::rows(state),
@@ -370,6 +378,7 @@ pub fn focused_cursor_row(state: &AppState, document: &DocumentLayout) -> Option
 #[must_use]
 pub fn cursor_row_in_section(state: &AppState, id: SidebarSectionId) -> Option<u16> {
     match id {
+        SidebarSectionId::SystemTemplate => system_template_cursor_row(state),
         SidebarSectionId::Persona => persona_cursor_row(state),
         SidebarSectionId::Pins => pins_cursor_row(state),
         SidebarSectionId::Bot => super::bots_section::cursor_row(state),
@@ -385,6 +394,14 @@ fn persona_cursor_row(state: &AppState) -> Option<u16> {
     let has_cursor = state
         .frontend
         .with_sections(|sections| sections.persona.cursor.is_some(), || false);
+    has_cursor.then_some(2)
+}
+
+fn system_template_cursor_row(state: &AppState) -> Option<u16> {
+    let has_cursor = state.frontend.with_sections(
+        |sections| sections.system_template.cursor.is_some(),
+        || false,
+    );
     has_cursor.then_some(2)
 }
 

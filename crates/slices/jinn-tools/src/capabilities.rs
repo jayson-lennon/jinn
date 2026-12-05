@@ -209,13 +209,12 @@ pub fn query_definition() -> ToolDefinition {
     ToolDefinition {
         name: "capabilities_query".to_owned(),
         description: "List every capability of this session — tools, skills, and MCP \
-            servers — each with its current on/off state. Returns the complete buffer as \
-            JSON. Use this before `capabilities_apply`: build the new mask by taking this \
-            exact output and flipping states, then pass the WHOLE buffer (every entry, \
-            changed or not) to `capabilities_apply`."
+            servers — each with its current on/off state. Returns the complete buffer as JSON."
             .to_owned(),
         prompt_snippet: None,
-        prompt_guidelines: vec![],
+        prompt_guidelines: vec![
+            "Use this before `capabilities_apply`: build the new mask by taking this exact output and flipping states, then pass the WHOLE buffer (every entry, changed or not) to `capabilities_apply`.".to_owned(),
+        ],
         parameters: serde_json::json!({
             "type": "object",
             "properties": {},
@@ -526,3 +525,31 @@ impl CapabilityBuffer {
 #[cfg(test)]
 #[path = "capabilities_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::query_definition;
+
+    #[rstest::rstest]
+    fn query_description_is_the_contract() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then the ordering rule is not there.
+        let d = query_definition().description;
+        assert!(!d.contains("Use this before"), "{d}");
+    }
+
+    #[rstest::rstest]
+    fn query_guideline_carries_the_ordering_rule() {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then the ordering rule appears exactly once.
+        let gs = query_definition().prompt_guidelines;
+        let n = gs
+            .iter()
+            .filter(|g| g.contains("Use this before `capabilities_apply`"))
+            .count();
+        assert_eq!(n, 1, "appears {n} times in {gs:?}");
+    }
+}

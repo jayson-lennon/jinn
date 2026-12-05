@@ -70,7 +70,6 @@ fn base_request() -> RunRequest {
         endpoint: None,
         persona: None,
         reasoning_effort: None,
-        static_section: None,
         context_files: None,
         timeout_secs: None,
         cwd: None,

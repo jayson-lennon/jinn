@@ -81,6 +81,23 @@ impl SessionStoreActor {
                 );
                 session.set_persona_name(normalized);
             }
+            // The template seed follows the persona seed: an unset value
+            // leaves the profile's own default; a set one is normalized
+            // through the catalog, so a seed naming a deleted template
+            // falls to the default rather than dangling.
+            if let Some(persisted) = app_state.system_template.as_deref() {
+                let catalog = self
+                    .services
+                    .slices
+                    .reader::<jinn_system_templates_msg::SystemTemplates>(
+                        &jinn_system_templates_msg::system_templates_slot(),
+                    );
+                let normalized = catalog.map_or_else(
+                    || persisted.to_owned(),
+                    |cell| cell.read().normalize_name(persisted),
+                );
+                session.profile_mut().system_template = normalized;
+            }
             // Announce a block-less seeded persona the same way a loaded
             // session's is: loud error entry, shipped fallback implied.
             self.emit_missing_compaction_error(session);
@@ -115,6 +132,10 @@ impl SessionStoreActor {
     /// still being pulled off disk. The sidebar fills in as each completion
     /// lands, under the existing hydration indicator.
     async fn load_unarchived_sessions(&mut self, ctx: &mut MsgCtx<'_>) -> bool {
+        // The snapshot counts are one grouped read with no dependency on
+        // hydration, so they land first: a session that already has
+        // snapshots shows its marker from the very first rendered frame.
+        self.refresh_transcript_snapshot_counts().await;
         self.begin_startup_hydration();
         let summaries = match self
             .services

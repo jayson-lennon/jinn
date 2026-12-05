@@ -56,6 +56,7 @@ jinn-cell-catalog = { workspace = true }
 jinn-session-state = { workspace = true }
 jinn-core-types = { workspace = true }
 jinn-llm-support = { workspace = true }
+jinn-system-templates = { workspace = true }
 jinn-persona = { workspace = true }
 jinn-persona-msg = { workspace = true }
 jinn-provider-selection = { workspace = true }
@@ -336,6 +337,8 @@ jinn-turn-dispatch = { path = "crates/slices/jinn-turn-dispatch" }
 jinn-session-history = { path = "crates/jinn-session-history" }
 jinn-session-history-msg = { path = "crates/jinn-session-history-msg" }
 jinn-skills = { path = "crates/slices/jinn-skills" }
+jinn-system-templates = { path = "crates/slices/jinn-system-templates" }
+jinn-system-templates-msg = { path = "crates/slices/jinn-system-templates-msg" }
 jinn-skills-msg = { path = "crates/slices/jinn-skills-msg" }
 jinn-workflows = { path = "crates/slices/jinn-workflows" }
 jinn-workflows-msg = { path = "crates/slices/jinn-workflows-msg" }
@@ -370,6 +373,7 @@ include_dir = { version = "0.7", default-features = false }
 # Error handling
 wherror = "2.3.1"
 error-stack = { version = "0.8", features = ["serde"] }
+minijinja = { version = "3", default-features = false, features = ["serde", "fuel", "debug"] }
 
 # Content hashing for the bundled-resource reconciler (`jinn-install`).
 sha2 = "0.10"

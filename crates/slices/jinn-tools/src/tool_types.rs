@@ -203,6 +203,20 @@ pub struct ToolContext {
     pub model_name_resolver: Option<std::sync::Arc<dyn jinn_core_types::ModelNameResolver>>,
 }
 
+impl ToolContext {
+    /// Whether the calling session self-edits: its system template renders
+    /// the self-edit slot. `false` when no state or session is bound — the
+    /// behavioral default every tool already assumes.
+    #[must_use]
+    pub fn session_self_edits(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            self.session_id.as_ref().is_some_and(|id| {
+                jinn_system_templates::session::session_self_edits_locked(state, id)
+            })
+        })
+    }
+}
+
 impl fmt::Debug for ToolContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToolContext")

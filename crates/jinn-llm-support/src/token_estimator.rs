@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use jinn_core_types::tool_types::ToolDefinition;
-use jinn_core_types::{ChatEntry, ChatEntryKind, ContextOverride};
+use jinn_core_types::{ChatEntry, ChatEntryKind};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::tool_prompt::build_tool_context_block;
@@ -78,23 +78,11 @@ pub fn estimate_entry_content_tokens(estimator: &dyn TokenEstimator, entry: &Cha
         ChatEntryKind::Actor { source, text } => {
             estimator.estimate(&format!("[Actor: {source}] {text}"))
         }
-        // Error entries produce LlmMessage::User. The prefix matches the
-        // renderer: `[Error]` for Default (incl. pinned) and the actionable
-        // framing for ForcedInclude. Keeping this in sync with
-        // entries_to_messages prevents budget drift.
-        ChatEntryKind::Error(text) => {
-            let formatted = match entry.context_override() {
-                ContextOverride::ForcedInclude => {
-                    format!(
-                        "The user has shared the following output for you to address:\n\n{text}"
-                    )
-                }
-                ContextOverride::Default | ContextOverride::ForcedExclude => {
-                    format!("[Error] {text}")
-                }
-            };
-            estimator.estimate(&formatted)
-        }
+        // Error entries produce LlmMessage::User. The text comes from the
+        // renderer's own formatter so the estimate cannot drift from the wire.
+        ChatEntryKind::Error(text) => estimator.estimate(
+            &crate::entries_to_messages::error_text_for_model(text, entry.context_override()),
+        ),
         // Thinking entries produce LlmMessage::User with [Thinking] prefix when in context.
         ChatEntryKind::Thinking(text) => estimator.estimate(&format!("[Thinking] {text}")),
         // Transient entries produce LlmMessage::User with [Transient] prefix when in context.

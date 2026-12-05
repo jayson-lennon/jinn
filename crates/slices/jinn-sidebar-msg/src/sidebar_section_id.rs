@@ -9,6 +9,8 @@ pub enum SidebarSectionId {
     Pins,
     /// The active persona display section.
     Persona,
+    /// The active system-template display section.
+    SystemTemplate,
     /// The bots section: sessions watching a parent, with their
     /// latest reports.
     Bot,
@@ -28,6 +30,7 @@ impl std::fmt::Display for SidebarSectionId {
         match self {
             Self::Pins => write!(f, "Pins"),
             Self::Persona => write!(f, "Persona"),
+            Self::SystemTemplate => write!(f, "SystemTemplate"),
             Self::Bot => write!(f, "Bots"),
             Self::TaskList => write!(f, "TaskList"),
             Self::Sessions => write!(f, "Sessions"),
@@ -53,6 +56,7 @@ impl SidebarSectionId {
         match name {
             "pins" => Some(Self::Pins),
             "persona" => Some(Self::Persona),
+            "system-template" => Some(Self::SystemTemplate),
             "bots" => Some(Self::Bot),
             "task-list" => Some(Self::TaskList),
             "sessions" => Some(Self::Sessions),
@@ -72,6 +76,7 @@ impl SidebarSectionId {
             match self {
                 Self::Pins => "pins",
                 Self::Persona => "persona",
+                Self::SystemTemplate => "system-template",
                 Self::Bot => "bots",
                 Self::TaskList => "task-list",
                 Self::Sessions => "sessions",
