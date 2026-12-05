@@ -749,23 +749,17 @@ async fn a_context_with_no_session_records_under_no_caller() {
 #[test]
 fn the_description_joins_the_prose_and_the_examples_with_one_space() {
     // Given the advertised definition.
-    let definition = decide::definition();
+    let description = decide::definition().description;
 
     // When reading across the seam between the prose and the examples.
-    let seam = &definition.description[..];
-
     // Then the prose's last word is followed by exactly one space and the
     // examples' first word — no doubled space, no run-together words.
     assert!(
-        seam.contains("reads `refused`. Examples — noul:"),
-        "got: {}",
-        &seam[seam
-            .find("reads `refused`")
-            .map_or(0, |i| i.saturating_sub(4))..]
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_owned()
+        description.contains("reads `refused`. Examples — noul:"),
+        "the seam is not one space: {description}"
     );
-    assert!(!seam.contains("  "), "no doubled space anywhere: {seam}");
+    assert!(
+        !description.contains("  "),
+        "a doubled space somewhere: {description}"
+    );
 }
