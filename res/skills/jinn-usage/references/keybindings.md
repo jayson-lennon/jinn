@@ -59,7 +59,6 @@ Context (see `context-management.md`):
 | `r`   | Reset the selected entry to default context handling                    |
 | `gci` | Isolate: force-include the selected entry's tool loop, exclude the rest |
 | `gcp` | Edit the auto-pruner accumulation token threshold                       |
-| `gs`  | Open this session's transcript snapshot picker (sessions with snapshots show `☐` before the title) |
 | `e`   | Expand / collapse the selected tool entry                               |
 | `h`   | Toggle visibility of excluded (collapsed) blocks                        |
 | `a`   | Toggle the audit popup for the selected entry                           |
@@ -96,7 +95,8 @@ Misc:
 | `<leader>sm` | Model/provider picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>ss` | Session browser                  |
 | `<leader>se` | Persona picker (`<enter>` session, `<c-enter>` seed+session) |
-| `<leader>sY` | System template picker (`<enter>` switches this session) |
+| `<leader>sY` | System template picker (`<enter>` session, `<c-enter>` seed+session) |
+| `<leader>sS` | Transcript snapshot picker for this session (sessions with snapshots show `☐` before the title) |
 | `<leader>st` | Tool toggle picker               |
 | `<leader>sk` | Skill picker                     |
 | `<leader>sM` | MCP server picker/inspector      |

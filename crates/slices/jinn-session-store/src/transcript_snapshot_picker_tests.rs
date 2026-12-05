@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The transcript-snapshot picker: rows, the `gs` opener, open, and close.
+//! The transcript-snapshot picker: rows, the `<leader>sS` opener, open, and close.
 
 #![allow(
     clippy::expect_used,
@@ -173,6 +173,27 @@ fn summary(id: SessionId, title: &str, second: i64) -> SessionSummary {
 }
 
 #[rstest::rstest]
+#[tokio::test]
+async fn the_leader_key_is_bound_from_normal_scope() {
+    // Given the activated routes.
+    let harness = Harness::new().await;
+
+    // When looking up the open row's key.
+    let rows = harness.routes.rows();
+    let open = rows
+        .iter()
+        .find(|row| row.route_id.as_str() == "transcript-snapshot-picker:open")
+        .expect("the open row is attached");
+
+    // Then it is `<leader>sS`, bound in Normal.
+    assert_eq!(open.key, "<leader>sS");
+    assert!(matches!(
+        open.site,
+        jinn_slices::route::BindSite::StaticScopes(_)
+    ));
+}
+
+#[rstest::rstest]
 fn rows_keep_the_store_order_so_the_newest_is_first() {
     // Given three snapshots as the store returns them: newest first.
     let newest = SessionId::new();
@@ -191,11 +212,11 @@ fn rows_keep_the_store_order_so_the_newest_is_first() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn gs_loads_the_active_sessions_snapshots_and_pushes_the_picker_scope() {
+async fn the_leader_key_loads_the_active_sessions_snapshots_and_pushes_the_picker_scope() {
     // Given a harness with one active session.
     let harness = Harness::new().await;
 
-    // When `gs` fires.
+    // When `<leader>sS` fires.
     let result = harness.dispatch("open-transcript-snapshot-picker");
 
     // Then it opens the picker...
@@ -212,7 +233,7 @@ async fn gs_loads_the_active_sessions_snapshots_and_pushes_the_picker_scope() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn gs_clears_rows_left_from_a_previous_open() {
+async fn the_leader_key_clears_rows_left_from_a_previous_open() {
     // Given a picker still showing two rows from an earlier session.
     let harness = Harness::new().await;
     harness.cell().update(|picker| {
@@ -222,7 +243,7 @@ async fn gs_clears_rows_left_from_a_previous_open() {
         ]));
     });
 
-    // When `gs` fires.
+    // When `<leader>sS` fires.
     harness.dispatch("open-transcript-snapshot-picker");
 
     // Then the stale rows are gone before the new load lands.

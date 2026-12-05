@@ -1300,7 +1300,16 @@ mod tests {
             ))),
             self_edit: true,
         };
-        cell.update(|slot| slot.replace_templates(vec![behavioral, freehand]));
+        let empty = jinn_system_templates_msg::SystemTemplate {
+            name: "empty".to_owned(),
+            description: String::new(),
+            source: jinn_system_templates_msg::template_body(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../res/system-templates/empty.j2"
+            ))),
+            self_edit: false,
+        };
+        cell.update(|slot| slot.replace_templates(vec![behavioral, freehand, empty]));
     }
 
     /// Where the golden behavioral system prompt is captured, relative to
@@ -1441,6 +1450,31 @@ mod tests {
         let contract = crate::self_edit_contract::self_edit_contract(guard.active_session().cwd())
             .expect("the fixture cwd yields a transcript path");
         assert_eq!(system, contract.trim_end().to_owned());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_empty_template_sends_no_system_prompt_at_all() {
+        // Given a session with every harness section present, on the
+        // shipped `empty` template.
+        let (state, session_id) = freehand_state_with_everything();
+        state
+            .write()
+            .active_session_mut()
+            .profile_mut()
+            .system_template = "empty".to_owned();
+
+        // When assembling.
+        let guard = state.read();
+        let result = assemble_prompt(&guard, &session_id, &counter());
+
+        // Then no system prompt is sent — not a blank one, and not a
+        // fallback to the default template.
+        assert!(
+            result.system_prompt.to_string().is_empty(),
+            "{:?}",
+            result.system_prompt
+        );
     }
 
     #[rstest::rstest]

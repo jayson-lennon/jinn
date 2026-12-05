@@ -1,9 +1,9 @@
 # Personas
 
-A persona is the session's identity: the `<persona>` block of the system
-prompt. Every session runs one: sessions default to `coding-assistant`
+A persona is the session's identity: the `persona` section of the system
+prompt's template (`system-templates.md`). Every session runs one: sessions default to `coding-assistant`
 and fall back to it if their persona is deleted. A persona with an empty
-body (`empty`, below) is still a persona — the `<persona>` block is simply
+body (`empty`, below) is still a persona — the `persona` section is simply
 left out, and its `<compaction>` block is the generic summary line, so
 "no persona" is a name you select rather than a state to configure. Select with the persona
 picker (`<leader>se`, or `c` in the sidebar's persona section). In the

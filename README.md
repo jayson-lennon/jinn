@@ -133,6 +133,25 @@ Run TUI apps in a separate task that an agent can interact with.
 - Compaction at a configurable threshold, with customizable compaction prompts per [persona](#persona).
 - Cache hit rate indicator should floor at 98% _during agentic coding loops_ (usually 99%). Anything lower than 98% means your configuration should be adjusted.
 
+#### Model-driven context editing
+
+Switching to the `freehand` system template, an agent can edit its own context. Snapshots of the history are taken prior to editing, so nothing is lost. The implementation is based on the [Freehand](https://github.com/microsoft/FreeHand) harness, from the paper [*Freehand: The Bitter Lesson Comes to Agent Harnesses*](https://arxiv.org/abs/2612.02442) (Zeng et al., 2026).
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@article{zeng2026freehand,
+  title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
+  author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
+            and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+  journal = {arXiv preprint arXiv:2612.02442},
+  year   = {2026}
+}
+```
+
+</details>
+
 ### Embedded Luau engine
 
 A [Luau](https://luau.org/) embedding for running automations and creating custom MCP servers.
@@ -200,7 +219,7 @@ print(reply.text)
 - Live configuration reload
 - Decision model support
 - Custom prompts inlined with `#prompt-name`
-- [System prompt](#system-prompt) configuration
+- System prompt configuration
 - MCP server support (`stdout`, local HTTP, and remote HTTP transports)
 - [`smolvm`](https://github.com/smol-machines/smolvm) integration
 - Session search
@@ -351,6 +370,7 @@ jinn is configured via the files in the `~/.config/jinn` directory:
 - [`providers.toml`](./crates/jinn-provider-config/src/default_providers.toml) - LLM provider configuration. Create a new one with `jinn config providers`.
 - `themes/` - color themes
 - `personas/` - personas
+- `system-templates/` - system templates (the shape of the system prompt)
 - `prompts/` - custom prompts
 
 ### Lifecycle Scripts
@@ -409,66 +429,6 @@ setup_command = "mkdir <branch> && cd <branch> && fossil open ../<repo>.fossil &
 teardown_command = "[ -z \"$(fossil changes)\" ] || { echo \"TEARDOWN-DIRTY: uncommitted changes; commit or clean first\" >&2; exit 1; } && fossil merge trunk --force && { [ -z \"$(grep -rl '^<<<<<<<' --exclude-dir=.fslckout . 2>/dev/null)\" ] || { echo \"TEARDOWN-CONFLICT\nNOTE TO AGENT: fossil merge left conflict markers; resolve them, fossil commit, then run teardown again\" >&2; exit 1; }; } && fossil addremove && fossil commit -m 'Bring in latest trunk' && fossil update trunk && fossil merge <branch> && fossil addremove && fossil commit -m 'Merge <branch>' && fossil branch close <branch> && cd .. && rm -rfv <branch>"
 ```
 
-### System Prompt
-
-The entire "system" prompt can be indirectly edited by either changing config files or updated directly in the interface. System prompt assembly is constructed using these blocks:
-
-```
-<static>       # always-inserted
-<persona>      # the active persona's body, if it has one
-<AGENTS.md>
-<tool context> # available tools + tool guidelines
-<skills>       # available skills including name, description, path
-<date>         # current date
-<cwd>          # current working directory
-```
-
-To minimize a system prompt:
-
-- Disable all tools (in TUI)
-- Disable all skills (in TUI)
-- Disable all MCP servers (in TUI)
-- Select the `empty` persona (it has no body)
-- Edit `~/.config/jinn/prompts/_static.md` so it's empty. Do not delete. `jinn` will respect your edits, but will write a new file if missing.
-
-This will get you a system prompt with just the date + current working directory.
-
-#### Persona
-
-The body of the active persona - the agent's identity and general behavioral guidance. Personas are markdown files with `+++` TOML frontmatter (holding `name` and `description` for the picker UI) followed by the prompt body, and an optional `<compaction>` block holding the instructions the model is given when the context is compacted. Sessions default to the `coding-assistant` persona and fall back to it if their persona is deleted. The compaction instructions come only from this block: a persona without one falls back to the shipped default prompt and the TUI warns on load.
-
-**Change it:** Create/modify files in `~/.config/jinn/personas/`, then select with the persona picker (`<leader>se` (space)se, or focus the persona section of the sidebar and hit `c`).
-
-#### AGENTS.md
-
-The contents of `AGENTS.md`/`CLAUDE.md` files, discovered from the session's working directory up to the project root. Each file is included under a `# Project Context` heading with its full path. Closer files override ancestors: the walk stops at the VCS root (`.git`, `.fslckout`, ...) or `$HOME`, and within any single directory only the first candidate found (`AGENTS.md`, then `CLAUDE.md`, case-insensitive) is used.
-
-**Change it:** Create or edit an `AGENTS.md` (or `CLAUDE.md`) in your project root or any subdirectory. They're picked up on session create/load and on cwd change; force a rescan with `<c-r>` in the skill picker.
-
-#### Tool context
-
-An `Available tools:` section (one-line summary per tool) and a `Tool guidelines:` section (behavioral bullet points) generated from the tool definitions registered in the session. Tools you've disabled and server tools that don't match the active provider (e.g. OpenRouter web search only appears on OpenRouter models) are filtered out of both the tool list sent to the API and this block.
-
-**Change it:** Enable/disable tools with the tool picker (`<leader>st`, `Tab` to toggle). The snippets/guidelines themselves are part of each tool's definition.
-
-#### Skills
-
-A `<skills>` block listing every discovered skill by name, description, and path. Skills are loaded from (in order of precedence) the project's `.agents/skills/` directories (walked from the session cwd up to the project root), `~/.agents/skills/`, and the system-installed skills directory.
-
-**Change it:** Add/remove/edit `SKILL.md` files in any of those directories (skills use the [Agent Skills](https://agentskills.io) standard format with YAML frontmatter). Enable/disable individual skills for the current session with the skill picker (`<leader>sk`, `Tab` to toggle, `<c-l>` to preload a skill).
-
-#### Current date
-
-The current date (`YYYY-MM-DD`), injected at assembly time.
-
-**Change it:** You can't. This is always included.
-
-#### Current working directory
-
-The session's working directory.
-
-**Change it:** `<leader>cd`, or `<M-c>`/`<M-d>` to pick a new directory starting from the session's project or your home directory.
-
 ## Builtin Personas
 
 As indicated in the [persona](#persona) section, personas describe how the agent should behave in general for a given task (where "task" is broad like "write code" or "classify the inputs").
@@ -479,9 +439,6 @@ The default persona tuned for coding or step-by-step tasks. It will explore code
 
 You should still follow the [agentic coding](#agentic-coding) guidelines while using this persona.
 
-### empty
-
-No body at all: the bare model, with only a generic one-line compaction instruction. Use it for one-off provider requests, raw classification, or testing.
 
 ### general
 
@@ -498,6 +455,10 @@ To get the most out of this persona, include your thoughts while answering. You 
 ### brainstorm
 
 This persona helps you discover, validate, or refine ideas. Tell it that you want to do `foo`, and it will tell you everything wrong with it, forcing you to look at other perspectives or to defend it. It will never ultimately tell you what to pick or what to do. The purpose is to help you help yourself decide what thing is best for your particular situation.
+
+### empty
+
+No body at all: the bare model, with only a generic one-line compaction instruction. Use it for one-off provider requests, raw classification, or testing.
 
 ## Security
 
@@ -550,7 +511,7 @@ Note: `jinn` is officially supported for Linux & Windows. Mac users will need to
 
 ```sh
 cargo binstall --git https://github.com/jayson-lennon/jinn --locked jinn
-jinn install --force   # update skills, personas, prompts, and themes
+jinn install            # skills, personas, system templates, prompts, themes (runs on every launch)
 ```
 
 `jinn` has several artifacts that must be installed to work properly:
@@ -558,9 +519,12 @@ jinn install --force   # update skills, personas, prompts, and themes
 - Agent skills
 - Builtin prompts
 - Personas
+- System templates
 - Themes
 
-These are all baked into the binary and can be installed using `jinn install` _after_ you install `jinn`. All of the installed content is user-editable and can be changed/deleted freely. Note that I recommend using `jinn install --force` to get the latest copies on program updates, but this will overwrite any changes you have made to the defaults (except for `jinn.toml` and `providers.toml`). Keep this in mind if you change the defaults (recommend making your own separate copies instead of changing the defaults).
+These are all baked into the binary and reconciled into place by `jinn install`, which also runs on every launch. All of the installed content is user-editable and can be changed/deleted freely.
+
+A plain install leaves your edits alone: it writes only files that are missing or still match the shipped copy. To restore a file you have edited to the latest shipped version, run `jinn install --builtins`, which overwrites every bundled resource. Neither command touches `jinn.toml` or `providers.toml`.
 
 ### Build from source
 
@@ -577,7 +541,7 @@ These are all baked into the binary and can be installed using `jinn install` _a
 git clone https://github.com/jayson-lennon/jinn.git
 cd jinn
 cargo build --release
-./target/release/jinn install --force
+./target/release/jinn install
 ```
 
 The binary will be at `target/release/jinn` and you'll need to add it to your `$PATH` or copy it to a directory already in your `$PATH`.

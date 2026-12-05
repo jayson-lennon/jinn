@@ -15,7 +15,7 @@
 
 //! The transcript-snapshot picker's route rows and input hook.
 //!
-//! `gs` in the normal scope opens the picker over the active Freehand
+//! `<leader>sS` in the normal scope opens the picker over the active Freehand
 //! session: it publishes the load and pushes the picker's scope in one
 //! result, so the rows land in the cell after the scope is already up. The
 //! picker binds in its own scope. It has no filter to type into, but it
@@ -91,8 +91,8 @@ fn row(
     }
 }
 
-/// Attaches every row the snapshot picker owns: the `gs` opener in the
-/// normal scope, and the picker's own close, navigate, and open rows.
+/// Attaches every row the snapshot picker owns: the `<leader>sS` opener in
+/// the normal scope, and the picker's own close, navigate, and open rows.
 pub fn attach_transcript_snapshot_picker_rows(
     routes: &KeyRoutes,
     cell: &TranscriptSnapshotPickerCell,
@@ -100,7 +100,7 @@ pub fn attach_transcript_snapshot_picker_rows(
     routes.attach(RouteRow {
         route_id: RouteId::new("transcript-snapshot-picker:open"),
         scope: transcript_snapshot_picker_scope(),
-        key: "gs",
+        key: "<leader>sS",
         category: "general",
         site: BindSite::StaticScopes(&["Normal"]),
         feature: "session-store",
@@ -127,7 +127,7 @@ pub fn attach_transcript_snapshot_picker_rows(
     attach_navigation_rows(routes, cell);
 }
 
-/// `gs`: load the active session's snapshots and open the picker over them.
+/// `<leader>sS`: load the active session's snapshots and open the picker over them.
 ///
 /// Rows from a previous open are cleared, so the picker never shows another
 /// session's snapshots while the load is in flight.

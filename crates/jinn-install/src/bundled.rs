@@ -272,7 +272,8 @@ mod tests {
     #[rstest::rstest]
     #[case("behavioral.j2")]
     #[case("freehand.j2")]
-    fn both_system_templates_ship_in_the_catalogue(#[case] file: &str) {
+    #[case("empty.j2")]
+    fn every_system_template_ships_in_the_catalogue(#[case] file: &str) {
         // Given the derived catalogue.
 
         // When finding a shipped system template by its file name.

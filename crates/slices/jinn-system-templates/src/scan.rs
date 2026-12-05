@@ -257,6 +257,25 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn a_template_with_frontmatter_and_no_body_is_a_valid_empty_template() {
+        // Given a file that is nothing but its frontmatter — the shipped
+        // `empty` template's shape.
+        let dir = jinn_testutil::tempdir();
+        write_file(&dir.path, "empty.j2", &frontmatter("empty", "nothing", ""));
+
+        // When scanning.
+        let templates = scan(&dir.path);
+
+        // Then it loads, with an empty body that does not self-edit.
+        let [template] = <Vec<SystemTemplate> as TryInto<[SystemTemplate; 1]>>::try_into(templates)
+            .expect("exactly one template loads");
+        assert_eq!(template.name, "empty");
+        assert_eq!(template.source, String::new());
+        assert!(!template.self_edit);
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn the_stored_source_is_the_body_after_the_frontmatter() {
         // Given a template with frontmatter.
         let dir = jinn_testutil::tempdir();

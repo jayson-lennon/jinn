@@ -175,53 +175,16 @@ contributes one row; pin state still applies to the whole loop.
 
 ## System templates
 
-The system prompt is a template, and each session names the one it renders.
-The **System Template** section sits at the very top of the sidebar with one
-row — the active session's template, prefixed `[EDIT]` in cyan when that
-template self-edits. Press `c` there (or `<leader>sY` from anywhere) to
-open the picker; `<enter>` switches the session to the highlighted
-template and the choice is saved with the session, while `<c-enter>` also
-makes it the template every new session starts on — `★` marks that seed
-row and `●` the active session's, as in the persona picker.
-
-jinn ships two, in `system-templates/` under your config directory, and they
-are yours to edit or extend: a file you add there appears in the picker at
-once (the directory is watched live), and `jinn install` never overwrites a
-template you have changed. A session whose template was deleted falls back
-to `behavioral`, which the sidebar shows.
-
-A template file opens with `+++` TOML frontmatter carrying a `name` and a
-`description`, exactly as a persona does: the `name` is the template's
-identity (the filename is only storage) and the description is what the
-picker shows under it. A file without both is skipped; a self-editing
-template's row carries a cyan `self-edit` tag before its description. Two
-shipped, both yours to edit:
-
-- **`behavioral`** — the default: your `_static.md`, the persona, project
-  context files, tool guidance, the skills list, the reserved-argument
-  conventions, the date, and the working directory, in that order.
-- **`freehand`** — only the transcript contract and, when the `skill` tool
-  is enabled, the skills list. No persona, project context, other tools'
-  guidance, date, or working directory.
-
-A template is a [minijinja](https://docs.rs/minijinja) file over nine
-optional sections — `static_section`, `self_edit`, `persona`,
-`context_files`, `tool_guidance`, `skills`, `reserved_arguments`, `date`,
-`cwd` — and nothing else. A section is either present or absent, so
-`{% if persona %}{{ persona }}{% endif %}` is the whole of the control flow
-a template needs; a section that is absent leaves no gap. No filters,
-functions, or loops are available, and a section name that is misspelt
-fails the render rather than quietly coming out empty. The blank line
-between two sections belongs inside the `{% if %}` block after its section,
-so it disappears with it.
-
-**Self-editing follows the template.** There is no Freehand mode to switch
-on: a session self-edits when its template contains the `self_edit`
-section, and stops the moment you move it to one that does not — on the
-very next request, even in the middle of a tool loop. `behavioral` does
-not carry it; `freehand` does. Switching a session away from a template
-that self-edits while an edit is pending restores the pre-edit history,
-deletes `transcript.json`, and tells the model so in an error entry.
+The system prompt is rendered from a template, and each session names the
+one it renders. The **System Template** section sits at the very top of
+the sidebar; `<leader>sY` (or `c` there) opens the picker, where `<enter>`
+switches this session and `<c-enter>` also seeds it for new sessions.
+The three shipped templates, the file format, the template language, and
+how self-editing follows the template are all in `system-templates.md`.
+What matters for context management is the choice: **`behavioral`** is
+the full prompt, **`freehand`** strips everything but the transcript
+contract (the model manages its own context instead), and **`empty`**
+sends no system prompt at all.
 
 ## Freehand mode
 
@@ -246,7 +209,7 @@ In Freehand mode jinn:
   appended never makes one, so a session that never rewrote its history has
   no snapshots to view; and refuses an edit outright when the snapshot
   cannot be saved, telling the model so in an error entry; and
-- lets you review the trail: press `gs` in normal mode to list this
+- lets you review the trail: press `<leader>sS` to list this
   session's snapshots newest-first, and `<enter>` opens one read-only. A
   snapshot is a child session of origin `SelfEdit` — it never appears in
   the sidebar or session search, only in this picker. In the sidebar, a

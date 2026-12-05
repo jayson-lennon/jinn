@@ -3353,7 +3353,7 @@ mod fork_tests {
 
     /// A live session and a transcript snapshot of it, both in memory, with
     /// the snapshot active and its load guard armed: the state a user is in
-    /// after opening a snapshot from its `gs` picker and pressing fork.
+    /// after opening a snapshot from its `<leader>sS` picker and pressing fork.
     /// Returns the live session's id and the snapshot's.
     fn snapshot_source(fixture: &ActorFixture, entry_count: usize) -> (SessionId, SessionId) {
         let live_id = live_source(fixture, entry_count);
