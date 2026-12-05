@@ -25,7 +25,7 @@ page pick `system`, `light`, or `dark`, and `greyscale` removes colour
 entirely; none of them use script. Footnotes render as numbered
 notes, and a source or link is clickable when its address is `http`,
 `https`, or `ftp`. The Markdown export keeps every entry as its own section.
-The web composer has no slash commands and sends `/export` to the model as
+The web composer sends `/export` to the model as
 text; to export from the web UI, ask the agent to run `jinn remote export
 --session <id>` in bash, or call `jinn.session.export` from a script
 (`remote.md` and `luau.md`). Both reach any session by id, archived ones

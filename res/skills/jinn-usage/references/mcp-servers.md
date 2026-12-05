@@ -115,8 +115,8 @@ server's stderr tail in the picker preview while it connects: one line
 per phase (engine download, machine create, guest boot, first-boot
 package install) with a running elapsed-seconds heartbeat, ending in `ready —
 serving vm_run and vm_info`. Machine manifests seed into
-`~/.config/jinn/smolvm/`. `alpine.toml` ships, and your edits are never
-overwritten. Every boot reads the file from disk, and the server refuses
+`~/.config/jinn/smolvm/`. `alpine.toml` ships as a starting point, and
+your edits to it are kept across updates. Every boot reads the file from disk, and the server refuses
 to start without it. To boot a different manifest, add your own entry:
 `args = ["mcp", "smolvm", "--cwd", "<session_cwd>", "--smolfile",
 "/path/to/profile.toml"]`. Each `[mcp.<name>]` entry is its own

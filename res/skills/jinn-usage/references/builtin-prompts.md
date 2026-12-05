@@ -212,6 +212,23 @@ End State and Constraints sections say what you mean before you approve.
 Afterward, a common pattern is to select the contract message, press `gcip`
 to isolate-and-pin it, and tell the agent to begin.
 
+### `#task <thing to accomplish>`
+
+The same dialogue as `#goal`, producing a shorter artifact for an agent
+that finds its own route. The task carries the destination and nothing
+about how to reach it: Problem, End State as checkable facts, Invariants,
+a Decision Matrix, Traps, and Acceptance Criteria. Every line that an
+agent could recover from the repo with one read is cut, and the whole task
+targets roughly 1,500 words.
+
+The Decision Matrix is where the review happens. You answer the few
+questions that pass the budget, then read the `agent` rows for the calls
+the planner already made. Each one carries a one-line reason; one without
+a reason is a call to hand back to the implementing agent.
+
+The task is the final message in chat. Trim the conversation and keep that
+message, then say "begin", or paste it into a fresh session.
+
 ### `#gap-analysis`
 
 A read-only post-implementation check. It reads the plan/spec from
@@ -228,6 +245,9 @@ The short version:
 - `#goal`: you describe the end state and leave the route to the agent.
   Fewer question rounds, then the agent works autonomously inside the
   contract.
+- `#task`: the same, stripped to what an agent cannot recover from the
+  repo. For a model you trust to find its own route and its own way of
+  working, including one running entirely on its own.
 - `#plan` + `#approve-plan`: you know how it should be built. More question
   rounds, and the implementation follows your decisions. Implement with the
   `micro-task-loop`; name the skill in the same message.

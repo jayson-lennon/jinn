@@ -58,9 +58,8 @@ model.
 
 A **decision model** answers typed questions with calibrated probabilities
 instead of prose — yes/no, pick-one, on-a-scale — in one forward pass. It is
-a model kind beside the chat model, not a chat model: it cannot complete a
-prompt, and a chat model cannot return a probability. When a call names no
-`model`, the one that answers is resolved in this order: the **session's**
+a model kind of its own, beside the chat model, which writes prose. When a
+call names no `model`, the one that answers is resolved in this order: the **session's**
 decision model when the session has one, else the **seed** (`decision_model`
 in `state.toml`, which persists across restarts). `<leader>sd` sets either —
 `<enter>` the session's, `<c-enter>` the seed and the session's. The picker

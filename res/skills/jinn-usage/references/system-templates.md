@@ -7,23 +7,22 @@ in `~/.config/jinn/system-templates/`:
 | Template     | What rides in the prompt                                                                                                              | Reach for it when                                  |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `behavioral` | The full prompt: static section, persona, project context, tool guidance, skills, the reserved-argument conventions, date, and cwd     | everything (the default)                            |
-| `freehand`   | Only the transcript contract and, when the `skill` tool is enabled, the skills list. No persona, project context, date, or cwd         | handing context management to the model ([Freehand](#freehand)) |
-| `empty`      | Nothing. No system prompt is sent at all                                                                                 | the bare model: one-off requests, raw classification, testing        |
+| `freehand`   | Only the transcript contract and, when the `skill` tool is enabled, the skills list                                             | handing context management to the model ([Freehand](#freehand)) |
+| `empty`      | The frontmatter alone, so the request carries your message and nothing else                                                   | the bare model: one-off requests, raw classification, testing        |
 
 Pick one with the system template picker: `<leader>sY` from anywhere, or
 `c` in the sidebar's **System Template** section at the very top. The
 section's row shows the active session's template, prefixed `[EDIT]` in
 cyan when that template self-edits.
 
-`empty` is the floor. It renders to nothing, so jinn sends no system
-prompt with the request — not a blank one — and the model gets only your
+`empty` is the floor. It renders to nothing, so the model gets only your
 message and the tools you've left on. It is the same prompt a `POST /run`
-session gets (`remote.md`). Its file is frontmatter and nothing else:
+session gets (`remote.md`). Its file is frontmatter alone:
 
 ```jinja
 +++
 name = "empty"
-description = "No system prompt at all: the bare model, with only your message."
+description = "The bare model, with only your message."
 +++
 ```
 
@@ -92,7 +91,7 @@ of what makes a session self-edit:
 ```jinja
 +++
 name = "freehand"
-description = "Self-editing only: the transcript contract and your skills, with no persona or project context."
+description = "The transcript contract and your skills."
 +++
 {% if self_edit %}
 {{ self_edit }}
@@ -106,9 +105,9 @@ description = "Self-editing only: the transcript contract and your skills, with 
 - `name` is the template's identity — what the picker shows and what a
   session stores. The filename is only storage; rename the file freely.
 - `description` is the line the picker shows under the name.
-- Both are required. A file without them is skipped, and so is one whose
-  frontmatter does not parse; jinn logs a warning naming the file and
-  the rest still load.
+- Both are required: a file carrying both loads, and a file missing
+  either, or whose frontmatter fails to parse, is skipped with a warning
+  naming the file, while the rest still load.
 - Two files declaring one `name`: the later filename wins, as with
   personas.
 
@@ -146,10 +145,26 @@ control flow a template needs:
 
 The blank line sits inside the `{% if %}` block, after its section, so it
 disappears with the section and an absent one leaves no gap. `{% if %}`
-tests presence only — no filters, functions, or loops are available, and
-there is nothing in the context to loop over. A misspelt section name
-fails the render instead of quietly coming out empty; the session falls
-back to `behavioral` and jinn logs the slot it did not recognize.
+tests presence only. A misspelt section name fails the render, and the
+session falls back to `behavioral` while jinn logs the slot it did not
+recognize.
+
+Each tool's schema (its name, its parameters, and the description that says
+what it does) rides the request as its own `tools` field beside the system
+prompt, so it is sent on every request regardless of what the template
+places. The template controls only the prose about tools: `tool_guidance`
+for the per-tool guidelines and `reserved_arguments` for the two
+conventions. A template that drops both still sends every enabled tool's
+schema.
+
+The two reserved arguments are extra parameters jinn adds to every tool
+call, whatever the tool is. `max_duration_secs` overrides how long that one
+call may run before it is killed, in seconds, with `0` meaning no limit;
+the interactive terminal tools reject it, since they run until killed.
+`dump_to_path` writes that one call's full result to a file instead of
+keeping it in the conversation, leaving only a short pointer behind. It is
+for results too large to hold: the result leaves the context, so the model
+has to read the file to see it again.
 
 The `skills` section is derived, not chosen: it is present only when the
 `skill` tool is in the request. Turning the tool off (`<leader>st`)
@@ -163,15 +178,13 @@ with no body empties `persona`; a project with no context files empties
 
 ## Self-editing follows the template
 
-There is no Freehand mode to switch on. A session self-edits when its
-template renders the `self_edit` section, and stops the moment you move
-it to one that does not — on the very next request, even in the middle of
-a tool loop. `behavioral` does not carry the section; `freehand` does.
+A session self-edits when its template renders the `self_edit` section,
+and stops the moment you switch it to another, on the very next request,
+even in the middle of a tool loop. Of the shipped templates, `freehand`
+carries the section.
 
 jinn decides by rendering: a template counts as self-editing when the
-section's text comes out, however the template is written. A
-`{{ self_edit }}` inside a comment, or in an `{% if %}` that is never
-true, does not turn it on.
+section's text comes out of the render, however the template is written.
 
 Switching a session away from a self-editing template while one of its
 edits is pending restores the pre-edit history and deletes
@@ -192,7 +205,7 @@ result, drop a turn, splice in an image.
   1 min elapsed`.
 - The first request after an edit lands carries one line above it:
   `you changed transcript.json: 9 entries → 6; your current tool call
-  follows this note.` It appears once and is never saved in the session.
+  follows this note.` It appears that once and is gone from the session.
 - A malformed edit, one the provider refuses, or one whose snapshot
   cannot be saved is refused: the pre-edit context is kept, and the model
   reads why in an error entry.

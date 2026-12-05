@@ -184,15 +184,15 @@ how self-editing follows the template are all in `system-templates.md`.
 What matters for context management is the choice: **`behavioral`** is
 the full prompt, **`freehand`** strips everything but the transcript
 contract (the model manages its own context instead), and **`empty`**
-sends no system prompt at all.
+leaves the model your message alone.
 
-## Freehand mode
+## Self-editing sessions
 
-Freehand mode turns context management over to the model, per session. Put
-a session on the `freehand` template to enter it and on `behavioral` to
-leave it (see "System templates" above).
+A session on the `freehand` template manages its own context. The template
+decides: switching the session's template is how you enter and leave it
+(see "System templates" above).
 
-In Freehand mode jinn:
+On `freehand`, jinn:
 
 - writes the conversation — exactly the message array it is about to send,
   in the provider's own format, without the system prompt — to
@@ -205,10 +205,9 @@ In Freehand mode jinn:
   provider rejects the edited request, so the next dispatch carries the
   pre-edit context;
 - saves the pre-edit history as a snapshot before it adopts any edit that
-  changed or removed a message that already existed — an edit that only
-  appended never makes one, so a session that never rewrote its history has
-  no snapshots to view; and refuses an edit outright when the snapshot
-  cannot be saved, telling the model so in an error entry; and
+  changed or removed a message that already existed, and refuses an edit
+  outright when the snapshot cannot be saved, telling the model so in an
+  error entry; and
 - lets you review the trail: press `<leader>sS` to list this
   session's snapshots newest-first, and `<enter>` opens one read-only. A
   snapshot is a child session of origin `SelfEdit` — it never appears in
@@ -224,14 +223,13 @@ In Freehand mode jinn:
   never saved in the session, and a malformed or refused edit gets the same
   voice — `you changed transcript.json but it could not be loaded: <reason>;
   the previous context was kept.`;
-- sends a system prompt that is only the shipped description of this loop
-  plus the `skill` tool's guidance (the list of skills you enabled) and the
-  tool schemas — no persona, project context files, other tools' guidance,
-  date, or working directory — and runs `bash` as a login shell so the model
-  finds your profile's `PATH`.
+- sends a system prompt made of the shipped description of this loop, the
+  `skill` tool's guidance (the list of skills you enabled), and the tool
+  schemas, and runs `bash` as a login shell so the model finds your
+  profile's `PATH`.
 
 Everything else about the session is untouched: skills, MCP servers, stream
-rules, and the tool filter stay exactly as you set them. Freehand mode
+rules, and the tool filter stay exactly as you set them. Self-editing
 covers the OpenAI-compatible backends; on Anthropic or Google the flag is
 saved but no transcript is written.
 
