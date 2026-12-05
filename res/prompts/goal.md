@@ -106,15 +106,15 @@ An entry states how the application works _now_, as it reads right after the imp
 
 If one grep or one file read gets the fact, it does not belong here. An entry earns its line when the behavior takes three hops to find: sent in one module, received in a second, side effect in a third.
 
-- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Luau `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
-- ❌ `- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: …` — `grep endpoint` in the remote slice finds it in one read.
+- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID`to the subprocess, and Luau`http`stamps`X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
+- ❌ `- (remote) `POST /run`returns 400 for unknown model`endpoint`, naming the tag and known model endpoints. BECAUSE: …` — `grep endpoint` in the remote slice finds it in one read.
 - ❌ `- (dictation) The volume meter owns the minimap column from the streaming-indicator row to the terminal bottom: idle it paints dotted cells in the inactive border color with a constant hotkey-accent… BECAUSE: …` — the paint loop in prose; one read of the widget.
 
 ### One line, one fact — **THE FACT IS AT MOST 20 WORDS AND THE BECAUSE IS AT MOST 20 WORDS**
 
 A word is a whitespace-separated token. A line that needs "and", "while", or "which" to carry a second fact is two entries: write both. A fact that does not fit in 20 words is more than one fact.
 
-- ✅ `- (remote) A `POST /run` request requires `prompt` and `model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.`
+- ✅ `- (remote) A `POST /run`request requires`prompt`and`model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.`
 - ❌ `- (session) Archiving the last active session creates a new one; archiving an empty session removes and archives it; archiving the active session makes the row the sidebar cursor lands on the active session. BECAUSE: …` — three rules in one line.
 
 ### No packing tricks
@@ -122,7 +122,7 @@ A word is a whitespace-separated token. A line that needs "and", "while", or "wh
 A semicolon, an em dash, a parenthetical, or a comma-separated list inside a fact is a second fact in disguise. Each becomes its own line.
 
 - ✅ `- (compaction) The system prompt carries no compaction instructions. BECAUSE: The fold-kept message's persona `<compaction>` block carries per-fold, persona-neutral guidance as the only recap source.`
-- ❌ `- (context) jinn has no memory subsystem by decision: durable cross-session facts are carried by AGENTS.md/CLAUDE.md files, personas, and skills; cross-session recall is via `session_search` and `session_fetch`. BECAUSE: …` — a list and a semicolon carrying four facts.
+- ❌ `- (context) jinn has no memory subsystem by decision: durable cross-session facts are carried by AGENTS.md/CLAUDE.md files, personas, and skills; cross-session recall is via `session_search`and`session_fetch`. BECAUSE: …` — a list and a semicolon carrying four facts.
 
 ### One tag
 
@@ -135,7 +135,7 @@ Each line begins with exactly one lowercase subsystem tag, and the tag is the li
 
 The entry is `<fact>. BECAUSE: <why>.` The because is the reason the fact holds, from the dialogue that settled it. It is never history and never a restatement of the fact. A line written before this rule has no because and keeps none; never invent one for it.
 
-- ✅ `- (remote) The remote slice's `/send` is strictly delivery into a live session and refuses bot targets. BECAUSE: `/send` must not bypass tell_session's bot composition.`
+- ✅ `- (remote) The remote slice's `/send`is strictly delivery into a live session and refuses bot targets. BECAUSE:`/send` must not bypass tell_session's bot composition.`
 - ❌ `… BECAUSE: we originally used `/send` for bots and it caused composition bugs.` — history.
 - ❌ `- (webui2) Only the TUI sets a session's endpoint route, while the web pins the model's default.` — a line written today with no because.
 
@@ -388,12 +388,11 @@ Each one is a ledger row with `agent` in the Chose column, justified in one line
 4. **Propose the contract when the target is settled.**
    - **DO NOT** propose while a question that passes the budget is still open.
    - **DO NOT** fold a user-worthy question into the contract as an assumption. Ask it. A detail you decided under the budget is not an assumption; it is an `agent` row.
-   - **Save the contract with the `save_plan` tool.**
    - Follow "Output format" below.
 
 ## Save the contract
 
-Save the contract with the `save_plan` tool, under `.plans/<task-slug>/` unless the user names another path.
+Save the contract under `.plans/<task-slug>/` unless the user names another path.
 
 ## Output format: the Task Contract
 
