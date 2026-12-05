@@ -64,11 +64,10 @@ export type RunKnobs = {
 	--- The model's reasoning level: minimal, low, medium, high, xhigh, max.
 	reasoning_effort: string?,
 
-	--- Include the user's `_static.md` in the system prompt. Absent is false.
-	static_section: boolean?,
-
-	--- Resolve `AGENTS.md` and context files from the run's cwd. Absent is
-	--- false — which is also why `cwd` matters only when this is true or a
+	--- Turn on environment discovery: the user's `_static.md` and the
+	--- `AGENTS.md`/context files under the run's cwd go into the system
+	--- prompt, the same files a regular session gets. Absent is false,
+	--- which is also why `cwd` matters only when this is true or a
 	--- file-reading tool is allowed.
 	context_files: boolean?,
 
@@ -310,9 +309,10 @@ declare jinn: {
 	},
 
 	--- A one-shot provider request through the launching instance's `/run`.
-	--- The run has a completely empty system prompt unless a knob adds to
-	--- it, and is rooted in the calling session's directory unless `cwd`
-	--- says otherwise.
+	--- The run starts with nothing enabled: no tools, skills, MCP servers,
+	--- persona, or context files unless a knob asks for one. Its prompt is
+	--- rendered from the `behavioral` system template, and it is rooted in
+	--- the calling session's directory unless `cwd` says otherwise.
 	---
 	--- RAISES on every failure shape — transport, a non-200 (with the
 	--- server's `error` sentence), and a 200 whose `outcome ~= "succeeded"`

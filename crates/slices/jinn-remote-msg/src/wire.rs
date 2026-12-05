@@ -210,12 +210,10 @@ pub struct RunRequest {
     /// The reasoning effort. Absent is the model's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
-    /// `true` discovers the user's `_static.md` into the run's system
-    /// prompt. Absent or `false` skips it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub static_section: Option<bool>,
-    /// `true` discovers `AGENTS.md`/`CLAUDE.md` from the run's cwd into
-    /// the system prompt. Absent or `false` skips them.
+    /// `true` turns on environment discovery for the run: the user's
+    /// `_static.md` and the `AGENTS.md`/`CLAUDE.md` files under the run's
+    /// cwd are read into the system prompt, the same way a regular
+    /// session gets them. Absent or `false` skips all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_files: Option<bool>,
     /// How long the server holds the connection for the turn. `0` or
@@ -241,13 +239,12 @@ impl RunRequest {
         }
     }
 
-    /// `true` when the run wants either environment discovery — the
-    /// static section or the project context files. The session-init
-    /// supervisor's two gated writes key off one session flag, so the two
-    /// knobs collapse into it here.
+    /// `true` when the run wants environment discovery. Discovery is one
+    /// run of every scan, so the static section and the project context
+    /// files arrive together; the session-init supervisor keys off this.
     #[must_use]
     pub fn wants_environment_discovery(&self) -> bool {
-        self.static_section == Some(true) || self.context_files == Some(true)
+        self.context_files == Some(true)
     }
 }
 
@@ -388,7 +385,6 @@ mod tests {
             endpoint: Some("anthropic".to_owned()),
             persona: Some("reviewer".to_owned()),
             reasoning_effort: Some(ReasoningEffort::High),
-            static_section: Some(true),
             context_files: Some(true),
             timeout_secs: Some(120),
             cwd: None,
@@ -432,30 +428,6 @@ mod tests {
 
         // Then the model is absent, for the instance to resolve from the caller or the seed.
         assert_eq!(request.model, None);
-    }
-
-    #[rstest::rstest]
-    #[test]
-    fn either_discovery_knob_alone_asks_for_discovery() {
-        // Given a request with only the static-section knob on.
-        let request = RunRequest {
-            prompt: "hi".to_owned(),
-            model: Some("m".to_owned()),
-            static_section: Some(true),
-            context_files: None,
-            tools: None,
-            skills: None,
-            mcp: BTreeSet::new(),
-            endpoint: None,
-            persona: None,
-            reasoning_effort: None,
-            timeout_secs: None,
-            cwd: None,
-        };
-
-        // When reading whether discovery is wanted.
-        // Then one knob alone is enough — the two share one session flag.
-        assert!(request.wants_environment_discovery());
     }
 
     #[rstest::rstest]

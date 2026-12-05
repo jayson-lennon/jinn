@@ -196,7 +196,7 @@ Save Lua MCP scripts under `~/.local/share/jinn/scripts` and reference them with
 
 #### Raw provider requests
 
-A script can make a direct LLM call through the running `jinn` via `jinn.llm.request`. The created session has a _completely empty_ system prompt by default, but tools, skills, etc can all be added if needed. It is rooted in the calling session's directory, or wherever a `cwd` knob says.
+A script can make a direct LLM call through the running `jinn` via `jinn.llm.request`. The created session starts with nothing enabled: no tools, skills, MCP servers, persona, or context files unless the call asks for one. Its prompt is rendered from your `behavioral` system template. It is rooted in the calling session's directory, or wherever a `cwd` knob says.
 
 ```lua
 local ok, reply = pcall(jinn.llm.request, {

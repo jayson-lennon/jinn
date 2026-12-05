@@ -330,8 +330,10 @@ leaves no gap, because the blank line after each one lives inside its
 disabling tools empties `tool_guidance` and `reserved_arguments`,
 disabling skills empties `skills`, and a persona with no body (`empty`)
 empties `persona`. A session on `empty` with no tools, skills, or context
-files assembles just the date and cwd. A `POST /run` session omits those
-two as well and assembles a literally empty prompt; see `remote.md`.
+files assembles just the date and cwd. A `POST /run` session starts with
+nothing enabled, omits those two as well, and so assembles no prompt at
+all; it renders `behavioral`, so a line added to that template is the one
+thing that reaches a run; see `remote.md`.
 
 To write your own template, copy `behavioral.j2` out of
 `~/.config/jinn/system-templates/`, give it a new `name` in its `+++`

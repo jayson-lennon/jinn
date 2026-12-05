@@ -72,7 +72,10 @@ model and the route are inherited**: omit `--model` and the run uses the
 calling session's model (found through `JINN_SESSION_ID`), else the
 instance's seed model; omit `--endpoint` and it takes the calling
 session's own route, else the model's seed. Every other knob you omit
-means *none of that thing*. The reply text goes to **stdout**; one
+means *none of that thing*: a run starts with nothing enabled, and
+each call supplies what it wants. The prompt it assembles comes from
+your `behavioral` system template, so a line you have added to that
+template rides into every run. The reply text goes to **stdout**; one
 outcome line goes to **stderr**. Exit is 0 on success, 1 on an error or a
 timeout, 2 on a bad flag.
 
@@ -91,7 +94,7 @@ some-cmd | jinn remote run --prompt-file - \
   --model openrouter/openai/gpt-5 \
   --tools allow:read,grep,edit --skills allow:rust-programming \
   --mcp github,filesystem --persona reviewer --reasoning-effort high \
-  --static-section --context-files --timeout 900
+  --context-files --timeout 900
 ```
 
 | Flag                      | Meaning                                                                                         |
@@ -104,8 +107,7 @@ some-cmd | jinn remote run --prompt-file - \
 | `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
 | `--persona <name>`        | A loaded persona; absent is `empty`, the shipped one with no body                                |
 | `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                 |
-| `--static-section`        | Discover the user's `_static.md` into the run's system prompt; off by default                    |
-| `--context-files`         | Discover `AGENTS.md`/`CLAUDE.md` from the run's cwd; off by default                              |
+| `--context-files`         | Turn on environment discovery: the user's `_static.md` and `AGENTS.md`/`CLAUDE.md` from the run's cwd go into the system prompt; off by default |
 | `--endpoint <tag>`        | Must name the model's seeded endpoint (see below); absent = no check                            |
 | `--timeout <secs>`        | How long the instance holds the turn; `0` (default) = the instance's ten-minute default        |
 | `--instance <pid>`        | Target a specific instance; the default target is the newest                                  |
@@ -211,8 +213,7 @@ field is a knob you add, and absent means none of it:
 | `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |
 | `cwd`               | string: an absolute path to an existing directory; where the run is rooted | the parent session's cwd, else the instance's |
 | `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
-| `static_section`    | `true`                                            | `_static.md` skipped |
-| `context_files`     | `true`                                            | context files skipped |
+| `context_files`     | `true`                                            | no environment discovery: `_static.md` and the cwd's context files are both skipped |
 | `endpoint`          | string: a routing tag from `jinn remote endpoints <model>` | the model's seed |
 | `timeout_secs`      | integer; `0` = the default                        | the ten-minute default |
 

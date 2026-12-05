@@ -106,7 +106,6 @@ struct RunFlags {
     /// The directory the run is rooted in. Absolute, and must exist.
     cwd: Option<String>,
     reasoning_effort: Option<String>,
-    static_section: bool,
     context_files: bool,
 }
 
@@ -153,7 +152,6 @@ pub fn run(
             persona,
             cwd,
             reasoning_effort,
-            static_section,
             context_files,
             timeout,
             instance,
@@ -169,7 +167,6 @@ pub fn run(
                 persona,
                 cwd,
                 reasoning_effort,
-                static_section,
                 context_files,
             };
             let built = match build_run_request(&flags, timeout) {
@@ -281,7 +278,6 @@ fn build_run_request(flags: &RunFlags, timeout: u64) -> Result<RunRequest, Remot
         persona: flags.persona.clone(),
         cwd: flags.cwd.clone(),
         reasoning_effort,
-        static_section: flags.static_section.then_some(true),
         context_files: flags.context_files.then_some(true),
         timeout_secs: (timeout > 0).then_some(timeout),
     })
@@ -787,7 +783,6 @@ mod tests {
             persona: None,
             cwd: None,
             reasoning_effort: None,
-            static_section: false,
             context_files: false,
         }
     }
@@ -847,24 +842,21 @@ mod tests {
         assert_eq!(request.skills, None);
         assert!(request.mcp.is_empty());
         assert_eq!(request.persona, None);
-        assert_eq!(request.static_section, None);
         assert_eq!(request.context_files, None);
         assert!(!request.wants_environment_discovery());
     }
 
     #[rstest::rstest]
     #[test]
-    fn build_run_request_turns_the_two_discovery_flags_into_knobs() {
-        // Given flags with both discovery switches on.
+    fn build_run_request_turns_the_discovery_flag_into_the_knob() {
+        // Given flags with the discovery switch on.
         let mut flags = minimal_flags();
-        flags.static_section = true;
         flags.context_files = true;
 
         // When building the request.
         let request = build_run_request(&flags, 0).expect("builds");
 
-        // Then both knobs are set and discovery is wanted.
-        assert_eq!(request.static_section, Some(true));
+        // Then the knob is set and discovery is wanted.
         assert_eq!(request.context_files, Some(true));
         assert!(request.wants_environment_discovery());
     }
