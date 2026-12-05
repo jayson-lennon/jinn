@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-04 v1.39.0
+
 - The system prompt is now assembled from a template.
   - Two templates are shipped: "behavioral" (default behavior) and "freehand" (self-editing capabilities)
   - If the `{{ self_edit }}` template token is present in the system template, then there will be a `transcript.json` file dumped to the session CWD.
