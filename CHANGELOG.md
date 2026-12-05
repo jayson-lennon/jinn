@@ -2,6 +2,11 @@
 
 ## (development)
 
+## 2026-12-05 v1.40.0
+
+- Update prompts/docs.
+- Add `#task` prompt.
+
 ## 2026-12-04 v1.39.0
 
 - The system prompt is now assembled from a template.
