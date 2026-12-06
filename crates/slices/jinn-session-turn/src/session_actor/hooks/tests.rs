@@ -250,6 +250,48 @@ async fn a_proceeding_hook_sends_the_message_through_todays_path() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_proceeding_hook_releases_the_composer() {
+    let mut delivered = 0;
+    // Given a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook replies proceed.
+    runner.answer(0, HookRun::Replied(HookReply::PROCEED)).await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the composer is no longer held: the box left the HOOK state.
+    assert!(!composer_held(&actor, &id));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_aborting_hook_releases_the_composer() {
+    let mut delivered = 0;
+    // Given a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook aborts.
+    runner
+        .answer(0, HookRun::Abort("not here".to_owned()))
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the composer is no longer held: the box left the HOOK state.
+    assert!(!composer_held(&actor, &id));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn the_hook_sees_the_prompt_the_session_and_the_skills() {
     // Given a session that discovered a skill.
     let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;

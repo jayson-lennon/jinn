@@ -1175,31 +1175,33 @@ min_age = 50
 # Message hooks
 # ###########################################################################
 #
-# > A hook is a shell command jinn runs when a message a human typed is
-# > sent, before anything of it reaches the transcript. It can load skills,
-# > rewrite the message, or stop the send. Machine-written messages — bot
-# > wake-ups, subagent prompts, `POST /run`, `/send` — never run a hook.
+# > A hook is a shell command jinn runs at a named moment, before jinn acts
+# > on whatever triggered it. Its reply can let the action proceed, change
+# > it, or stop it. Hooks are off by default: no entry, nothing runs.
 #
-# > Every entry with `event = "user_prompt_submit"` runs, in array order.
-# > Each runs as a child process in the session's working directory, with
-# > `JINN_SESSION_ID` and `JINN_PORT` exported, and receives one JSON object
-# > on stdin:
+# > Hooks:
 # >
-# >   {"hook_event_name": "UserPromptSubmit", "prompt": "<the message>",
-# >    "session_id": "<id>", "cwd": "<dir>", "skills": [{"name": ..., "description": ...}]}
+# >   user_prompt_submit   a human sends a message, before it reaches the
+# >                        transcript — can load skills, replace the text,
+# >                        or stop the send
+#
+# > Every entry runs as a child process in the session's working directory,
+# > with `JINN_SESSION_ID` and `JINN_PORT` exported, and receives one JSON
+# > object on stdin. Entries for the same event run in array order; the
+# > first reply that stops the action ends the run.
 #
 # > Exit 0 with a JSON object on stdout is the reply; empty or non-JSON stdout
-# > means proceed unchanged. Exit 2 stops the send, with stderr as the reason.
-# > Any other exit, a signal, or `timeout_secs` elapsing also stops the send.
-# >
-# > Reply keys:
+# > means proceed unchanged. Exit 2 stops the action, with stderr as the
+# > reason. Any other exit, a signal, or `timeout_secs` elapsing also stops it.
+#
+# > `user_prompt_submit` reply keys:
 # >
 # >   {"continue": false, "reason": "..."}       stop the send
 # >   {"load_skills": ["name", ...]}             load skills, as the `skill` tool does
 # >   {"replace_text": "..."}                    send this text instead of the message
 #
 # > `timeout_secs` defaults to 30; `0` disables it. The jinn-usage skill's
-# > hooks reference has the full contract and a worked Luau script.
+# > hooks reference has every hook's input and reply, and a worked script.
 #
 # Uncomment below to activate.
 # [[hooks]]

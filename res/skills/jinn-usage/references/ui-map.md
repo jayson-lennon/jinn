@@ -88,9 +88,9 @@ is input mode; `#`/`@`/`/` open the autocomplete popup (see
 `chat-input-tokens.md`). The autocomplete popup hangs off this box.
 
 While a `user_prompt_submit` hook decides on a sent message (`hooks.md`),
-the box shows that message dimmed with a `hook running…` marker, its
-badge reads `HOOK`, and keystrokes do nothing until the hook replies or
-`<esc>` cancels.
+the box shows that message dimmed, the border's badge reads
+`[HOOK] hook running`, and keystrokes do nothing until the hook replies
+or `<esc>` cancels.
 
 ### Status bar
 The bottom 2 rows of the main column.

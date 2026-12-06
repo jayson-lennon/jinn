@@ -378,7 +378,7 @@ impl SessionPersistenceActor {
         let session_id = message.session_id.clone();
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&session_id);
-            session.update_input(ChatInputBoxState::reset);
+            session.update_input(ChatInputBoxState::end_hold);
         });
         for name in &proceed.load_skills {
             if let Err(reason) = self.load_skill_into_history(&session_id, name).await {
@@ -400,7 +400,7 @@ impl SessionPersistenceActor {
         let session_id = message.session_id.clone();
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&session_id);
-            session.update_input(ChatInputBoxState::reset);
+            session.update_input(ChatInputBoxState::end_hold);
             session.push_entry(message.entry.clone());
             session.push_entry(ChatEntry::error(reason));
         });

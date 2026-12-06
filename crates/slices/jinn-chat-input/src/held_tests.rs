@@ -52,7 +52,7 @@ fn paint(state: &AppState, terminal: &mut ratatui::Terminal<ratatui::backend::Te
 
 #[rstest::rstest]
 #[test]
-fn a_held_box_draws_its_message_dimmed_with_the_marker() {
+fn a_held_box_draws_its_message_dimmed() {
     // Given a box holding "review this" for a hook, in input mode.
     let mut state = state_with_input("");
     state.update_active_input(|input| input.begin_hold("review this"));
@@ -63,11 +63,9 @@ fn a_held_box_draws_its_message_dimmed_with_the_marker() {
     // When painting the input.
     paint(&state, &mut terminal);
 
-    // Then the message is there, dimmed, followed by the marker.
+    // Then the message is there, dimmed.
     let text = rendered(&terminal);
     assert!(text.contains("review this"), "buffer: {text}");
-    assert!(text.contains("hook running…"), "buffer: {text}");
-    // And the first cell of the message carries the dim modifier.
     let buffer = terminal.backend().buffer();
     let first = (0..buffer.area.width)
         .find(|x| buffer[(*x, 0)].symbol() == "r")
@@ -76,6 +74,36 @@ fn a_held_box_draws_its_message_dimmed_with_the_marker() {
         buffer[(first, 0)]
             .modifier
             .contains(ratatui::style::Modifier::DIM)
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_held_box_wears_the_marker_beside_its_badge() {
+    // Given a held box: two rows of message over a one-row bottom border.
+    let mut state = state_with_input("");
+    state.update_active_input(|input| input.begin_hold("review this"));
+    state.frontend.scope_push(jinn_slices::FocusScope::Input);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 3)).expect("terminal");
+
+    // When painting the input.
+    paint(&state, &mut terminal);
+
+    // Then the marker sits on the border row, right after the badge, and
+    // on no message row.
+    let text = rendered(&terminal);
+    let rows: Vec<&str> = text.split('\n').collect();
+    assert_eq!(rows.len(), 3, "buffer: {text}");
+    assert!(
+        rows[2].contains("[HOOK]  hook running"),
+        "border row: {:?}",
+        rows[2]
+    );
+    assert!(
+        !rows[..2].iter().any(|row| row.contains("hook running")),
+        "message rows: {:?}",
+        &rows[..2]
     );
 }
 
@@ -95,6 +123,59 @@ fn a_held_box_reads_hook_in_its_badge() {
     // Then the badge reads HOOK.
     let text = rendered(&terminal);
     assert!(text.contains("[HOOK]"), "buffer: {text}");
+}
+
+/// The default theme's colors, read back from a painted held box so the
+/// test asserts the theme keys in use rather than hard-coded RGB.
+fn held_badge_colors(
+    terminal: &ratatui::Terminal<ratatui::backend::TestBackend>,
+) -> (ratatui::style::Color, ratatui::style::Color) {
+    let buffer = terminal.backend().buffer();
+    let mut cells = (0..buffer.area.width).map(|x| buffer[(x, 2)].clone());
+    let badge = cells
+        .by_ref()
+        .find(|cell| cell.symbol() == "H")
+        .expect("the H of HOOK on the border row");
+    let marker = cells
+        .find(|cell| cell.symbol() == "h")
+        .expect("the h of hook running on the border row");
+    (badge.fg, marker.fg)
+}
+
+#[rstest::rstest]
+#[test]
+fn a_held_box_wears_hook_in_the_success_color() {
+    // Given a held box.
+    let mut state = state_with_input("");
+    state.update_active_input(|input| input.begin_hold("review this"));
+    state.frontend.scope_push(jinn_slices::FocusScope::Input);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 3)).expect("terminal");
+
+    // When painting the input.
+    paint(&state, &mut terminal);
+
+    // Then HOOK is green: the theme's `success`.
+    let (badge, _) = held_badge_colors(&terminal);
+    assert_eq!(badge, state.frontend.theme.success);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_held_box_wears_the_marker_in_the_streaming_color() {
+    // Given a held box.
+    let mut state = state_with_input("");
+    state.update_active_input(|input| input.begin_hold("review this"));
+    state.frontend.scope_push(jinn_slices::FocusScope::Input);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 3)).expect("terminal");
+
+    // When painting the input.
+    paint(&state, &mut terminal);
+
+    // Then "hook running" is cyan: the theme's `streaming`.
+    let (_, marker) = held_badge_colors(&terminal);
+    assert_eq!(marker, state.frontend.theme.streaming);
 }
 
 #[rstest::rstest]

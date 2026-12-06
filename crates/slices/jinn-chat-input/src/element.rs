@@ -41,8 +41,8 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
     let input_mode = state.frontend.scope().mode() == Mode::Input;
     let theme = &state.frontend.theme;
     // A held box shows the message a hook is deciding on. It keeps its
-    // border and its height; the message line dims, gains a marker, and
-    // loses its cursor.
+    // border and its height; the message line dims and loses its cursor,
+    // and the `[HOOK]` badge beside it carries the marker.
     let held = state
         .active_session()
         .with_input(jinn_chat_input_msg::ChatInputBoxState::is_held, || false);
@@ -75,6 +75,8 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
         theme.accent_action,
         theme.input_mode_queue,
         theme.input_mode_steer,
+        theme.success,
+        theme.streaming,
     );
     let block = Block::default()
         .borders(Borders::BOTTOM)
@@ -90,7 +92,7 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
     let wrapped = wrapped.as_slice();
     let scroll_offset_for_indicators = scroll_offset;
 
-    let mut lines = build_wrapped_lines(
+    let lines = build_wrapped_lines(
         &display_text,
         &grapheme_bounds,
         wrapped,
@@ -99,10 +101,6 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
         prompt_style,
         text_style,
     );
-    if held {
-        mark_held(&mut lines, theme.muted_text);
-    }
-
     let input_widget = Paragraph::new(lines).block(block);
     frame.render_widget(input_widget, area);
 
@@ -198,12 +196,15 @@ fn badge_line(
     accent_action: Color,
     input_mode_queue: Color,
     input_mode_steer: Color,
+    hook_badge: Color,
+    hook_marker: Color,
 ) -> Line<'static> {
     if held {
         return Line::from(vec![
             Span::styled("[", Style::default().fg(muted_text)),
-            Span::styled("HOOK", Style::default().fg(accent_action)),
+            Span::styled("HOOK", Style::default().fg(hook_badge)),
             Span::styled("]", Style::default().fg(muted_text)),
+            Span::styled(HELD_MARKER, Style::default().fg(hook_marker)),
         ]);
     }
     let mode = state.active_session().with_input(
@@ -237,20 +238,8 @@ fn badge_line(
     ])
 }
 
-/// The marker a held box appends to its last visible line.
-const HELD_MARKER: &str = "  hook running…";
-
-/// Appends the held marker to the last visible line, in `color`.
-///
-/// The marker rides on the message's own last line rather than a line of
-/// its own, so the box keeps the height it had before the hold began.
-fn mark_held(lines: &mut [Line<'_>], color: Color) {
-    let Some(last) = lines.last_mut() else {
-        return;
-    };
-    last.spans
-        .push(Span::styled(HELD_MARKER, Style::default().fg(color)));
-}
+/// The marker a held box wears beside its `[HOOK]` badge.
+const HELD_MARKER: &str = "  hook running";
 
 /// Build visual lines from wrapped line data, applying scroll offset and visibility limit.
 ///
