@@ -107,7 +107,9 @@ mode. An installed app picks up a jinn update by reloading itself — see
   **bot**'s, or an **automated** session's row (one a Luau script's
   `POST /run` created from inside another session) carries a second line
   under its title: `subagent`, `bot`, or `automated`, in that kind's
-  colour — automated is yellow. The viewed session's kind is named the
+  colour — the terminal's own in dark mode (lilac, rose, and yellow),
+  deepened in light mode to a violet, a rose, and a gold that read on the
+  pale page. The viewed session's kind is named the
   same way above the composer: `[subagent]` / `[bot]` / `[automated]`, at
   the right edge, idle or busy. The **Library** list stays flat.
 - **Session loading** — clicking a session row, or picking one from the

@@ -1396,8 +1396,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) Every width decision is a CSS media query. BECAUSE: the browser already knows the width.
 - (webui2) Web UI uses sonokai dark and one-light palettes plus system mode, tokenizing every painted colour. BECAUSE: the user chose those palettes for the web.
 - (webui2) The web theme persists to `state.toml` via `UpdateAppState(SetWebTheme)` and applies before the transcript's first paint. BECAUSE: a light-mode user must not see a dark flash on load.
-- (webui2) Web UI light text tokens deepen one-light's hues one step under the 4.5:1 floor. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
-- (webui2) The accent and ok greens are one shade darker than one-light's hues. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) Web UI light text tokens deepen one-light's hues until each clears 4.5:1. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) Each light text token sits the least below its one-light hue that clears the floor everywhere. BECAUSE: the tokens deepen by unequal steps, and the nearest passing value keeps the palette's own colour.
 - (webui2) The unread mark is one shade lighter than one-light's hue. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
 - (webui2) Model picker's Refresh models button publishes `RefreshModels` and waits until `ModelCacheStored` delivers fresh rows to the open picker's last-asked filter. BECAUSE: `ModelCacheStored` already announces discovery completion, so the picker needs no private completion path.
 - (webui2) Entry renders image attachments via web UI listener route which resolves live state under bounded wait and 404s when absent. BECAUSE: Session is in memory and listener has no session store, so wait tolerates just-sent entries.
@@ -1455,6 +1455,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The web UI rail's hydration spinner has no client-side timeout. BECAUSE: Server's flag is true, exits announce end, reconnect overlay and dashboard row report wedged stalls.
 - (webui2) Web UI session rail shows loaded sessions as a tree: forks, subagents, bots nest under parents in terminal sidebar's order. BECAUSE: one shared builder keeps the two surfaces from disagreeing about where a child belongs.
 - (webui2) Session rail labels subagent or bot sessions under title with kind line in kind's colour. BECAUSE: a machine-spawned session is a conversation the user did not type into.
+- (webui2) Light kind tokens are the web's own deepened inks. BECAUSE: a terminal yellow drawn for a black cell is 1.3:1 on the near-white page.
+- (webui2) Dark kind tokens are the terminal's values, byte for byte. BECAUSE: dark mode's kind contrast already clears the floor.
+- (webui2) Light `--automated` sits at a yellower hue than `--warn`. BECAUSE: both at the orange hue, an automated row reads as a warning.
+- (webui2) The canvas stylesheet's faint grey follows the web UI's `--fg-faint` pair. BECAUSE: a drifted faint grey makes canvas pages disagree with the web UI.
+- (webui2) The unit tier holds each light text token to 4.5:1 on every surface it is painted on. BECAUSE: the light palette's missed tokens were found by eye, not by a check.
 - (webui2) Session view labels subagent or bot session kind above composer as a bracketed label. BECAUSE: the page has no other place that says a session is machine-spawned.
 - (webui2) The session status bar sits under the title bar, showing the active session's persona left and context usage right. BECAUSE: the user asked for both facts on every session view.
 - (webui2) The web UI session status bar is not rendered while no session is active. BECAUSE: with no session there is nothing to describe.
