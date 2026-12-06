@@ -21,7 +21,7 @@ toml = { workspace = true }
 marked-path = { workspace = true }
 
 [dev-dependencies]
-# The bundled-skill scan asserts the canvas skill's CSS shares the artifact
+# The bundled-skill scan asserts the jinn-canvas skill's CSS shares the artifact
 # skeleton's stylesheet, so the vendor source reader is test-only here.
 jinn-canvas = { workspace = true }
 rstest = { workspace = true }

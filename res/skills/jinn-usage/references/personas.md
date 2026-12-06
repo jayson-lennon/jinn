@@ -61,7 +61,7 @@ Guidelines, drawn from how the shipped ones are built:
 - **Include a worked example** if the persona has a distinctive output
   shape: one concrete exchange showing the ideal response.
 - **Name the tools it may lean on** when that matters (`learning-tutor`
-  mandates the `canvas` skill and defines its own researcher bot; a
+  mandates the `jinn-canvas` skill and defines its own researcher bot; a
   persona can carry a `[[bot.entry]]` seed of its own).
 - **Keep frontmatter to the two keys**: `name` (a short slug:
   lowercase and hyphens) and `description` (one line, shown in the

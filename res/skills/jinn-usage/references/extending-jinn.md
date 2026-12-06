@@ -399,7 +399,7 @@ Ask for a chart, diagram, simulation, or any "show me", and the agent
 writes an HTML page and serves it; live reload makes it editable in
 place. "Keep this" turns it into an applet: a snapshot the user reopens
 from the `<leader>sa` picker any time. `canvas-and-applets.md` is the
-user guide; the `canvas` and `applets` skills carry the authoring
+user guide; the `jinn-canvas` and `jinn-applets` skills carry the authoring
 workflows the agent follows.
 
 ---

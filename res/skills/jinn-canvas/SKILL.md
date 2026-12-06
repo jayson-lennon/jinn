@@ -1,5 +1,5 @@
 ---
-name: canvas
+name: jinn-canvas
 description: Produce visual artifacts the user can see in their browser — charts, diagrams, math, simulations, dashboards, generative sketches. Write one self-contained HTML file with the ordinary file tools, serve it with the `canvas` tool, then edit it (live reload is automatic). Use when the user asks for a chart, plot, diagram, visualization, dashboard, infographic, timeline, mind map, study guide, math rendering, animation, physics demo, or any "show me" or "help me understand" output; also when a task says to use the canvas.
 ---
 

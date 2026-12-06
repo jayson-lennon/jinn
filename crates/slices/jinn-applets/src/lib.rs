@@ -2,7 +2,7 @@
 //!
 //! Where the canvas slice serves one artifact per process with reload
 //! and telemetry injection, this slice is the durable home: an agent
-//! (via the bundled `applets` skill) copies an artifact directory into
+//! (via the bundled `jinn-applets` skill) copies an artifact directory into
 //! `~/.local/share/jinn/applets/<id>/`, and the user reopens it any time
 //! from the `<leader>sa` picker. The server is static-only —
 //! **no script injection of any kind** — and binds lazily on the first

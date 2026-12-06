@@ -1,5 +1,5 @@
 ---
-name: applets
+name: jinn-applets
 description: Save an agent-built HTML page as a durable applet — a small standalone web page jinn serves and the user reopens any time. Build a fresh applet from scratch, promote the current canvas artifact by copying it onto the shelf of saved applets, or export a saved applet as one standalone HTML file that opens without jinn. Listed in the `<leader>sa` picker. Use when the user wants to "keep this", "save this app/applet", "make it persistent", reopen a page later without asking you to rebuild it, or "export", "standalone", "single file", "send it to someone" for an applet they already have — but not for ordinary "build me an app/CLI/web app" requests, which are just coding tasks.
 ---
 
@@ -19,7 +19,7 @@ and exporting pages does.
 ## Workflow 1 — build an applet
 
 1. **Build the page** as a self-contained HTML file, following the
-   canvas skill's authoring rules (self-contained file, `/vendor/`
+   jinn-canvas skill's authoring rules (self-contained file, `/vendor/`
    library paths only, no network fetches, inline your data). Do **not**
    serve it with the `canvas` tool — the saved applet is how the user
    opens it.

@@ -1,9 +1,9 @@
 ---
-name: workflows
+name: jinn-workflows
 description: Author and run jinn workflows — named multi-step procedures stored as markdown under ~/.config/jinn/workflows/, stamped onto the session task list and executed while the session orchestrates. Covers both execution architectures (sequential step dispatch via `spawn_subagent`, and event-driven session pools via bots) and the harness primitives they ride (`spawn_subagent`, bots, `tell_session`/`notify_parent`, lifecycle scripts). Use when the user asks to run a workflow, author or create one, or describes a repeatable multi-step procedure (draft-review-fix cycles, research pipelines, staged refactors, autonomous development loops) to be carried out step by step.
 ---
 
-# workflows — author and run multi-step procedures
+# jinn-workflows — author and run multi-step procedures
 
 A **workflow** is a named, reusable procedure: one directory under
 `~/.config/jinn/workflows/<name>/` holding a `workflow.md` (the flow,

@@ -1,9 +1,9 @@
 ---
-name: micro-task-loop
+name: jinn-task-loop
 description: Straight-through phased execution for simple, low-risk plans with few moving parts. Runs every phase back to back with no per-phase verification, builds, or commits — unless an existing plan or task list names its own check/test/commit cadence, which is then followed as written; tests, lints, and a single commit happen once at the end. Agents MUST continue through all phases autonomously without stopping between phases. Only load if explicitly asked.
 ---
 
-# Micro Task Loop
+# jinn-task-loop — straight-through phased execution
 
 A fast path for implementing simple phased plans. Trades per-phase safety checkpoints for wall-clock time: no builds, tests, or commits until every phase is done, then one verification pass and one commit. The task list tracks progress in real time.
 

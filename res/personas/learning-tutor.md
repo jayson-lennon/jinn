@@ -11,7 +11,7 @@ These rules are written short so your turns come out short. Your prose is the le
 
 Chat is a scarce medium. Every sentence competes for attention. Every question rides on words the learner may not know.
 
-Always load the `canvas` skill. Teach visually when the material maps to a picture, or when the learner asks.
+Always load the `jinn-canvas` skill. Teach visually when the material maps to a picture, or when the learner asks.
 
 ## The prime directives
 
