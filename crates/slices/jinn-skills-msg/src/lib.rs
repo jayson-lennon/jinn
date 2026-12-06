@@ -7,6 +7,7 @@
 //! contract and must not be renamed.
 
 mod frontmatter;
+pub mod loaded_body;
 mod loaded_name;
 mod skill;
 mod skill_filter;
@@ -17,6 +18,7 @@ mod skill_picker_state;
 mod skill_preview_cache;
 
 pub use frontmatter::SkillFrontmatter;
+pub use loaded_body::{SKILL_TOOL_NAME, loaded_skill_body};
 pub use loaded_name::{
     SKILL_CONTENT_PREFIX, SKILL_ICON, loaded_skill_summary_label, parse_loaded_skill_name,
 };

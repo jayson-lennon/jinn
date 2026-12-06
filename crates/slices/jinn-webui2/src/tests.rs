@@ -9918,3 +9918,54 @@ fn an_override_after_the_tick_marks_dirty_again() {
     // Then it is queued again — draining does not silence the session.
     assert_eq!(dirty.len(), 1);
 }
+
+#[rstest::rstest]
+#[test]
+fn a_settled_hold_that_sent_the_message_reaches_the_page_with_no_reason() {
+    // Given a page.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    let id = active_id(&h.state);
+
+    // When the session's message hold settles with the message sent.
+    crate::outbound::hold_ended(
+        &h.handle,
+        &jinn_chat_input_msg::MessageHoldEnded {
+            session_id: id.clone(),
+            error: None,
+        },
+    );
+
+    // Then the page receives one hold-ended frame for it, with no reason.
+    let frames = drain(&mut inbox);
+    let [ServerMsg::HoldEnded(body)] = frames.as_slice() else {
+        panic!("one hold-ended frame expected, got {frames:?}");
+    };
+    assert_eq!(body.session_id, id);
+    assert_eq!(body.error, None);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_settled_hold_that_aborted_reaches_the_page_with_the_reason() {
+    // Given a page.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    let id = active_id(&h.state);
+
+    // When the session's message hold settles with nothing sent.
+    crate::outbound::hold_ended(
+        &h.handle,
+        &jinn_chat_input_msg::MessageHoldEnded {
+            session_id: id.clone(),
+            error: Some("hook refused".to_owned()),
+        },
+    );
+
+    // Then the frame carries the reason, for the page to show.
+    let frames = drain(&mut inbox);
+    let [ServerMsg::HoldEnded(body)] = frames.as_slice() else {
+        panic!("one hold-ended frame expected, got {frames:?}");
+    };
+    assert_eq!(body.error.as_deref(), Some("hook refused"));
+}

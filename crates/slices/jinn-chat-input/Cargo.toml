@@ -29,6 +29,9 @@ wherror = { workspace = true }
 
 [dev-dependencies]
 rstest = { workspace = true }
+# The held-box tests read and write the input through its cell, so they
+# seed the registry the way production boot does.
+jinn-cell-catalog = { workspace = true }
 
 [lints]
 workspace = true

@@ -12,6 +12,7 @@ import {
   byteOffsetToIndex,
   applyEntryDelta,
   applyEntryUpsert,
+  dropOptimisticFor,
   indexSnapshot,
   isOptimistic,
   newestEntryId,
@@ -548,5 +549,58 @@ describe('readText', () => {
 
     // Then it is the empty string.
     expect(text).toBe('');
+  });
+});
+
+describe('dropOptimisticFor', () => {
+  it('drops the placeholder when the hook refused the message', async () => {
+    // Given a page viewing a session, whose sent message is a placeholder.
+    const store = createStore();
+    store.set((s) => {
+      s.sessionId = 's1';
+    });
+    addOptimistic(store, 'hello');
+    await settled();
+
+    // When the hold ends with nothing sent.
+    dropOptimisticFor(store, { type: 'hold_ended', session_id: 's1', error: 'refused' });
+    await settled();
+
+    // Then the placeholder is gone.
+    expect(store.state.entries).toEqual([]);
+  });
+
+  it('keeps the placeholder when the message went on to send', async () => {
+    // Given a page viewing a session, whose sent message is a placeholder.
+    const store = createStore();
+    store.set((s) => {
+      s.sessionId = 's1';
+    });
+    addOptimistic(store, 'hello');
+    await settled();
+
+    // When the hold ends with the message sent.
+    dropOptimisticFor(store, { type: 'hold_ended', session_id: 's1', error: null });
+    await settled();
+
+    // Then the placeholder stands: the real user entry supersedes it.
+    expect(store.state.entries).toHaveLength(1);
+  });
+
+  it('ignores a hold that settled for another session', async () => {
+    // Given a page viewing s1, whose sent message is a placeholder.
+    const store = createStore();
+    store.set((s) => {
+      s.sessionId = 's1';
+    });
+    addOptimistic(store, 'hello');
+    await settled();
+
+    // When a hold settles for s2 with nothing sent.
+    dropOptimisticFor(store, { type: 'hold_ended', session_id: 's2', error: 'refused' });
+    await settled();
+
+    // Then the placeholder is untouched.
+    expect(store.state.entries).toHaveLength(1);
   });
 });

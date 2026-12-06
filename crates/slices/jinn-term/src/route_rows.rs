@@ -311,6 +311,7 @@ pub fn handle_push_screen(state: &mut AppState, slices: &jinn_slices::Slices) ->
         IntentResult::empty().with_message(jinn_chat_input_msg::EnqueueUserMessage {
             session_id,
             entry: jinn_kernel::protocol::ChatEntry::user(text),
+            human_typed: false,
         })
     } else {
         IntentResult::empty()

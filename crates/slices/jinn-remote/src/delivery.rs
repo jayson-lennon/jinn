@@ -124,6 +124,7 @@ pub async fn handle_send(
                 let message = EnqueueUserMessage {
                     session_id,
                     entry: jinn_core_types::ChatEntry::user(request.text.clone()),
+                    human_typed: false,
                 };
                 (
                     SendStatus::Queued,

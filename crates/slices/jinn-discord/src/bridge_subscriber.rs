@@ -100,6 +100,7 @@ impl DiscordBridgeSubscriber {
                 }
             })
             .handles::<SessionPhaseChanged>()
+            .handles::<jinn_chat_input_msg::MessageHoldEnded>()
             .handles::<SessionSetupCompleted>()
             .handles::<SessionTeardownFinished>()
             .handles::<SessionArchived>()
@@ -128,6 +129,12 @@ impl ServiceActor for DiscordBridgeSubscriber {
 impl MsgHandler<SessionPhaseChanged> for DiscordBridgeSubscriber {
     async fn handle(&mut self, msg: &SessionPhaseChanged, _ctx: &mut MsgCtx<'_>) {
         self.handle_session_phase_changed(msg);
+    }
+}
+
+impl MsgHandler<jinn_chat_input_msg::MessageHoldEnded> for DiscordBridgeSubscriber {
+    async fn handle(&mut self, msg: &jinn_chat_input_msg::MessageHoldEnded, _ctx: &mut MsgCtx<'_>) {
+        self.handle_message_hold_ended(msg);
     }
 }
 
@@ -222,6 +229,19 @@ impl DiscordBridgeSubscriber {
         });
     }
 
+    /// Forwards an aborted message hold to the gateway, which posts the
+    /// reason to the session's thread. A hold that sent the message is
+    /// dropped here: the turn's own reply is the answer.
+    pub(super) fn handle_message_hold_ended(&self, msg: &jinn_chat_input_msg::MessageHoldEnded) {
+        let Some(reason) = &msg.error else {
+            return;
+        };
+        self.forward(BridgeEvent::MessageHoldAborted {
+            session_id: msg.session_id.clone(),
+            reason: reason.clone(),
+        });
+    }
+
     // ── to-thread feedback (reverse: gateway → jinn session history) ─────
 
     /// Handle `DiscordThreadCreated`: push a system `ChatEntry` mentioning the title.
@@ -271,6 +291,7 @@ fn event_discriminant(event: &BridgeEvent) -> &'static str {
         BridgeEvent::TurnFinished { .. } => "TurnFinished",
         BridgeEvent::TeardownFinished { .. } => "TeardownFinished",
         BridgeEvent::Archived { .. } => "Archived",
+        BridgeEvent::MessageHoldAborted { .. } => "MessageHoldAborted",
     }
 }
 
@@ -482,6 +503,74 @@ mod tests {
 
     use jinn_slices::PhaseView;
     use std::time::Duration;
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn spawned_subscriber_forwards_an_aborted_hold_to_the_gateway() {
+        // Given a subscriber spawned against a real trouper system, with
+        // its bridge channel drained here.
+        let fabric = jinn_testutil::TestFabric::new();
+        let (tx, rx) = kanal::bounded::<BridgeEvent>(8);
+        let (gw_tx, _gw_rx) = kanal::bounded::<GatewayRequest>(4);
+        DiscordBridgeSubscriber::spawn(
+            fabric.system(),
+            DiscordBridgeSubscriberDeps {
+                tx,
+                gateway_tx: gw_tx,
+                state: State::new(AppState::default()),
+            },
+        );
+        let sid = SessionId::new();
+
+        // When a session's message hold settles with nothing sent.
+        fabric
+            .send_to_topic(jinn_chat_input_msg::MessageHoldEnded {
+                session_id: sid.clone(),
+                error: Some("hook refused".to_owned()),
+            })
+            .await;
+
+        // Then the gateway is told, with the reason.
+        let event = rx.to_async().recv().await.expect("event forwarded");
+        match event {
+            BridgeEvent::MessageHoldAborted { session_id, reason } => {
+                assert_eq!(session_id, sid);
+                assert_eq!(reason, "hook refused");
+            }
+            other => panic!("expected MessageHoldAborted, got {other:?}"),
+        }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn spawned_subscriber_forwards_nothing_for_a_hold_that_sent_the_message() {
+        // Given a subscriber spawned against a real trouper system, with
+        // its bridge channel drained here.
+        let fabric = jinn_testutil::TestFabric::new();
+        let (tx, rx) = kanal::bounded::<BridgeEvent>(8);
+        let (gw_tx, _gw_rx) = kanal::bounded::<GatewayRequest>(4);
+        DiscordBridgeSubscriber::spawn(
+            fabric.system(),
+            DiscordBridgeSubscriberDeps {
+                tx,
+                gateway_tx: gw_tx,
+                state: State::new(AppState::default()),
+            },
+        );
+        let sid = SessionId::new();
+
+        // When a session's message hold settles with the message sent.
+        fabric
+            .send_to_topic(jinn_chat_input_msg::MessageHoldEnded {
+                session_id: sid,
+                error: None,
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        // Then nothing is forwarded: the turn's own reply is the answer.
+        assert!(matches!(rx.try_recv(), Ok(None)));
+    }
 
     #[rstest::rstest]
     #[tokio::test]

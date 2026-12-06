@@ -183,6 +183,7 @@ pub fn notify_parent_execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFutur
         bus.publish(EnqueueUserMessage {
             session_id: parent_id.clone(),
             entry: ChatEntry::intersession(session_id, title, parent_id, text),
+            human_typed: false,
         })
         .await;
 

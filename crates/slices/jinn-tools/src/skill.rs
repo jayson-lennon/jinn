@@ -8,6 +8,7 @@ use crate::tool_types::unprefixed_failure;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult, ToolResultPinPosition};
 use jinn_skills::frontmatter::strip_frontmatter;
 use jinn_skills_msg::Skill;
+use jinn_skills_msg::loaded_body::loaded_skill_body;
 
 use super::BoxedToolFuture;
 
@@ -170,33 +171,66 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             }
         };
 
-        let content = match tokio::fs::read_to_string(&skill.file_path).await {
-            Ok(c) => c,
-            Err(e) => {
-                return unprefixed_failure(
-                    &call,
-                    format!("failed to read skill '{}': {e}", skill.file_path),
-                );
-            }
-        };
-
-        let body = strip_frontmatter(&content);
-        let location = skill.file_path.to_string();
-        let base_dir = skill.base_dir.to_string();
-        let xml = format!(
-            "<skill name=\"{name}\" location=\"{location}\">\nBase directory: {base_dir} — resolve all relative reference paths here.\n{body}\n</skill>"
-        );
-
-        ToolResult {
-            tool_call_id: call.id,
-            name: call.name,
-            content: xml,
-            success: true,
-            full_content: None,
-            truncation: None,
-            pin_position: Some(ToolResultPinPosition::Relative),
-            attachments: Vec::new(),
+        match load_skill_result(&call.id, &call.name, &skill).await {
+            Ok(result) => result,
+            Err(report) => unprefixed_failure(&call, report.to_string()),
         }
+    })
+}
+
+/// Why a resolved skill could not be loaded into history.
+#[derive(Debug, wherror::Error)]
+pub enum SkillLoadError {
+    /// The skill's `SKILL.md` could not be read. The io error rides as an
+    /// attachment, printed by the report's `Display`.
+    #[error("failed to read skill '{path}'")]
+    Read {
+        /// The skill file's path, as the tool's failure has always quoted it.
+        path: String,
+    },
+}
+
+/// Reads a resolved skill and builds the `ToolResult` the `skill` tool
+/// answers with: the frontmatter-stripped body wrapped in a `<skill>`
+/// element, pinned so it survives compaction.
+///
+/// The one builder both callers share — the tool itself, and a
+/// `user_prompt_submit` hook's `load_skills` reply — so a hook-loaded
+/// skill lands in history in exactly the tool's shape.
+///
+/// # Errors
+///
+/// Returns [`SkillLoadError::Read`] when the skill's file cannot be read.
+pub async fn load_skill_result(
+    tool_call_id: &jinn_core_types::ToolCallId,
+    tool_name: &str,
+    skill: &Skill,
+) -> Result<ToolResult, error_stack::Report<SkillLoadError>> {
+    let path = skill.file_path.to_string();
+    let content = tokio::fs::read_to_string(&skill.file_path)
+        .await
+        .map_err(|error| {
+            error_stack::Report::new(SkillLoadError::Read { path })
+                .attach(format!("read error: {error}"))
+        })?;
+
+    let body = strip_frontmatter(&content);
+    let xml = loaded_skill_body(
+        &skill.name,
+        &skill.file_path.to_string(),
+        &skill.base_dir.to_string(),
+        &body,
+    );
+
+    Ok(ToolResult {
+        tool_call_id: tool_call_id.clone(),
+        name: tool_name.to_owned(),
+        content: xml,
+        success: true,
+        full_content: None,
+        truncation: None,
+        pin_position: Some(ToolResultPinPosition::Relative),
+        attachments: Vec::new(),
     })
 }
 

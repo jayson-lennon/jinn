@@ -290,6 +290,7 @@ fn load_highlighted_workflow(ctx: &mut ActionCtx<'_>, cell: &WorkflowPickerCell)
     IntentResult::new_message(EnqueueUserMessage {
         session_id,
         entry: ChatEntry::user(format!("start {name} workflow")),
+        human_typed: false,
     })
     .with_scope_signal(ScopeSignal::PopIf(workflow_picker_scope()))
 }
@@ -326,6 +327,7 @@ fn start_highlighted_workflow(ctx: &mut ActionCtx<'_>, cell: &WorkflowPickerCell
     created.with_message(EnqueueUserMessage {
         session_id,
         entry: ChatEntry::user(format!("start {name} workflow")),
+        human_typed: false,
     })
 }
 

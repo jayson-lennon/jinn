@@ -622,6 +622,7 @@ mod tests {
                     image_converter:
                         jinn_llm_support::image_convert::ImageConverterService::unavailable(),
                     handoff_prompt: String::new(),
+                    hook_runner: None,
                 },
             );
             Self { harness, services }

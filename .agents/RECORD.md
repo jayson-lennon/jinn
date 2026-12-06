@@ -1641,3 +1641,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (export) Sources entries export as linked bullets from structured citations, never from flattened text. BECAUSE: flattening keeps titles and drops every URL.
 - (export) Any known session exports by id, loaded from the store when not in memory. BECAUSE: activating an archived session unarchives it, and export must not mutate the archive.
 - (export) The remote slice's `POST /export` is the only non-TUI path to an export. BECAUSE: one door keeps CLI and Luau front ends on one code path.
+
+- (hooks) A `user_prompt_submit` hook runs only for a message a human typed into a composer. BECAUSE: the user keyed the gate on what the message is.
+- (hooks) The TUI submit path, the web `send`/`queue` actions, and Discord's inbound forward set the human-typed mark. BECAUSE: a message typed on any surface is a human typing.
+- (hooks) A marked message waits outside history until every matching hook replies. BECAUSE: abort and replace then have nothing to undo.
+- (hooks) A held session stays `Idle` and mints no turn. BECAUSE: a phase with no ledger turn behind it is the shape the intercept handler refuses.
+- (hooks) The session actor runs hook children on a spawned task, never inside a handler body. BECAUSE: an awaited child would stall every session's stream tokens.
+- (hooks) `load_skills` lands each skill as the pinned result the `skill` tool emits. BECAUSE: a `ToolResult` of another shape is dropped from the provider request.
+- (hooks) A hook's `replace_text` rewrites the user entry's `display` text. BECAUSE: the push path re-expands a user entry from `display` on every push.
+- (hooks) A decision call made from a hook records its node like any other call. BECAUSE: the user requires that calls are logged.
+- (hooks) A `hold_ended` frame carrying a reason drops the page's placeholder and raises the reason. BECAUSE: an abort pushes an `Error` entry, which never supersedes a placeholder.

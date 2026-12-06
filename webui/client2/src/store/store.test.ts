@@ -8,6 +8,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { apply, belongsToViewedSession, createStore, isBusy, type ClientStore } from './store';
 import { cancelJump, clearJump, jumpToEntry } from '../dash/dash';
+import { addOptimistic } from '../transcript/transcript_entries';
 import { openFullscreen } from '../app/fullscreen';
 import { BUNDLE_PROTOCOL_VERSION, setReload } from '../protocol/protocol_version';
 import type { ClientMsg, EntryEnvelope, Phase, PromptTemplate, ServerMsg, SessionRow } from '../protocol/protocol';
@@ -675,6 +676,54 @@ describe('prompt_templates', () => {
 
     // Then the templates are unchanged.
     expect(store.state.promptTemplates).toEqual([]);
+  });
+});
+
+describe('hold_ended', () => {
+  it('drops the sent message and shows the reason when the hook refused it', async () => {
+    // Given a page viewing s1 whose sent message is a placeholder.
+    const store = await viewingS1();
+    addOptimistic(store, 'hello');
+    await settled();
+
+    // When the hold ends with nothing sent.
+    apply(store, { type: 'hold_ended', session_id: 's1', error: 'hook refused' });
+    await settled();
+
+    // Then the placeholder is gone, and the reason is one notice.
+    expect(store.state.entries).toEqual([]);
+    expect(store.state.toasts.map((t) => t.message)).toEqual(['hook refused']);
+  });
+
+  it('raises no notice when the message went on to send', async () => {
+    // Given a page viewing s1 whose sent message is a placeholder.
+    const store = await viewingS1();
+    addOptimistic(store, 'hello');
+    await settled();
+
+    // When the hold ends with the message sent.
+    apply(store, { type: 'hold_ended', session_id: 's1', error: null });
+    await settled();
+
+    // Then no notice is raised, and the placeholder stands for the real
+    // entry to supersede.
+    expect(store.state.toasts).toEqual([]);
+    expect(store.state.entries).toHaveLength(1);
+  });
+
+  it('ignores a hold that settled for another session', async () => {
+    // Given a page viewing s1 whose sent message is a placeholder.
+    const store = await viewingS1();
+    addOptimistic(store, 'hello');
+    await settled();
+
+    // When a hold settles for s2 with nothing sent.
+    apply(store, { type: 'hold_ended', session_id: 's2', error: 'refused' });
+    await settled();
+
+    // Then nothing changes on this page.
+    expect(store.state.entries).toHaveLength(1);
+    expect(store.state.toasts).toEqual([]);
   });
 });
 

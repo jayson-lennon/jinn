@@ -710,6 +710,7 @@ pub(super) mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("carry on"),
+                human_typed: false,
             })
             .await;
 

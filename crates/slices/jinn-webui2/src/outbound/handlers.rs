@@ -161,6 +161,26 @@ impl OutboundActor {
     }
 }
 
+impl MsgHandler<jinn_chat_input_msg::MessageHoldEnded> for OutboundActor {
+    async fn handle(&mut self, msg: &jinn_chat_input_msg::MessageHoldEnded, _ctx: &mut MsgCtx<'_>) {
+        hold_ended(&self.handle, msg);
+    }
+}
+
+/// Turns one `MessageHoldEnded` into the frame a page needs.
+///
+/// A free function over the handle so a test drives the real push, with
+/// nothing spawned.
+pub(crate) fn hold_ended(
+    handle: &super::OutboundHandle,
+    msg: &jinn_chat_input_msg::MessageHoldEnded,
+) {
+    handle.broadcast(&crate::frames::hold_ended(
+        &msg.session_id,
+        msg.error.clone(),
+    ));
+}
+
 impl MsgHandler<jinn_session_msg::SessionPhaseChanged> for OutboundActor {
     async fn handle(&mut self, msg: &jinn_session_msg::SessionPhaseChanged, _ctx: &mut MsgCtx<'_>) {
         phase_changed(&self.handle, msg);

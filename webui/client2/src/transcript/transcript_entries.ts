@@ -107,6 +107,23 @@ function prependPage(store: ClientStore, page: EntryEnvelope[], entriesBefore: n
   reindex(installed);
 }
 
+/** `hold_ended`: the hook deciding on a sent message settled. When nothing
+ *  was sent the placeholder the page added at send has no real entry to
+ *  supersede it, so it is dropped here; the reason is shown by the store. */
+export function dropOptimisticFor(
+  store: ClientStore,
+  msg: Extract<ServerMsg, { type: 'hold_ended' }>,
+): void {
+  if (!belongsToViewedSession(store, msg.session_id)) return;
+  if (msg.error === null) return;
+  let installed: EntryEnvelope[] = [];
+  store.set((s) => {
+    s.entries = dropOptimistic(s.entries);
+    installed = s.entries;
+  });
+  reindex(installed);
+}
+
 /** A copy of the transcript without optimistic placeholders. */
 function dropOptimistic(entries: EntryEnvelope[]): EntryEnvelope[] {
   if (!entries.some((e) => e.entry.id.startsWith(OPTIMISTIC_PREFIX))) return entries;

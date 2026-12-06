@@ -1170,3 +1170,39 @@ min_age = 50
 # > A tree is deleted only when EVERY member is archived, not in the
 # > Library, and idle past the threshold. Commented out = never delete.
 # session_retention = "90d"
+
+# ###########################################################################
+# Message hooks
+# ###########################################################################
+#
+# > A hook is a shell command jinn runs when a message a human typed is
+# > sent, before anything of it reaches the transcript. It can load skills,
+# > rewrite the message, or stop the send. Machine-written messages — bot
+# > wake-ups, subagent prompts, `POST /run`, `/send` — never run a hook.
+#
+# > Every entry with `event = "user_prompt_submit"` runs, in array order.
+# > Each runs as a child process in the session's working directory, with
+# > `JINN_SESSION_ID` and `JINN_PORT` exported, and receives one JSON object
+# > on stdin:
+# >
+# >   {"hook_event_name": "UserPromptSubmit", "prompt": "<the message>",
+# >    "session_id": "<id>", "cwd": "<dir>", "skills": [{"name": ..., "description": ...}]}
+#
+# > Exit 0 with a JSON object on stdout is the reply; empty or non-JSON stdout
+# > means proceed unchanged. Exit 2 stops the send, with stderr as the reason.
+# > Any other exit, a signal, or `timeout_secs` elapsing also stops the send.
+# >
+# > Reply keys:
+# >
+# >   {"continue": false, "reason": "..."}       stop the send
+# >   {"load_skills": ["name", ...]}             load skills, as the `skill` tool does
+# >   {"replace_text": "..."}                    send this text instead of the message
+#
+# > `timeout_secs` defaults to 30; `0` disables it. The jinn-usage skill's
+# > hooks reference has the full contract and a worked Luau script.
+#
+# Uncomment below to activate.
+# [[hooks]]
+# event = "user_prompt_submit"
+# command = "jinn luau run ~/.config/jinn/hooks/choose-skills.luau"
+# timeout_secs = 30
