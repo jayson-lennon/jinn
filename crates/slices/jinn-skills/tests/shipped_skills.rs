@@ -25,10 +25,10 @@ macro_rules! shipped {
 fn shipped_description(skill: &str) -> String {
     let content = match skill {
         "jinn-usage" => shipped!("jinn-usage"),
-        "applets" => shipped!("applets"),
-        "canvas" => shipped!("canvas"),
-        "micro-task-loop" => shipped!("micro-task-loop"),
-        "workflows" => shipped!("workflows"),
+        "jinn-applets" => shipped!("jinn-applets"),
+        "jinn-canvas" => shipped!("jinn-canvas"),
+        "jinn-task-loop" => shipped!("jinn-task-loop"),
+        "jinn-workflows" => shipped!("jinn-workflows"),
         other => panic!("no shipped skill {other:?}"),
     };
     let frontmatter =
@@ -40,10 +40,10 @@ fn shipped_description(skill: &str) -> String {
 
 #[rstest::rstest]
 #[case("jinn-usage")]
-#[case("applets")]
-#[case("canvas")]
-#[case("micro-task-loop")]
-#[case("workflows")]
+#[case("jinn-applets")]
+#[case("jinn-canvas")]
+#[case("jinn-task-loop")]
+#[case("jinn-workflows")]
 fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
     // Given a shipped skill's description.
     let description = shipped_description(skill);
@@ -60,10 +60,10 @@ fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
 
 #[rstest::rstest]
 #[case("jinn-usage")]
-#[case("applets")]
-#[case("canvas")]
-#[case("micro-task-loop")]
-#[case("workflows")]
+#[case("jinn-applets")]
+#[case("jinn-canvas")]
+#[case("jinn-task-loop")]
+#[case("jinn-workflows")]
 fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
     // Given a shipped skill's description.
     let description = shipped_description(skill);

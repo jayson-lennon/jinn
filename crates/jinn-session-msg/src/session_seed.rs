@@ -128,7 +128,7 @@ mod tests {
 
         // Then exactly that skill is withheld.
         assert!(!permits(seed.skill_filter.as_ref(), "phased-task-loop"));
-        assert!(permits(seed.skill_filter.as_ref(), "micro-task-loop"));
+        assert!(permits(seed.skill_filter.as_ref(), "jinn-task-loop"));
     }
 
     #[rstest::rstest]
@@ -172,7 +172,7 @@ mod tests {
         // Given a layer configuring each section differently.
         let config = layer(
             "[tools.tool_filter]\nmode = \"deny\"\nnames = [\"bash\"]\n\
-             [skills.skill_filter]\nmode = \"deny\"\nnames = [\"micro-task-loop\"]\n\
+             [skills.skill_filter]\nmode = \"deny\"\nnames = [\"jinn-task-loop\"]\n\
              [mcp.gamma]\nauto_enable = true\nurl = \"http://localhost:3\"\n",
         );
 
@@ -181,7 +181,7 @@ mod tests {
 
         // Then each section's value lands in its own field.
         assert!(!permits(seed.tool_filter.as_ref(), "bash"));
-        assert!(!permits(seed.skill_filter.as_ref(), "micro-task-loop"));
+        assert!(!permits(seed.skill_filter.as_ref(), "jinn-task-loop"));
         assert!(seed.enabled_mcp.contains("gamma"));
         assert!(seed.has_auto_enabled_mcp());
     }

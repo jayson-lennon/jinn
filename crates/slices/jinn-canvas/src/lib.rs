@@ -19,8 +19,8 @@
 //! - [`canvas_actor`] — the serving actor and the tool-facing handle.
 //! - [`status`] — the dashboard row's status strings.
 //!
-//! The artifact skeleton ships inside the canvas skill
-//! (`skills/canvas/references/artifact-template.md`), not here: the
+//! The artifact skeleton ships inside the jinn-canvas skill
+//! (`skills/jinn-canvas/references/artifact-template.md`), not here: the
 //! template is a file the agent reads, not a binary constant.
 
 pub mod canvas_actor;

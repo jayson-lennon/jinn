@@ -128,7 +128,7 @@ impl Bundled {
     }
 
     /// The path relative to the `res/` root — the manifest's key form and
-    /// the reconciler's expected-path form (e.g. `skills/canvas/SKILL.md`).
+    /// the reconciler's expected-path form (e.g. `skills/jinn-canvas/SKILL.md`).
     pub(crate) fn res_relative(&self) -> Result<MarkedPathBuf<Relative>, PathError> {
         MarkedPathBuf::<Relative>::new(self.kind.dir_name())?.join(&self.relative)
     }
@@ -498,20 +498,20 @@ mod tests {
         let catalogue = bundled_catalogue().expect("derive catalogue");
         let skill_texts = catalogue
             .iter()
-            .filter(|b| b.kind == Kind::Skill && b.relative.as_path().starts_with("canvas/"))
+            .filter(|b| b.kind == Kind::Skill && b.relative.as_path().starts_with("jinn-canvas/"))
             .filter_map(|b| {
                 RESOURCES
                     .get_file(format!("skills/{}", b.relative))
                     .map(|f| String::from_utf8_lossy(f.contents()).into_owned())
             })
             .collect::<Vec<_>>();
-        assert!(!skill_texts.is_empty(), "canvas skill must ship");
+        assert!(!skill_texts.is_empty(), "jinn-canvas skill must ship");
         let mut texts = skill_texts;
         // The artifact skeleton is now itself a shipped skill reference:
         // scan it with the rest of the skill tree.
         texts.push(
             RESOURCES
-                .get_file("skills/canvas/references/artifact-template.md")
+                .get_file("skills/jinn-canvas/references/artifact-template.md")
                 .map(|f| String::from_utf8_lossy(f.contents()).into_owned())
                 .expect("the canvas artifact template ships as a skill reference"),
         );

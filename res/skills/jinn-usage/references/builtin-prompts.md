@@ -250,7 +250,7 @@ The short version:
   working, including one running entirely on its own.
 - `#plan` + `#approve-plan`: you know how it should be built. More question
   rounds, and the implementation follows your decisions. Implement with the
-  `micro-task-loop`; name the skill in the same message.
+  `jinn-task-loop`; name the skill in the same message.
 - `autodev`: fully hands-off orchestration of many issues at once (see
   `workflows.md`).
 - `#gap-analysis`: optional last step for any of them, an

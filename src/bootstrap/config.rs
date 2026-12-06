@@ -242,6 +242,9 @@ fn reconcile_bundled_resources() {
             jinn_install::ReconcileAction::DeletedObsolete(_) => {
                 tracing::info!(%path, "obsolete bundled resource deleted");
             }
+            jinn_install::ReconcileAction::RemovedEmptyDir(_) => {
+                tracing::info!(%path, "emptied skill directory removed");
+            }
         }
     }
     tracing::info!(
@@ -252,6 +255,7 @@ fn reconcile_bundled_resources() {
         kept_user_edited = counts.kept_user_edited,
         deleted_obsolete = counts.deleted_obsolete,
         kept_orphan = counts.kept_orphan,
+        removed_empty_dirs = counts.removed_empty_dirs,
         "bundled-resource reconcile complete"
     );
 }

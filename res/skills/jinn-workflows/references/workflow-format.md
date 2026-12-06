@@ -1,7 +1,7 @@
 # Workflow format — the full spec (sequential architecture)
 
 Everything a sequential workflow directory may contain, and every
-convention the workflows skill applies when running one. Also covers the
+convention the jinn-workflows skill applies when running one. Also covers the
 authoring dialogue: how a workflow gets built with the user before
 anything lands on disk. Sketches here are shapes to copy; the shipped
 worked example is `res/workflows/autodev/` — but note it is

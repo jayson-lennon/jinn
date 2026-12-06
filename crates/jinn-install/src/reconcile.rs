@@ -11,7 +11,11 @@
 //! - a file matching no manifest entry is **user-owned**: never written,
 //!   never deleted, and no longer tracked;
 //! - a tracked file the binary no longer ships is deleted when it still
-//!   matches what jinn wrote, and kept (untracked) when it does not.
+//!   matches what jinn wrote, and kept (untracked) when it does not;
+//! - a skill directory left empty by those deletions is removed too, so a
+//!   renamed or withdrawn skill does not survive as an empty shell a skill
+//!   scan still lists. Only an empty directory beneath the skills root is
+//!   ever taken; a directory holding anything is the user's.
 //!
 //! The manifest is write-side bookkeeping only: no resource loader consults
 //! it, and every byte this module touches comes from the real filesystem.
@@ -85,6 +89,9 @@ pub enum ReconcileAction {
     /// A tracked file the binary no longer ships no longer matches what
     /// jinn wrote; it was kept and forgotten.
     KeptOrphan(MarkedPathBuf<Absolute>),
+    /// A skill directory emptied by obsolete-file deletions was removed.
+    /// Only an empty directory beneath the skills root is ever taken.
+    RemovedEmptyDir(MarkedPathBuf<Absolute>),
 }
 
 impl ReconcileAction {
@@ -99,7 +106,8 @@ impl ReconcileAction {
             | Self::Reclaimed(path)
             | Self::KeptUserEdited(path)
             | Self::DeletedObsolete(path)
-            | Self::KeptOrphan(path) => path,
+            | Self::KeptOrphan(path)
+            | Self::RemovedEmptyDir(path) => path,
         }
     }
 }
@@ -131,6 +139,7 @@ impl ReconcileReport {
                 ReconcileAction::KeptUserEdited(_) => counts.kept_user_edited += 1,
                 ReconcileAction::DeletedObsolete(_) => counts.deleted_obsolete += 1,
                 ReconcileAction::KeptOrphan(_) => counts.kept_orphan += 1,
+                ReconcileAction::RemovedEmptyDir(_) => counts.removed_empty_dirs += 1,
             }
         }
         counts
@@ -156,6 +165,8 @@ pub struct ReconcileCounts {
     pub deleted_obsolete: u32,
     /// Tracked unshipped copies kept (modified after jinn wrote them).
     pub kept_orphan: u32,
+    /// Skill directories removed after the reaping of their files left them empty.
+    pub removed_empty_dirs: u32,
 }
 
 /// The on-disk manifest document: `version = 1` plus one `[[file]]` table
@@ -248,6 +259,8 @@ pub fn reconcile(
         }
     }
 
+    actions.extend(prune_emptied_skill_dirs(destinations, &actions));
+
     if let Err(error) = write_manifest_atomic(manifest_path, &next_manifest) {
         warnings.push(format!(
             "failed to persist the bundled-files manifest at {manifest_path}: {error}"
@@ -308,6 +321,8 @@ pub fn restore_builtins(
             next_manifest.insert(key.clone(), recorded.clone());
         }
     }
+
+    actions.extend(prune_emptied_skill_dirs(destinations, &actions));
 
     write_manifest_atomic(manifest_path, &next_manifest).map_err(|error| {
         Report::new(ReconcileError)
@@ -511,6 +526,45 @@ fn reap_unshipped_entry(
             )),
         ),
     }
+}
+
+/// Removes every skill directory this pass has just emptied.
+///
+/// A [`ReconcileAction::DeletedObsolete`] names a file jinn deleted. The
+/// directory holding it is a candidate: when nothing else is in there, it is
+/// now an empty shell a skill scan still lists, so it goes too. Candidates
+/// are visited deepest first, so a skill's emptied `references/` folder is
+/// gone before the skill directory itself is judged, and a withdrawn or
+/// renamed skill leaves neither level behind.
+///
+/// Only a directory strictly beneath the skills root is ever a candidate: the
+/// workflows root is the user's own tree, and an emptied workflow directory
+/// is theirs to keep. [`std::fs::remove_dir`] refuses a non-empty directory,
+/// so one holding a user's file — edited or never tracked — survives by
+/// construction. A removal that fails for any other reason is skipped
+/// silently: the prune is cosmetic, and the next launch retries it.
+fn prune_emptied_skill_dirs(
+    destinations: &Destinations,
+    actions: &[ReconcileAction],
+) -> Vec<ReconcileAction> {
+    let skills_root = destinations.skills();
+    let mut candidates = actions
+        .iter()
+        .filter_map(|action| match action {
+            ReconcileAction::DeletedObsolete(path) => path.parent().map(|parent| parent.to_owned()),
+            _ => None,
+        })
+        .filter(|parent| {
+            let parent = parent.as_path();
+            parent.starts_with(skills_root.as_path()) && parent != skills_root.as_path()
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|dir| std::cmp::Reverse(dir.as_path().components().count()));
+    candidates
+        .into_iter()
+        .filter(|dir| std::fs::remove_dir(dir).is_ok())
+        .map(ReconcileAction::RemovedEmptyDir)
+        .collect()
 }
 
 /// Resolves a `res/`-relative path to its destination under `destinations`.
@@ -786,6 +840,22 @@ mod tests {
             std::fs::write(path, bytes).unwrap();
         }
 
+        /// Whether a `res/`-relative directory exists on disk (a file at the
+        /// same path does not count).
+        fn dir_exists(&self, res_relative: &str) -> bool {
+            self.disk_path(res_relative).as_path().is_dir()
+        }
+
+        /// The names of the skill directories directly under the skills root.
+        fn skill_dir_names(&self) -> Vec<String> {
+            std::fs::read_dir(self.skills_root.as_path())
+                .unwrap()
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        }
+
         /// Reads a fixture path back from disk.
         fn read_disk(&self, res_relative: &str) -> Vec<u8> {
             std::fs::read(self.disk_path(res_relative)).unwrap()
@@ -805,6 +875,31 @@ mod tests {
                 .into_iter()
                 .map(|entry| (entry.path, entry.sha256))
                 .collect()
+        }
+
+        /// The manifest on disk as raw pairs, or empty when none exists yet.
+        fn manifest_on_disk_if_any(&self) -> Vec<(String, String)> {
+            if !self.manifest_path.exists() {
+                return Vec::new();
+            }
+            self.manifest_on_disk().into_iter().collect()
+        }
+
+        /// Writes a manifest of raw (path, hash) pairs, keys spelled as production does.
+        fn write_manifest(&self, entries: &[(String, String)]) {
+            let document = ManifestDocument {
+                version: MANIFEST_VERSION,
+                files: entries
+                    .iter()
+                    .map(|(path, hash)| ManifestEntry {
+                        path: path.clone(),
+                        sha256: hash.clone(),
+                    })
+                    .collect(),
+            };
+            let serialized = toml::to_string(&document).unwrap();
+            std::fs::create_dir_all(self.manifest_path.parent().unwrap()).unwrap();
+            std::fs::write(&self.manifest_path, serialized).unwrap();
         }
 
         /// Crafts a manifest on disk from raw (path, hash) pairs, spelling
@@ -1070,6 +1165,141 @@ mod tests {
         );
         let manifest = fixture.manifest_on_disk();
         assert!(!manifest.contains_key(&key("themes/gone.toml")));
+    }
+
+    // ---- Emptied skill directories --------------------------------------
+
+    /// An expected set holding only the `alpha` theme: nothing ships under
+    /// `skills/`, so every seeded skill file is an unshipped entry.
+    fn expected_themes_only() -> Vec<ExpectedFile<'static>> {
+        vec![ExpectedFile {
+            path: MarkedPathBuf::<Relative>::new("themes/alpha.toml").expect("relative path"),
+            bytes: ALPHA_V2,
+        }]
+    }
+
+    /// Seeds a manifest entry for a skill file and writes its bytes to disk,
+    /// the state a previous binary leaves behind.
+    fn seed_owned_skill(fixture: &Fixture, res_relative: &str, bytes: &[u8]) {
+        fixture.seed_disk(res_relative, bytes);
+        let mut entries = fixture.manifest_on_disk_if_any();
+        entries.push((key(res_relative), hash_hex(bytes)));
+        fixture.write_manifest(&entries);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn emptied_skill_directory_is_removed_after_its_last_file_is_reaped() {
+        // Given a tracked skill whose every file the binary no longer ships.
+        let fixture = Fixture::fresh();
+        seed_owned_skill(&fixture, "skills/gone/SKILL.md", BETA_V1);
+        let expected = expected_themes_only();
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then the skill directory is gone along with its file.
+        assert!(!fixture.dir_exists("skills/gone"), "empty shell survives");
+        assert_eq!(report.counts().removed_empty_dirs, 1);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn nested_reference_folder_of_an_emptied_skill_is_removed_with_it() {
+        // Given a tracked skill shipping a file in a nested `references/`.
+        let fixture = Fixture::fresh();
+        seed_owned_skill(&fixture, "skills/gone/SKILL.md", BETA_V1);
+        seed_owned_skill(&fixture, "skills/gone/references/notes.md", ALPHA_V1);
+        let expected = expected_themes_only();
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then both levels are gone: the reference folder and the skill dir.
+        assert!(!fixture.dir_exists("skills/gone"), "nested shell survives");
+        assert_eq!(report.counts().removed_empty_dirs, 2);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn skill_directory_holding_a_user_edited_file_survives_the_reap() {
+        // Given a tracked skill whose one file was edited after jinn wrote it.
+        let fixture = Fixture::fresh();
+        fixture.seed_disk("skills/gone/SKILL.md", b"the user kept this");
+        fixture.craft_manifest(&[("skills/gone/SKILL.md", &hash_hex(BETA_V1))]);
+        let expected = expected_themes_only();
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then the directory survives, because the file did.
+        assert!(fixture.dir_exists("skills/gone"));
+        assert_eq!(report.counts().removed_empty_dirs, 0);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn skill_directory_holding_an_untracked_file_survives_the_reap() {
+        // Given a tracked skill file plus a sibling the manifest never knew.
+        let fixture = Fixture::fresh();
+        seed_owned_skill(&fixture, "skills/gone/SKILL.md", BETA_V1);
+        fixture.seed_disk("skills/gone/my-notes.md", b"written by hand");
+        let expected = expected_themes_only();
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then the tracked file is reaped and the directory stays for the sibling.
+        assert!(!fixture.disk_exists("skills/gone/SKILL.md"));
+        assert!(fixture.dir_exists("skills/gone"));
+        assert_eq!(report.counts().removed_empty_dirs, 0);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn emptied_directory_under_another_root_is_left_in_place() {
+        // Given a tracked workflow file the binary no longer ships.
+        let fixture = Fixture::fresh();
+        seed_owned_skill(&fixture, "workflows/gone/workflow.md", ALPHA_V1);
+        let expected = expected_themes_only();
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then the file is reaped but the directory stays: the workflows
+        // root is the user's own tree.
+        assert!(!fixture.disk_exists("workflows/gone/workflow.md"));
+        assert!(fixture.dir_exists("workflows/gone"));
+        assert_eq!(report.counts().removed_empty_dirs, 0);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_renamed_skill_leaves_only_its_new_directory_behind() {
+        // Given an upgrade: the old directory is tracked and unshipped; the
+        // new one is shipped and absent.
+        let fixture = Fixture::fresh();
+        seed_owned_skill(&fixture, "skills/old/SKILL.md", BETA_V1);
+        let expected = vec![
+            ExpectedFile {
+                path: MarkedPathBuf::<Relative>::new("skills/new/SKILL.md").expect("relative path"),
+                bytes: BETA_V1,
+            },
+            ExpectedFile {
+                path: MarkedPathBuf::<Relative>::new("skills/beta/SKILL.md")
+                    .expect("relative path"),
+                bytes: BETA_V1,
+            },
+        ];
+
+        // When reconciling.
+        let report = fixture.reconcile_with(&expected);
+
+        // Then the skills root holds exactly the shipped directories.
+        let mut names = fixture.skill_dir_names();
+        names.sort();
+        assert_eq!(names, vec!["beta", "new"], "an old shell survived");
+        assert_eq!(report.counts().removed_empty_dirs, 1);
     }
 
     // ---- Idempotence and manifest meaning -------------------------------
