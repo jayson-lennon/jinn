@@ -1455,6 +1455,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The web UI rail's hydration spinner has no client-side timeout. BECAUSE: Server's flag is true, exits announce end, reconnect overlay and dashboard row report wedged stalls.
 - (webui2) Web UI session rail shows loaded sessions as a tree: forks, subagents, bots nest under parents in terminal sidebar's order. BECAUSE: one shared builder keeps the two surfaces from disagreeing about where a child belongs.
 - (webui2) Session rail labels subagent or bot sessions under title with kind line in kind's colour. BECAUSE: a machine-spawned session is a conversation the user did not type into.
+- (webui2) Light kind tokens are the web's own deepened inks. BECAUSE: a terminal yellow drawn for a black cell is 1.3:1 on the near-white page.
+- (webui2) Dark kind tokens are the terminal's values, byte for byte. BECAUSE: dark mode's kind contrast already clears the floor.
+- (webui2) Light `--automated` sits at a yellower hue than `--warn`. BECAUSE: both at the orange hue, an automated row reads as a warning.
+- (webui2) The canvas stylesheet's faint grey follows the web UI's `--fg-faint` pair. BECAUSE: a drifted faint grey makes canvas pages disagree with the web UI.
+- (webui2) The unit tier holds each light text token to 4.5:1 on every surface it is painted on. BECAUSE: the light palette's missed tokens were found by eye, not by a check.
 - (webui2) Session view labels subagent or bot session kind above composer as a bracketed label. BECAUSE: the page has no other place that says a session is machine-spawned.
 - (webui2) The session status bar sits under the title bar, showing the active session's persona left and context usage right. BECAUSE: the user asked for both facts on every session view.
 - (webui2) The web UI session status bar is not rendered while no session is active. BECAUSE: with no session there is nothing to describe.

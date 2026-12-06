@@ -22,7 +22,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.applet-rows .applet-row-disabled { color: var(--fg-faint); cursor: default; }
+.applet-rows .applet-row-disabled { color: var(--fg-faint); opacity: .62; cursor: default; }
 .applet-rows .applet-row-disabled:hover { background: transparent; }
 .applet-empty { padding: 12px; color: var(--fg-dim); }
 

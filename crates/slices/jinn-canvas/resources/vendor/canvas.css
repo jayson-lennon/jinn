@@ -7,7 +7,14 @@
  * by artifact-local CSS.
  *
  * The two palettes are the web UI's own: sonokai for dark, one-light for
- * light. Every colour token is a registered property holding one
+ * light. What this file carries of them is the page's surfaces and its text
+ * tokens — the greys, the accent, the error, success, and warning inks, and
+ * the border — read from the web UI's tokens.css, and kept equal to it by a
+ * test. It does not carry the web UI's session-kind or unread-mark tokens:
+ * a canvas page has no session row. The chart series below are the one
+ * place the two files differ on purpose: a series is a line or a bar, not
+ * text, so it keeps the brighter ink the text floor does not allow.
+ * Every colour token is a registered property holding one
  * light-dark() pair, so the page's theme is decided by one attribute on the
  * root element and nothing else:
  *
@@ -60,13 +67,13 @@
 @property --jinn-fg-muted {
   syntax: "<color>";
   inherits: true;
-  initial-value: #696c77;
+  initial-value: #5f6270;
 }
 
 @property --jinn-fg-faint {
   syntax: "<color>";
   inherits: true;
-  initial-value: #a0a1a7;
+  initial-value: #6b6d76;
 }
 
 @property --jinn-border {
@@ -78,7 +85,7 @@
 @property --jinn-accent {
   syntax: "<color>";
   inherits: true;
-  initial-value: #4361ee;
+  initial-value: #3451dd;
 }
 
 @property --jinn-on-accent {
@@ -90,19 +97,19 @@
 @property --jinn-danger {
   syntax: "<color>";
   inherits: true;
-  initial-value: #ca1243;
+  initial-value: #c21040;
 }
 
 @property --jinn-ok {
   syntax: "<color>";
   inherits: true;
-  initial-value: #3d7a3c;
+  initial-value: #356d35;
 }
 
 @property --jinn-warn {
   syntax: "<color>";
   inherits: true;
-  initial-value: #986801;
+  initial-value: #875a00;
 }
 
 @property --jinn-chart-grid {
@@ -164,33 +171,38 @@
   --jinn-fg: light-dark(#494b53, #d3d3d9);
 
   /* secondary text */
-  --jinn-fg-muted: light-dark(#696c77, #9d9da5);
+  --jinn-fg-muted: light-dark(#5f6270, #9d9da5);
 
-  /* the least important text */
-  --jinn-fg-faint: light-dark(#a0a1a7, #7f7f89);
+  /* the least important text, at the web UI's readable floor */
+  --jinn-fg-faint: light-dark(#6b6d76, #7f7f89);
 
   /* a rule or a control's edge */
   --jinn-border: light-dark(#d3d3d3, #3e4149);
 
   /* the one accent */
-  --jinn-accent: light-dark(#4361ee, #c9acec);
+  --jinn-accent: light-dark(#3451dd, #c9acec);
 
   /* ink on an accent fill: white in light (the accent is deep), the page's ink in dark */
   --jinn-on-accent: light-dark(#ffffff, #24262c);
 
   /* an error or a negative value */
-  --jinn-danger: light-dark(#ca1243, #f28c9b);
+  --jinn-danger: light-dark(#c21040, #f28c9b);
 
   /* a success or a positive value */
-  --jinn-ok: light-dark(#3d7a3c, #aedda2);
+  --jinn-ok: light-dark(#356d35, #aedda2);
 
   /* a warning */
-  --jinn-warn: light-dark(#986801, #f0d090);
+  --jinn-warn: light-dark(#875a00, #f0d090);
 
   /* a chart's faint rule; the border value in each theme */
   --jinn-chart-grid: light-dark(#d3d3d3, #3e4149);
 
-  /* Categorical series, in order: one colour per series. */
+  /* Categorical series, in order: one colour per series. The first four are
+     the accent, error, success, and warning hues at one-light's own values,
+     which are NOT the text tokens' values: a series is a line or a bar, held
+     to the 3:1 graphical floor rather than the 4.5:1 text floor, so it keeps
+     the brighter ink. --jinn-chart-4 is the series colour; for warning text,
+     use --jinn-warn. */
   --jinn-chart-1: light-dark(#4361ee, #c9acec);
   --jinn-chart-2: light-dark(#ca1243, #f28c9b);
   --jinn-chart-3: light-dark(#3d7a3c, #aedda2);
