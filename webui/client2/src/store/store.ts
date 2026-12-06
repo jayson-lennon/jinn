@@ -19,7 +19,12 @@ import { loadLastSeen } from '../rail/last_seen';
 import type { PromptCompletion } from '../composer/prompts';
 import { clearPending } from './pending';
 import { applySessionMeta, applyTranscriptTail } from './snapshot';
-import { applyEntriesPage, applyEntryDelta, applyEntryUpsert } from '../transcript/transcript_entries';
+import {
+  applyEntriesPage,
+  applyEntryDelta,
+  applyEntryUpsert,
+  dropOptimisticFor,
+} from '../transcript/transcript_entries';
 import { applySessions, applyTitle } from '../rail/session_rows';
 import { applyDashMcpRows, applyDashPinRows, applyDashTasks, applySessionStats, clearJumpTarget } from '../dash/dash';
 import { applyCwdCheck, applySessionCwd, type CwdVerdictState } from '../cwd/cwd_state';
@@ -500,6 +505,16 @@ function applyFrame(store: ClientStore, msg: ServerMsg): void {
         s.promptTemplates = msg.templates;
         s.promptHighlight = null;
       });
+      return;
+    }
+    case 'hold_ended': {
+      // Only the viewed session's hold is this page's: another session's
+      // refusal must not land as a notice here. The placeholder goes first:
+      // when the hook refused the message, the reason is raised as the
+      // error frame is — a notice, not an entry.
+      if (!belongsToViewedSession(store, msg.session_id)) return;
+      dropOptimisticFor(store, msg);
+      if (msg.error !== null) applyError(store, { type: 'error', message: msg.error });
       return;
     }
     case 'error': {

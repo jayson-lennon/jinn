@@ -197,6 +197,9 @@ impl<'a> Ctx<'a> {
             token_cache: token_cache.map_or_default(|cell| cell.read().clone()),
             image_converter: self.image_converter.clone(),
             handoff_prompt: self.handoff_prompt.clone(),
+            // The production runner: a child process per hook entry,
+            // built around the shell resolved at launch.
+            hook_runner: None,
         }
     }
 }

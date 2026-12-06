@@ -584,6 +584,7 @@ pub(crate) async fn dispatch(
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user(run.prompt),
+            human_typed: false,
         })
         .await;
     (session_id, receiver)

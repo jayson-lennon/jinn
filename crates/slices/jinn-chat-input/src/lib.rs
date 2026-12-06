@@ -11,6 +11,8 @@ pub mod autocomplete;
 pub mod autocomplete_render;
 pub mod directory_lister_actor;
 pub mod element;
+#[cfg(test)]
+mod held_tests;
 pub mod intent;
 pub mod key_hook;
 #[cfg(test)]

@@ -518,6 +518,16 @@ pub struct ErrorBody {
     pub message: String,
 }
 
+/// A session's message hold is over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldEndedBody {
+    /// The session whose hold settled.
+    pub session_id: SessionId,
+    /// Why nothing was sent, when nothing was: a hook aborted the message,
+    /// or failed. `None` when the message went on to send.
+    pub error: Option<String>,
+}
+
 /// One row of the model picker.
 ///
 /// The model and provider names arrive split into matched and plain runs

@@ -293,10 +293,10 @@ pub(crate) use handlers::with_status_figure;
 #[cfg(test)]
 pub(crate) use handlers::{
     applets_rescanned, applets_serving_changed, archive_failed, context_override_changed,
-    elapsed_ms_since, flush, follow_active_session, library_membership_changed, mcp_runtime_stored,
-    model_cache_stored, phase_changed, picker_entries_loaded, pin_changed, prompt_templates_loaded,
-    provider_switched, reconcile, session_cwd_changed, sessions_changed, skills_loaded,
-    startup_hydration_finished, teardown_finished, teardown_started,
+    elapsed_ms_since, flush, follow_active_session, hold_ended, library_membership_changed,
+    mcp_runtime_stored, model_cache_stored, phase_changed, picker_entries_loaded, pin_changed,
+    prompt_templates_loaded, provider_switched, reconcile, session_cwd_changed, sessions_changed,
+    skills_loaded, startup_hydration_finished, teardown_finished, teardown_started,
 };
 
 /// The outbound actor.
@@ -610,6 +610,10 @@ pub(crate) fn spawn_with_mailbox(
             })
         })
         .handles::<OutboundFlushTick>()
+        // A settled message hold is the one fact of it a page needs: its
+        // placeholder stands in for the hold, and this tells it the hold
+        // is over — and, when nothing was sent, why.
+        .handles::<jinn_chat_input_msg::MessageHoldEnded>()
         .handles::<jinn_session_msg::SessionPhaseChanged>()
         .handles::<jinn_tools_msg::ToolUseStarted>()
         .handles::<jinn_tools_msg::ToolCallReceived>()

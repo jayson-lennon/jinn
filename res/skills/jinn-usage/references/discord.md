@@ -58,7 +58,10 @@ Run these in a thread the bot has bound to a session:
 
 Plain messages in a bound thread are forwarded to the session as user
 messages (split across replies when the text is long); users outside
-`authorized_users` get the same generic refusal.
+`authorized_users` get the same generic refusal. A `user_prompt_submit`
+hook runs for a message typed here as it does in the terminal
+(`hooks.md`); a hook that stops the send replies in the thread with the
+reason.
 
 ## Continuing a TUI session in Discord
 

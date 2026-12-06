@@ -540,6 +540,22 @@ async fn handle_bridge_event(data: &BotData, http: &Arc<serenity::Http>, event: 
                 tracing::warn!(error = %e, "thread lookup failed for archive result");
             }
         },
+        BridgeEvent::MessageHoldAborted { session_id, reason } => {
+            match resolve_thread(data, &session_id).await {
+                Ok(Some(channel_id)) => {
+                    let msg = format!("Message not sent: {reason}");
+                    if let Err(e) = post_message(http, channel_id, &msg).await {
+                        tracing::warn!(error = ?e, "failed to post the hook's refusal");
+                    }
+                }
+                Ok(None) => {
+                    tracing::debug!(%session_id, "no thread bound to session; dropping the hook's refusal");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "thread lookup failed for the hook's refusal");
+                }
+            }
+        }
     }
 }
 
@@ -714,11 +730,15 @@ async fn handle_inbound_message(
     match classify_inbound(true, phase) {
         InboundOutcome::UnboundNoOp => Ok(()),
         InboundOutcome::Enqueue => {
+            // A Discord message is a human typing, so the user_prompt_submit
+            // hooks run for it as they do for a message typed into the
+            // terminal or the web page.
             publish(
                 &data.bridge,
                 EnqueueUserMessage {
                     session_id: session_id.clone(),
                     entry: ChatEntry::user(msg.content.clone()),
+                    human_typed: true,
                 },
             );
             Ok(())

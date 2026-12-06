@@ -480,10 +480,10 @@ async fn enqueue(out: &OutboundHandle, text: String, images: Vec<ImageUploadBody
         session_id: session_id.clone(),
     })
     .await;
-    out.publish(EnqueueUserMessage {
+    out.publish(EnqueueUserMessage::human(
         session_id,
-        entry: ChatEntry::user_with_attachments(text, attachments),
-    })
+        ChatEntry::user_with_attachments(text, attachments),
+    ))
     .await;
     Reply::none()
 }

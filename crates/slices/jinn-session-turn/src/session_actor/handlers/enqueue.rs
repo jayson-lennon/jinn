@@ -129,6 +129,14 @@ impl SessionPersistenceActor {
         &self,
         payload: &EnqueueUserMessage,
     ) {
+        // The hook gate comes first: a human-typed message with a
+        // `user_prompt_submit` hook configured is held here, before any
+        // expansion, write, or mint — so abort and replace have nothing to
+        // undo. The hold's proceed re-enters this method unmarked.
+        if self.hold_for_hooks(payload).await {
+            return;
+        }
+
         // Expand `#token` templates and `@/abs/path` image references on the
         // entry before any dispatch logic. This must happen *before* the vision
         // capability gate so the gate sees real attachments — `@path` tokens are
@@ -764,6 +772,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("how did I do on the quiz"),
+                human_typed: false,
             })
             .await;
 
@@ -799,6 +808,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("what did I click"),
+                human_typed: false,
             })
             .await;
 
@@ -825,6 +835,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("plain words"),
+                human_typed: false,
             })
             .await;
 
@@ -852,6 +863,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("no canvas activity"),
+                human_typed: false,
             })
             .await;
 
@@ -882,6 +894,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("while you were streaming"),
+                human_typed: false,
             })
             .await;
 
@@ -942,6 +955,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("hello world"),
+                human_typed: false,
             })
             .await;
 
@@ -985,6 +999,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("hello world"),
+                human_typed: false,
             })
             .await;
 
@@ -1017,6 +1032,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("hello world"),
+                human_typed: false,
             })
             .await;
 
@@ -1044,6 +1060,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("My First Question"),
+                human_typed: false,
             })
             .await;
 
@@ -1070,6 +1087,7 @@ mod tests {
                     session_id.clone(),
                     "[Message from session abc]: stage finished",
                 ),
+                human_typed: false,
             })
             .await;
 
@@ -1095,6 +1113,7 @@ mod tests {
                     session_id.clone(),
                     "[Message from session abc]: stage finished",
                 ),
+                human_typed: false,
             })
             .await;
 
@@ -1119,6 +1138,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("the real first question"),
+                human_typed: false,
             })
             .await;
 
@@ -1146,6 +1166,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("queued msg"),
+                human_typed: false,
             })
             .await;
 
@@ -1175,6 +1196,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("test"),
+                human_typed: false,
             })
             .await;
 
@@ -1247,6 +1269,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("hello"),
+                human_typed: false,
             })
             .await;
 
@@ -1319,6 +1342,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1365,6 +1389,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1410,6 +1435,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1453,6 +1479,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("just a plain message"),
+                human_typed: false,
             })
             .await;
 
@@ -1588,6 +1615,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("describe @/nonexistent/whatever"),
+                human_typed: false,
             })
             .await;
 
@@ -1614,6 +1642,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(format!("describe {token}")),
+                human_typed: false,
             })
             .await;
 
@@ -1648,6 +1677,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(format!("see @{notes}")),
+                human_typed: false,
             })
             .await;
 
@@ -1680,6 +1710,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(format!("see {token}")),
+                human_typed: false,
             })
             .await;
 
@@ -1716,6 +1747,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(format!("see @{heic}")),
+                human_typed: false,
             })
             .await;
 
@@ -1759,6 +1791,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1810,6 +1843,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1849,6 +1883,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("see @/nope/a and @/nope/b"),
+                human_typed: false,
             })
             .await;
 
@@ -1892,6 +1927,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1930,6 +1966,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user(&display),
+                human_typed: false,
             })
             .await;
 
@@ -1959,6 +1996,7 @@ mod tests {
             .handle_enqueue_user_message(&EnqueueUserMessage {
                 session_id: session_id.clone(),
                 entry: ChatEntry::user("contact foo@bar.com"),
+                human_typed: false,
             })
             .await;
 

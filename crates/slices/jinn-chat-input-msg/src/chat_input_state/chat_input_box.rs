@@ -83,6 +83,19 @@ pub struct ChatInputBoxState {
     wrap_width: usize,
     /// Scroll offset: the first visual line index that is visible.
     scroll_offset: usize,
+    /// Set while a `user_prompt_submit` hook holds the message this box
+    /// just sent. The buffer keeps the sent text — so the box keeps its
+    /// height and the text wraps as it did — drawn dimmed with a marker
+    /// and no cursor; every key but `Esc` is a no-op. `Esc` cancels the
+    /// hold, and the composer comes back exactly as it was, cursor and all.
+    held: Option<HeldDraft>,
+}
+
+/// What a held box remembers so a cancel restores the draft.
+#[derive(Debug, Clone, Copy)]
+struct HeldDraft {
+    /// The cursor position, as a grapheme index, when the message was sent.
+    cursor_before: usize,
 }
 
 /// Cached word-wrap result. Refreshed eagerly by [`ChatInputBoxState`]
@@ -147,7 +160,53 @@ impl ChatInputBoxState {
             autocomplete: None,
             wrap_width: usize::MAX,
             scroll_offset: 0,
+            held: None,
         }
+    }
+
+    /// Whether a `user_prompt_submit` hook is holding this box's message.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Puts the box into its held state for the message `text` it just
+    /// sent. The buffer keeps the text; the cursor is remembered so a
+    /// cancel restores the draft as it was.
+    ///
+    /// A no-op when the box is already held: the second message queues
+    /// behind the first and does not replace what the box shows.
+    pub fn begin_hold(&mut self, text: &str) {
+        if self.held.is_some() {
+            return;
+        }
+        let cursor_before = self.cursor_pos;
+        let count = text.graphemes(true).count();
+        self.mutate_buffer(|buf| {
+            text.clone_into(buf);
+        });
+        self.cursor_pos = count;
+        self.desired_col = None;
+        self.autocomplete = None;
+        self.held = Some(HeldDraft { cursor_before });
+    }
+
+    /// Ends the held state and clears the box: the message went on to send.
+    pub fn end_hold(&mut self) {
+        self.held = None;
+        self.reset();
+    }
+
+    /// Ends the held state and restores the draft as it was before the
+    /// hold: the text stays, and the cursor returns to where the user left
+    /// it before the message was sent.
+    pub fn end_hold_restore(&mut self) {
+        let Some(HeldDraft { cursor_before }) = self.held.take() else {
+            return;
+        };
+        self.cursor_pos = cursor_before.min(self.grapheme_count());
+        self.desired_col = None;
+        self.scroll_offset = 0;
     }
 
     /// Single mutation seam for `input_buffer`.

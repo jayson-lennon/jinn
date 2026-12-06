@@ -81,6 +81,19 @@ pub enum BridgeEvent {
         /// The session that was archived.
         session_id: SessionId,
     },
+    /// A human-typed message's `user_prompt_submit` hook aborted it, so
+    /// nothing was sent.
+    ///
+    /// A held message gets no reply until its hold settles; this is the
+    /// reply an abort gets — the gateway posts the reason to the thread
+    /// bound to `session_id`. A hold that sent the message emits nothing:
+    /// the turn's own reply follows.
+    MessageHoldAborted {
+        /// The session whose message was aborted.
+        session_id: SessionId,
+        /// Why the hook refused it.
+        reason: String,
+    },
 }
 
 // ── to-thread (jinn → Discord) ─────────────────────────────────────
