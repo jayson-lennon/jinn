@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Add hook for user messages
+
 ## 2026-12-05 v1.40.1
 
 - Fixed decision model integration.
