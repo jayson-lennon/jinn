@@ -1,0 +1,473 @@
+//! The message hold: a human-typed message waits, outside history, while its
+//! `user_prompt_submit` hooks run.
+//!
+//! The gate is the first thing the enqueue path does. A marked message for
+//! which `jinn.toml` names a matching hook enters a hold instead of the
+//! transcript: nothing of it is written, no turn is minted, and the phase
+//! stays `Idle` — abort and replace then have nothing to undo. A later
+//! marked message queues behind the held one; an unmarked one takes today's
+//! path untouched.
+//!
+//! The child process is never awaited inside a handler. `begin_hold`
+//! snapshots what the hooks need, publishes `MessageHoldBegan`, and spawns
+//! a task that runs the entries and publishes `MessageHoldSettled` — a
+//! command back to this actor, whose handler applies the outcome and either
+//! re-enters the enqueue path (proceed, unmarked) or pushes the user entry
+//! and an `Error` (abort).
+
+pub mod reply;
+pub mod runner;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use jinn_chat_input_msg::{
+    ChatInputBoxState, EnqueueUserMessage, MessageHoldBegan, MessageHoldEnded,
+};
+use jinn_core_types::{ChatEntry, PinPosition, SessionId, ToolCallId};
+use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_kernel::protocol::{ChatEntryKind, ToolResultStatus};
+use jinn_skills_msg::SKILL_TOOL_NAME;
+use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use super::SessionPersistenceActor;
+
+pub use reply::{HookInputSkill, HookReply};
+pub use runner::{HookRun, HookRunRequest, HookRunner, ProcessHookRunner, SharedHookRunner};
+
+/// The message a hold kept, settled: what the hooks decided about it.
+///
+/// A command the spawned hook task publishes back to the session actor.
+/// Carries the hold's id, so the settle of a hold that was cancelled in the
+/// meantime is recognised as stale and ignored.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, trouper::schema::Command)]
+#[schema(description = "A session's message hold settled; apply the hooks' outcome.")]
+pub struct MessageHoldSettled {
+    /// The session whose hold settled.
+    pub session_id: SessionId,
+    /// The hold this settles, as it was begun.
+    pub hold_id: u64,
+    /// What the hooks left: the text to send and the skills to load first.
+    /// `Err` sends nothing.
+    pub outcome: Result<HoldProceed, HoldAbort>,
+}
+
+impl jinn_slices::BusMessage for MessageHoldSettled {}
+
+/// Why a settled hold sends nothing.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum HoldAbort {
+    /// A hook said no, or failed. The user entry and an `Error` entry land.
+    Error(String),
+}
+
+/// A hold that ended in a proceed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HoldProceed {
+    /// The message's text as the hooks left it.
+    pub text: String,
+    /// Skills to load before the message, in the order the hooks named them.
+    pub load_skills: Vec<String>,
+}
+
+/// One `[[hooks]]` entry as the runner reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HooksConfigEntry {
+    /// The shell command to run.
+    pub command: String,
+    /// How long it may run; `0` disables the limit.
+    pub timeout_secs: u64,
+}
+
+impl From<&jinn_preferences_config::HookConfig> for HooksConfigEntry {
+    fn from(hook: &jinn_preferences_config::HookConfig) -> Self {
+        Self {
+            command: hook.command.clone(),
+            timeout_secs: hook.timeout_secs,
+        }
+    }
+}
+
+/// One session's in-flight hold.
+struct Hold {
+    /// This hold's id; the settle must quote it.
+    id: u64,
+    /// The message, as typed.
+    message: EnqueueUserMessage,
+    /// Marked messages that arrived during the hold, hooked in order after.
+    queue: Vec<EnqueueUserMessage>,
+    /// Cancels the running child.
+    cancel: CancellationToken,
+}
+
+/// Every session's in-flight hold, keyed by session. Written only by the
+/// session actor; at most one hold per session at a time.
+#[derive(Default)]
+pub struct Holds {
+    holds: Mutex<HashMap<SessionId, Hold>>,
+}
+
+/// The next hold id, process-wide, so two actor instances in one test
+/// process never mint the same id for different holds.
+fn next_hold_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Holds {
+    /// Opens a hold for `message`, returning its id and cancel token.
+    fn open(&self, message: EnqueueUserMessage) -> (u64, CancellationToken) {
+        let id = next_hold_id();
+        let cancel = CancellationToken::new();
+        self.holds.lock().insert(
+            message.session_id.clone(),
+            Hold {
+                id,
+                message,
+                queue: Vec::new(),
+                cancel: cancel.clone(),
+            },
+        );
+        (id, cancel)
+    }
+
+    /// Whether `session_id` has a message on hold.
+    pub fn is_held(&self, session_id: &SessionId) -> bool {
+        self.holds.lock().contains_key(session_id)
+    }
+
+    /// Puts `message` behind the session's held message. No-op when the
+    /// session holds nothing.
+    fn push_behind(&self, message: EnqueueUserMessage) {
+        let mut holds = self.holds.lock();
+        if let Some(hold) = holds.get_mut(&message.session_id) {
+            hold.queue.push(message);
+        }
+    }
+
+    /// Cancels the session's hold and takes it, if any. A settle arriving
+    /// for it afterwards finds nothing and is ignored.
+    fn take_and_cancel(&self, session_id: &SessionId) -> Option<Hold> {
+        let hold = self.holds.lock().remove(session_id)?;
+        hold.cancel.cancel();
+        Some(hold)
+    }
+
+    /// Takes the session's hold when it is the one `hold_id` names.
+    fn take_current(&self, session_id: &SessionId, hold_id: u64) -> Option<Hold> {
+        let mut holds = self.holds.lock();
+        match holds.get(session_id).map(|hold| hold.id == hold_id) {
+            Some(true) => holds.remove(session_id),
+            _ => None,
+        }
+    }
+
+    /// The message a held session is holding, if any.
+    pub fn message(&self, session_id: &SessionId) -> Option<EnqueueUserMessage> {
+        self.holds
+            .lock()
+            .get(session_id)
+            .map(|hold| hold.message.clone())
+    }
+}
+
+impl SessionPersistenceActor {
+    /// The first thing the enqueue path does: hold a marked message whose
+    /// hooks are configured, and return `true` so the caller stops there.
+    ///
+    /// Returns `false` for an unmarked message, or when no hook matches, so
+    /// the caller continues on today's path. A marked message that arrives
+    /// while the session already holds one queues behind it.
+    pub(in crate::session_actor) async fn hold_for_hooks(&self, msg: &EnqueueUserMessage) -> bool {
+        let Some(hooks) = self.matching_hooks(msg) else {
+            return false;
+        };
+        if self.holds.is_held(&msg.session_id) {
+            tracing::debug!(
+                session_id = %msg.session_id,
+                "message hold: a second message queues behind the held one"
+            );
+            self.holds.push_behind(msg.clone());
+            return true;
+        }
+
+        // Snapshot everything the hooks need under one read, before the
+        // composer is touched.
+        let (cwd, skills) = {
+            let guard = self.state.read();
+            let session = guard.session.get(&msg.session_id);
+            let cwd = session.map_or_else(
+                || self.services.paths.home_dir().to_string(),
+                |session| session.cwd().to_string(),
+            );
+            let skills = session.map_or_else(Vec::new, |session| {
+                session
+                    .discovered_skills()
+                    .iter()
+                    .map(|skill| HookInputSkill {
+                        name: skill.name.clone(),
+                        description: skill.description.clone(),
+                    })
+                    .collect()
+            });
+            (cwd, skills)
+        };
+        let (hold_id, cancel) = self.holds.open(msg.clone());
+        let prompt = user_display_text(&msg.entry).unwrap_or_default();
+        tracing::debug!(
+            session_id = %msg.session_id,
+            hooks = hooks.len(),
+            "message hold: hold started"
+        );
+
+        // The held presentation: the composer keeps the text, dimmed, until
+        // the hold ends.
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(&msg.session_id);
+            session.update_input(|input| input.begin_hold(&prompt));
+        });
+
+        self.publish(MessageHoldBegan {
+            session_id: msg.session_id.clone(),
+        })
+        .await;
+
+        // The run happens on a spawned task: this handler body never awaits
+        // a child, and the actor's mailbox keeps draining stream tokens.
+        let runner = self.hook_runner.clone();
+        let bus = self.bus().clone();
+        let session_id = msg.session_id.clone();
+        let remote_port = self.services.remote_port.get().copied();
+        let hooks: Vec<HooksConfigEntry> = hooks;
+        tokio::spawn(async move {
+            let outcome = runner::run_entries(
+                runner.as_ref(),
+                &hooks,
+                &prompt,
+                &session_id,
+                &cwd,
+                skills,
+                remote_port,
+                &cancel,
+            )
+            .await;
+            let outcome = match outcome {
+                Ok((text, load_skills)) => Ok(HoldProceed { text, load_skills }),
+                Err(reason) => Err(HoldAbort::Error(reason)),
+            };
+            bus.publish(MessageHoldSettled {
+                session_id,
+                hold_id,
+                outcome,
+            })
+            .await;
+        });
+        true
+    }
+
+    /// The hooks a message runs, or `None` when it runs none.
+    fn matching_hooks(&self, msg: &EnqueueUserMessage) -> Option<Vec<HooksConfigEntry>> {
+        if !msg.human_typed {
+            return None;
+        }
+        let hooks: Vec<HooksConfigEntry> =
+            jinn_preferences_config::schemas::hooks::user_prompt_submit_hooks(
+                &self.services.config,
+            )
+            .iter()
+            .map(HooksConfigEntry::from)
+            .collect();
+        (!hooks.is_empty()).then_some(hooks)
+    }
+
+    /// `MessageHoldSettled`: apply the hooks' outcome to the held message.
+    pub(in crate::session_actor) async fn on_message_hold_settled(
+        &self,
+        settled: &MessageHoldSettled,
+    ) {
+        let Some(hold) = self
+            .holds
+            .take_current(&settled.session_id, settled.hold_id)
+        else {
+            tracing::debug!(
+                session_id = %settled.session_id,
+                "message hold: settle for a hold that is gone; ignoring"
+            );
+            return;
+        };
+        // Both outcomes clear the composer themselves (the message went on,
+        // or landed in history with an error).
+        let error = match &settled.outcome {
+            Ok(proceed) => {
+                self.proceed_held(&hold.message, proceed).await;
+                None
+            }
+            Err(HoldAbort::Error(reason)) => {
+                self.abort_held_message(&hold.message, reason).await;
+                Some(reason.clone())
+            }
+        };
+        self.finish_hold(&settled.session_id, error, hold.queue, true)
+            .await;
+    }
+
+    /// `CancelMessageHold`: kill the child, send nothing, push nothing, and
+    /// give the message back to the composer as it was.
+    pub(in crate::session_actor) async fn on_cancel_message_hold(&self, session_id: &SessionId) {
+        let Some(hold) = self.holds.take_and_cancel(session_id) else {
+            return;
+        };
+        tracing::debug!(
+            session_id = %session_id,
+            "message hold: cancelled"
+        );
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.update_input(ChatInputBoxState::end_hold_restore);
+        });
+        // The composer already holds the restored draft; only a queued
+        // message may take it over.
+        self.finish_hold(session_id, None, hold.queue, true).await;
+    }
+
+    /// Ends the composer's held state and publishes the fact; a queued
+    /// marked message then begins its own hold.
+    async fn finish_hold(
+        &self,
+        session_id: &SessionId,
+        error: Option<String>,
+        queue: Vec<EnqueueUserMessage>,
+        composer_settled: bool,
+    ) {
+        // Clear the composer unless an outcome already settled it (the
+        // message went on, or a cancel restored the draft), and no queued
+        // message is about to take it over with its own hold.
+        if !composer_settled && queue.is_empty() {
+            self.state.with_session(|view| {
+                let session = view.session.map().get_or_create(session_id);
+                session.update_input(ChatInputBoxState::end_hold);
+            });
+        }
+        tracing::debug!(session_id = %session_id, "message hold: released");
+        self.publish(MessageHoldEnded {
+            session_id: session_id.clone(),
+            error,
+        })
+        .await;
+        for message in queue {
+            self.hold_for_hooks(&message).await;
+        }
+    }
+
+    /// A proceed: load the skills, then send the message — as amended —
+    /// through today's path, with the mark off so nothing re-hooks it.
+    async fn proceed_held(&self, message: &EnqueueUserMessage, proceed: &HoldProceed) {
+        let mut entry = message.entry.clone();
+        if let ChatEntryKind::User {
+            display, expanded, ..
+        } = &mut entry.kind
+        {
+            // `display` is the text the push re-expands from; `expanded`
+            // follows so the entry is coherent before that.
+            display.clone_from(&proceed.text);
+            expanded.clone_from(&proceed.text);
+        }
+        let session_id = message.session_id.clone();
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(&session_id);
+            session.update_input(ChatInputBoxState::end_hold);
+        });
+        for name in &proceed.load_skills {
+            if let Err(reason) = self.load_skill_into_history(&session_id, name).await {
+                self.abort_held_message(message, &reason).await;
+                return;
+            }
+        }
+        self.handle_enqueue_user_message(&EnqueueUserMessage {
+            session_id,
+            entry,
+            human_typed: false,
+        })
+        .await;
+    }
+
+    /// An abort: the user entry followed by an `Error` entry — the shape
+    /// the attachment gate produces. The session stays `Idle`.
+    async fn abort_held_message(&self, message: &EnqueueUserMessage, reason: &str) {
+        let session_id = message.session_id.clone();
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(&session_id);
+            session.update_input(ChatInputBoxState::end_hold);
+            session.push_entry(message.entry.clone());
+            session.push_entry(ChatEntry::error(reason));
+        });
+        super::helpers::emit_history_appended(self.bus(), &session_id).await;
+        self.save_active_session(&session_id).await;
+    }
+
+    /// Loads a skill the way the `skill` tool does: a `skill` tool call
+    /// and its pinned result, landing in history before the message.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the session has not discovered the skill or
+    /// its filter withholds it; the caller aborts the send with it.
+    async fn load_skill_into_history(
+        &self,
+        session_id: &SessionId,
+        name: &str,
+    ) -> Result<(), String> {
+        let skill = {
+            let guard = self.state.read();
+            let Some(session) = guard.session.get(session_id) else {
+                return Err(format!("cannot load skill '{name}': session not found"));
+            };
+            if !session.is_skill_enabled(name) {
+                return Err(format!(
+                    "skill '{name}' is withheld by this session's filter"
+                ));
+            }
+            session
+                .discovered_skills()
+                .iter()
+                .find(|skill| skill.name == name)
+                .cloned()
+                .ok_or_else(|| format!("skill '{name}' was not discovered for this session"))?
+        };
+        let call_id = ToolCallId::from(format!("hook_skill_{}", skill.name));
+        let result = jinn_tools::skill::load_skill_result(&call_id, SKILL_TOOL_NAME, &skill)
+            .await
+            .map_err(|report| report.to_string())?;
+
+        let call = ChatEntry::tool_call(
+            call_id.clone(),
+            SKILL_TOOL_NAME,
+            serde_json::json!({ "name": skill.name }).to_string(),
+        );
+        let mut result_entry = ChatEntry::tool_result(
+            call_id,
+            SKILL_TOOL_NAME,
+            result.content,
+            ToolResultStatus::Success,
+        );
+        result_entry.pin_position = Some(PinPosition::Relative);
+
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.push_entry(call);
+            session.push_entry(result_entry);
+        });
+        Ok(())
+    }
+}
+
+/// The display text of a user entry, if it is one.
+fn user_display_text(entry: &ChatEntry) -> Option<String> {
+    match &entry.kind {
+        ChatEntryKind::User { display, .. } => Some(display.clone()),
+        _ => None,
+    }
+}

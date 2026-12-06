@@ -107,6 +107,7 @@ async fn pipeline(scripted: Vec<ScriptedResponse>) -> Pipeline {
             token_cache: HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::unavailable(),
             handoff_prompt: String::new(),
+            hook_runner: None,
         },
     );
     StuckLoopWatchdogActor::spawn(
@@ -146,6 +147,7 @@ async fn start_turn(pipeline: &Pipeline, text: &str) {
         .publish(EnqueueUserMessage {
             session_id: pipeline.session_id.clone(),
             entry: jinn_core_types::ChatEntry::user(text),
+            human_typed: false,
         })
         .await;
 }

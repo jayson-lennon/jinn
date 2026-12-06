@@ -56,6 +56,7 @@ impl HeadlessApp {
             .send(Bridge::publish_closure(EnqueueUserMessage {
                 session_id,
                 entry: ChatEntry::user(message.to_owned()),
+                human_typed: false,
             }))
             .change_context(HeadlessError)
             .attach("failed to send chat command")

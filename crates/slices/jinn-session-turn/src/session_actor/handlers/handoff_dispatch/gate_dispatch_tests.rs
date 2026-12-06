@@ -48,6 +48,10 @@ async fn handoff_actor(
         token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
         image_converter: crate::session_actor::helpers::test_image_converter(),
         handoff_prompt: "recap prompt".to_owned(),
+        holds: crate::session_actor::hooks::Holds::default(),
+        hook_runner: std::sync::Arc::new(crate::session_actor::hooks::ProcessHookRunner::new(
+            "bash".to_owned(),
+        )),
     };
     (actor, audit)
 }

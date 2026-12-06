@@ -7,6 +7,7 @@
   - Every other light text colour now clears 4.5:1 on every surface it is drawn on, including hovered rows and the active step: the secondary and faint greys, the accent, the error, the success, and the warning. Disabled controls stay visibly fainter.
   - Canvas pages follow the web UI's surface and text colours in both themes; chart series keep their brighter inks, since a line is not text.
   - A unit test now holds the light text colours to that floor, keeps dark mode's values pinned, and keeps the canvas stylesheet in step with the web UI's.
+- Add hook for user messages
 
 ## 2026-12-05 v1.40.1
 

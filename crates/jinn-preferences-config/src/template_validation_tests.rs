@@ -167,6 +167,7 @@ const OWNED_KEYS: &[&str] = &[
     "webui",
     "dictation",
     // Read on demand (`ConfigList`).
+    "hooks",
     "session_lifecycle",
     "project",
     "bot",

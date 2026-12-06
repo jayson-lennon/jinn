@@ -196,6 +196,7 @@ async fn publish_delivery(
             bus.publish(EnqueueUserMessage {
                 session_id: target_id.clone(),
                 entry,
+                human_typed: false,
             })
             .await;
             succeeded(
@@ -207,6 +208,7 @@ async fn publish_delivery(
             bus.publish(EnqueueUserMessage {
                 session_id: target_id.clone(),
                 entry,
+                human_typed: false,
             })
             .await;
             succeeded(
@@ -221,6 +223,7 @@ async fn publish_delivery(
             bus.publish(EnqueueUserMessage {
                 session_id: target_id.clone(),
                 entry,
+                human_typed: false,
             })
             .await;
             succeeded(

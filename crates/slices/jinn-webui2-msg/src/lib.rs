@@ -19,7 +19,7 @@ pub use payload::{
     AppletRowBody, AppletRowsBody, ContextUsageBody, CwdBody, CwdCheckBody, CwdVerdict,
     DashMcpRowBody, DashMcpRowsBody, DashPinRowBody, DashPinRowsBody, DashTaskPhaseBody,
     DashTaskRowBody, DashTasksBody, DeltaField, DetailSortBody, DetailViewBody, EntriesPageBody,
-    EntryDeltaBody, EntryEnvelope, EntryUpsertBody, ErrorBody, ImageUploadBody,
+    EntryDeltaBody, EntryEnvelope, EntryUpsertBody, ErrorBody, HoldEndedBody, ImageUploadBody,
     LifecycleOptionBody, MarketDetailBody, MarketDirBody, MarketEndpointBody, MarketMixBody,
     MarketRowBody, MarketRowsBody, MarketSortBody, MarketStaleBody, MarketViewBody, McpBadgeBody,
     McpRowBody, McpRowsBody, ModelBody, ModelRowBody, ModelRowsBody, NewSessionOptionsBody,
@@ -38,4 +38,4 @@ mod wire_tests;
 ///
 /// A page built against a different major version refuses to apply a
 /// snapshot rather than half-render it; the browser checks it on connect.
-pub const WEBUI2_PROTOCOL_VERSION: u16 = 6;
+pub const WEBUI2_PROTOCOL_VERSION: u16 = 7;

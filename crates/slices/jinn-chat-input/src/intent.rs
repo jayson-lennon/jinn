@@ -20,8 +20,8 @@ use crate::AutocompleteTrigger;
 use crate::ChatInputBoxState;
 use crate::InputMode;
 use jinn_chat_input_msg::{
-    AutocompleteState, EnqueueUserMessage, ListDirectory, SlashCommand, SubmitSteeringMessage,
-    home_dir, resolve_list_dir,
+    AutocompleteState, CancelMessageHold, EnqueueUserMessage, ListDirectory, SlashCommand,
+    SubmitSteeringMessage, home_dir, resolve_list_dir,
 };
 use jinn_context::PromptTemplateStore;
 use jinn_core_types::PinPosition;
@@ -432,10 +432,10 @@ fn route_to_enqueue_or_steer(
                 phase = ?phase,
                 "submit routed to enqueue"
             );
-            IntentResult::empty().with_message(EnqueueUserMessage {
-                session_id: session_id.clone(),
-                entry: ChatEntry::user(display),
-            })
+            IntentResult::empty().with_message(EnqueueUserMessage::human(
+                session_id.clone(),
+                ChatEntry::user(display),
+            ))
         }
         (InputMode::Steer, _) => {
             tracing::debug!(
@@ -744,6 +744,14 @@ pub fn handle_enter_normal_mode(
     state: &mut AppState,
     _config: &jinn_config::ConfigLayer,
 ) -> IntentResult {
+    // While the box holds a message for a hook, escape cancels the hold
+    // and the box keeps both its focus and its draft: the message is
+    // back in the composer, exactly as it was typed.
+    if state.with_active_input(ChatInputBoxState::is_held, || false) {
+        let session_id = state.session.active_session_id().clone();
+        return IntentResult::empty().with_message(CancelMessageHold { session_id });
+    }
+
     // If autocomplete is active, dismiss it and stay in the current scope.
     // Two-level ESC: first press closes popup, second press exits mode.
     if state.with_active_input(|i| i.autocomplete().is_some(), || false) {

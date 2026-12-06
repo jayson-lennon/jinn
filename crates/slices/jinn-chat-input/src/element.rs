@@ -17,7 +17,7 @@ use jinn_kernel::protocol::Mode;
 use jinn_slices::DrawContext;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -40,6 +40,12 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
     }
     let input_mode = state.frontend.scope().mode() == Mode::Input;
     let theme = &state.frontend.theme;
+    // A held box shows the message a hook is deciding on. It keeps its
+    // border and its height; the message line dims and loses its cursor,
+    // and the `[HOOK]` badge beside it carries the marker.
+    let held = state
+        .active_session()
+        .with_input(jinn_chat_input_msg::ChatInputBoxState::is_held, || false);
 
     let prompt_style = if input_mode {
         Style::default()
@@ -49,7 +55,11 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
         Style::default().add_modifier(Modifier::BOLD)
     };
 
-    let text_style = Style::default();
+    let text_style = if held {
+        Style::default().add_modifier(Modifier::DIM)
+    } else {
+        Style::default()
+    };
 
     let border_style = if input_mode {
         Style::default().fg(theme.focus_accent)
@@ -57,37 +67,17 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
         Style::default().fg(theme.border_unfocused)
     };
 
-    let badge_line = {
-        let mode = state.active_session().with_input(
-            jinn_chat_input_msg::ChatInputBoxState::input_mode,
-            Default::default,
-        );
-        let buffer_count = match mode {
-            InputMode::Queue => state.active_session().queue_len(),
-            InputMode::Steer => state.active_session().steering_buffer().len(),
-        };
-        // When the input box is focused: vivid per-mode colors + orange accent.
-        // When unfocused: everything muted so the badge reads as informational context.
-        let (word_color, accent) = if input_mode {
-            let wc = match mode {
-                InputMode::Queue => theme.input_mode_queue,
-                InputMode::Steer => theme.input_mode_steer,
-            };
-            (wc, theme.accent_action)
-        } else {
-            (theme.muted_text, theme.muted_text)
-        };
-        let rest = if buffer_count > 0 {
-            format!(":{} · {}]", mode.label(), buffer_count)
-        } else {
-            format!(":{}]", mode.label())
-        };
-        Line::from(vec![
-            Span::styled("[", Style::default().fg(word_color)),
-            Span::styled("Q", Style::default().fg(accent)),
-            Span::styled(rest, Style::default().fg(word_color)),
-        ])
-    };
+    let badge_line = badge_line(
+        state,
+        held,
+        input_mode,
+        theme.muted_text,
+        theme.accent_action,
+        theme.input_mode_queue,
+        theme.input_mode_steer,
+        theme.success,
+        theme.streaming,
+    );
     let block = Block::default()
         .borders(Borders::BOTTOM)
         .border_style(border_style);
@@ -111,7 +101,6 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
         prompt_style,
         text_style,
     );
-
     let input_widget = Paragraph::new(lines).block(block);
     frame.render_widget(input_widget, area);
 
@@ -129,8 +118,9 @@ pub fn paint(frame: &mut Frame<'_>, area: Rect, ctx: &dyn DrawContext<AppState>)
         theme.scroll_indicator_bg,
     );
 
-    // Position cursor when in input mode.
-    if input_mode {
+    // Position cursor when in input mode, unless the box holds a message
+    // for a hook: there is nothing to edit.
+    if input_mode && !held {
         let (row, col) = cursor_row_col;
         let visual_row = row.saturating_sub(scroll_offset);
         let prefix_width: usize = 2; // "> " = 2 columns
@@ -195,6 +185,61 @@ fn snapshot_render_inputs(state: &AppState) -> RenderSnapshot {
         Default::default,
     )
 }
+
+/// The badge a box wears: `[HOOK]` while it holds a message for a hook,
+/// and otherwise the input-mode word with its buffered count.
+fn badge_line(
+    state: &AppState,
+    held: bool,
+    input_mode: bool,
+    muted_text: Color,
+    accent_action: Color,
+    input_mode_queue: Color,
+    input_mode_steer: Color,
+    hook_badge: Color,
+    hook_marker: Color,
+) -> Line<'static> {
+    if held {
+        return Line::from(vec![
+            Span::styled("[", Style::default().fg(muted_text)),
+            Span::styled("HOOK", Style::default().fg(hook_badge)),
+            Span::styled("]", Style::default().fg(muted_text)),
+            Span::styled(HELD_MARKER, Style::default().fg(hook_marker)),
+        ]);
+    }
+    let mode = state.active_session().with_input(
+        jinn_chat_input_msg::ChatInputBoxState::input_mode,
+        Default::default,
+    );
+    let buffer_count = match mode {
+        InputMode::Queue => state.active_session().queue_len(),
+        InputMode::Steer => state.active_session().steering_buffer().len(),
+    };
+    // When the input box is focused: vivid per-mode colors + orange accent.
+    // When unfocused: everything muted so the badge reads as informational context.
+    let (word_color, accent) = if input_mode {
+        let wc = match mode {
+            InputMode::Queue => input_mode_queue,
+            InputMode::Steer => input_mode_steer,
+        };
+        (wc, accent_action)
+    } else {
+        (muted_text, muted_text)
+    };
+    let rest = if buffer_count > 0 {
+        format!(":{} · {}]", mode.label(), buffer_count)
+    } else {
+        format!(":{}]", mode.label())
+    };
+    Line::from(vec![
+        Span::styled("[", Style::default().fg(word_color)),
+        Span::styled("Q", Style::default().fg(accent)),
+        Span::styled(rest, Style::default().fg(word_color)),
+    ])
+}
+
+/// The marker a held box wears beside its `[HOOK]` badge.
+const HELD_MARKER: &str = "  hook running";
 
 /// Build visual lines from wrapped line data, applying scroll offset and visibility limit.
 ///

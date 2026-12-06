@@ -57,6 +57,7 @@ pub mod discord;
 pub mod fuzzy_tool_call_watchdog;
 pub mod graphics;
 pub mod handoff_compaction;
+pub mod hooks;
 pub mod legacy_command_policy;
 pub mod maintenance;
 pub mod mcp;
@@ -96,6 +97,7 @@ pub use discord::DiscordConfig;
 pub use fuzzy_tool_call_watchdog::FuzzyToolCallWatchdogConfig;
 pub use graphics::{DEFAULT_MAX_IMAGE_ROWS, GraphicsConfig, GraphicsProtocol};
 pub use handoff_compaction::HandoffCompactionConfig;
+pub use hooks::{DEFAULT_HOOK_TIMEOUT_SECS, HOOKS_KEY, HookConfig, USER_PROMPT_SUBMIT_EVENT};
 pub use legacy_command_policy::{
     LEGACY_COMMAND_POLICY_KEY, LegacyCommandPolicyRule, LegacyProjectConfig,
 };

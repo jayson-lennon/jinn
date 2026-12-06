@@ -11,7 +11,7 @@
 use jinn_core_types::{ChatEntry, ChatEntryId, ChatEntryKind, SessionId, ToolCallId};
 use jinn_kernel::State;
 use jinn_webui2_msg::{
-    DeltaField, EntryDeltaBody, EntryEnvelope, EntryUpsertBody, PhaseBody, ServerMsg,
+    DeltaField, EntryDeltaBody, EntryEnvelope, EntryUpsertBody, HoldEndedBody, PhaseBody, ServerMsg,
 };
 
 /// The frame for a phase change.
@@ -21,6 +21,15 @@ pub fn phase(session_id: &SessionId, phase: jinn_slices::PhaseView, queue_len: u
         session_id: session_id.clone(),
         phase,
         queue_len,
+    })
+}
+
+/// The frame for a settled message hold.
+#[must_use]
+pub fn hold_ended(session_id: &SessionId, error: Option<String>) -> ServerMsg {
+    ServerMsg::HoldEnded(HoldEndedBody {
+        session_id: session_id.clone(),
+        error,
     })
 }
 

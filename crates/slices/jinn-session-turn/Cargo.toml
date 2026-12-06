@@ -32,6 +32,9 @@ jinn-session-store-msg = { workspace = true }
 jinn-token-count-msg = { workspace = true }
 jinn-tools-msg = { workspace = true }
 jinn-turn-dispatch-msg = { workspace = true }
+jinn-skills = { workspace = true }
+jinn-tools = { workspace = true }
+tokio-util = { workspace = true }
 jinn-inference-msg = { workspace = true }
 error-stack = { workspace = true }
 wherror = { workspace = true }
@@ -46,6 +49,9 @@ trouper = { workspace = true }
 
 [dev-dependencies]
 jinn-testutil = { workspace = true }
+# The hold tests read the composer through the chat-input cell, so the
+# harness seeds the registry the way production boot does.
+jinn-cell-catalog = { workspace = true }
 # Tests seed the work-time cell to assert the stamped save. Dev-only on
 # purpose: the actor itself reaches intervals solely through the kernel flow.
 jinn-work-time-msg = { workspace = true }

@@ -67,6 +67,7 @@ async fn spawn_session_actor_with(
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::unavailable(),
             handoff_prompt: String::new(),
+            hook_runner: None,
         },
     );
 }

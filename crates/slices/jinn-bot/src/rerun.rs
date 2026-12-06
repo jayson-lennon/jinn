@@ -85,6 +85,7 @@ pub fn rerun_in_state(
     let dispatch = entry.map(|entry| EnqueueUserMessage {
         session_id: bot_id.clone(),
         entry,
+        human_typed: false,
     });
     Some((cancel, dispatch, reset))
 }

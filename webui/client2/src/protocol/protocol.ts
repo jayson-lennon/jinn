@@ -589,6 +589,13 @@ export type ServerMsg =
    *  A null key means the server holds none — notifications are then
    *  unavailable for a reason other than the page's scheme. */
   | { type: 'push_info'; supported: boolean; public_key: string | null }
+  /** A session's message hold is over: the hook deciding on a sent
+   *  message replied, was cancelled, or failed. The placeholder the page
+   *  added at send stands in for the hold; a hold that sends the message
+   *  needs nothing, since the real user entry supersedes the placeholder.
+   *  `error` is set only when nothing was sent, and the placeholder is
+   *  dropped then. */
+  | { type: 'hold_ended'; session_id: string; error: string | null }
   | { type: 'error'; message: string }
   | { type: 'current' }
   | { type: 'ping' };

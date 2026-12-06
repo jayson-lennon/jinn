@@ -238,6 +238,7 @@ impl BotTriggerActor {
             let dispatch = entry.map(|entry| EnqueueUserMessage {
                 session_id: bot_id.clone(),
                 entry,
+                human_typed: false,
             });
 
             Some(Fired {

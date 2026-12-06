@@ -6,11 +6,11 @@
 
 use crate::payload::{
     AppletRowsBody, ContextUsageBody, CwdBody, CwdCheckBody, DashMcpRowsBody, DashPinRowsBody,
-    DashTasksBody, EntriesPageBody, EntryDeltaBody, EntryUpsertBody, ErrorBody, MarketDetailBody,
-    MarketRowsBody, MarketStaleBody, McpRowsBody, ModelBody, ModelRowsBody, NewSessionOptionsBody,
-    PersonaRowsBody, PhaseBody, PickerRowsBody, PromptTemplatesBody, PushInfoBody, SessionMetaBody,
-    SessionStatsBody, SessionsBody, SkillRowsBody, ThemeBody, TitleBody, ToolRowsBody,
-    TranscriptTailBody,
+    DashTasksBody, EntriesPageBody, EntryDeltaBody, EntryUpsertBody, ErrorBody, HoldEndedBody,
+    MarketDetailBody, MarketRowsBody, MarketStaleBody, McpRowsBody, ModelBody, ModelRowsBody,
+    NewSessionOptionsBody, PersonaRowsBody, PhaseBody, PickerRowsBody, PromptTemplatesBody,
+    PushInfoBody, SessionMetaBody, SessionStatsBody, SessionsBody, SkillRowsBody, ThemeBody,
+    TitleBody, ToolRowsBody, TranscriptTailBody,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +105,17 @@ pub enum ServerMsg {
     /// after every `hello` reply, and nowhere else — the key pair never
     /// changes while the server runs.
     PushInfo(PushInfoBody),
+    /// A session's message hold settled: the `user_prompt_submit` hook
+    /// that was deciding on a human-typed message replied, was cancelled,
+    /// or failed.
+    ///
+    /// The page's optimistic placeholder for the message stands in for
+    /// the hold; this frame is how it learns the hold is over. A hold that
+    /// sends the message needs nothing from the page — the real user
+    /// entry supersedes the placeholder — so the frame carries the reason
+    /// only when nothing was sent, and the page drops the placeholder
+    /// then.
+    HoldEnded(HoldEndedBody),
     /// A request was refused.
     Error(ErrorBody),
     /// A `hello` answered with nothing to send: the page's cursor is the
@@ -159,6 +170,7 @@ pub const fn tag_of(msg: &ServerMsg) -> &'static str {
         ServerMsg::MarketDetail(_) => "market_detail",
         ServerMsg::MarketStale(_) => "market_stale",
         ServerMsg::PushInfo(_) => "push_info",
+        ServerMsg::HoldEnded(_) => "hold_ended",
         ServerMsg::Error(_) => "error",
         ServerMsg::Current => "current",
         ServerMsg::Ping => "ping",

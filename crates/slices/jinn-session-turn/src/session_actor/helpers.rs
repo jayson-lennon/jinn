@@ -41,6 +41,8 @@ pub(crate) async fn test_actor() -> super::SessionPersistenceActor {
         token_cache: HistoryWorkerChatEntryTokenCache::default(),
         image_converter: test_image_converter(),
         handoff_prompt: String::new(),
+        holds: super::hooks::Holds::default(),
+        hook_runner: std::sync::Arc::new(super::hooks::ProcessHookRunner::new("bash".to_owned())),
     }
 }
 
@@ -84,6 +86,8 @@ pub(crate) async fn test_actor_recording() -> (
             token_cache: HistoryWorkerChatEntryTokenCache::default(),
             image_converter: test_image_converter(),
             handoff_prompt: String::new(),
+            holds: super::hooks::Holds::default(),
+            hook_runner: test_hook_runner(),
         },
         audit,
     )
@@ -91,6 +95,13 @@ pub(crate) async fn test_actor_recording() -> (
 
 #[cfg(test)]
 use parking_lot::Mutex;
+
+/// The runner the test actors hold: a recording spawner whose replies a
+/// test holds back, so a hook's hold is under the test's control.
+#[cfg(test)]
+pub(crate) fn test_hook_runner() -> super::hooks::SharedHookRunner {
+    std::sync::Arc::new(super::hooks::runner::RecordingHookRunner::default())
+}
 
 #[cfg(test)]
 /// A fake session store that returns pre-loaded sessions for testing.
@@ -463,6 +474,8 @@ pub(crate) async fn test_actor_with_store_recording(
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: test_image_converter(),
             handoff_prompt: String::new(),
+            holds: super::hooks::Holds::default(),
+            hook_runner: test_hook_runner(),
         },
         store,
         audit,

@@ -21,6 +21,7 @@ use jinn_slices::RouteId;
 use jinn_slices::RouteResult;
 use jinn_slices::route::{ActionCtx, ActionFn, BindSite, RouteOutcome, RouteRow};
 
+use crate::ChatInputBoxState;
 use crate::intent;
 
 /// The kernel's application state behind an [`ActionCtx`].
@@ -54,6 +55,11 @@ pub fn bound_keys() -> Vec<&'static str> {
 /// the box, and `Scope::Input` is what the keymap resolves keys in. The
 /// row still carries the box's own scope as its identity, so the dynamic
 /// intent routes back here and the kernel never names the box.
+///
+/// While the box holds a message for a hook, every row built here does
+/// nothing: the draft is the hook's to amend or abort, not the user's to
+/// edit. The one exception is the row bound to `<esc>`, which the box
+/// builds unguarded so it can cancel the hold.
 fn row(
     action_name: &'static str,
     key: &'static str,
@@ -61,6 +67,11 @@ fn row(
     display: &'static str,
     run: ActionFn,
 ) -> RouteRow {
+    let run = if key == "<esc>" {
+        run
+    } else {
+        guard_while_held(run)
+    };
     RouteRow {
         route_id: RouteId::new(action_name),
         scope: chat_input_scope(),
@@ -74,6 +85,26 @@ fn row(
             run,
         },
     }
+}
+
+/// Wraps `run` so it runs only while the box holds no message.
+///
+/// A held box ignores the key: the row returns an empty result, so no
+/// edit lands and no message is sent. The presentation of the held draft
+/// is the box's own, and the hook settles it.
+#[must_use]
+fn guard_while_held(run: ActionFn) -> ActionFn {
+    ActionFn::new(move |ctx| {
+        let held = ctx
+            .state
+            .as_any_mut()
+            .and_then(|state| state.downcast_mut::<AppState>())
+            .is_some_and(|state| state.with_active_input(ChatInputBoxState::is_held, || false));
+        if held {
+            return RouteResult::empty();
+        }
+        run.run(ctx)
+    })
 }
 
 /// Attaches every row the chat input box owns.

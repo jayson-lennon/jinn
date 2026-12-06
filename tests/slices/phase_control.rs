@@ -136,6 +136,7 @@ where
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
             handoff_prompt: String::new(),
+            hook_runner: None,
         },
     );
 
@@ -489,6 +490,7 @@ async fn user_message_after_cancel_dispatches_exactly_one_turn() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("after the race"),
+            human_typed: false,
         })
         .await;
 
@@ -607,6 +609,7 @@ async fn esc_esc_mid_turn_settles_the_phase_idle() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("start a turn"),
+            human_typed: false,
         })
         .await;
     let streaming = wait_until_phase(&app, &session_id, PhaseView::Streaming).await;
@@ -641,6 +644,7 @@ async fn esc_esc_mid_turn_settles_the_phase_idle() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("again"),
+            human_typed: false,
         })
         .await;
     let restreaming = wait_until_phase(&app, &session_id, PhaseView::Streaming).await;
@@ -679,6 +683,7 @@ async fn esc_esc_mid_turn_dumps_steering_and_queue_into_the_input() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("start a turn"),
+            human_typed: false,
         })
         .await;
     let streaming = wait_until_phase(&app, &session_id, PhaseView::Streaming).await;
@@ -695,6 +700,7 @@ async fn esc_esc_mid_turn_dumps_steering_and_queue_into_the_input() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("queued work"),
+            human_typed: false,
         })
         .await;
 
@@ -809,6 +815,7 @@ async fn cancel_reports_canceled_exactly_once_and_settles() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("after the cancel"),
+            human_typed: false,
         })
         .await;
     let restreaming = wait_until_phase(&app, &session_id, PhaseView::Streaming).await;
@@ -843,6 +850,7 @@ async fn enqueued_while_the_esc_esc_drain_is_in_flight_is_dumped_not_dispatched(
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("start a turn"),
+            human_typed: false,
         })
         .await;
     let streaming = wait_until_phase(&app, &session_id, PhaseView::Streaming).await;
@@ -860,6 +868,7 @@ async fn enqueued_while_the_esc_esc_drain_is_in_flight_is_dumped_not_dispatched(
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("raced into the drain"),
+            human_typed: false,
         })
         .await;
 
@@ -934,6 +943,7 @@ async fn message_enqueued_during_the_drain_dispatches_exactly_once() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("queued mid-drain"),
+            human_typed: false,
         })
         .await;
 
@@ -1036,6 +1046,7 @@ async fn provider_error_mid_turn_settles_the_session_idle() {
         .publish(EnqueueUserMessage {
             session_id: session_id.clone(),
             entry: ChatEntry::user("provoke a provider error"),
+            human_typed: false,
         })
         .await;
 

@@ -23,6 +23,7 @@
 
 mod handlers;
 mod helpers;
+pub mod hooks;
 pub mod token_cost_worker;
 
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
@@ -30,7 +31,9 @@ use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
-use jinn_chat_input_msg::{EnqueueResumeTurn, EnqueueUserMessage, SubmitSteeringMessage};
+use jinn_chat_input_msg::{
+    CancelMessageHold, EnqueueResumeTurn, EnqueueUserMessage, SubmitSteeringMessage,
+};
 use jinn_inference_msg::{CancelTurn, SendToLlmProvider, StreamCompleted, StreamToken};
 use jinn_kernel::PromptTemplatesLoaded;
 use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
@@ -95,6 +98,10 @@ pub struct SessionPersistenceActor {
     /// The handoff recap prompt: the launch copy, re-read at point of use
     /// with this as the last-good fallback.
     handoff_prompt: String,
+    /// Every session's in-flight message hold (`user_prompt_submit` hooks).
+    holds: hooks::Holds,
+    /// Runs hook entries as child processes; tests substitute their own.
+    hook_runner: hooks::SharedHookRunner,
 }
 
 impl BusPublish for SessionPersistenceActor {
@@ -115,6 +122,9 @@ pub struct SessionPersistenceActorDeps {
     /// at each handoff with this copy as the last-good fallback. Empty in
     /// test constructors that do not exercise the handoff path.
     pub handoff_prompt: String,
+    /// Runs `user_prompt_submit` hook entries as child processes. `None`
+    /// builds the production runner around the resolved shell.
+    pub hook_runner: Option<hooks::SharedHookRunner>,
 }
 
 impl ServiceActor for SessionPersistenceActor {
@@ -155,6 +165,11 @@ impl SessionPersistenceActor {
                 move || {
                     let deps = deps.clone();
                     Box::pin(async move {
+                        let shell =
+                            deps.deps.services.shells.read().bash().map_or_else(
+                                |_| "bash".to_owned(),
+                                |shell| shell.program().to_owned(),
+                            );
                         Ok(Self {
                             state: deps.state,
                             services: deps.deps.services,
@@ -162,6 +177,10 @@ impl SessionPersistenceActor {
                             token_cache: deps.token_cache,
                             image_converter: deps.image_converter,
                             handoff_prompt: deps.handoff_prompt,
+                            holds: hooks::Holds::default(),
+                            hook_runner: deps.hook_runner.clone().unwrap_or_else(|| {
+                                std::sync::Arc::new(hooks::ProcessHookRunner::new(shell))
+                            }),
                         })
                     })
                 }
@@ -187,6 +206,10 @@ impl SessionPersistenceActor {
             // those two jobs across two commands is what let a partial cancel
             // leave a session wedged with no turn-end signal.
             .handles::<CancelTurn>()
+            // The message hold: a settled hook run comes back as a command,
+            // and a surface's escape cancels the hold.
+            .handles::<hooks::MessageHoldSettled>()
+            .handles::<CancelMessageHold>()
             // Context-related.
             .handles::<PinChatEntry>()
             .handles::<UnpinChatEntry>()
@@ -236,6 +259,18 @@ impl MsgHandler<EnqueueUserMessage> for SessionPersistenceActor {
 impl MsgHandler<SubmitSteeringMessage> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &SubmitSteeringMessage, _ctx: &mut MsgCtx<'_>) {
         self.handle_submit_steering_message(msg);
+    }
+}
+
+impl MsgHandler<hooks::MessageHoldSettled> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &hooks::MessageHoldSettled, _ctx: &mut MsgCtx<'_>) {
+        self.on_message_hold_settled(msg).await;
+    }
+}
+
+impl MsgHandler<CancelMessageHold> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &CancelMessageHold, _ctx: &mut MsgCtx<'_>) {
+        self.on_cancel_message_hold(&msg.session_id).await;
     }
 }
 

@@ -1,0 +1,237 @@
+//! The hook reply — the JSON object a `user_prompt_submit` hook answers on
+//! stdout — and the effect it has on the held message.
+
+use serde::Deserialize;
+
+/// The `hook_event_name` a `user_prompt_submit` hook receives.
+pub const USER_PROMPT_SUBMIT_HOOK_EVENT: &str = "UserPromptSubmit";
+
+/// The JSON object a `user_prompt_submit` hook receives on stdin.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct HookInput<'a> {
+    /// `"UserPromptSubmit"`.
+    pub hook_event_name: &'static str,
+    /// The message's display text, as the replies before this hook left it.
+    pub prompt: &'a str,
+    /// The session the message is being sent to.
+    pub session_id: &'a str,
+    /// The session's working directory, which is also the child's.
+    pub cwd: &'a str,
+    /// Every skill the session discovered.
+    pub skills: Vec<HookInputSkill>,
+}
+
+/// One skill in a hook's input.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct HookInputSkill {
+    /// The skill's name, as `load_skills` names it.
+    pub name: String,
+    /// The skill's description from its frontmatter.
+    pub description: String,
+}
+
+/// A hook's reply, as jinn understands it.
+///
+/// Every key is optional and unknown keys are ignored: a hook written for
+/// another tool runs unchanged, and a reply that says nothing proceeds.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct HookReply {
+    /// `false` stops the send. Absent means `true`.
+    #[serde(rename = "continue")]
+    pub r#continue: Option<bool>,
+    /// Why the send stopped, shown to the user.
+    pub reason: Option<String>,
+    /// Skills to load before the message, by name.
+    pub load_skills: Vec<String>,
+    /// The text to send in place of the message.
+    #[serde(rename = "replace_text")]
+    pub replace_text: Option<String>,
+}
+
+impl HookReply {
+    /// The reply of a hook that said nothing: proceed, unchanged.
+    pub const PROCEED: Self = Self {
+        r#continue: None,
+        reason: None,
+        load_skills: Vec::new(),
+        replace_text: None,
+    };
+}
+
+/// What a hook's run did to the message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HookOutcome {
+    /// Go on. The text and the skills to load, as this hook left them.
+    Proceed {
+        /// The message's text after this hook's `replace_text`, if any.
+        text: String,
+        /// Skills this hook asked to load, in the order it named them.
+        load_skills: Vec<String>,
+    },
+    /// Stop the send, for the reason carried.
+    Abort(String),
+}
+
+/// Parses a hook's stdout as its reply.
+///
+/// Empty or non-JSON stdout is [`HookReply::PROCEED`]: a hook that ran and
+/// printed nothing is a hook with no opinion. A JSON value that is not an
+/// object, or an object with a key of the wrong shape, is treated as no
+/// reply too — the contract's unknown-field rule extends to a reply jinn
+/// cannot read, and a malformed reply never stops a message the user typed.
+pub fn parse_reply(stdout: &str) -> HookReply {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return HookReply::PROCEED;
+    }
+    match serde_json::from_str::<HookReply>(trimmed) {
+        Ok(reply) => reply,
+        Err(_) => HookReply::PROCEED,
+    }
+}
+
+/// Applies a reply to the message as the previous hooks left it.
+///
+/// `continue` defaults to true; `replace_text` replaces the text; a
+/// `false` `continue` aborts with `reason`, or a default sentence.
+#[must_use]
+pub fn apply_reply(reply: &HookReply, text: &str) -> HookOutcome {
+    if reply.r#continue == Some(false) {
+        return HookOutcome::Abort(
+            reply
+                .reason
+                .clone()
+                .unwrap_or_else(|| "a hook stopped this message".to_owned()),
+        );
+    }
+    HookOutcome::Proceed {
+        text: reply
+            .replace_text
+            .clone()
+            .unwrap_or_else(|| text.to_owned()),
+        load_skills: reply.load_skills.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+
+    use super::*;
+
+    #[rstest::rstest]
+    #[test]
+    fn empty_stdout_is_a_proceed() {
+        // Given a hook that printed nothing.
+        let reply = parse_reply("");
+
+        // When applying it.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then the message proceeds unchanged.
+        assert_eq!(
+            outcome,
+            HookOutcome::Proceed {
+                text: "hello".to_owned(),
+                load_skills: Vec::new()
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn non_json_stdout_is_a_proceed() {
+        // Given a hook that printed prose.
+        let reply = parse_reply("all good, carrying on\n");
+
+        // When applying it.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then the message proceeds unchanged.
+        assert!(matches!(outcome, HookOutcome::Proceed { .. }));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_abort_reply_carries_its_reason() {
+        // Given a reply that stops the send.
+        let reply = parse_reply(r#"{"continue": false, "reason": "nope"}"#);
+
+        // When applying it.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then it aborts with the reason.
+        assert_eq!(outcome, HookOutcome::Abort("nope".to_owned()));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_abort_reply_without_a_reason_uses_a_default() {
+        // Given a reply that stops the send without saying why.
+        let reply = parse_reply(r#"{"continue": false}"#);
+
+        // When applying it.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then it aborts with the default sentence.
+        assert!(matches!(outcome, HookOutcome::Abort(reason) if !reason.is_empty()));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn replace_text_replaces_the_message() {
+        // Given a reply that replaces the text.
+        let reply = parse_reply(r#"{"replace_text": "rewritten"}"#);
+
+        // When applying it to a message.
+        let outcome = apply_reply(&reply, "original");
+
+        // Then the message's text is the replacement.
+        assert_eq!(
+            outcome,
+            HookOutcome::Proceed {
+                text: "rewritten".to_owned(),
+                load_skills: Vec::new()
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn load_skills_names_the_skills_in_order() {
+        // Given a reply that loads two skills.
+        let reply = parse_reply(r#"{"load_skills": ["b", "a"]}"#);
+
+        // When applying it.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then they are named in the reply's order.
+        assert_eq!(
+            outcome,
+            HookOutcome::Proceed {
+                text: "hello".to_owned(),
+                load_skills: vec!["b".to_owned(), "a".to_owned()]
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn unknown_reply_keys_are_ignored() {
+        // Given a reply carrying a key jinn does not know.
+        let reply = parse_reply(r#"{"mood": "cheerful", "replace_text": "x"}"#);
+
+        // When applying it.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then the known key applies and the unknown one is no error.
+        assert_eq!(
+            outcome,
+            HookOutcome::Proceed {
+                text: "x".to_owned(),
+                load_skills: Vec::new()
+            }
+        );
+    }
+}

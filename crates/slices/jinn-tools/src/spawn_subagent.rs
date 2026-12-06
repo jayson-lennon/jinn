@@ -604,6 +604,7 @@ async fn run(call: ToolCall, ctx: ToolContext) -> ToolResult {
     bus.publish(EnqueueUserMessage {
         session_id: child_id.clone(),
         entry: ChatEntry::user(args.prompt.clone()),
+        human_typed: false,
     })
     .await;
 

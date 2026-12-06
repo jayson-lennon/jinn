@@ -566,6 +566,11 @@ button sends. An empty draft with no image does nothing either way; an
 image with no text sends. Images are limited to 5 MB each, and a refused
 one is named in a toast while the draft and every chip stay put.
 
+A sent message appears at once. When a `user_prompt_submit` hook is
+configured (`hooks.md`), it decides on the message in that moment: one
+that loads or rewrites sends on as amended, and one that stops the send
+removes the message and names the reason in a toast.
+
 **Prompt templates.** Typing `#` at a word boundary in the draft — the
 start, or right after a space or newline — opens a popup above the
 composer listing the session's templates as `name - description`, at most
