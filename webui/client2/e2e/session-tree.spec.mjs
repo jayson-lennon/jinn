@@ -1,11 +1,18 @@
 //! The session rail and the Archive picker as trees, with the picker
-//! filter's matching and the kind lines that name a subagent's or a bot's
-//! row.
+//! filter's matching and the kind lines that name a subagent's, a bot's, or
+//! an automated session's row.
 //!
 //! A forked session nests under its parent, indented by its depth, with no
 //! connector characters — the tree is the terminal's, drawn this page's way.
-//! A subagent's or a bot's row adds a kind line under its title, in the
-//! kind's colour, and the viewed session's kind is named above the composer.
+//! A subagent's, a bot's, or an automated session's row adds a kind line
+//! under its title, in the kind's colour, and the viewed session's kind is
+//! named above the composer.
+//!
+//! The kind colours are the page's own in each theme: the terminal's in dark
+//! mode, deepened inks of the same hues on the light page. So a colour test
+//! names its theme first, and reads the ink it expects from the stylesheet
+//! rather than from a literal here — a literal would be a second copy of the
+//! value that no check keeps true.
 //!
 //! There is no fork gesture on the web UI, so every test seeds its child row
 //! straight into the scratch store under the active session, which the
@@ -15,6 +22,7 @@ import {
   archiveSession,
   expect,
   openSession,
+  pickTheme,
   seedChildSession,
   sel,
   startBusyTurn,
@@ -26,10 +34,36 @@ import { restartJinn } from "./harness.mjs";
 const PARENT_TITLE = "the parent session";
 /** The child's title. Its last word is the one a filter isolates. */
 const CHILD_TITLE = "forked work on needles";
-/** A subagent's kind colour — the terminal's `subagent_fg`. */
-const SUBAGENT = "rgb(178, 158, 240)";
-/** A bot's kind colour — the terminal's `bot_fg`. */
-const BOT = "rgb(255, 105, 180)";
+/** The kinds a row names, and the stylesheet token each is painted with. */
+const KIND_INK = {
+  subagent: "--subagent",
+  bot: "--bot",
+  automated: "--automated",
+};
+/** The themes a kind's colour is read in. */
+const THEMES = ["light", "dark"];
+
+/**
+ * The kind's colour in the page's current theme, read off the stylesheet
+ * the way the browser resolves it: the token's value on the document
+ * element, in the `rgb()` form `getComputedStyle` reports an element's
+ * `color` in.
+ *
+ * @param {import('@playwright/test').Page} page the test's own page.
+ * @param {keyof typeof KIND_INK} kind the kind whose ink to read.
+ * @returns {Promise<string>} the resolved colour, `rgb(r, g, b)`.
+ */
+async function kindInk(page, kind) {
+  const token = KIND_INK[kind];
+  return page.evaluate((name) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, token);
+}
 
 /**
  * Renames the active session to the parent's title and seeds one child
@@ -148,7 +182,7 @@ test("an archived row is dimmed and carries no 'archived' word", async ({ page, 
  *
  * @param {import('@playwright/test').Page} page the test's own page.
  * @param {{ root: string }} jinn the test's own instance.
- * @param {"fork" | "subagent" | "bot"} origin the child's kind.
+ * @param {"fork" | "subagent" | "bot" | "automated"} origin the child's kind.
  * @returns {Promise<{ childId: string, parentId: string }>} the pair's ids.
  */
 export async function arrangeRail(page, jinn, origin) {
@@ -167,6 +201,24 @@ export async function arrangeRail(page, jinn, origin) {
 
 /** A row's kind line, by session id. */
 const kindOf = (page, id) => page.locator(`${sel.ROW_WRAP(id)} [data-testid="session-kind"]`);
+
+/** An element's rendered text colour, as `getComputedStyle` reports it. */
+const colorOf = (locator) => locator.evaluate((el) => getComputedStyle(el).color);
+
+/**
+ * Puts the page in one color mode, the way a user does — the `☰` menu's
+ * color-mode group — and leaves the menu closed so the page behind it is
+ * clickable. Picking a mode keeps the menu open; Escape is one of its closes.
+ *
+ * @param {import('@playwright/test').Page} page the test's own page.
+ * @param {"light" | "dark"} theme the mode to put the page in.
+ */
+async function putInTheme(page, theme) {
+  await pickTheme(page, theme);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(sel.MENU_PANEL)).toBeHidden();
+}
 
 test("a forked session is indented under its parent in the rail", async ({ page, jinn }) => {
   // Given a fork seeded under the active session.
@@ -203,38 +255,35 @@ test("a child is listed right after its parent in the rail", async ({ page, jinn
   expect(childAt).toBe(parentAt + 1);
 });
 
-test("a subagent row names its kind under the title", async ({ page, jinn }) => {
-  // Given a subagent seeded under the active session.
-  const { childId } = await arrangeRail(page, jinn, "subagent");
+for (const theme of THEMES) {
+  for (const kind of Object.keys(KIND_INK)) {
+    test(`a ${kind} row names its kind under the title in ${theme} mode`, async ({ page, jinn }) => {
+      // Given the page in one theme, and a child of that kind seeded under
+      // the active session.
+      await putInTheme(page, theme);
+      const { childId } = await arrangeRail(page, jinn, kind);
 
-  // When the rail lists it.
-  // Then its row carries a `subagent` line in the subagent colour.
-  await expect(kindOf(page, childId)).toHaveText("subagent");
-  expect(await kindOf(page, childId).evaluate((el) => getComputedStyle(el).color)).toBe(SUBAGENT);
-});
-
-test("a bot row names its kind under the title", async ({ page, jinn }) => {
-  // Given a bot seeded under the active session.
-  const { childId } = await arrangeRail(page, jinn, "bot");
-
-  // When the rail lists it.
-  // Then its row carries a `bot` line in the bot colour.
-  await expect(kindOf(page, childId)).toHaveText("bot");
-  expect(await kindOf(page, childId).evaluate((el) => getComputedStyle(el).color)).toBe(BOT);
-});
+      // When the rail lists it.
+      // Then its row carries the kind's line, in the stylesheet's colour
+      // for it in this theme.
+      await expect(kindOf(page, childId)).toHaveText(kind);
+      expect(await colorOf(kindOf(page, childId))).toBe(await kindInk(page, kind));
+    });
+  }
+}
 
 test("a fork's row has no kind line and its title keeps its colour", async ({ page, jinn }) => {
   // Given a fork seeded under the active session.
   const { childId } = await arrangeRail(page, jinn, "fork");
 
   // When the rail lists it.
-  // Then the row is one line: no kind line, and the title is not tinted.
+  // Then the row is one line: no kind line, and the title is in none of the
+  // kind colours.
   await expect(kindOf(page, childId)).toHaveCount(0);
-  const titleColor = await page
-    .locator(`${sel.ROW_WRAP(childId)} .session-title`)
-    .evaluate((el) => getComputedStyle(el).color);
-  expect(titleColor).not.toBe(SUBAGENT);
-  expect(titleColor).not.toBe(BOT);
+  const titleColor = await colorOf(page.locator(`${sel.ROW_WRAP(childId)} .session-title`));
+  for (const kind of Object.keys(KIND_INK)) {
+    expect(titleColor).not.toBe(await kindInk(page, kind));
+  }
 });
 
 test("a row's title is drawn, not collapsed", async ({ page, jinn }) => {
@@ -256,37 +305,44 @@ test("a row's title is drawn, not collapsed", async ({ page, jinn }) => {
   expect(await titleHeight(childId)).toBeGreaterThan(10);
 });
 
-test("the viewed subagent session is named above the composer", async ({ page, jinn }) => {
+for (const theme of THEMES) {
+  for (const kind of Object.keys(KIND_INK)) {
+    test(`the viewed ${kind} session is named above the composer in ${theme} mode`, async ({
+      page,
+      jinn,
+    }) => {
+      // Given the page in one theme, and a child of that kind seeded under
+      // the active session, and now viewed.
+      await putInTheme(page, theme);
+      const { childId } = await arrangeRail(page, jinn, kind);
+      await openSession(page, childId, CHILD_TITLE);
+
+      // When the composer's status row is read.
+      const label = page.locator('[data-testid="status-kind"]');
+
+      // Then it names the kind, in the stylesheet's colour for it in this
+      // theme.
+      await expect(label).toHaveText(`[${kind}]`);
+      expect(await colorOf(label)).toBe(await kindInk(page, kind));
+    });
+  }
+}
+
+test("the viewed kind label sits at the status row's right edge", async ({ page, jinn }) => {
   // Given a subagent seeded under the active session, and now viewed.
   const { childId } = await arrangeRail(page, jinn, "subagent");
   await openSession(page, childId, CHILD_TITLE);
 
-  // When the composer's status row is read.
-  const kind = page.locator('[data-testid="status-kind"]');
-
-  // Then it names the subagent, right-aligned, in the subagent colour.
-  await expect(kind).toHaveText("[subagent]");
-  expect(await kind.evaluate((el) => getComputedStyle(el).color)).toBe(SUBAGENT);
+  // When the status row and its label are measured.
   const rightEdges = await page
     .locator('[data-testid="session-status"]')
     .evaluate((row) => {
       const label = row.querySelector('[data-testid="status-kind"]');
       return [row.getBoundingClientRect().right, label.getBoundingClientRect().right];
     });
+
+  // Then the label ends at the row's right edge.
   expect(Math.abs(rightEdges[0] - rightEdges[1])).toBeLessThan(20);
-});
-
-test("the viewed bot session is named above the composer", async ({ page, jinn }) => {
-  // Given a bot seeded under the active session, and now viewed.
-  const { childId } = await arrangeRail(page, jinn, "bot");
-  await openSession(page, childId, CHILD_TITLE);
-
-  // When the composer's status row is read.
-  const kind = page.locator('[data-testid="status-kind"]');
-
-  // Then it names the bot, in the bot colour.
-  await expect(kind).toHaveText("[bot]");
-  expect(await kind.evaluate((el) => getComputedStyle(el).color)).toBe(BOT);
 });
 
 test("an ordinary idle session shows an empty status row", async ({ page }) => {

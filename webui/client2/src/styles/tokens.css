@@ -79,24 +79,29 @@
   --bg-user-entry: #f0f0f0;
   /* one-light mono-1 */
   --fg: #494b53;
-  /* one-light mono-2 (5.0:1 on the page) */
-  --fg-dim: #696c77;
-  /* one-light mono-3 */
-  --fg-faint: #a0a1a7;
+  /* one-light mono-2, deepened one step to clear the active step (4.5:1) */
+  --fg-dim: #5f6270;
+  /* one-light mono-3, deepened two steps to the secondary grey's own
+     floor: the faint grey is readable text, not a disabled one (4.5:1 on
+     the rail). Disabled controls go fainter through their own rules. */
+  --fg-faint: #6b6d76;
   /* one-light special_grey */
   --border: #d3d3d3;
-  /* one-light syntax_accent (#526fff), deepened one step to 4.8:1 on
-     the page and 5.0:1 under white ink */
-  --accent: #4361ee;
-  /* one-light hue_5_2, the deeper red (5.5:1) */
-  --danger: #ca1243;
-  /* one-light hue_4 green (#50a14f), deepened to 5.0:1 */
-  --ok: #3d7a3c;
-  /* one-light hue_6, the text orange (4.7:1), for warning text */
-  --warn: #986801;
+  /* one-light syntax_accent (#526fff), deepened two steps to 6.0:1 on the
+     page, 4.7:1 on the active step, and 6.2:1 under white ink */
+  --accent: #3451dd;
+  /* one-light hue_5_2, the deeper red, one step deeper for the active step
+     (4.6:1) and white ink (6.1:1) */
+  --danger: #c21040;
+  /* one-light hue_4 green (#50a14f), deepened two steps for the active
+     step (4.7:1) and white ink (6.2:1) */
+  --ok: #356d35;
+  /* one-light hue_6, the text orange, deepened one step so it clears the
+     active step (4.5:1) and its own block tint (5.0:1) */
+  --warn: #875a00;
   /* the block tint of the same hue */
-  --warn-bg: rgba(152, 104, 1, .10);
-  --warn-border: rgba(152, 104, 1, .40);
+  --warn-bg: rgba(135, 90, 0, .10);
+  --warn-border: rgba(135, 90, 0, .40);
   /* the scrim keeps its dark wash over the pale palette */
   --scrim: rgba(0, 0, 0, .55);
   /* text on the dark scrim: light, as in dark mode */
@@ -109,10 +114,14 @@
   --mark: #e6b84a;
   /* text on the unread gold: the page's own ink */
   --on-mark: #494b53;
-  /* the two kind colours are the terminal's own, unchanged in light mode */
-  --subagent: #b29ef0;
-  --bot: #ff69b4;
-  --automated: #ffd700;
+  /* the three kind colours are the terminal's own inks, deepened to the
+     floor on the pale page — a yellow drawn for a black cell is 1.3:1 on
+     this one. Dark mode keeps the terminal's values. The gold sits at a
+     yellower hue than --warn's orange, so an automated row does not read
+     as a warning. */
+  --subagent: #6f4fd0;
+  --bot: #b8297f;
+  --automated: #7d6d00;
   /* the shadow a raised card casts, lighter over a pale page */
   --shadow: rgba(73, 75, 83, .18);
   color-scheme: light;
@@ -126,23 +135,23 @@
     --bg-active: #dfdfdf;
     --bg-user-entry: #f0f0f0;
     --fg: #494b53;
-    --fg-dim: #696c77;
-    --fg-faint: #a0a1a7;
+    --fg-dim: #5f6270;
+    --fg-faint: #6b6d76;
     --border: #d3d3d3;
-    --accent: #4361ee;
-    --danger: #ca1243;
-    --ok: #3d7a3c;
-    --warn: #986801;
-    --warn-bg: rgba(152, 104, 1, .10);
-    --warn-border: rgba(152, 104, 1, .40);
+    --accent: #3451dd;
+    --danger: #c21040;
+    --ok: #356d35;
+    --warn: #875a00;
+    --warn-bg: rgba(135, 90, 0, .10);
+    --warn-border: rgba(135, 90, 0, .40);
     --scrim: rgba(0, 0, 0, .55);
     --on-scrim: #ffffff;
     --on-fill: #ffffff;
     --mark: #e6b84a;
     --on-mark: #494b53;
-    --subagent: #b29ef0;
-    --bot: #ff69b4;
-    --automated: #ffd700;
+    --subagent: #6f4fd0;
+    --bot: #b8297f;
+    --automated: #7d6d00;
     --shadow: rgba(73, 75, 83, .18);
     color-scheme: light;
   }
