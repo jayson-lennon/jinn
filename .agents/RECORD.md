@@ -1656,3 +1656,4 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) A hook's `replace_text` rewrites the user entry's `display` text. BECAUSE: the push path re-expands a user entry from `display` on every push.
 - (hooks) A decision call made from a hook records its node like any other call. BECAUSE: the user requires that calls are logged.
 - (hooks) A `hold_ended` frame carrying a reason drops the page's placeholder and raises the reason. BECAUSE: an abort pushes an `Error` entry, which never supersedes a placeholder.
+- (hooks) A `user_prompt_submit` hook's stdin carries `enabled_skills`, the discovered skills the session's filter permits. BECAUSE: a hook loading a skill needs to know the session may load it, or the send aborts.

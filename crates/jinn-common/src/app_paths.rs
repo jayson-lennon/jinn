@@ -331,6 +331,19 @@ impl AppPaths {
             .expect("name joins keep the base absolute")
     }
 
+    /// Message-hook script directory (`~/.config/jinn/hooks`).
+    ///
+    /// Holds the bundled hook scripts a `[[hooks]]` entry names by path.
+    /// Seeded by the reconciler (the `res/hooks` family), so a fresh
+    /// install has the shipped scripts before any entry points at one; the
+    /// entries themselves stay commented out until the user opts in.
+    #[must_use]
+    pub fn hooks_dir(&self) -> MarkedPathBuf<Absolute> {
+        self.config_dir
+            .join_all([APP_NAME, "hooks"])
+            .expect("name joins keep the base absolute")
+    }
+
     /// Model cache file (`~/.cache/jinn/model_cache.json`).
     #[must_use]
     pub fn cache_path(&self) -> MarkedPathBuf<Absolute> {
@@ -696,6 +709,26 @@ mod tests {
         );
         // And it is a sibling of the workflows dir.
         assert_eq!(dir.parent(), paths.workflows_dir().parent());
+    }
+
+    #[rstest::rstest]
+    fn hooks_dir_sits_beside_smolvm_under_config() {
+        // Given an AppPaths rooted at a temp tree.
+        let root = jinn_testutil::tempdir();
+        let paths = AppPaths::new_in(&root.path.as_marked_path());
+
+        // When resolving the hooks dir.
+        let dir = paths.hooks_dir();
+
+        // Then it is the config dir's hooks folder, beside smolvm.
+        assert_eq!(
+            dir,
+            root.path
+                .join_all(["config", "jinn", "hooks"])
+                .expect("root joins bare names")
+        );
+        // And it is a sibling of the smolvm dir.
+        assert_eq!(dir.parent(), paths.smolvm_dir().parent());
     }
 
     #[rstest::rstest]

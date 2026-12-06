@@ -55,6 +55,10 @@ pub(crate) enum Kind {
     /// the directory the System Template picker scans and the prompt
     /// assembler renders from.
     SystemTemplate,
+    /// A message-hook script, installed to the hooks root — the directory a
+    /// `[[hooks]]` entry names a script from. Scripts install unconditionally;
+    /// whether one runs is the entry's decision, not the installer's.
+    Hook,
 }
 
 impl Kind {
@@ -68,6 +72,7 @@ impl Kind {
             Kind::Skill => "skills",
             Kind::Smolvm => "smolvm",
             Kind::SystemTemplate => "system-templates",
+            Kind::Hook => "hooks",
         }
     }
 
@@ -81,12 +86,13 @@ impl Kind {
             Kind::Skill => destinations.skills(),
             Kind::Smolvm => destinations.smolvm(),
             Kind::SystemTemplate => destinations.system_templates(),
+            Kind::Hook => destinations.hooks(),
         }
     }
 
     /// This kind's position in the install order: themes, then personas,
     /// then prompts, then workflows, then skills, then smolvm, then system
-    /// templates.
+    /// templates, then hooks.
     const fn rank(self) -> u8 {
         match self {
             Kind::Theme => 0,
@@ -96,6 +102,7 @@ impl Kind {
             Kind::Skill => 4,
             Kind::Smolvm => 5,
             Kind::SystemTemplate => 6,
+            Kind::Hook => 7,
         }
     }
 }
@@ -203,7 +210,7 @@ fn resource(file: &'static File<'static>) -> Result<Bundled, Report<InstallError
 /// kind; neither does a file sitting directly in `res/`, which has no top-level
 /// directory to name a kind.
 fn split_kind(path: &Path) -> Result<(Kind, &Path), UnknownKind> {
-    const KINDS: [Kind; 7] = [
+    const KINDS: [Kind; 8] = [
         Kind::Theme,
         Kind::Persona,
         Kind::Prompt,
@@ -211,6 +218,7 @@ fn split_kind(path: &Path) -> Result<(Kind, &Path), UnknownKind> {
         Kind::Skill,
         Kind::Smolvm,
         Kind::SystemTemplate,
+        Kind::Hook,
     ];
 
     KINDS
@@ -263,6 +271,7 @@ mod tests {
             Kind::Skill,
             Kind::Smolvm,
             Kind::SystemTemplate,
+            Kind::Hook,
         ] {
             let count = catalogue.iter().filter(|b| b.kind == kind).count();
             assert!(count > 0, "kind {kind:?} ships no files");
@@ -307,6 +316,35 @@ mod tests {
         assert!(
             !unguarded,
             "{file} has a slot outside an {{% if %}} guard:\n{content}"
+        );
+    }
+
+    /// Pins the shipped hook script's name: the default `jinn.toml`'s
+    /// commented `[[hooks]]` entry names this exact file by path, so a
+    /// rename here would leave the shipped config pointing at nothing.
+    #[rstest::rstest]
+    #[test]
+    fn shipped_hook_script_keeps_the_name_the_default_config_names() {
+        // Given the derived catalogue.
+        let catalogue = bundled_catalogue().expect("derive catalogue");
+
+        // When finding the bundled skill-loading hook.
+        let hook = catalogue
+            .iter()
+            .find(|b| b.kind == Kind::Hook)
+            .expect("a hook script ships under res/hooks");
+
+        // Then it is the one the default config's entry names, and it is a
+        // real script rather than an empty placeholder.
+        assert_eq!(
+            hook.relative.as_path().to_string_lossy(),
+            "load-jinn-usage.luau"
+        );
+        assert!(
+            std::str::from_utf8(hook.contents())
+                .expect("bundled resources are utf-8")
+                .contains("jinn.llm.decide"),
+            "the shipped hook must ask the decision model"
         );
     }
 

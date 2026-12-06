@@ -30,6 +30,30 @@ that stops the action ends the run; the entries after it do not run.
 The section is in the shipped `jinn.toml`, commented out. Edits reload
 without a restart: the entries are read each time a hook would fire.
 
+## Shipped scripts
+
+Hook scripts ship with jinn and install to `~/.config/jinn/hooks/`, kept
+current across updates the way the bundled skills are. None runs until an
+entry names it — the shipped config's entry is commented out.
+
+| Script                  | Does                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| `load-jinn-usage.luau`  | Loads the `jinn-usage` skill before a message that needs the manual: a term match on the prompt, then one question to the decision model. |
+
+To turn it on, uncomment the `[[hooks]]` entry at the bottom of the shipped
+`jinn.toml`. The entry runs the script by path, so `~` expands in the shell:
+
+```toml
+[[hooks]]
+event = "user_prompt_submit"
+command = "jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau"
+```
+
+`load-jinn-usage.luau` checks `enabled_skills` first, so a session whose
+skill filter withholds `jinn-usage` sends every message untouched. When the
+decision model cannot be reached, the message goes on without the skill —
+the hook never stops or rewrites a message.
+
 ## The contract
 
 Every hook, whatever its event, runs the same way.
@@ -90,7 +114,8 @@ One JSON object arrives on stdin:
   "skills": [
     { "name": "code-review", "description": "Reviews a diff for bugs." },
     { "name": "rust-programming", "description": "Idiomatic Rust." }
-  ]
+  ],
+  "enabled_skills": ["code-review"]
 }
 ```
 
@@ -101,10 +126,13 @@ One JSON object arrives on stdin:
 | `session_id`       | The session the message is for.                                    |
 | `cwd`              | The session's working directory, which is also the child's cwd.    |
 | `skills`           | Every skill the session discovered: `{ name, description }` pairs — the same list the Skills picker shows. |
+| `enabled_skills`   | The names from `skills` the session's filter permits: the ones `load_skills` may name without the send refusing. |
 
 The shape is the cross-tool one, so a hook script written for another
-agent runs here; jinn adds `skills`. A hook that reads only `prompt`
-needs nothing else.
+agent runs here; jinn adds `skills` and `enabled_skills`. A hook that
+reads only `prompt` needs nothing else. The example above shows a session
+whose filter withholds `rust-programming`: it is still listed under
+`skills`, and absent from `enabled_skills`.
 
 #### Reply
 
@@ -119,7 +147,8 @@ the message as the earlier replies left it.
 | `replace_text` | The text to send instead of the message. `#prompt` and `@attachment` tokens in it expand as they do for a typed message. |
 
 A skill the session has not discovered, or one its filter withholds, stops
-the send with an error naming the skill.
+the send with an error naming the skill. A hook that wants to load a skill
+only when it can therefore checks `enabled_skills`, not `skills`.
 
 #### What the user sees
 
@@ -237,8 +266,8 @@ return 0
 Run the entry by hand with the input on stdin, the way jinn does:
 
 ```sh
-printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"hello","session_id":"","cwd":"'"$PWD"'","skills":[]}' \
-  | jinn luau run ~/.config/jinn/hooks/choose-skills.luau
+printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"hello","session_id":"","cwd":"'"$PWD"'","skills":[],"enabled_skills":[]}' \
+  | jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau
 ```
 
 A JSON object on stdout is the reply; the exit code is the decision. A

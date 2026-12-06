@@ -609,15 +609,15 @@ sent; off with no entry):
 ```toml
 [[hooks]]
 event = "user_prompt_submit"        # the only event today
-command = "jinn luau run ~/.config/jinn/hooks/choose-skills.luau"
+command = "jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau"
 timeout_secs = 30                   # default 30; 0 disables the limit
 ```
 
 Every entry runs, in array order, before anything of the message reaches
 the transcript. Each is a child process in the session's working
 directory, with one JSON object on stdin and a JSON reply on stdout; exit
-`2` stops the send. The contract, the reply keys, and a worked script are
-in `hooks.md`.
+`2` stops the send. Shipped scripts install to `~/.config/jinn/hooks/`;
+the contract, the reply keys, and a worked script are in `hooks.md`.
 
 ## Coverage note
 

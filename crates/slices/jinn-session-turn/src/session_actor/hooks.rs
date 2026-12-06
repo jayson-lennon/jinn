@@ -195,8 +195,10 @@ impl SessionPersistenceActor {
         }
 
         // Snapshot everything the hooks need under one read, before the
-        // composer is touched.
-        let (cwd, skills) = {
+        // composer is touched. `enabled_skills` is derived from the same
+        // discovered list under the same guard, so the two never disagree
+        // about what the session knew at this moment.
+        let (cwd, skills, enabled_skills) = {
             let guard = self.state.read();
             let session = guard.session.get(&msg.session_id);
             let cwd = session.map_or_else(
@@ -213,7 +215,15 @@ impl SessionPersistenceActor {
                     })
                     .collect()
             });
-            (cwd, skills)
+            let enabled_skills = session.map_or_else(Vec::new, |session| {
+                session
+                    .discovered_skills()
+                    .iter()
+                    .filter(|skill| session.is_skill_enabled(&skill.name))
+                    .map(|skill| skill.name.clone())
+                    .collect()
+            });
+            (cwd, skills, enabled_skills)
         };
         let (hold_id, cancel) = self.holds.open(msg.clone());
         let prompt = user_display_text(&msg.entry).unwrap_or_default();
@@ -250,6 +260,7 @@ impl SessionPersistenceActor {
                 &session_id,
                 &cwd,
                 skills,
+                enabled_skills,
                 remote_port,
                 &cancel,
             )

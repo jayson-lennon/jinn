@@ -19,6 +19,9 @@ pub struct HookInput<'a> {
     pub cwd: &'a str,
     /// Every skill the session discovered.
     pub skills: Vec<HookInputSkill>,
+    /// The skills in `skills` the session's filter permits: the ones a reply
+    /// may name in `load_skills` without the send refusing.
+    pub enabled_skills: Vec<String>,
 }
 
 /// One skill in a hook's input.

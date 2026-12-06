@@ -7,7 +7,11 @@
   - Every other light text colour now clears 4.5:1 on every surface it is drawn on, including hovered rows and the active step: the secondary and faint greys, the accent, the error, the success, and the warning. Disabled controls stay visibly fainter.
   - Canvas pages follow the web UI's surface and text colours in both themes; chart series keep their brighter inks, since a line is not text.
   - A unit test now holds the light text colours to that floor, keeps dark mode's values pinned, and keeps the canvas stylesheet in step with the web UI's.
-- Add hook for user messages
+- Add message hooks (`[[hooks]]` in `jinn.toml`, event `user_prompt_submit`).
+  - A human-typed message is held outside history while its hooks run; a hook can load skills, replace the text, or stop the send. Hooks are off by default: no entry, nothing runs.
+  - A hook's stdin carries `enabled_skills`, the discovered skills the session's filter permits, so a hook that loads a skill knows the session may load it.
+  - Ship `load-jinn-usage.luau`, which loads the `jinn-usage` skill before a message that needs the manual: a term match on the prompt, then one question to the decision model. It installs to `~/.config/jinn/hooks/` and the shipped config's entry for it is commented out.
+  - The `jinn-usage` skill's reference table gains a "Load when" column naming the asks each file answers.
 
 ## 2026-12-05 v1.40.1
 

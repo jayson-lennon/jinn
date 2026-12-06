@@ -155,7 +155,7 @@ fn seed_once(
 /// one [`ExpectedFile`] per bundled file, keyed by its `res/`-relative
 /// path with the compile-time-embedded bytes.
 ///
-/// Editing, adding, or removing files under the six `res/` families ships
+/// Editing, adding, or removing files under the eight `res/` families ships
 /// through this derivation with zero code changes: the catalogue is walked
 /// fresh on every call.
 ///
@@ -181,8 +181,8 @@ pub fn expected_catalogue() -> Result<Vec<ExpectedFile<'static>>, Report<Install
 }
 
 /// Builds a [`Destinations`] from the standard [`AppPaths`]-derived roots:
-/// themes/personas/prompts/workflows/smolvm under the config dir, skills
-/// under the agent dir.
+/// themes/personas/prompts/workflows/smolvm/system-templates/hooks under the
+/// config dir, skills under the agent dir.
 ///
 /// The composition layer and both commands use this so there is exactly one
 /// spelling of "where bundled resources live on this machine".
@@ -196,14 +196,15 @@ pub fn destinations_from_paths(app_paths: &jinn_common::app_paths::AppPaths) -> 
         app_paths.skills_dir().as_marked_path(),
         app_paths.smolvm_dir().as_marked_path(),
         app_paths.system_templates_dir().as_marked_path(),
+        app_paths.hooks_dir().as_marked_path(),
     )
 }
 
-/// Relative destinations for the seven resource kinds.
+/// Relative destinations for the eight resource kinds.
 ///
 /// Each field is a root directory: themes/personas/prompts/workflows/smolvm/
-/// system-templates live under the config dir (`~/.config/jinn`), skills live
-/// under the agent dir (`~/.agents/skills`). Passed by value into the
+/// system-templates/hooks live under the config dir (`~/.config/jinn`), skills
+/// live under the agent dir (`~/.agents/skills`). Passed by value into the
 /// reconciler so tests can point at temp dirs.
 #[derive(Debug, Clone)]
 pub struct Destinations {
@@ -214,10 +215,11 @@ pub struct Destinations {
     skills: MarkedPathBuf<Absolute>,
     smolvm: MarkedPathBuf<Absolute>,
     system_templates: MarkedPathBuf<Absolute>,
+    hooks: MarkedPathBuf<Absolute>,
 }
 
 impl Destinations {
-    /// Creates a destination set from the seven root directories.
+    /// Creates a destination set from the eight root directories.
     #[must_use]
     pub fn new(
         themes: MarkedPath<Absolute>,
@@ -227,6 +229,7 @@ impl Destinations {
         skills: MarkedPath<Absolute>,
         smolvm: MarkedPath<Absolute>,
         system_templates: MarkedPath<Absolute>,
+        hooks: MarkedPath<Absolute>,
     ) -> Self {
         Self {
             themes: themes.to_owned(),
@@ -236,6 +239,7 @@ impl Destinations {
             skills: skills.to_owned(),
             smolvm: smolvm.to_owned(),
             system_templates: system_templates.to_owned(),
+            hooks: hooks.to_owned(),
         }
     }
 
@@ -273,6 +277,11 @@ impl Destinations {
     /// The root directory system prompt templates install into.
     pub(crate) fn system_templates(&self) -> MarkedPath<'_, Absolute> {
         self.system_templates.as_marked_path()
+    }
+
+    /// The root directory message-hook scripts install into.
+    pub(crate) fn hooks(&self) -> MarkedPath<'_, Absolute> {
+        self.hooks.as_marked_path()
     }
 }
 
