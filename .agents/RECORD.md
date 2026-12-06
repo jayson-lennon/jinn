@@ -1396,8 +1396,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) Every width decision is a CSS media query. BECAUSE: the browser already knows the width.
 - (webui2) Web UI uses sonokai dark and one-light palettes plus system mode, tokenizing every painted colour. BECAUSE: the user chose those palettes for the web.
 - (webui2) The web theme persists to `state.toml` via `UpdateAppState(SetWebTheme)` and applies before the transcript's first paint. BECAUSE: a light-mode user must not see a dark flash on load.
-- (webui2) Web UI light text tokens deepen one-light's hues one step under the 4.5:1 floor. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
-- (webui2) The accent and ok greens are one shade darker than one-light's hues. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) Web UI light text tokens deepen one-light's hues until each clears 4.5:1. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
+- (webui2) Each light text token sits the least below its one-light hue that clears the floor everywhere. BECAUSE: the tokens deepen by unequal steps, and the nearest passing value keeps the palette's own colour.
 - (webui2) The unread mark is one shade lighter than one-light's hue. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
 - (webui2) Model picker's Refresh models button publishes `RefreshModels` and waits until `ModelCacheStored` delivers fresh rows to the open picker's last-asked filter. BECAUSE: `ModelCacheStored` already announces discovery completion, so the picker needs no private completion path.
 - (webui2) Entry renders image attachments via web UI listener route which resolves live state under bounded wait and 404s when absent. BECAUSE: Session is in memory and listener has no session store, so wait tolerates just-sent entries.
