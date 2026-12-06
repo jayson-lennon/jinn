@@ -28,7 +28,7 @@ members = ["crates/jinn-*", "crates/slices/*", "vendor/*"]
 
 
 [workspace.package]
-version = "1.40.1"
+version = "1.41.0"
 edition = "2024"
 publish = false
 
