@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-05 v1.41.0
+
 - (webui) Increase contrast in light mode.
 - Add message hooks (`[[hooks]]` in `jinn.toml`, event `user_prompt_submit`).
   - A human-typed message is held outside history while its hooks run; a hook can load skills, replace the text, or stop the send. Hooks are off by default: no entry, nothing runs.
