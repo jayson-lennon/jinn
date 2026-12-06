@@ -93,9 +93,9 @@ It contains no phases, no ordering, no procedure, and no code. It never says how
 
 **Decision Matrix.** One row per decision, in the order the dialogue settled them. User rows are the questions you asked. Agent rows are the calls you made under the budget, and they are the reason the matrix exists: the user answers a few questions, then reads the rows for everything they did not think of that you already decided. An agent row needs a one-line reason the codebase or the user's answer forces it. "I would have done it anyway" is not a reason; without one, cut the row and let the agent decide at run time. A standing rule for a class of calls starts with "when" and states the answer, never a sequence of things to try.
 
-| Decision | Chosen | Rejected, do not revisit | Chose |
-| --- | --- | --- | --- |
-| Termination action on threshold | cascade cancel, so a canceled entry appears as if the user pressed escape | silent abort with no log entry | user |
+| Decision                        | Chosen                                                                    | Rejected, do not revisit       | Chose |
+| ------------------------------- | ------------------------------------------------------------------------- | ------------------------------ | ----- |
+| Termination action on threshold | cascade cancel, so a canceled entry appears as if the user pressed escape | silent abort with no log entry | user  |
 
 The Chosen cell carries the user's own words where they closed the question that way. The Rejected cell is a fence; it tells a reader the alternative was weighed and refused, so they do not arrive there on their own.
 
@@ -103,11 +103,11 @@ The Chosen cell carries the user's own words where they closed the question that
 
 **Acceptance Criteria.** How the result is judged, and the task's exit condition. They may be orthogonal to the end state: "no existing behavior changed", "the full suite passes", "no new dependencies" describe the quality of a result, not its shape. Each is one table row with the check that proves it. A criterion nobody can run is a wish; cut it or make it checkable.
 
-| Criterion | Verified by |
-| --- | --- |
+| Criterion                    | Verified by                                |
+| ---------------------------- | ------------------------------------------ |
 | No existing behavior changed | the full suite passes with no new failures |
 
-**Record Updates.** Proposed entries for `.agents/RECORD.md`, in the file's existing form. An amendment replaces the whole line.
+**Record Updates.** Proposed entries for `.agents/RECORD.md`, in the file's existing form. An amendment replaces the whole line. \*\*YOU MUST INCLUDE THE PATH TO THE RECORD `./agents/RECORD.md`.
 
 **Non-Goals.** What is deliberately excluded, though it looks adjacent.
 
