@@ -1187,8 +1187,10 @@ min_age = 50
 #
 # > Every entry runs as a child process in the session's working directory,
 # > with `JINN_SESSION_ID` and `JINN_PORT` exported, and receives one JSON
-# > object on stdin. Entries for the same event run in array order; the
-# > first reply that stops the action ends the run.
+# > object on stdin: the prompt, the session, its cwd, every discovered skill
+# > under `skills`, and the ones its filter permits under `enabled_skills`.
+# > Entries for the same event run in array order; the first reply that stops
+# > the action ends the run.
 #
 # > Exit 0 with a JSON object on stdout is the reply; empty or non-JSON stdout
 # > means proceed unchanged. Exit 2 stops the action, with stderr as the
@@ -1203,8 +1205,15 @@ min_age = 50
 # > `timeout_secs` defaults to 30; `0` disables it. The jinn-usage skill's
 # > hooks reference has every hook's input and reply, and a worked script.
 #
+# > Shipped hook scripts install to ~/.config/jinn/hooks/ and are kept current
+# > across updates. Nothing runs until an entry below names one.
+# >
+# >   load-jinn-usage.luau   loads the jinn-usage skill before a message that
+# >                          needs the manual: a term match on the prompt,
+# >                          then one question to the decision model
+#
 # Uncomment below to activate.
 # [[hooks]]
 # event = "user_prompt_submit"
-# command = "jinn luau run ~/.config/jinn/hooks/choose-skills.luau"
+# command = "jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau"
 # timeout_secs = 30

@@ -695,7 +695,7 @@ mod tests {
             .into_owned()
     }
 
-    /// A reconciliation environment: five destination roots (themes and
+    /// A reconciliation environment: the eight destination roots (themes and
     /// skills are the two the fixtures exercise) plus a state dir holding
     /// the manifest path.
     struct Fixture {
@@ -715,6 +715,7 @@ mod tests {
             let skills = jinn_testutil::tempdir();
             let smolvm = jinn_testutil::tempdir();
             let system_templates = jinn_testutil::tempdir();
+            let hooks = jinn_testutil::tempdir();
             let state = jinn_testutil::tempdir();
             let manifest_path = state
                 .path
@@ -728,6 +729,7 @@ mod tests {
                 skills.path.as_marked_path(),
                 smolvm.path.as_marked_path(),
                 system_templates.path.as_marked_path(),
+                hooks.path.as_marked_path(),
             );
             Self {
                 themes_root: themes.path.clone(),
@@ -742,6 +744,7 @@ mod tests {
                     skills,
                     smolvm,
                     system_templates,
+                    hooks,
                     state,
                 ],
             }

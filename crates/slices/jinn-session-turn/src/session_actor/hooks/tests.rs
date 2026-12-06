@@ -148,6 +148,44 @@ fn discover_skill(
     tmp
 }
 
+/// Registers a skill beside the ones the session already discovered, as the
+/// scan would find another in the same tree. The skill's file lives under
+/// `dir`, the temp tree an earlier [`discover_skill`] made.
+fn add_discovered_skill(
+    actor: &SessionPersistenceActor,
+    dir: &jinn_testutil::JinnTempDir,
+    id: &jinn_core_types::SessionId,
+    name: &str,
+    description: &str,
+) {
+    let skill_dir = dir
+        .path
+        .join_all([".agents", "skills", name])
+        .expect("temp root joins a bare name");
+    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
+    let skill_file = skill_dir.join("SKILL.md").expect("join");
+    std::fs::write(
+        &skill_file,
+        format!("---\nname: {name}\ndescription: {description}\n---\n"),
+    )
+    .expect("write skill");
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(id);
+        let mut skills = session.discovered_skills().to_vec();
+        skills.push(Skill {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            body: String::new(),
+            file_path: skill_file,
+            base_dir: skill_dir,
+            source: SkillSource::Project {
+                dir: dir.path.clone(),
+            },
+        });
+        session.set_discovered_skills(skills);
+    });
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn a_held_message_is_not_in_history_until_every_hook_replies() {
@@ -310,6 +348,47 @@ async fn the_hook_sees_the_prompt_the_session_and_the_skills() {
     assert_eq!(stdin["session_id"], id.to_string());
     assert_eq!(stdin["hook_event_name"], "UserPromptSubmit");
     assert_eq!(stdin["skills"][0]["name"], "code-review");
+    assert_eq!(stdin["enabled_skills"][0], "code-review");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_withheld_skill_is_absent_from_enabled_skills() {
+    // Given a session that discovered two skills, with a filter withholding
+    // one of them.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    add_discovered_skill(&actor, &tmp, &id, "that-voice", "A voice.");
+    actor.state.with_session(|view| {
+        view.session.map().get_or_create(&id).set_skill_filter(Some(
+            jinn_core_types::NameFilter::deny(["that-voice".to_owned()]),
+        ));
+    });
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+
+    // When the hook's request arrives.
+    let request = runner.request(0).await;
+
+    // Then the withheld skill is in `skills` and not in `enabled_skills`.
+    let stdin: serde_json::Value = serde_json::from_str(&request.stdin_json()).expect("json");
+    let skills: Vec<&str> = stdin["skills"]
+        .as_array()
+        .expect("skills array")
+        .iter()
+        .map(|skill| skill["name"].as_str().expect("name"))
+        .collect();
+    let enabled: Vec<&str> = stdin["enabled_skills"]
+        .as_array()
+        .expect("enabled_skills array")
+        .iter()
+        .map(|name| name.as_str().expect("name"))
+        .collect();
+    assert!(skills.contains(&"that-voice"));
+    assert!(!enabled.contains(&"that-voice"));
+    assert_eq!(enabled, vec!["code-review"]);
 }
 
 #[rstest::rstest]

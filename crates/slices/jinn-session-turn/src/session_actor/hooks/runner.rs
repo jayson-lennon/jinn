@@ -51,6 +51,8 @@ pub struct HookRunRequest {
     pub cwd: String,
     /// Every skill the session discovered.
     pub skills: Vec<HookInputSkill>,
+    /// The names in `skills` the session's filter permits.
+    pub enabled_skills: Vec<String>,
     /// This instance's remote port, exported as `JINN_PORT` once bound.
     pub remote_port: Option<u16>,
 }
@@ -65,6 +67,7 @@ impl HookRunRequest {
             session_id: &self.session_id.to_string(),
             cwd: &self.cwd,
             skills: self.skills.clone(),
+            enabled_skills: self.enabled_skills.clone(),
         };
         serde_json::to_string(&input).unwrap_or_else(|_| "{}".to_owned())
     }
@@ -322,6 +325,7 @@ pub async fn run_entries(
     session_id: &SessionId,
     cwd: &str,
     skills: Vec<HookInputSkill>,
+    enabled_skills: Vec<String>,
     remote_port: Option<u16>,
     cancel: &CancellationToken,
 ) -> Result<(String, Vec<String>), String> {
@@ -337,6 +341,7 @@ pub async fn run_entries(
             session_id: session_id.clone(),
             cwd: cwd.to_owned(),
             skills: skills.clone(),
+            enabled_skills: enabled_skills.clone(),
             remote_port,
         };
         let outcome = with_timeout(
@@ -506,6 +511,7 @@ mod process_tests {
             session_id: SessionId::new(),
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             skills: Vec::new(),
+            enabled_skills: Vec::new(),
             remote_port: None,
         }
     }
@@ -567,6 +573,7 @@ mod process_tests {
             "review this",
             &SessionId::new(),
             &std::env::temp_dir().to_string_lossy(),
+            Vec::new(),
             Vec::new(),
             None,
             &CancellationToken::new(),
