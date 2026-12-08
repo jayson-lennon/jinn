@@ -93,7 +93,7 @@ It contains no phases, no ordering, no procedure, and no code. It never says how
 
 **Decision Matrix.** One row per decision the user made, in the order the dialogue settled them. Every row traces to a question you asked and the user answered. Your own calls stay out: a row the user did not choose is a decision made before the agent has started the work. A standing rule the user gave starts with "when" and states the answer, never a sequence of things to try.
 
-| Decision                        | Chosen                                                                    | Rejected                        |
+| Decision                        | Chosen                                                                    | Rejected                       |
 | ------------------------------- | ------------------------------------------------------------------------- | ------------------------------ |
 | Termination action on threshold | cascade cancel, so a canceled entry appears as if the user pressed escape | silent abort with no log entry |
 
@@ -121,11 +121,9 @@ Never re-open a closed question because a new idea arrived. A new idea is a new 
 
 ## Handoff
 
-The user says "begin." There is no intermediate step and nothing else to review. The task is the whole briefing. The user follows the run through `PROGRESS.md` and nothing else, so the task must stand alone, and the agent does not ask them to make any call. What is already decided is the Decision Matrix, the invariants, and the non-goals. Everything else is the agent's.
+The user says "begin." There is no intermediate step and nothing else to review. The task is the whole briefing. The task must stand alone, and the agent does not ask the user to make any call. What is already decided is the Decision Matrix, the invariants, and the non-goals. Everything else is the agent's.
 
-Open the task with one line saying that it is the whole briefing, and that it and `PROGRESS.md` are re-read after any context edit. Then the word count. Then the sections.
-
-Close it with one line: `PROGRESS.md` at the repo root holds the run's state; the user follows the run there. Say only that.
+Open the task with one line saying that it is the whole briefing, and that it is re-read after any context edit. Then the word count. Then the sections.
 
 </instructions>
 
