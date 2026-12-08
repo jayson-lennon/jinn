@@ -1,19 +1,26 @@
 # Theme toggle
 
-A light / dark / system control the user can use on any canvas page. The
-page follows the OS setting on its own; the toggle lets the user override
-it, and the browser remembers the choice for every canvas page and applet.
+Two separate things that are easy to conflate:
 
-Copy the four parts into an artifact. Put the markup wherever the page
-needs it — a header, a toolbar, a sidebar — and restyle it to match.
+- **Part A is required on every artifact.** It reads the user's saved
+  light/dark/system choice from a cookie and sets `data-jinn-theme` before
+  first paint. Without it, the page follows the OS but silently ignores a
+  theme the user picked in the jinn web UI.
+- **Parts B–D are an optional in-page button** that *changes* the theme.
+  Most artifacts do not need it. Copy these three parts in only when the
+  page should let the user switch the theme itself, and put the markup
+  wherever it fits — a header, a toolbar, a sidebar — and restyle it.
+
+Copy the parts you need into an artifact. Part A goes first, in `<head>`,
+above the `canvas.css` link.
 
 ## How it works
 
 `canvas.css` decides the page's theme from one attribute on the root
 element, `data-jinn-theme`. Every colour token is a `light-dark()` pair,
-so setting the attribute repaints the whole page with no script. The
-toggle does three things: reads a saved choice before first paint, sets
-the attribute, and writes the choice to a cookie.
+so setting the attribute repaints the whole page with no script. Part A
+reads a saved choice before first paint and sets the attribute; Parts B–D
+add a control that writes the choice back to the cookie.
 
 The cookie is shared by every page on the host. A cookie is the one
 browser store that crosses ports, and the canvas and applets servers bind

@@ -13,23 +13,25 @@ the canvas server itself, so the artifact works offline.
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>canvas</title>
 
-  <!-- Theme toggle, part A of four (references/theme-toggle.md). Applies a
-       saved light/dark/system choice BEFORE first paint, so it must stay
-       above the canvas.css link. The page follows the OS setting on its own;
-       uncomment all four parts to let the user override it. -->
-  <!-- <script>
+  <!-- REQUIRED: read the user's saved light/dark/system choice before first
+       paint. Keep this block, and keep it above the canvas.css link. Without
+       it the page follows the OS but silently ignores a theme the user picked
+       in the jinn web UI. This is Part A of references/theme-toggle.md, and
+       it is not the optional toggle button (Parts B-D below). -->
+  <script>
   (function () {
     var m = /(?:^|;\s*)jinn-theme=(light|dark|system)\b/.exec(document.cookie);
     document.documentElement.setAttribute("data-jinn-theme", m ? m[1] : "system");
   })();
-  </script> -->
+  </script>
 
-  <!-- jinn canvas stylesheet: follows the OS light/dark setting, and the
-       root element's data-jinn-theme attribute when one is set. No
-       dependencies. -->
+  <!-- jinn canvas stylesheet: every colour token is a light-dark() pair, so
+       the page repaints for the theme with no JavaScript. No dependencies. -->
   <link rel="stylesheet" href="/vendor/canvas.css">
 
-  <!-- Theme toggle, part B of four: its styles (references/theme-toggle.md). -->
+  <!-- OPTIONAL: an in-page Light/Dark/System button. Most pages do not need
+       it — omit everything below unless the page should let the user change
+       the theme itself. Parts B-D of references/theme-toggle.md. -->
   <!-- <style>
   .jinn-theme-toggle { position: relative; display: inline-block; }
   .jinn-theme-toggle-button {

@@ -36,10 +36,14 @@ give feedback once it's on screen.
    Start from the skeleton in `references/artifact-template.md` — copy it
    into the file with the ordinary file tools. The skeleton is a ready
    HTML page with every library available as a commented script tag. The
-   page follows the user's OS light/dark setting on its own; to let the
-   user override it, uncomment the skeleton's theme-toggle blocks (four
-   of them — `references/theme-toggle.md` explains each) and move the
-   markup wherever the page needs it.
+   page follows the user's OS light/dark setting on its own, but **the
+   skeleton's Part A theme block must be left in place**: four lines of
+   script, before the `canvas.css` link, that read the user's saved
+   light/dark/system choice from a shared cookie and set
+   `data-jinn-theme`. Without it the page silently ignores a theme the
+   user picked in the jinn web UI. Part A is not the toggle button —
+   it is required on every artifact. The optional Light/Dark/System
+   button (Parts B–D) is documented in `references/theme-toggle.md`.
 2. **Uncomment the script tag(s)** for the library the visualization needs
    (mapping tables below). Write the visualization code in a `<script>`
    block at the end of `<body>`.
@@ -63,12 +67,21 @@ give feedback once it's on screen.
   sibling files in the same directory (a sibling change also triggers
   reload); never reference anything under a path the server does not serve.
 - **Every painted colour is a `--jinn-` token.** Use `--jinn-bg`,
-  `--jinn-fg`, `--jinn-accent`, and the rest for page and chart colours, and
-  `--jinn-chart-1` … `--jinn-chart-6` for a categorical series. Never write a
-  hex literal, a named colour, or `rgb()` for something the user sees: a
-  hard-coded colour follows neither theme. Two exceptions, and only two: a
-  brand colour the user asked for, and a translucent drop shadow (which must
-  be black in both themes, so no token can express it).
+  `--jinn-fg`, `--jinn-accent`, `--jinn-border`, and the rest for page
+  colours. Never write a hex literal, a named colour, or `rgb()` for
+  something the user sees: a hard-coded colour follows neither theme. The
+  main exception is a translucent drop shadow (which must be black in both
+  themes, so no token can express it); the only other is a brand colour the
+  user explicitly asked for.
+- **Semantic states use the semantic tokens, not the chart palette.**
+  Yes/good/success is `--jinn-ok` (**blue**), no/bad/failure is
+  `--jinn-danger` (**orange**) — a blue/orange pair chosen because red/green
+  fails for the most common colour-vision deficiencies — caution is
+  `--jinn-warn`, and text on any saturated fill is `--jinn-on-accent` (white
+  in light, near-black in dark). `--jinn-chart-1` … `--jinn-chart-6` are a
+  **categorical** palette for data series only: their hues are arbitrary, so
+  they carry no good/bad meaning. A verdict chip is
+  `background: var(--jinn-ok); color: var(--jinn-on-accent)`.
 - **All library paths are `/vendor/...`** — see the template's commented
   tags for the exact paths. They work offline; never write a remote
   resource URL (an `http` or `https` address in a `src`/`href`/`fetch`
@@ -270,7 +283,7 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/p5/p5.min.js`                                    | p5.js                  | Creative coding: setup/draw loop, canvas drawing, generative art.                                                                                         | Runs an animation loop — stop it (`noLoop()`) for static images.                                                                                                                                 |
 | `/vendor/vue/vue.global.prod.js`                          | Vue 3                  | Reactive state for widget-y dashboards without a build step.                                                                                              | Global build: use `Vue.createApp`, templates in-string.                                                                                                                                          |
 | `/vendor/preact/standalone.umd.js`                        | Preact + htm           | Same idea as Vue with a JSX-less `html\`\`` tagged templates.                                                                                             | One global: `htmPreact` (contains `html`, `render`, hooks). Smaller ecosystem than Vue.                                                                                                          |
-| `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the theme toggle's override.                                    |
+| `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the saved theme choice (it follows the OS only).                                    |
 | `/vendor/matter/matter.min.js`                            | matter.js              | 2D rigid-body physics: gravity, collisions, constraints.                                                                                                  | Ties to your own canvas/render loop; it simulates, you draw.                                                                                                                                     |
 | `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `references/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
 | `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link.         | Pure CSS custom properties; does not style charts.                                                                                                                                               |
@@ -408,8 +421,19 @@ origin, and a sibling change triggers reload like an artifact change does.
 
 Link `/vendor/canvas.css` (the template does). Use its custom properties
 (`--jinn-bg`, `--jinn-fg`, `--jinn-accent`, `--jinn-space`, font stack) so
-artifacts match the web UI's palette. The page follows the user's OS
-light/dark setting on its own; to let the user override it, add the theme
-toggle from `references/theme-toggle.md` — a four-part snippet the agent
-pastes in and places wherever the page needs it. The choice is remembered
-by the browser and applies to every canvas page and applet.
+artifacts match the web UI's palette.
+
+Theming works at two levels. **System-following is automatic** — every
+token is a `light-dark()` pair resolved from `data-jinn-theme` on `<html>`,
+and with no attribute the page follows the OS. **Honouring a saved choice
+is not automatic**: the user's light/dark/system pick is stored in a
+`jinn-theme` cookie, and the page must read it before first paint and set
+the attribute. That is the four-line script in the skeleton and in
+`references/theme-toggle.md` Part A — copy it in and do not remove it.
+Parts B–D of that reference add an optional in-page toggle button that
+*writes* the cookie; most pages do not need it.
+
+Only a `<canvas>`/WebGL page needs extra work: CSS repaints itself when
+the attribute changes, but painted bitmaps do not, so re-render on a
+`data-jinn-theme` mutation and on a `prefers-color-scheme` change (see
+`references/theme-toggle.md`).

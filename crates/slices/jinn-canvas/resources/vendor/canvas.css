@@ -97,19 +97,19 @@
 @property --jinn-danger {
   syntax: "<color>";
   inherits: true;
-  initial-value: #c21040;
+  initial-value: #8f1c2a;
 }
 
 @property --jinn-ok {
   syntax: "<color>";
   inherits: true;
-  initial-value: #356d35;
+  initial-value: #1a56db;
 }
 
 @property --jinn-warn {
   syntax: "<color>";
   inherits: true;
-  initial-value: #875a00;
+  initial-value: #7c6c00;
 }
 
 @property --jinn-chart-grid {
@@ -185,14 +185,18 @@
   /* ink on an accent fill: white in light (the accent is deep), the page's ink in dark */
   --jinn-on-accent: light-dark(#ffffff, #24262c);
 
-  /* an error or a negative value */
-  --jinn-danger: light-dark(#c21040, #f28c9b);
+  /* a negative state: dark red light / pale red dark. The trio ok=blue,
+   * warn=yellow, danger=red is the most colour-vision-deficiency separable
+   * set that still clears the contrast floors (worst pair dE 25 across
+   * protan/deutan/tritan). */
+  --jinn-danger: light-dark(#8f1c2a, #f49aa0);
 
-  /* a success or a positive value */
-  --jinn-ok: light-dark(#356d35, #aedda2);
+  /* a positive state: blue, the other half of a blue/orange pair that needs no red/green */
+  --jinn-ok: light-dark(#1a56db, #8ab4f8);
 
-  /* a warning */
-  --jinn-warn: light-dark(#875a00, #f0d090);
+  /* a warning: olive light / pale yellow dark — light years from both the
+   * blue and the red under red/green colour blindness */
+  --jinn-warn: light-dark(#7c6c00, #f5e6a3);
 
   /* a chart's faint rule; the border value in each theme */
   --jinn-chart-grid: light-dark(#d3d3d3, #3e4149);

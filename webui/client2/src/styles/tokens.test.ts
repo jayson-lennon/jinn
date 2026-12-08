@@ -8,8 +8,8 @@
 // palette is pinned instead — it is the terminal's own, and the pin is what
 // makes "dark mode is untouched" a check rather than an intention.
 //
-// The canvas stylesheet mirrors the web UI's surfaces and text tokens as
-// `light-dark()` pairs, so each shared token is asserted against the web's.
+// The canvas stylesheet is checked separately, by contrast alone: it is its
+// own product, so nothing asserts its colours match the web UI's.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -302,35 +302,67 @@ function canvasToken(token: string): { light: string; dark: string; fallback: st
   return { light: m?.[1] ?? '', dark: m?.[2] ?? '', fallback: initial?.[1].trim() ?? '' };
 }
 
-/** Every canvas token that mirrors a web UI one, paired by name. These are
- *  the page's surfaces and its text tokens; the canvas carries no kind or
- *  mark token, and its chart series are graphics, not text. */
-const SHARED_TOKENS: [string, string][] = [
-  ['--jinn-bg', '--bg'],
-  ['--jinn-bg-raised', '--bg-raised'],
-  ['--jinn-bg-code', '--bg-code'],
-  ['--jinn-fg', '--fg'],
-  ['--jinn-fg-muted', '--fg-dim'],
-  ['--jinn-fg-faint', '--fg-faint'],
-  ['--jinn-border', '--border'],
-  ['--jinn-accent', '--accent'],
-  ['--jinn-danger', '--danger'],
-  ['--jinn-ok', '--ok'],
-  ['--jinn-warn', '--warn'],
+/** The canvas is its own product: its palette is not required to match the
+ *  web UI's, and nothing here asserts that it does. What must hold is that
+ *  every colour stays readable on the surfaces it is painted on, in both
+ *  themes — so these are contrast checks over canvas.css alone. */
+function canvasPair(token: string): { light: string; dark: string } {
+  const pair = canvasToken(token);
+  // The @property fallback is the light half, for browsers without light-dark().
+  expect(parseColour(pair.fallback).rgb, `${token} fallback is its light half`).toEqual(
+    parseColour(pair.light).rgb,
+  );
+  return { light: pair.light, dark: pair.dark };
+}
+
+/** Body/state text must clear the WCAG AA normal-text floor; the faint grey is
+ *  the deliberate "least important text" role, held to the large-text floor. */
+const TEXT_FLOOR = 4.5;
+const FAINT_FLOOR = 3;
+
+/** Surfaces a text token may be painted on: the page, a card, a code block. */
+const CANVASES = ['--jinn-bg', '--jinn-bg-raised', '--jinn-bg-code'] as const;
+
+/** Text tokens, with the floor each one owes. */
+const CANVAS_TEXT: { token: string; floor: number }[] = [
+  { token: '--jinn-fg', floor: TEXT_FLOOR },
+  { token: '--jinn-fg-muted', floor: TEXT_FLOOR },
+  { token: '--jinn-fg-faint', floor: FAINT_FLOOR },
+  { token: '--jinn-accent', floor: TEXT_FLOOR },
+  { token: '--jinn-ok', floor: TEXT_FLOOR },
+  { token: '--jinn-danger', floor: TEXT_FLOOR },
+  { token: '--jinn-warn', floor: TEXT_FLOOR },
 ];
 
-describe('the canvas stylesheet', () => {
-  for (const [canvasName, webName] of SHARED_TOKENS) {
-    it(`${canvasName} carries the web UI's ${webName} in both themes`, () => {
-      // Given the canvas token's pair and the web UI's two palettes.
-      const pair = canvasToken(canvasName);
+/** Fills that carry `--jinn-on-accent` as their ink. */
+const CANVAS_FILLS = ['--jinn-accent', '--jinn-ok', '--jinn-danger'] as const;
 
-      // When each half is compared with the web token it mirrors.
-      // Then the light half, the dark half, and the no-light-dark() fallback
-      //  each equal the web UI's value for that theme.
-      expect(parseColour(pair.light).rgb).toEqual(inkOf(lightTokens, webName));
-      expect(parseColour(pair.dark).rgb).toEqual(inkOf(darkTokens, webName));
-      expect(parseColour(pair.fallback).rgb).toEqual(inkOf(lightTokens, webName));
-    });
+describe('the canvas stylesheet', () => {
+  it('defines every token as a light-dark() pair whose fallback is the light half', () => {
+    for (const { token } of [...CANVAS_TEXT, ...CANVASES.map((t) => ({ token: t, floor: 0 }))]) {
+      canvasPair(token);
+    }
+    canvasPair('--jinn-on-accent');
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+
+    for (const { token, floor } of CANVAS_TEXT) {
+      for (const surface of CANVASES) {
+        it(`${theme}: ${token} clears ${floor}:1 on ${surface}`, () => {
+          const text = parseColour(canvasPair(token)[theme]).rgb as Rgb;
+          const bg = parseColour(canvasPair(surface)[theme]).rgb as Rgb;
+          expect(contrast(text, bg)).toBeGreaterThanOrEqual(floor);
+        });
+      }
+    }
+
+    for (const fill of CANVAS_FILLS) {
+      it(`${theme}: ink on the ${fill} fill clears ${TEXT_FLOOR}:1`, () => {
+        const ink = parseColour(canvasPair('--jinn-on-accent')[theme]).rgb as Rgb;
+        const bg = parseColour(canvasPair(fill)[theme]).rgb as Rgb;
+        expect(contrast(ink, bg)).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      });
+    }
   }
 });
