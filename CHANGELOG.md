@@ -2,9 +2,13 @@
 
 ## (development)
 
+## 2026-12-08 v1.42.0
+
 - Rename the bundled skills `workflows`, `canvas`, `applets`, and `micro-task-loop` to `jinn-workflows`, `jinn-canvas`, `jinn-applets`, and `jinn-task-loop`.
   - On the next launch jinn installs the renamed skills and removes the old copies it wrote, along with a skill directory those removals leave empty. A copy you edited stays under its old name.
   - A `[skills.skill_filter]` naming an old name is not rewritten. Change the names in `jinn.toml` by hand, or the renamed skills stay withheld.
+- Make `jinn-canvas` ok/warn/danger colors colorblind safe-ish.
+- `jinn-canvas` usage should follow the system theme automatically in all cases.
 
 ## 2026-12-05 v1.41.0
 
