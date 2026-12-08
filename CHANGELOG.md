@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Remove PROGRESS.md from `#task`
+
 ## 2026-12-08 v1.42.0
 
 - Rename the bundled skills `workflows`, `canvas`, `applets`, and `micro-task-loop` to `jinn-workflows`, `jinn-canvas`, `jinn-applets`, and `jinn-task-loop`.
