@@ -28,12 +28,12 @@ pub struct ToolsConfig {
     /// # The former blocklist: withhold these two.
     /// [tools.tool_filter]
     /// mode = "deny"
-    /// names = ["bash", "write"]
+    /// names = ["spawn_subagent", "canvas"]
     ///
     /// # A bot that gets only what it is given, MCP included.
     /// [tools.tool_filter]
     /// mode = "allow"
-    /// names = ["read", "grep", "mcp__github__*"]
+    /// names = ["bash", "session_fetch", "mcp__github__*"]
     /// ```
     ///
     /// Replaces the former `disabled` key. A file still carrying `disabled`
@@ -176,7 +176,7 @@ mod tests {
         // Then both are withheld and the third is not.
         assert!(!filter(&config).permits("bash"));
         assert!(!filter(&config).permits("web-search"));
-        assert!(filter(&config).permits("read"));
+        assert!(filter(&config).permits("canvas"));
     }
 
     /// The breaking rename's silent failure, pinned where it bites: a user's

@@ -540,7 +540,7 @@ mod tests {
                     entry_id: entry_id.clone(),
                     value: jinn_core_types::ContextOverride::ForcedInclude,
                     source: ChangeSource::Worker {
-                        name: "edit_read".to_owned(),
+                        name: "tool_age_window".to_owned(),
                     },
                 }],
             })

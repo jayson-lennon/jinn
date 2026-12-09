@@ -814,7 +814,7 @@ name = 'no-interactive-editor'
 description = 'an interactive editor blocks the non-interactive tool call until it times out'
 conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)(?:vim|vi|emacs|nano)\b']
 scopes = ['tool:bash']
-body = 'That editor is interactive and blocks this non-interactive call until it times out. Read the file and change it with the edit tools instead.'
+body = 'That editor is interactive and blocks this non-interactive call until it times out. Read and change the file with a non-interactive shell command — `sed -n`, `rg`, a here-doc via `cat` — instead.'
 positive = ['vim src/main.rs', 'nano /etc/hosts', 'echo x && emacs daemon', 'vi notes.txt', 'echo x | vi notes.txt', 'echo x || nano notes.txt']
 negative = ['echo vim', 'systemctl status vim', 'EDITOR=vim git commit', 'nvim --headless', 'python3 -c "re.sub(r.(a|nano)., .., s)"', "grep -rn 'a\\| nano' src/", "grep -rn 'a\\|\\| vim' src/"]
 

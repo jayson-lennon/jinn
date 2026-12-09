@@ -7,10 +7,9 @@ use crate::tool_types::ToolContext;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition};
 
 use super::{
-    BoxedToolFuture, bash, bot_tools, canvas, capabilities, decide, edit, get_time, grep,
-    interactive_term, interactive_term_kill, interactive_term_send, load_bot, read, read_image,
-    restart_mcp, run_lifecycle, save_plan, session_fetch, session_search, skill, spawn_subagent,
-    tell_session, write,
+    BoxedToolFuture, bash, bot_tools, canvas, capabilities, decide, get_time, interactive_term,
+    interactive_term_kill, interactive_term_send, load_bot, read_image, restart_mcp, run_lifecycle,
+    save_plan, session_fetch, session_search, skill, spawn_subagent, tell_session,
 };
 
 /// A built-in tool entry: its definition paired with its execute function,
@@ -56,7 +55,7 @@ pub fn builtin_tools(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
     entries
 }
 
-/// The file- and session-facing built-in entries, in registration order.
+/// The built-in entries, in registration order.
 ///
 /// Split from [`builtin_tools`] so each function stays under the line
 /// budget; the order here is the order the model sees.
@@ -66,7 +65,7 @@ fn core_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
     entries
 }
 
-/// The file- and output-facing tools: read/write/edit, search, capture.
+/// The output-facing tools: shell, images, plans, sessions, canvas.
 fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
     vec![
         (
@@ -85,23 +84,8 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
             false,
         ),
         (
-            read::definition(),
-            read::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
             read_image::definition(),
             read_image::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
-            write::definition(),
-            write::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
-            edit::definition(),
-            edit::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
         (
@@ -132,11 +116,6 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
         (
             canvas::definition(),
             canvas::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
-            grep::definition(),
-            grep::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
         (
@@ -271,6 +250,28 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn the_retired_file_tools_are_not_registered() {
+        // Given the builtin tool list.
+        let tools = builtin_tools(30);
+
+        // When collecting the registered tool names.
+        let names: Vec<&str> = tools.iter().map(|(d, _, _)| d.name.as_str()).collect();
+
+        // Then none of the retired tools is offered: `bash` is the only
+        // tool that touches arbitrary files, and the todo surface is the
+        // whole-list pair alone.
+        for retired in ["read", "write", "edit", "grep", "todo_set_phase"] {
+            assert!(
+                !names.contains(&retired),
+                "{retired} must not be registered; got: {names:?}"
+            );
+        }
+        assert!(names.contains(&"todo_get_list"));
+        assert!(names.contains(&"todo_set_list"));
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn restart_mcp_server_is_registered() {
         // Given the builtin tool list.
         let tools = builtin_tools(30);
@@ -287,10 +288,7 @@ mod tests {
             "get_time",
             "decide",
             "bash",
-            "read",
             "read_image",
-            "write",
-            "edit",
             "skill",
             "save_plan",
             "session_search",
@@ -300,7 +298,6 @@ mod tests {
             "tell_session",
             "load_bot",
             "run_lifecycle",
-            "grep",
             "spawn_subagent",
             "canvas",
             "interactive_term",

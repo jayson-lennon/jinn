@@ -74,7 +74,7 @@ prefer the command over hand-editing; it's the supported path.
 
 ```toml
 [tools]
-tool_filter = { mode = "deny", names = ["grep", "openrouter:web_search", "mcp__context7__lookup"] }
+tool_filter = { mode = "deny", names = ["openrouter:web_search", "mcp__context7__lookup"] }
 
 [skills]
 skill_filter = { mode = "deny", names = ["svg-creator"] }
@@ -87,11 +87,11 @@ else. `mode = "allow"` permits **only** the names that match. Patterns are
 zero names; omitting the filter entirely is a different state where
 everything passes.
 
-Both shipped tables are in `deny` mode: `[tools]` denies `grep`, and the
-shipped `[skills]` filter denies the same way.
+The shipped `[tools]` filter starts with no names — a fresh session gets
+every builtin — and the shipped `[skills]` filter also starts empty.
 
 Entries are **tool names**. A builtin is its bare name
-(`bash`, `grep`, `write`, `spawn_subagent`, `skill`, …), a provider-side tool
+(`bash`, `save_plan`, `spawn_subagent`, `skill`, …), a provider-side tool
 keeps its namespace (`openrouter:web_search`), and an MCP tool is its full
 namespaced name (`mcp__<server>__<tool>`). An entry matching zero tools is
 inert.
@@ -151,7 +151,7 @@ behavior = "reset"
 prep_mode = false
 seed_template = "The parent session's id is <parent_id>. The previous run of this bot reported: <prior_report>."
 model = { single = "openrouter/deepseek/deepseek-v4.1-flash" }
-tool_filter = { mode = "allow", names = ["read", "bash", "session_fetch", "session_search"] }
+tool_filter = { mode = "allow", names = ["bash", "session_fetch", "session_search"] }
 pins = [{ role = "user", text = "Review the parent's last turn and report one line." }]
 ```
 
@@ -278,15 +278,12 @@ keep_last = 2
 min_age = 100
 ```
 
-Strategies: `edit_read`, `read_edit`, `double_edit`, `consecutive_reads`,
-`tool_age_window`, `trivial_assistant`, `anchored_assistant`, `broken_edit`,
+Strategies: `tool_age_window`, `trivial_assistant`, `anchored_assistant`,
 `todo`, `regex`; all documented with comments in the default `jinn.toml`.
 Each is a `[context_curation.auto_prune.<name>]` table taking `enabled`
 and `min_age`; the ones with extra tuning are under "Auto-prune
-per-strategy knobs" below. `[context_curation.auto_prune.broken_edit]`,
-`[context_curation.auto_prune.edit_read]`, and
-`[context_curation.auto_prune.tool_age_window]` are complete with those
-two keys.
+per-strategy knobs" below. `[context_curation.auto_prune.tool_age_window]`
+is complete with those two keys.
 
 **Web search tuning** (the provider-side `openrouter:web_search` tool):
 
@@ -355,15 +352,6 @@ authorized_users = []              # deny-by-default; empty authorizes nobody
 `min_age`; the ones with extra tuning):
 
 ```toml
-[context_curation.auto_prune.double_edit]
-max_file_edits = 2        # writes kept per file
-
-[context_curation.auto_prune.consecutive_reads]
-keep_last = 5             # reads kept per file
-
-[context_curation.auto_prune.read_edit]
-threshold = 2             # edits/writes before the earlier read goes stale
-
 [context_curation.auto_prune.regex.rules]
 keep_last = 2             # matching calls kept
 
@@ -463,13 +451,13 @@ only rule kind that can act mid-response):
 
 ```toml
 [[stream_rules.entry]]
-name = "ts-no-any"                  # unique; identifies the rule in logs
-description = "Never widen a type to `any`"
-conditions = [': any', '\bas any\b']   # regexes; first match trips the rule
-scopes = ["tool:edit(*.ts)", "tool:write(*.tsx)"]
+name = "no-strict-off"              # unique; identifies the rule in logs
+description = "Never turn off a TypeScript strictness flag"
+conditions = ['"strict\s*:\s*false', '"noImplicitAny\s*:\s*false']   # regexes; first match trips the rule
+scopes = ["tool:bash"]
 body = """
-Use `unknown`, a domain type, or a type guard instead.
-Never widen a type to `any` to silence an error.
+Fix the type error instead of disabling strictness. Use `unknown`, a domain
+type, or a type guard; never turn a strict flag off to silence an error.
 """
 ```
 
@@ -486,7 +474,7 @@ drops it; the model resumes with a clean context.
 | `text`            | assistant prose                    |
 | `thinking`        | reasoning output                   |
 | `tool`            | any tool's serialized arguments    |
-| `tool:edit(*.ts)` | `edit` calls touching a `.ts` file |
+| `tool:bash`       | `bash` calls' serialized arguments  |
 
 Omit `scopes` or leave it empty to test prose, reasoning, and tool
 arguments alike. Prefer a narrow scope when the rule is about one medium:
@@ -496,13 +484,14 @@ text actually appears.
 A `tool:<name>(<glob>)` token matches when the tool name is equal and any
 path-like argument matches the glob. The glob decides **which files** the
 rule applies to. `conditions` then tests the whole argument buffer, content
-included. So `tool:edit(*.ts)` with `conditions = [': any']` fires on an
-edit writing `any` into a `.ts` file and stays silent for a `.py` file.
+included. So `tool:save_plan(*.md)` with `conditions = [': any']` fires on
+a plan written to a `.md` file and stays silent for a `.txt` file.
 
 Which arguments count as paths: values under a key ending in `path`,
-`file`, `dir`, or `pattern` (`edit` uses `file_path`, `read`/`write` use
-`path`). The glob is tried against the full path and the bare basename, so
-`*.ts` matches `src/deep/nested/x.ts`.
+`file`, `dir`, or `pattern` (`save_plan`, `canvas`, and `run_lifecycle`
+take `path`; `read_image` takes `file_path`). The glob is tried against
+the full path and the bare basename, so `*.ts` matches
+`src/deep/nested/x.ts`.
 
 A match does one thing: interrupt the turn and resume it with `body` as
 guidance. A `tool:<name>` rule matches the call's arguments as they arrive,

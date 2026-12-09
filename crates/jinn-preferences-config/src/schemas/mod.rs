@@ -82,10 +82,8 @@ pub mod webui2;
 
 pub use applets::{AppletsBindError, AppletsConfig, DEFAULT_APPLETS_BIND};
 pub use auto_prune::{
-    AnchoredAssistantAutoPruneConfig, AutoPruneConfig, BrokenEditAutoPruneConfig,
-    ConsecutiveReadsAutoPruneConfig, DoubleEditAutoPruneConfig, EditReadAutoPruneConfig,
-    ReadEditAutoPruneConfig, RegexAutoPruneConfig, RegexPruneRule, TodoAutoPruneConfig,
-    ToolAgeWindowAutoPruneConfig, TrivialAssistantAutoPruneConfig,
+    AnchoredAssistantAutoPruneConfig, AutoPruneConfig, RegexAutoPruneConfig, RegexPruneRule,
+    TodoAutoPruneConfig, ToolAgeWindowAutoPruneConfig, TrivialAssistantAutoPruneConfig,
 };
 pub use bot::{BotEntryConfig, BotPinConfig, BotPinRole};
 pub use browser::{BrowserBinaryError, BrowserConfig};

@@ -13,13 +13,12 @@
 //!
 //! Some helpers answer a question on every machine; the ones that cannot
 //! (e.g. the process scan on Windows) return an empty result and say so in
-//! their docs. The shell and ripgrep helpers are different: they are
-//! **required dependencies** of the product itself — no POSIX shell means no
-//! bash tool, no lifecycle scripts, and no pty terminals; no ripgrep means
-//! no grep tool. A test that needs one of them does not skip on a machine
-//! missing the dependency; it fails loudly naming what to install. A skip
-//! would silently ship untested code to a machine that *has* the
-//! dependency — the exact machine the test exists for.
+//! their docs. The shell helper is different: a POSIX shell is a **required
+//! dependency** of the product itself — no shell means no bash tool, no
+//! lifecycle scripts, and no pty terminals. A test that needs one does not
+//! skip on a machine missing the dependency; it fails loudly naming what to
+//! install. A skip would silently ship untested code to a machine that
+//! *has* the dependency — the exact machine the test exists for.
 #![allow(
     clippy::print_stderr,
     reason = "skip notes go to captured test output — a skip must be visible"
@@ -31,6 +30,7 @@
               entire purpose"
 )]
 
+#[cfg(unix)]
 use std::process::Command;
 
 /// Resolves the shell test scripts must run through, or panics naming the
@@ -62,32 +62,6 @@ pub fn shell_required() -> String {
         },
         |shell| shell.program().to_owned(),
     )
-}
-
-/// Probes ripgrep and panics naming the missing dependency when it cannot
-/// be executed.
-///
-/// The probe is an actual spawn (`rg --version`), not a `PATH` lookup: a
-/// name can resolve while execution still fails, and the tests this gates
-/// need execution.
-///
-/// # Panics
-///
-/// Panics when `rg` cannot be executed — a product dependency, not a test
-/// nicety: jinn's grep tool spawns `rg` directly. The panic message names
-/// the install.
-pub fn rg_required() {
-    let probe = Command::new("rg")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    assert!(
-        probe.is_ok(),
-        "REQUIRED DEPENDENCY MISSING: ripgrep (rg). jinn's grep tool spawns rg directly, \
-         so these tests require it. Install it with your package manager, or \
-         `cargo install ripgrep`."
-    );
 }
 
 /// Every live process whose command line carries `marker`.

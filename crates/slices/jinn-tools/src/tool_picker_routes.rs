@@ -422,7 +422,7 @@ mod bot_tool_picker_tests {
     use jinn_session_state::ChatSessionState;
 
     /// Ordinary built-ins every session keeps, bot or not.
-    const ORDINARY_TOOL_NAMES: &[&str] = &["read", "bash", "grep"];
+    const ORDINARY_TOOL_NAMES: &[&str] = &["bash", "save_plan", "session_fetch"];
 
     #[rstest::rstest]
     fn an_ordinary_session_is_offered_no_bot_tool_row() {
@@ -466,9 +466,9 @@ mod bot_tool_picker_tests {
         }
         // And the ordinary tools are still there. The bot filter is a
         // subtraction from a full list, not a substitution for one: a
-        // bot reads, greps and writes like any other session, and
-        // whittling its list down to just its own two tools starves it of
-        // the work it exists to do.
+        // bot runs shell commands and reads its own session like any other
+        // session, and whittling its list down to just its own two tools
+        // starves it of the work it exists to do.
         for name in ORDINARY_TOOL_NAMES {
             assert!(
                 names.iter().any(|n| n == name),

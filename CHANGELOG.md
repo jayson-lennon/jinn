@@ -2,6 +2,10 @@
 
 ## (development)
 
+- Remove the `read`, `write`, `edit`, `grep`, and `todo_set_phase` built-in tools. `bash` is now the only tool that reads or writes arbitrary files; shipped instructions and `jinn.toml` examples name the shell equivalents (`rg`, `sed -n`, `cat`, `mkdir -p`) run through it.
+  - `todo_set_list` keeps `todo_get_list`'s companion slot and now carries the day-to-day update guidance `todo_set_phase` used to own — resend the whole list with statuses flipped.
+  - The shipped `[tools] tool_filter` no longer denies `grep`; a fresh install starts unrestricted.
+  - The five tool-name-keyed auto-prune strategies `edit_read`, `read_edit`, `broken_edit`, `double_edit`, and `consecutive_reads` are removed with their config keys and workers. A `jinn.toml` still carrying their `[context_curation.auto_prune.*]` blocks parses and launches; the unknown sub-tables are ignored.
 - Merge the `jinn-applets` skill into `jinn-usage`.
   - The applet workflows (build from scratch, promote the current canvas, export as a standalone file) now live in the `jinn-usage` skill's new `references/applets.md`.
   - The per-shape standalone-export guide moves into `references/canvas-and-applets.md`, which now covers export from workflow through proof.

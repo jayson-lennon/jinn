@@ -72,7 +72,7 @@ give feedback once it's on screen.
 1. **Create the artifact** as an HTML file at any writable path (use the
    session's project directory so it sits beside the code it describes).
    Start from the skeleton in `canvas/artifact-template.md` — copy it
-   into the file with the ordinary file tools. The skeleton is a ready
+   into the file with `cp` through `bash`. The skeleton is a ready
    HTML page with every library available as a commented script tag. The
    page follows the user's OS light/dark setting on its own, but **the
    skeleton's Part A theme block must be left in place**: four lines of
@@ -235,7 +235,7 @@ So instrument the artifact while you're testing: have the code
 `document.body.appendChild` a `<div data-result='...'>` carrying what it
 proved — data point count, computed min/max, rendered element count,
 `renderer.getContext()` readback totals. Then assert on the dumped HTML
-with ordinary text tools. For a canvas/WebGL render, read pixels back in
+with `rg` or `sed -n` through `bash`. For a canvas/WebGL render, read pixels back in
 the artifact (`gl.readPixels` on the rendering context, or
 `context.getImageData` for 2D) and record e.g. the count of distinct
 colors into the verdict div: a scene that "rendered" paints many colors;
@@ -279,7 +279,7 @@ verified against this exact vendored build; stay inside them.
 - Don't screenshot as your only check — a screenshot shows pixels but not
   state, and you can't compare values from one.
 - Don't build a Node/npm toolchain to test HTML. Everything above runs
-  with the browser binary and standard text tools.
+  with the browser binary and shell text tools (`rg`, `sed -n`).
 - Don't leave test instrumentation (verdict divs, injected drivers) in the
   final artifact — strip it once it passes, or gate it behind a
   `?debug=1` check.

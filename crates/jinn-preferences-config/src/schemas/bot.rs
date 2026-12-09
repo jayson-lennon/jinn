@@ -381,11 +381,11 @@ mod tests {
 
             [bot.entry.tool_filter]
             mode = "deny"
-            names = ["write"]
+            names = ["canvas"]
 
             [bot.entry.skill_filter]
             mode = "deny"
-            names = ["bash", "edit"]
+            names = ["bash", "canvas"]
 
             [bot.entry.endpoint]
             tag = "zai"
@@ -401,8 +401,8 @@ mod tests {
         assert_eq!(
             entries[0],
             entry_with_filters(
-                Some(&NameFilter::deny(["write".to_owned()])),
-                Some(&NameFilter::deny(["bash".to_owned(), "edit".to_owned()])),
+                Some(&NameFilter::deny(["canvas".to_owned()])),
+                Some(&NameFilter::deny(["bash".to_owned(), "canvas".to_owned()])),
             ),
             "round trip lost fields: {}",
             layer.document_text()
@@ -420,7 +420,7 @@ mod tests {
 
             [bot.entry.tool_filter]
             mode = "allow"
-            names = ["read", "mcp__github__*"]
+            names = ["session_fetch", "mcp__github__*"]
         "#,
         );
 
@@ -581,7 +581,7 @@ mod tests {
         // trivially: an empty array already rendered inline, so the fixture
         // never reached the oscillation.
         let saved = entry_with_filters(
-            Some(&NameFilter::deny(["write".to_owned()])),
+            Some(&NameFilter::deny(["canvas".to_owned()])),
             Some(&NameFilter::deny(["bash".to_owned()])),
         );
         let mut with_pins = saved.clone();

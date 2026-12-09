@@ -354,7 +354,7 @@ async fn excluded_entry_is_flagged() {
         ordinal: 412,
         entry: ChatEntry::tool_result(
             "t1",
-            "grep",
+            "session_search",
             "big output",
             jinn_kernel::protocol::ToolResultStatus::Success,
         ),

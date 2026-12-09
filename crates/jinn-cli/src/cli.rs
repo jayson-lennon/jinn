@@ -407,7 +407,7 @@ pub enum RemoteCommands {
         #[arg(long, group = "remote_prompt")]
         prompt_file: Option<String>,
 
-        /// The tools the run may use, as `mode:name,name` — `allow:read,grep`
+        /// The tools the run may use, as `mode:name,name` — `allow:bash,save_plan`
         /// or `deny:bash`. Absent permits no tools. `conclude`,
         /// `notify_parent`, `spawn_subagent`, and `load_bot` are withheld
         /// whatever the list says.
@@ -1005,7 +1005,7 @@ mod tests {
             "--prompt",
             "hello",
             "--tools",
-            "allow:read,grep",
+            "allow:bash,save_plan",
             "--skills",
             "deny:slow-skill",
             "--mcp",
@@ -1049,7 +1049,7 @@ mod tests {
         };
         assert_eq!(prompt.as_deref(), Some("hello"));
         assert_eq!(prompt_file, None);
-        assert_eq!(tools.as_deref(), Some("allow:read,grep"));
+        assert_eq!(tools.as_deref(), Some("allow:bash,save_plan"));
         assert_eq!(skills.as_deref(), Some("deny:slow-skill"));
         assert_eq!(mcp, vec!["alpha".to_owned(), "beta".to_owned()]);
         assert_eq!(model.as_deref(), Some("prov/model"));

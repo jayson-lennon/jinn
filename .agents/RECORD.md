@@ -171,7 +171,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (history) Auto-prune skips entries that are already excluded or forced, avoiding duplicate mutations.
 - (history) A user force-include overrides a worker force-exclude.
 - (history) Auto-prune strategies exclude stale or redundant entries from LLM context.
-- (history) Wired strategies are `anchored_assistant`, `broken_edit`, `consecutive_reads`, `double_edit`, `edit_read`, `read_edit`, `regex`, `todo_prune`, `tool_age_window`, `trivial_assistant`.
+- (history) Wired strategies are `anchored_assistant`, `regex`, `todo_prune`, `tool_age_window`, `trivial_assistant`.
 - (history) `min_age` isn't a strategy, but a shared helper `is_within_min_age` gives individual workers an age floor.
 - (history) History workers are limited to compaction and auto-prune strategies, with no auto-steer worker.
 - (history) A per-session steering buffer exists for mid-turn message injection.
@@ -298,10 +298,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tokens) Status bar displays `⬢` leftmost cache-hit% for OpenAI-compatible providers' usage-reporting turns with cached prompt tokens.
 - (tokens) Status-bar's displayed cache-hit percentage maps >=95% to theme.success, 90-94% to theme.warning, below 90% to theme.error_text.
 - (ui) Minimap arrow shows per-entry o200k token counts summed over in-context entries above and below cursor.
-- (tools) After a successful edit, a numbered snippet of the changed region is returned, letting the agent chain edits without re-reading.
-- (tools) The `grep` tool wraps ripgrep.
-- (tools) The `grep` tool supports `--glob`, `--file-type`, and `--path`.
-- (tools) The `grep` tool reports errors on invalid patterns.
 - (tools) Tool-written programmatic image files `.png`, `.svg`, charts are file-tool pipeline artifacts, not model image-output capability.
 - (ui) Keybinds emit routing intents that drive scope transitions.
 - (ui) Leaving a scope pops to prior scope, and picker/skill/task-list scopes return to normal on `Esc`.

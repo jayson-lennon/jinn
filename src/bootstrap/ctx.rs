@@ -111,15 +111,11 @@ impl<'a> Ctx<'a> {
         &self,
     ) -> Vec<Box<dyn jinn_context_curation::worker::HistoryWorker>> {
         use jinn_context_curation::strategies::{
-            AnchoredAssistantAutoPruneWorker, BrokenEditAutoPruneWorker,
-            ConsecutiveReadsAutoPruneWorker, DoubleEditAutoPruneWorker, EditReadAutoPruneWorker,
-            ReadEditAutoPruneWorker, RegexAutoPruneWorker, TodoAutoPruneWorker,
+            AnchoredAssistantAutoPruneWorker, RegexAutoPruneWorker, TodoAutoPruneWorker,
             ToolAgeWindowAutoPruneWorker, TrivialAssistantAutoPruneWorker,
         };
         use jinn_preferences_config::schemas::auto_prune::{
-            AnchoredAssistantAutoPruneConfig, BrokenEditAutoPruneConfig,
-            ConsecutiveReadsAutoPruneConfig, DoubleEditAutoPruneConfig, EditReadAutoPruneConfig,
-            ReadEditAutoPruneConfig, TodoAutoPruneConfig, ToolAgeWindowAutoPruneConfig,
+            AnchoredAssistantAutoPruneConfig, TodoAutoPruneConfig, ToolAgeWindowAutoPruneConfig,
             TrivialAssistantAutoPruneConfig,
         };
         use jinn_token_count_msg::HistoryWorkerChatEntryTokenCache;
@@ -128,26 +124,6 @@ impl<'a> Ctx<'a> {
         let entry_token_cache = HistoryWorkerChatEntryTokenCache::default();
 
         vec![
-            Box::new(ReadEditAutoPruneWorker {
-                layer: config.clone(),
-                config: ReadEditAutoPruneConfig::default(),
-            }),
-            Box::new(EditReadAutoPruneWorker {
-                layer: config.clone(),
-                config: EditReadAutoPruneConfig::default(),
-            }),
-            Box::new(BrokenEditAutoPruneWorker {
-                layer: config.clone(),
-                config: BrokenEditAutoPruneConfig::default(),
-            }),
-            Box::new(DoubleEditAutoPruneWorker {
-                layer: config.clone(),
-                config: DoubleEditAutoPruneConfig::default(),
-            }),
-            Box::new(ConsecutiveReadsAutoPruneWorker {
-                layer: config.clone(),
-                config: ConsecutiveReadsAutoPruneConfig::default(),
-            }),
             Box::new(ToolAgeWindowAutoPruneWorker {
                 layer: config.clone(),
                 config: ToolAgeWindowAutoPruneConfig::default(),

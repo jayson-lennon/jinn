@@ -159,12 +159,11 @@ impl TaskStatus {
 // Declarative write inputs
 // ---------------------------------------------------------------------------
 
-/// Input for one phase in a declarative write
-/// ([`TaskList::set_from_inputs`] / [`TaskList::set_phase_from_input`]).
+/// Input for one phase in a declarative whole-list write
+/// ([`TaskList::set_from_inputs`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseInput {
-    /// Human-readable phase description. Doubles as the match key for
-    /// description-keyed writes ([`TaskList::set_phase_from_input`]).
+    /// Human-readable phase description.
     pub description: String,
     /// Ordered tasks as `(description, status)` pairs; status is declared
     /// inline rather than remembered from a previous write.
@@ -318,39 +317,6 @@ impl TaskList {
             built
         };
         self.phases = built;
-    }
-
-    /// Replaces the first phase whose description matches `input.description`
-    /// (exact comparison on trimmed strings), or appends a new phase when no
-    /// phase matches.
-    ///
-    /// Returns `true` when an existing phase was replaced, `false` when a new
-    /// phase was appended. The replacement phase (with freshly minted,
-    /// collision-checked IDs) is built before `self` is mutated.
-    pub fn set_phase_from_input(&mut self, input: &PhaseInput) -> bool {
-        let built = {
-            // Seed the collision sets from the retained list so new IDs never
-            // collide with tasks in other phases.
-            let mut phase_ids: Vec<_> = self.phases.iter().map(|p| p.id.clone()).collect();
-            let mut task_ids: Vec<_> = self
-                .phases
-                .iter()
-                .flat_map(|p| &p.tasks)
-                .map(|t| t.id.clone())
-                .collect();
-            Self::build_phase(input, &mut phase_ids, &mut task_ids)
-        };
-        if let Some(phase) = self
-            .phases
-            .iter_mut()
-            .find(|p| p.description.trim() == input.description.trim())
-        {
-            *phase = built;
-            true
-        } else {
-            self.phases.push(built);
-            false
-        }
     }
 
     /// Builds a fresh `Phase` from one input, minting a phase ID and task IDs

@@ -5,7 +5,7 @@
 //! per finished call — the turn ledger's open-call set is the batch's outstanding
 //! count, so no aggregate event exists.
 //!
-//! Built-in tools (`get_time`, `read`, `write`) are registered at
+//! Built-in tools (`get_time`, `bash`, `save_plan`) are registered at
 //! startup and executed via spawned tokio tasks. Actor-provided tools
 //! are routed via [`ExecuteTool`] commands on the bus.
 //!
@@ -166,7 +166,7 @@ pub struct ToolOrchestratorActorDeps {
     /// Runtime services.
     pub services: Services,
     /// Override which built-in tools to register. `None` means register all.
-    /// Each entry is a tool name (e.g., `"bash"`, `"read"`, `"write"`).
+    /// Each entry is a tool name (e.g., `"bash"`, `"save_plan"`, `"session_fetch"`).
     pub builtin_filter: Option<Vec<String>>,
 }
 

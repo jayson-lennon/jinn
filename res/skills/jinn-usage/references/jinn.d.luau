@@ -29,7 +29,7 @@ export type NameFilter = {
 --- from the instance except, possibly, its directory (see `cwd`).
 export type RunKnobs = {
 	--- The directory the run is rooted in: `AGENTS.md` discovery and the
-	--- `read` tool resolve against it. Absolute, and an existing directory,
+	--- `bash` tool's working directory resolve against it. Absolute, and an existing directory,
 	--- or the request is a 400 naming the path.
 	---
 	--- Absent: the calling session's cwd when the script was launched from a
@@ -324,7 +324,7 @@ declare jinn: {
 	---     model = "zai/glm-5.3-flash",
 	---     prompt = "Read note.txt in your cwd and reply with its contents.",
 	---     cwd = "/home/me/repo",                            -- the run is rooted here
-	---     tools = { mode = "allow", names = { "read" } },   -- a NameFilter
+	---     tools = { mode = "allow", names = { "bash" } },   -- a NameFilter
 	--- })
 	--- if not ok then
 	---     jinn.stdio.eprint(tostring(reply):match("^[^\n]*"))  -- the first line only

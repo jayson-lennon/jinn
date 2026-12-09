@@ -1,10 +1,10 @@
 //! Per-path file locks — serialization for the file-mutating tools.
 //!
-//! `edit`, `write`, and `save_plan` are read-modify-write tools, and the
-//! orchestrator runs every tool call in its own task, so one batch routinely
-//! contains several calls against the same file. Without serialization the
-//! calls race: two `edit`s both read the original content and the second
-//! write clobbers the first, while the first still reports success.
+//! `save_plan` is a read-modify-write tool, and the orchestrator runs every
+//! tool call in its own task, so one batch routinely contains several calls
+//! against the same file. Without serialization the calls race: two writes
+//! both read the original content and the second clobbers the first, while
+//! the first still reports success.
 //!
 //! Holding a lock keyed by the resolved path across a tool's whole file
 //! access — read through write — makes each call apply against the previous
@@ -42,10 +42,9 @@ fn locks() -> &'static Mutex<LockMap> {
 
 /// Acquires the lock for `path`, one guard per caller.
 ///
-/// Callers hold the guard across their entire file access — for `edit` from
-/// the content read through the rename, for `write`/`save_plan` from
-/// directory creation through the write — so no two tool calls can
-/// interleave their reads and writes on one file.
+/// The caller holds the guard across its entire file access — for
+/// `save_plan`, from the content read through the write — so no two tool
+/// calls can interleave their reads and writes on one file.
 pub(crate) async fn acquire(path: &MarkedPathBuf<Absolute>) -> PathLock {
     // Clone (or create) the entry's mutex under the sync map lock, then drop
     // the map lock before awaiting so no sync guard is ever held across an

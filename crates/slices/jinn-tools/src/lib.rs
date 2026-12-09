@@ -1,10 +1,11 @@
 //! Tool execution — the agent's hands.
 //!
 //! This slice owns the whole tool family: the orchestrator actor that
-//! dispatches `ExecuteToolBatch` requests, every built-in tool (file
-//! editing, shell, search, plans, skills, sessions, terminals), the todo
-//! tools that drive the session task list, and the `spawn_subagent`
-//! subagent machinery with its phase/settle listeners. Protocol contracts
+//! dispatches `ExecuteToolBatch` requests, every built-in tool (shell,
+//! images, plans, skills, sessions, terminals, canvas), the todo tools
+//! that drive the session task list, and the `spawn_subagent` subagent
+//! machinery with its phase/settle listeners. `bash` is the only tool that
+//! reads or writes arbitrary files. Protocol contracts
 //! and payload types live in `jinn-tools-msg`; the tool nouns
 //! (`ToolDefinition`/`ToolCall`/`ToolResult`) live in `jinn-core-types`.
 //!
@@ -41,11 +42,8 @@ mod run_lifecycle_tests;
 mod tell_session_tests;
 
 pub mod decide;
-pub mod edit;
 pub(crate) mod file_locks;
 pub mod get_time;
-pub mod grep;
-pub(crate) mod input_bounds;
 pub mod interactive_term;
 pub mod interactive_term_kill;
 pub mod interactive_term_send;
@@ -58,7 +56,6 @@ pub mod load_bot;
 /// Windows-only, so on Linux and macOS the model never sees a tool it
 /// cannot run.
 pub mod powershell;
-pub mod read;
 pub mod read_image;
 pub mod registry;
 pub mod restart_mcp;
@@ -79,8 +76,6 @@ pub mod tool_picker_actions;
 pub mod tool_picker_render;
 pub mod tool_picker_routes;
 pub mod tool_types;
-pub(crate) mod visible_lines;
-pub mod write;
 
 mod orchestrator;
 

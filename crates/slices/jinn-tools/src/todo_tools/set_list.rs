@@ -24,30 +24,41 @@ use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "todo_set_list".to_owned(),
-        description: "Replace the entire task list with a new one. \
-            Accepts an ordered list of phases, each containing an ordered list of tasks. \
-            The list you send IS the list - anything omitted is deleted, and task \
+        description: "Replace the entire task list with a new one, and update it the same \
+            way. Accepts an ordered list of phases, each containing an ordered list of \
+            tasks. The list you send IS the list - anything omitted is deleted, and task \
             statuses are declared inline, not remembered. Each task is an object with \
             'description' and 'status' (pending, completed, or cancelled). Pass an empty \
-            phases array to clear the task list entirely. Use this when you have a \
-            complete plan ready to materialize; use todo_set_phase for day-to-day \
-            updates."
+            phases array to clear the task list entirely. Use it to materialize a \
+            complete plan, and to record day-to-day progress: resend the whole list with \
+            the changed tasks' statuses flipped. Read with todo_get_list first so the \
+            resend keeps every phase you want to retain."
             .to_owned(),
         prompt_snippet: Some("Create a new task list".to_owned()),
         prompt_guidelines: vec![
-            "Provide the full plan - all phases and tasks - in a single call. \
+            "Send the full plan - all phases and tasks - in a single call. \
              Existing phases and tasks are replaced entirely."
                 .to_owned(),
             "Each phase must have a description. Tasks within a phase are optional.".to_owned(),
             "Read the current list first (todo_get_list) and include everything \
              you want to keep - anything omitted is deleted."
                 .to_owned(),
-            "Send every task as an object with both fields: \
-             {\"description\": \"...\", \"status\": \"pending\"} \
-             (statuses: pending, completed, cancelled)."
+            "Record progress by resending the entire list with the changed tasks' \
+             statuses flipped: {\"description\": \"...\", \"status\": \"completed\"}. \
+             Tasks left out of the payload are removed, so carry every phase and task \
+             you still want."
+                .to_owned(),
+            "Every task needs both a 'description' and a 'status' \
+             (pending, completed, cancelled)."
                 .to_owned(),
             "'postponed' is not a valid status - move the task to a later phase \
              or cancel it instead."
+                .to_owned(),
+            "Phase descriptions are stable keys: keep a phase's description exact across \
+             resends so its identity reads the same each time."
+                .to_owned(),
+            "To finish a whole phase and move on, flip all its tasks to completed \
+             (or cancelled) in the same resend."
                 .to_owned(),
             "Pass an empty phases array ({\"phases\": []}) to clear the task list entirely."
                 .to_owned(),

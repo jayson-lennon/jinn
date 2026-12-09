@@ -108,8 +108,8 @@ sim.on('tick', () => {
 ```
 
 Give nodes computed attributes: `r` by fan-in/fan-out, color by module
-cluster, red for cycles. Real data comes from your file tools — read
-imports, build the edge list, inline it.
+cluster, red for cycles. Real data comes from the code — read
+imports with `rg` through `bash`, build the edge list, inline it.
 
 ### Treemap from computed sizes
 

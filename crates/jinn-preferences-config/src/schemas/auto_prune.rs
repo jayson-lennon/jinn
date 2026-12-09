@@ -29,23 +29,6 @@ const DEFAULT_REGEX_ENABLED: bool = true;
 /// Default: regex min-age (50).
 const DEFAULT_REGEX_MIN_AGE: usize = 50;
 
-/// Default: edit-read strategy enabled (true).
-const DEFAULT_EDIT_READ_ENABLED: bool = true;
-/// Default: edit-read min-age (100).
-const DEFAULT_EDIT_READ_MIN_AGE: usize = 100;
-
-/// Default: read-edit strategy enabled (true).
-const DEFAULT_READ_EDIT_ENABLED: bool = true;
-/// Default: read-edit min-age (80).
-const DEFAULT_READ_EDIT_MIN_AGE: usize = 80;
-/// Default: read-edit threshold (2).
-const DEFAULT_READ_EDIT_THRESHOLD: usize = 2;
-
-/// Default: broken-edit strategy enabled (true).
-const DEFAULT_BROKEN_EDIT_ENABLED: bool = true;
-/// Default: broken-edit min-age (30).
-const DEFAULT_BROKEN_EDIT_MIN_AGE: usize = 30;
-
 /// Default: todo strategy enabled (true).
 const DEFAULT_TODO_ENABLED: bool = true;
 /// Default: todo min-age (0 — a todo call is prunable as soon as one entry
@@ -53,20 +36,6 @@ const DEFAULT_TODO_ENABLED: bool = true;
 const DEFAULT_TODO_MIN_AGE: usize = 0;
 /// Default: todo protect-latest (true).
 const DEFAULT_TODO_PROTECT_LATEST: bool = true;
-
-/// Default: double-edit max file edits (2).
-const DEFAULT_DOUBLE_EDIT_MAX_FILE_EDITS: usize = 2;
-/// Default: double-edit strategy enabled (true).
-const DEFAULT_DOUBLE_EDIT_ENABLED: bool = true;
-/// Default: double-edit min-age (40).
-const DEFAULT_DOUBLE_EDIT_MIN_AGE: usize = 40;
-
-/// Default: consecutive-reads keep-last (5).
-const DEFAULT_CONSECUTIVE_READS_KEEP_LAST: usize = 5;
-/// Default: consecutive-reads strategy enabled (true).
-const DEFAULT_CONSECUTIVE_READS_ENABLED: bool = true;
-/// Default: consecutive-reads min-age (120).
-const DEFAULT_CONSECUTIVE_READS_MIN_AGE: usize = 120;
 
 /// Default: tool-age-window strategy enabled (true).
 const DEFAULT_TOOL_AGE_WINDOW_ENABLED: bool = true;
@@ -87,76 +56,6 @@ const DEFAULT_ANCHORED_ASSISTANT_ENABLED: bool = true;
 const DEFAULT_ANCHORED_ASSISTANT_RADIUS: usize = 20;
 /// Default: anchored-assistant min-age (50).
 const DEFAULT_ANCHORED_ASSISTANT_MIN_AGE: usize = 50;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EditReadAutoPruneConfig {
-    #[serde(default = "default_edit_read_enabled")]
-    pub enabled: bool,
-    /// Minimum number of entries from the end of history that must
-    /// appear after an edit/write call before it may be pruned when
-    /// a same-file read follows. Counts every entry, regardless of
-    /// in-context status. Set to 0 to disable protection.
-    /// Default: 100.
-    #[serde(default = "default_edit_read_min_age")]
-    pub min_age: usize,
-}
-
-fn default_edit_read_enabled() -> bool {
-    DEFAULT_EDIT_READ_ENABLED
-}
-
-fn default_edit_read_min_age() -> usize {
-    DEFAULT_EDIT_READ_MIN_AGE
-}
-
-impl Default for EditReadAutoPruneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_EDIT_READ_ENABLED,
-            min_age: DEFAULT_EDIT_READ_MIN_AGE,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ReadEditAutoPruneConfig {
-    #[serde(default = "default_read_edit_enabled")]
-    pub enabled: bool,
-    /// Minimum number of entries from the end of history within which
-    /// read call+result pairs are protected from pruning.
-    /// Counts every entry, regardless of in-context status.
-    /// Set to 0 to disable protection.
-    /// Default: 80.
-    #[serde(default = "default_read_edit_min_age")]
-    pub min_age: usize,
-    /// Number of edit/write operations on the same file required before
-    /// pruning the prior read call+result pair.
-    /// Default: 2.
-    #[serde(default = "default_read_edit_threshold")]
-    pub threshold: usize,
-}
-
-fn default_read_edit_enabled() -> bool {
-    DEFAULT_READ_EDIT_ENABLED
-}
-
-fn default_read_edit_min_age() -> usize {
-    DEFAULT_READ_EDIT_MIN_AGE
-}
-
-fn default_read_edit_threshold() -> usize {
-    DEFAULT_READ_EDIT_THRESHOLD
-}
-
-impl Default for ReadEditAutoPruneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_READ_EDIT_ENABLED,
-            min_age: DEFAULT_READ_EDIT_MIN_AGE,
-            threshold: DEFAULT_READ_EDIT_THRESHOLD,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RegexPruneRule {
@@ -234,124 +133,6 @@ impl Default for RegexAutoPruneConfig {
 
 fn default_regex_enabled() -> bool {
     DEFAULT_REGEX_ENABLED
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BrokenEditAutoPruneConfig {
-    /// Whether the broken-edit auto-prune worker is active.
-    /// Default: `true`.
-    #[serde(default = "default_broken_edit_enabled")]
-    pub enabled: bool,
-    /// Minimum number of entries from the end of history that must
-    /// appear after the failed edit ToolCall before the call+result
-    /// pair may be pruned. Counts every entry, regardless of in-context
-    /// status. Set to 0 to disable protection.
-    /// Default: 30.
-    #[serde(default = "default_broken_edit_min_age", alias = "min_tail_entries")]
-    pub min_age: usize,
-}
-
-fn default_broken_edit_enabled() -> bool {
-    DEFAULT_BROKEN_EDIT_ENABLED
-}
-
-fn default_broken_edit_min_age() -> usize {
-    DEFAULT_BROKEN_EDIT_MIN_AGE
-}
-
-impl Default for BrokenEditAutoPruneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_BROKEN_EDIT_ENABLED,
-            min_age: DEFAULT_BROKEN_EDIT_MIN_AGE,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DoubleEditAutoPruneConfig {
-    /// Whether the double-edit auto-prune worker is active.
-    /// Default: `true`.
-    #[serde(default = "default_double_edit_enabled")]
-    pub enabled: bool,
-    /// Maximum number of edit/write tool call+result pairs to keep per file path.
-    /// Oldest pairs are pruned when this limit is exceeded.
-    /// Set to 0 to disable pruning (no limit).
-    /// Default: 2.
-    #[serde(default = "default_double_edit_max_file_edits")]
-    pub max_file_edits: usize,
-    /// Minimum number of entries from the end of history that must
-    /// appear after an edit/write call before it may be pruned.
-    /// Counts every entry, regardless of in-context status.
-    /// Set to 0 to disable protection (preserves pre-`min_age` behavior).
-    /// Default: 40.
-    #[serde(default = "default_double_edit_min_age")]
-    pub min_age: usize,
-}
-
-fn default_double_edit_enabled() -> bool {
-    DEFAULT_DOUBLE_EDIT_ENABLED
-}
-
-fn default_double_edit_max_file_edits() -> usize {
-    DEFAULT_DOUBLE_EDIT_MAX_FILE_EDITS
-}
-
-fn default_double_edit_min_age() -> usize {
-    DEFAULT_DOUBLE_EDIT_MIN_AGE
-}
-
-impl Default for DoubleEditAutoPruneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_DOUBLE_EDIT_ENABLED,
-            max_file_edits: DEFAULT_DOUBLE_EDIT_MAX_FILE_EDITS,
-            min_age: DEFAULT_DOUBLE_EDIT_MIN_AGE,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConsecutiveReadsAutoPruneConfig {
-    /// Whether the consecutive-reads auto-prune worker is active.
-    /// Default: `true`.
-    #[serde(default = "default_consecutive_reads_enabled")]
-    pub enabled: bool,
-    /// Number of most recent `read` tool call+result pairs to keep per file path.
-    /// Older pairs are pruned when this limit is exceeded.
-    /// Minimum 1 (clamped during worker construction).
-    /// Default: 5.
-    #[serde(default = "default_consecutive_reads_keep_last")]
-    pub keep_last: usize,
-    /// Minimum number of entries from the end of history within which
-    /// read pairs are protected from pruning even when they would
-    /// otherwise be pruned by `keep_last`. Counts every entry, regardless
-    /// of in-context status. Set to 0 to disable protection.
-    /// Default: `50`.
-    #[serde(default = "default_consecutive_reads_min_age")]
-    pub min_age: usize,
-}
-
-fn default_consecutive_reads_enabled() -> bool {
-    DEFAULT_CONSECUTIVE_READS_ENABLED
-}
-
-fn default_consecutive_reads_keep_last() -> usize {
-    DEFAULT_CONSECUTIVE_READS_KEEP_LAST
-}
-
-fn default_consecutive_reads_min_age() -> usize {
-    DEFAULT_CONSECUTIVE_READS_MIN_AGE
-}
-
-impl Default for ConsecutiveReadsAutoPruneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_CONSECUTIVE_READS_ENABLED,
-            keep_last: DEFAULT_CONSECUTIVE_READS_KEEP_LAST,
-            min_age: DEFAULT_CONSECUTIVE_READS_MIN_AGE,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -537,27 +318,12 @@ impl Default for AnchoredAssistantAutoPruneConfig {
 /// Groups all auto-prune strategy configurations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutoPruneConfig {
-    /// Edit-read auto-prune strategy configuration.
-    #[serde(default)]
-    pub edit_read: EditReadAutoPruneConfig,
-    /// Read-edit auto-prune strategy configuration.
-    #[serde(default)]
-    pub read_edit: ReadEditAutoPruneConfig,
     /// Regex-based auto-prune strategy configuration.
     #[serde(default)]
     pub regex: RegexAutoPruneConfig,
-    /// Broken-edit auto-prune strategy configuration.
-    #[serde(default)]
-    pub broken_edit: BrokenEditAutoPruneConfig,
     /// Todo auto-prune strategy configuration.
     #[serde(default)]
     pub todo: TodoAutoPruneConfig,
-    /// Double-edit auto-prune strategy configuration.
-    #[serde(default)]
-    pub double_edit: DoubleEditAutoPruneConfig,
-    /// Consecutive-reads auto-prune strategy configuration.
-    #[serde(default)]
-    pub consecutive_reads: ConsecutiveReadsAutoPruneConfig,
     /// Tool-age-window auto-prune strategy configuration.
     #[serde(default)]
     pub tool_age_window: ToolAgeWindowAutoPruneConfig,
@@ -579,13 +345,8 @@ pub struct AutoPruneConfig {
 impl Default for AutoPruneConfig {
     fn default() -> Self {
         Self {
-            edit_read: EditReadAutoPruneConfig::default(),
-            read_edit: ReadEditAutoPruneConfig::default(),
             regex: RegexAutoPruneConfig::default(),
-            broken_edit: BrokenEditAutoPruneConfig::default(),
             todo: TodoAutoPruneConfig::default(),
-            double_edit: DoubleEditAutoPruneConfig::default(),
-            consecutive_reads: ConsecutiveReadsAutoPruneConfig::default(),
             tool_age_window: ToolAgeWindowAutoPruneConfig::default(),
             trivial_assistant: TrivialAssistantAutoPruneConfig::default(),
             anchored_assistant: AnchoredAssistantAutoPruneConfig::default(),

@@ -87,12 +87,12 @@ jinn remote run --prompt "hello world"
 jinn remote run --prompt "hello world" --model zai/glm-5.3-flash
 
 # Add an allow-list of tools.
-jinn remote run --prompt "summarize this" --model openrouter/anthropic/claude-sonnet-4 --tools allow:read,grep
+jinn remote run --prompt "summarize this" --model openrouter/anthropic/claude-sonnet-4 --tools allow:bash,session_search
 
 # The prompt on stdin, every knob named.
 some-cmd | jinn remote run --prompt-file - \
   --model openrouter/openai/gpt-5 \
-  --tools allow:read,grep,edit --skills allow:rust-programming \
+  --tools allow:bash,session_search --skills allow:rust-programming \
   --mcp github,filesystem --persona reviewer --reasoning-effort high \
   --context-files --timeout 900
 ```
@@ -102,7 +102,7 @@ some-cmd | jinn remote run --prompt-file - \
 | `--prompt <text>`         | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error       |
 | `--prompt-file <path>`    | Read the prompt from this file; `-` reads stdin                                                 |
 | `--model <id>`            | Optional. Absent = the calling session's model, else the seed model. An id or a configured alias |
-| `--tools <mode:names>`    | `allow:read,grep` or `deny:bash` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
+| `--tools <mode:names>`    | `allow:bash,session_search` or `deny:spawn_subagent` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
 | `--skills <mode:names>`   | Same shape for the skill filter; absent = no skills                                             |
 | `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
 | `--persona <name>`        | A loaded persona; absent is `empty`, the shipped one with no body                                |
@@ -197,7 +197,7 @@ curl -s -X POST http://127.0.0.1:$PORT/run \
 # With tools and a persona added.
 curl -s -X POST http://127.0.0.1:$PORT/run \
   -H 'Content-Type: application/json' \
-  -d '{"prompt":"summarize this","model":"openrouter/anthropic/claude-sonnet-4","tools":{"mode":"allow","names":["read","grep"]},"persona":"reviewer"}'
+  -d '{"prompt":"summarize this","model":"openrouter/anthropic/claude-sonnet-4","tools":{"mode":"allow","names":["bash","session_search"]},"persona":"reviewer"}'
 ```
 
 The body is the `RunRequest`. **`prompt` is required; `model` is

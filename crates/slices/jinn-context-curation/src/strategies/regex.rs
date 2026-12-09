@@ -345,14 +345,14 @@ mod tests {
     }
 
     /// Helper: create a read ToolCall + ToolResult pair.
-    fn read_call_result(call_id: &str, path: &str, output: &str) -> [ChatEntry; 2] {
+    fn image_call_result(call_id: &str, path: &str, output: &str) -> [ChatEntry; 2] {
         [
             ChatEntry::tool_call(
                 call_id,
-                "read",
+                "read_image",
                 serde_json::json!({ "path": path }).to_string(),
             ),
-            ChatEntry::tool_result(call_id, "read", output, ToolResultStatus::Success),
+            ChatEntry::tool_result(call_id, "read_image", output, ToolResultStatus::Success),
         ]
     }
 
@@ -854,7 +854,7 @@ mod tests {
     #[rstest::rstest]
     #[test]
     fn rules_filter_by_tool_name() {
-        // Given a rule on tool `read` and a history of matching bash calls.
+        // Given a rule on tool `bash` and a history of a different tool's calls.
         let worker = worker_with(vec![RegexPruneRule {
             pattern: "foo".to_owned(),
             tool_name: "bash".to_owned(),
@@ -864,8 +864,8 @@ mod tests {
 
         let mut history = Vec::new();
 
-        // "read" tool call that contains "foo" — should NOT match.
-        let r1 = read_call_result("tc-1", "/foo.rs", "contents");
+        // A `read_image` call whose path contains "foo" — should NOT match.
+        let r1 = image_call_result("tc-1", "/foo.rs", "contents");
         history.push(r1[0].clone());
         history.push(r1[1].clone());
 
@@ -874,7 +874,7 @@ mod tests {
         // Then no mutations are produced.
         assert!(
             mutations.is_empty(),
-            "read tool should not match bash-only rule"
+            "read_image should not match bash-only rule"
         );
     }
 
