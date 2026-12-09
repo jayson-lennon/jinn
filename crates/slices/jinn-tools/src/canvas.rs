@@ -36,7 +36,7 @@ pub fn definition() -> ToolDefinition {
         prompt_guidelines: vec![
             "After serving, put the returned URL in your reply so the user can click it."
                 .to_owned(),
-            "Build artifacts from the jinn-canvas skill's skeleton; their /vendor/ paths are served by this server offline."
+            "Build artifacts from the canvas authoring guide in the jinn-usage skill; their /vendor/ paths are served by this server offline."
                 .to_owned(),
         ],
         parameters: serde_json::json!({
@@ -224,7 +224,7 @@ mod guidance_tests {
         // When reading the description.
         // Then the skeleton rule is not there.
         let d = description();
-        assert!(!d.contains("jinn-canvas skill's skeleton"), "{d}");
+        assert!(!d.contains("canvas authoring guide"), "{d}");
     }
 
     #[rstest::rstest]
@@ -234,7 +234,7 @@ mod guidance_tests {
         // Then the skeleton rule appears exactly once.
         let n = guidelines()
             .iter()
-            .filter(|g| g.contains("jinn-canvas skill's skeleton"))
+            .filter(|g| g.contains("canvas authoring guide"))
             .count();
         assert_eq!(n, 1, "appears {n} times in {:?}", guidelines());
     }

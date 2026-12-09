@@ -25,7 +25,6 @@ macro_rules! shipped {
 fn shipped_description(skill: &str) -> String {
     let content = match skill {
         "jinn-usage" => shipped!("jinn-usage"),
-        "jinn-canvas" => shipped!("jinn-canvas"),
         "jinn-task-loop" => shipped!("jinn-task-loop"),
         other => panic!("no shipped skill {other:?}"),
     };
@@ -38,7 +37,6 @@ fn shipped_description(skill: &str) -> String {
 
 #[rstest::rstest]
 #[case("jinn-usage")]
-#[case("jinn-canvas")]
 #[case("jinn-task-loop")]
 fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
     // Given a shipped skill's description.
@@ -56,7 +54,6 @@ fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
 
 #[rstest::rstest]
 #[case("jinn-usage")]
-#[case("jinn-canvas")]
 #[case("jinn-task-loop")]
 fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
     // Given a shipped skill's description.
@@ -96,6 +93,8 @@ fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
 #[case("menu bar")]
 #[case("canvas")]
 #[case("applets")]
+#[case("chart")]
+#[case("diagram")]
 #[case("terminal overlay")]
 #[case("dictation")]
 #[case("Discord")]

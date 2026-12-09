@@ -28,6 +28,9 @@ local TERMS = {
     "keep this", "save this", "save as an applet", "save as applet",
     "promote this", "promote the canvas", "standalone", "single file",
     "send it to someone",
+    "chart", "plot", "diagram", "visualization", "dashboard", "infographic",
+    "simulation", "animation", "sketch", "timeline", "mind map",
+    "study guide", "graph this", "show me", "help me understand",
     "author a workflow", "write a workflow", "make a workflow",
     "create a workflow", "build a workflow", "design a workflow",
     "new workflow", "workflow that", "run it step by step",
@@ -101,7 +104,7 @@ local function needs_skill(prompt: string, skill_text: string): boolean
                 instructions = "Does the following message need the jinn-usage skill to be answered well?\n\nMessage: "
                     .. prompt,
                 criteria = {
-                    ["true"] = "The message asks how to use, configure, or drive jinn — a keybind, a screen surface, a setting, a workflow, a command, or what something on screen is; or it asks to save, keep, promote, or export a page as an applet, or to export an applet as one standalone file; or it asks to author, create, or run a multi-step workflow — a repeatable procedure the session should execute step by step, whether sequential or with concurrent worker sessions.",
+                    ["true"] = "The message asks how to use, configure, or drive jinn — a keybind, a screen surface, a setting, a workflow, a command, or what something on screen is; or it asks for a visual the agent builds and serves — a chart, plot, diagram, visualization, dashboard, infographic, timeline, simulation, animation, or sketch; or it asks to save, keep, promote, or export a page as an applet, or to export an applet as one standalone file; or it asks to author, create, or run a multi-step workflow — a repeatable procedure the session should execute step by step, whether sequential or with concurrent worker sessions.",
                     ["false"] = "The message is answered without the manual: general coding or tooling work, including an ordinary request to build me an app, CLI, or web app, or developing jinn's own source code, tests, or docs.",
                 },
             },

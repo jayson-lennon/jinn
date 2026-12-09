@@ -128,7 +128,7 @@ impl Bundled {
     }
 
     /// The path relative to the `res/` root — the manifest's key form and
-    /// the reconciler's expected-path form (e.g. `skills/jinn-canvas/SKILL.md`).
+    /// the reconciler's expected-path form (e.g. `skills/jinn-usage/SKILL.md`).
     pub(crate) fn res_relative(&self) -> Result<MarkedPathBuf<Relative>, PathError> {
         MarkedPathBuf::<Relative>::new(self.kind.dir_name())?.join(&self.relative)
     }
@@ -487,10 +487,10 @@ mod tests {
     }
 
     /// Pins the canvas offline guarantee (invariant 6): the shipped canvas
-    /// skill and the slice's embedded template and stylesheet must name no
-    /// fetchable remote resource. XML namespace URLs are identifiers, not
-    /// fetches, so `http://www.w3.org/...` shapes are excluded — see the
-    /// trap in the canvas contract.
+    /// authoring guide, its mapping references, and the slice's embedded
+    /// stylesheet must name no fetchable remote resource. XML namespace URLs
+    /// are identifiers, not fetches, so `http://www.w3.org/...` shapes are
+    /// excluded.
     #[rstest::rstest]
     #[test]
     fn shipped_canvas_files_name_no_remote_resources() {
@@ -498,23 +498,23 @@ mod tests {
         let catalogue = bundled_catalogue().expect("derive catalogue");
         let skill_texts = catalogue
             .iter()
-            .filter(|b| b.kind == Kind::Skill && b.relative.as_path().starts_with("jinn-canvas/"))
+            .filter(|b| {
+                b.kind == Kind::Skill
+                    && b.relative
+                        .as_path()
+                        .starts_with("jinn-usage/references/canvas")
+            })
             .filter_map(|b| {
                 RESOURCES
                     .get_file(format!("skills/{}", b.relative))
                     .map(|f| String::from_utf8_lossy(f.contents()).into_owned())
             })
             .collect::<Vec<_>>();
-        assert!(!skill_texts.is_empty(), "jinn-canvas skill must ship");
-        let mut texts = skill_texts;
-        // The artifact skeleton is now itself a shipped skill reference:
-        // scan it with the rest of the skill tree.
-        texts.push(
-            RESOURCES
-                .get_file("skills/jinn-canvas/references/artifact-template.md")
-                .map(|f| String::from_utf8_lossy(f.contents()).into_owned())
-                .expect("the canvas artifact template ships as a skill reference"),
+        assert!(
+            skill_texts.len() >= 9,
+            "the nine canvas mapping references must ship"
         );
+        let mut texts = skill_texts;
         texts
             .push(String::from_utf8_lossy(jinn_canvas::vendor::authored_css_source()).into_owned());
 
