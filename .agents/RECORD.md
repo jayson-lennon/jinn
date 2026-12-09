@@ -1098,11 +1098,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) The watcher filters for write-shaped filesystem events so server file reads never cause reload loops.
 - (canvas) Charting, diagram, math, physics, widget JavaScript libraries are pre-gzipped in jinn binary, served from `/vendor/`, so canvas artifacts render offline.
 - (canvas) Server injects canvas reload script only into served artifact's HTML, never modifying on-disk artifact files.
-- (canvas) The artifact skeleton ships inside the jinn-canvas skill's references, not in the binary.
+- (canvas) The artifact skeleton ships inside the jinn-usage skill's canvas references at `references/canvas/artifact-template.md`, not in the binary. BECAUSE: the template is a file the agent reads, not a binary constant.
 - (config) The `[canvas]` config section ships active in `default_jinn.toml`.
 - (config) The `[canvas]` bind defaults to `127.0.0.1:0`, an OS-assigned port per instance, and explicit values win.
-- (skills) The jinn-canvas skill teaches write-serve-edit using file tools, then the `canvas` tool, then free editing.
-- (skills) The jinn-canvas skill teaches which vendored library fits a given visual.
+- (skills) The jinn-usage skill's canvas reference teaches write-serve-edit using file tools, then the `canvas` tool, then free editing. BECAUSE: a second skill competing for the same visual asks left the entry point ambiguous.
+- (skills) The jinn-usage skill's canvas reference teaches which vendored library fits a given visual. BECAUSE: one skill's routing table now answers every chart and show-me ask.
+- (skills) The jinn-usage skill's description names canvas authoring and the visual vocabulary that triggers it. BECAUSE: skill surfacing shows only the description, so an unmatched chart ask never loads the guide.
 - (tools) The `canvas` tool is built-in.
 - (tools) The `canvas` tool reaches the canvas actor via the `Services.canvas_server` handle, which answers the serve ask with the resolved URL.
 - (tools) A missing path resolves against the session's working directory.
