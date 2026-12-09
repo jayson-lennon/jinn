@@ -7,6 +7,10 @@
   - The per-shape standalone-export guide moves into `references/canvas-and-applets.md`, which now covers export from workflow through proof.
   - On the next launch jinn removes an unedited installed `jinn-applets` directory, along with the empty `jinn-applets` folder its removal leaves. A copy you edited stays under its old name.
 - Remove PROGRESS.md from `#task`
+- Merge the `jinn-workflows` skill into `jinn-usage`.
+  - The authoring protocol, the harness primitives, the running discipline, and the where-to-look pointers now live in the `jinn-usage` skill's `references/workflows.md`, beside the running guide it already held.
+  - The two architecture references move to the `jinn-usage` skill: `references/workflow-format.md` (sequential step files and task-list stamping) and `references/workflows-event-driven.md` (bot-seeded session topologies).
+  - On the next launch jinn removes an unedited installed `jinn-workflows` directory, along with the empty `jinn-workflows` folder its removal leaves. A copy you edited stays under its old name.
 - Simplify `jinn-workflows` docs.
 
 ## 2026-12-08 v1.42.0

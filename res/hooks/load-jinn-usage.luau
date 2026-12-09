@@ -28,6 +28,11 @@ local TERMS = {
     "keep this", "save this", "save as an applet", "save as applet",
     "promote this", "promote the canvas", "standalone", "single file",
     "send it to someone",
+    "author a workflow", "write a workflow", "make a workflow",
+    "create a workflow", "build a workflow", "design a workflow",
+    "new workflow", "workflow that", "run it step by step",
+    "workflow steps", "step-by-step procedure", "repeatable procedure",
+    "draft-review", "review loop", "research pipeline",
     "quake", "stream rule", "context", "model", "provider", "skill",
     "tool filter", "skills filter", "system template", "context files",
     "vm", "smolvm", "microvm", "overgraph", "gql", "graph database", "graph db",
@@ -96,7 +101,7 @@ local function needs_skill(prompt: string, skill_text: string): boolean
                 instructions = "Does the following message need the jinn-usage skill to be answered well?\n\nMessage: "
                     .. prompt,
                 criteria = {
-                    ["true"] = "The message asks how to use, configure, or drive jinn — a keybind, a screen surface, a setting, a workflow, a command, or what something on screen is; or it asks to save, keep, promote, or export a page as an applet, or to export an applet as one standalone file.",
+                    ["true"] = "The message asks how to use, configure, or drive jinn — a keybind, a screen surface, a setting, a workflow, a command, or what something on screen is; or it asks to save, keep, promote, or export a page as an applet, or to export an applet as one standalone file; or it asks to author, create, or run a multi-step workflow — a repeatable procedure the session should execute step by step, whether sequential or with concurrent worker sessions.",
                     ["false"] = "The message is answered without the manual: general coding or tooling work, including an ordinary request to build me an app, CLI, or web app, or developing jinn's own source code, tests, or docs.",
                 },
             },

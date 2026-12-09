@@ -389,7 +389,9 @@ A workflow is a named procedure stored under `~/.config/jinn/workflows/`,
 run through the session: steps as editable markdown, bot definitions for
 concurrent work, lifecycle scripts for branch isolation. Build one by
 asking ("create a workflow that…"), tune it by editing the step files.
-`workflows.md` covers the file anatomy and the bundled `autodev`.
+`workflows.md` covers running and authoring one, and the bundled
+`autodev`; it points at `workflow-format.md` for the sequential step
+files and `workflows-event-driven.md` for the session topology.
 
 ---
 

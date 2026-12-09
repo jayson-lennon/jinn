@@ -27,7 +27,6 @@ fn shipped_description(skill: &str) -> String {
         "jinn-usage" => shipped!("jinn-usage"),
         "jinn-canvas" => shipped!("jinn-canvas"),
         "jinn-task-loop" => shipped!("jinn-task-loop"),
-        "jinn-workflows" => shipped!("jinn-workflows"),
         other => panic!("no shipped skill {other:?}"),
     };
     let frontmatter =
@@ -41,7 +40,6 @@ fn shipped_description(skill: &str) -> String {
 #[case("jinn-usage")]
 #[case("jinn-canvas")]
 #[case("jinn-task-loop")]
-#[case("jinn-workflows")]
 fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
     // Given a shipped skill's description.
     let description = shipped_description(skill);
@@ -60,7 +58,6 @@ fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
 #[case("jinn-usage")]
 #[case("jinn-canvas")]
 #[case("jinn-task-loop")]
-#[case("jinn-workflows")]
 fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
     // Given a shipped skill's description.
     let description = shipped_description(skill);

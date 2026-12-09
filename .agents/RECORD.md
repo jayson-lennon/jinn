@@ -901,13 +901,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (graph) graph_upsert_node embeds only when the caller passes embed_text.
 - (graph) graph_vector_search embeds its query text server-side.
 - (workflows) Workflow definitions are conventionally authored under config dir's workflows folder, one directory per workflow with workflow.md and per-step prompt files.
-- (skills) The bundled jinn-workflows skill runs workflows on the session task list.
-- (skills) The bundled jinn-workflows skill stamps workflow steps as task entries.
-- (skills) The bundled jinn-workflows skill dispatches each step to a subagent as an orchestrator.
-- (skills) The bundled jinn-workflows skill materializes loop iterations by adding task entries.
-- (skills) The bundled jinn-workflows skill gates authoring on user-approved preview, with no disk writes before approval.
-- (skills) The bundled jinn-workflows skill orients with searches on unmapped or fast-moving domains.
-- (skills) The bundled jinn-workflows skill asks one batched round covering structural forks, environment prerequisites, unnamed steps.
+- (skills) The jinn-usage skill's workflow reference runs workflows on the session task list.
+- (skills) The jinn-usage skill's workflow reference stamps workflow steps as task entries.
+- (skills) The jinn-usage skill's workflow reference dispatches each step to a subagent as an orchestrator.
+- (skills) The jinn-usage skill's workflow reference materializes loop iterations by adding task entries.
+- (skills) The jinn-usage skill's workflow reference gates authoring on user-approved preview, with no disk writes before approval.
+- (skills) The jinn-usage skill's workflow reference orients with searches on unmapped or fast-moving domains.
+- (skills) The jinn-usage skill's workflow reference asks one batched round covering structural forks, environment prerequisites, unnamed steps.
 - (skills) An explicit pre-approval collapses the gates.
 - (workflows) The `<leader>sw` picker on `<enter>` enqueues the highlighted workflow to the current session, then pops.
 - (workflows) The `<leader>sw` picker starts a new session on `<c-enter>`.
