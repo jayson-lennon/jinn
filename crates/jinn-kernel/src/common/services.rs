@@ -121,7 +121,7 @@ pub struct Services {
         Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_canvas_msg::CanvasServerHandle>>>,
 
     /// Interactive-term coordinator handle, exposed to the tool layer
-    /// (the `interactive_term*` tools) after actor wiring spawns the
+    /// (the `interactive_term` tool) after actor wiring spawns the
     /// term slice's coordinator and mints the implementation.
     #[debug(skip)]
     pub interactive_term: Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_term_msg::TermHandle>>>,

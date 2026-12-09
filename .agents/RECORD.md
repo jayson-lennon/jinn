@@ -337,7 +337,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (subagents) Enter on a selected `spawn_subagent` tool call activates its linked child session, loading it from the store if needed.
 - (subagents) Archived children unarchive via the standard load path.
 - (tools) The subagent-spawning tool's name lives only in `jinn_tools_msg::SPAWN_SUBAGENT_TOOL_NAME`, with no duplicate in the implementation crate.
-- (tools) The built-in `interactive_term`, `interactive_term_send`, and `interactive_term_kill` tools are the PTY interactive-terminal interface.
+- (tools) The built-in `interactive_term` tool is the PTY interactive-terminal interface, with `spawn`, `send`, `snapshot`, and `kill` actions.
 - (tools) Calls to the PTY interactive-terminal interface block until output settles and return the rendered screen.
 - (tools) `interactive_term` PTY sessions persist across tool calls in a coordinator actor, with the spawned program's lifetime decoupled from tool calls.
 - (tools) Agent input to `interactive_term` while the user holds control fails the call with only a wait notice and no screen.
@@ -438,15 +438,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slices) FocusScope and the TUI Scope have no static sidebar variants.
 - (slices) A sidebar section is derived from the dynamic scope id's name.
 - (slices) ScopeStack is_sidebar and sidebar_section match scope ids with the sidebar slice prefix.
-- (tools) interactive_term_send and interactive_term_kill carry the calling chat session id and act only on its terminal.
-- (tools) No model-facing terminal id argument exists for interactive_term_send and interactive_term_kill.
+- (tools) Every interactive_term action carries the calling chat session id and acts only on that session's terminal.
+- (tools) No model-facing terminal id argument exists for any interactive_term action.
 - (tools) Terminal user takeover is per chat session, takeovers/handbacks never affect other sessions' in-flight interactive_term calls.
 - (tools) Closing a session kills its live interactive_term terminal.
 - (tools) The coordinator subscribes to SessionClosed.
 - (tools) `interactive_term` guidance warns models not to append shell redirections, pipes, or grep because the rendered screen hides piped output.
-- (tools) `interactive_term` guidance advertises the no-argument `interactive_term_send` call as an anytime screen snapshot.
+- (tools) interactive_term guidance names the snapshot action as the anytime screen read.
 - (tools) The usage footer on every result repeats the redirection warning and anytime screen snapshot advice.
-- (tools) An agent adjusts its session's tools, skills, and MCP servers via built-in `capabilities_query`/`capabilities_apply`, which exchange the complete on/off buffer atomically.
+- (tools) An agent adjusts its session's tools, skills, and MCP servers via built-in `capabilities`, whose apply exchanges the complete on/off buffer atomically.
 - (tools) A capabilities apply commits deny-list tool and skill filters plus enabled-server set, demoting allow-mode filters.
 - (tools) A capabilities apply changes MCP servers by publishing `McpEnablementChanged`.
 - (tools) Agent capability changes persist through the same `PersistSession` path as picker-made changes.

@@ -8,8 +8,8 @@ use jinn_core_types::tool_types::{ToolCall, ToolDefinition};
 
 use super::{
     BoxedToolFuture, bash, bot_tools, canvas, capabilities, decide, get_time, interactive_term,
-    interactive_term_kill, interactive_term_send, load_bot, read_image, restart_mcp, run_lifecycle,
-    save_plan, session_fetch, session_search, skill, spawn_subagent, tell_session,
+    load_bot, read_image, restart_mcp, run_lifecycle, save_plan, session_fetch, session_search,
+    skill, spawn_subagent, tell_session,
 };
 
 /// A built-in tool entry: its definition paired with its execute function,
@@ -123,16 +123,6 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
             interactive_term::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             true,
         ),
-        (
-            interactive_term_send::definition(),
-            interactive_term_send::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            true,
-        ),
-        (
-            interactive_term_kill::definition(),
-            interactive_term_kill::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            true,
-        ),
     ]
 }
 
@@ -140,13 +130,8 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
 fn session_entries() -> Vec<BuiltinToolEntry> {
     vec![
         (
-            capabilities::query_definition(),
-            capabilities::query_execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
-            capabilities::apply_definition(),
-            capabilities::apply_execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
+            capabilities::definition(),
+            capabilities::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
         (
@@ -193,24 +178,28 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn capabilities_tools_are_registered() {
+    fn capabilities_is_registered_exactly_once() {
         // Given the builtin tool list.
         let tools = builtin_tools(30);
 
         // When collecting the registered tool names.
         let names: Vec<&str> = tools.iter().map(|(d, _, _)| d.name.as_str()).collect();
 
-        // Then both capability adjustment tools are present, query before
-        // apply as the registry lists them.
-        let query_pos = names
-            .iter()
-            .position(|n| *n == "capabilities_query")
-            .expect("capabilities_query must be registered");
-        let apply_pos = names
-            .iter()
-            .position(|n| *n == "capabilities_apply")
-            .expect("capabilities_apply must be registered");
-        assert!(query_pos < apply_pos);
+        // Then the one capability tool is present once, and neither
+        // pre-consolidation name resolves.
+        assert_eq!(
+            names.iter().filter(|n| **n == "capabilities").count(),
+            1,
+            "capabilities must be registered exactly once; got: {names:?}"
+        );
+        assert!(
+            !names.contains(&"capabilities_query"),
+            "the old query name must be gone: {names:?}"
+        );
+        assert!(
+            !names.contains(&"capabilities_apply"),
+            "the old apply name must be gone: {names:?}"
+        );
     }
 
     #[cfg(windows)]
@@ -272,6 +261,32 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn exactly_one_terminal_tool_is_registered() {
+        // Given the builtin tool list.
+        let tools = builtin_tools(30);
+
+        // When counting the tools whose name carries the PTY interface.
+        let terminal: Vec<&str> = tools
+            .iter()
+            .map(|(d, _, _)| d.name.as_str())
+            .filter(|n| n.starts_with("interactive_term"))
+            .collect();
+
+        // Then the consolidated tool is the only one — no retired sibling
+        // survives under another name.
+        assert_eq!(terminal, ["interactive_term"]);
+        // And it is registered with the self-managed-deadline flag, so the
+        // dispatcher never wraps it and drops the ask future.
+        let managed = tools
+            .iter()
+            .find(|(d, _, _)| d.name == "interactive_term")
+            .map(|(_, _, managed)| *managed)
+            .expect("interactive_term registered");
+        assert!(managed, "interactive_term must manage its own deadline");
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn restart_mcp_server_is_registered() {
         // Given the builtin tool list.
         let tools = builtin_tools(30);
@@ -293,16 +308,13 @@ mod tests {
             "save_plan",
             "session_search",
             "session_fetch",
-            "capabilities_query",
-            "capabilities_apply",
+            "capabilities",
             "tell_session",
             "load_bot",
             "run_lifecycle",
             "spawn_subagent",
             "canvas",
             "interactive_term",
-            "interactive_term_send",
-            "interactive_term_kill",
         ] {
             assert!(
                 names.contains(&required),

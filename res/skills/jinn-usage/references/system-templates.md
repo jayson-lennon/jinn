@@ -160,7 +160,7 @@ schema.
 The two reserved arguments are extra parameters jinn adds to every tool
 call, whatever the tool is. `max_duration_secs` overrides how long that one
 call may run before it is killed, in seconds, with `0` meaning no limit;
-the interactive terminal tools reject it, since they run until killed.
+the interactive terminal tool rejects it, since it runs until killed.
 `dump_to_path` writes that one call's full result to a file instead of
 keeping it in the conversation, leaving only a short pointer behind. It is
 for results too large to hold: the result leaves the context, so the model

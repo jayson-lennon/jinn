@@ -45,8 +45,6 @@ pub mod decide;
 pub(crate) mod file_locks;
 pub mod get_time;
 pub mod interactive_term;
-pub mod interactive_term_kill;
-pub mod interactive_term_send;
 pub mod lifecycle_completion_listener_actor;
 pub mod load_bot;
 /// The Windows-native PowerShell tool.
@@ -94,7 +92,7 @@ mod tool_picker_tests;
 mod tools_actor_tests;
 pub use orchestrator::{ToolOrchestratorActor, ToolOrchestratorActorDeps};
 
-pub use capabilities::{apply_definition, apply_execute, query_definition, query_execute};
+pub use capabilities::{definition as capabilities_definition, execute as capabilities_execute};
 
 pub use jinn_tools_msg::tool_picker_scope;
 pub use tool_picker_routes::open_from_scope as open_tool_picker_from_scope;
