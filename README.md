@@ -285,21 +285,21 @@ The primary usage target for `jinn` is agentic coding, so it comes pre-packaged 
 
 Here is a table of the builtin mechanisms for coding, and what each costs you:
 
-|                           | [Orchestration](#orchestration-based-development) (`autodev`)                               | [Goal](#goal-based-feature-implementation) (`#goal`)                                     | [Plan](#plan-based-feature-implementation) (`#plan`)                                 | Plain prompting                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| **You provide**           | **A goal statement** (any altitude)                                                         | **The end state** (the what)                                                             | **An approach** (the how): files, patterns, ordering                                 | **Everything**, per step                                   |
-| **Your effort**           | Describe the feature once; **QA at the end**                                                | Answer a few question rounds; **review the brief; approve**                              | **Answer several question rounds**; review the plan; select implementation protocol  | **Everything**: prompt, steer, verify each step            |
-| **Human time (hands-on)** | **Minutes**                                                                                 | **~15-30 min** across a feature                                                          | **30-45+ min** across a feature                                                      | **The whole session**                                      |
-| **Tokens (relative)**     | **Highest**. Contracts, reviews, and orchestration overhead on top of implementation        | **Medium-high**: plan + replan + autonomous implementation                               | **Medium**: plan _once_ + autonomous implementation                                  | **Lowest**: no planning or review apparatus                |
-| **Wall clock**            | **High**, but parallel: large features can implement concurrently                           | **Medium**: single-session, sequential                                                   | **Medium**: single-session, sequential                                               | **Shortest** per step, **longest** overall on big features |
-| **Autonomy**              | **Fully hands-off** between QA reports                                                      | **Autonomous** within the approved contract                                              | **Autonomous** within the approved plan                                              | **None**: you drive every turn                             |
-| **Quality control**       | **Built-in**: per-issue contracts, a reviewer gate, project checks at every landing         | Contract end-state + verification you **approve up front**; optional `#gap-analysis`     | Plan review + acceptance criteria; optional `#gap-analysis`                          | **Whatever you check yourself**                            |
-| **When it goes wrong**    | **Misread requirements surface only at QA** (longest feedback loop)                         | **An underspecified end state**: the contract inherits the fuzziness and misses the mark | **Thin exploration or wrong assumptions** force another human re-plan round mid-loop | **Every mistake is yours to catch live**                   |
-| **Best for**              | **Bounded, decomposable work; parallel features**; letting it run while you do other things | **Clear end state, fuzzy details**; one focused feature                                  | **You know how it should be built** and want it done that way                        | **Quick fixes, exploration, one-shot edits**               |
+|                           | [Orchestration](#orchestration-based-development) (`autodev`)                               | [Task](#task-based-feature-implementation) (`#task`)                                     |  Plain prompting                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| **You provide**           | **A goal statement** (any altitude)                                                         | **The end state** (the what)                                                             | **Everything**, per step                                   |
+| **Your effort**           | Describe the feature once; **QA at the end**                                                | Answer a few question rounds; **review the brief; approve**                              | **Everything**: prompt, steer, verify each step            |
+| **Human time (hands-on)** | **Minutes**                                                                                 | **~15-30 min** across a feature                                                          | **The whole session**                                      |
+| **Tokens (relative)**     | **Highest**. Contracts, reviews, and orchestration overhead on top of implementation        | **Medium-high**: plan + replan + autonomous implementation                               | **Lowest**: no planning or review apparatus                |
+| **Wall clock**            | **High**, but parallel: large features can implement concurrently                           | **Medium**: single-session, sequential                                                   | **Shortest** per step, **longest** overall on big features |
+| **Autonomy**              | **Fully hands-off** between QA reports                                                      | **Autonomous** within the approved task                                              | **None**: you drive every turn                             |
+| **Quality control**       | **Built-in**: per-issue contracts, a reviewer gate, project checks at every landing         | Task end-state + verification you **approve up front**; optional `#gap-analysis`     | **Whatever you check yourself**                            |
+| **When it goes wrong**    | **Misread requirements surface only at QA** (longest feedback loop)                         | **An underspecified end state**: the task inherits the fuzziness and misses the mark | **Every mistake is yours to catch live**                   |
+| **Best for**              | **Bounded, decomposable work; parallel features**; letting it run while you do other things | **Clear end state, fuzzy details**; one focused feature                                  | **Quick fixes, exploration, one-shot edits**               |
 
 ### Orchestration-Based Development
 
-Use this when you want fully hands-off development. You'll tell the orchestrator what you want, and it will figure out what to do autonomously and then implement it. When it's done, it will generate a QA report describing what changed, how it should work, and how you can manually check that it works as expected.
+Use this when you want _fully hands-off_ development. If you want to make any important decisions, use [task-based implementation](#task-based-feature-implementation) instead. You'll tell the orchestrator what you want, and it will figure out what to do autonomously and then implement it. When it's done, it will generate a QA report describing what changed, how it should work, and how you can manually check that it works as expected. It _will_ use a lot of tokens, and take a while.
 
 1. Start a new session (ideally in a new feature branch using the project picker + lifecycle script)
 2. Use the workflow picker to load `autodev`
@@ -309,36 +309,25 @@ Use this when you want fully hands-off development. You'll tell the orchestrator
 5. Manually test (or not) the new build.
 6. Merge your branch back into main/trunk using `X`.
 
-### Goal-Based Feature Implementation
+### Task-Based Feature Implementation
 
-Use this when you want an agent to arrive at a goal fully autonomously by giving it a rough idea of the end state. The agent will handle the details and is specifically instructed to replan as needed to reach the goal. Although the agent will ultimately decide how things get done, you can still configure what it should and shouldn't do before entering autonomous mode.
+Most agentic coding inputs are a "goal", or the thing we want done ("change the color of the button", "center the div", etc). A "task" contains the information needed for the agent to achieve the goal. This flow converts the goal into a task by asking a few important questions based on codebase exploration and then produces the task document needed for implementation.
+
+Use this when you want an agent to arrive at a goal by giving it a rough idea of what you want. The agent will handle the implementation details needed to reach the goal. Although the agent will ultimately decide how things get done, you can still decide what it should and shouldn't do before entering autonomous mode.
+
 
 1. Start a new session (ideally in a new feature branch using the project picker + lifecycle script)
-2. Type `#goal` followed by what you want to do. The agent will ask questions, gather context, and eventually propose a "_Contract Brief_" in the chat.
+2. Type `#task` followed by what you want to do. The agent will ask questions, gather context, and eventually propose a "_Task Brief_" in the chat.
    - The brief should be reviewed by you: it contains a summary+inventory of the end state.
 3. If you want anything changed in the brief, tell the agent now.
-4. When the brief looks good, approve it by saying "approved" or "confirmed" (the agent will guide you). The agent will then produce the full "contract" for achieving the goal.
-   - The contract is large and you are _not_ expected to read the whole thing (it's for the agent).
-   - Confirm that the **End State** and **Constraint** sections align with what you had in mind. Skim over the rest if you want to double check anything.
-5. If it looks good, select the contract message and type `gcip` to isolate the message and pin it.
-   - This gives you a fresh context containing just the contract, and the pin prevents the contract from being evicted from context.
+4. When the brief looks good, approve it by saying "approved" or "confirmed" (the agent will guide you). The agent will then produce the full "task" for achieving the goal.
+   - The task document is large and you are _not_ expected to read the whole thing (it's for the agent), though you can skim it if you want to ensure something important was properly captured.
+5. If it looks good, select the task message and type `gcip` to isolate the message and pin it.
+   - This gives you a fresh context containing just the task. The pin prevents the task from being evicted from context.
 6. Tell the agent to begin.
 7. After the agent finishes, it will produce a report documenting any potential issues and if any followups are needed.
 8. You can optionally send a `#gap-analysis` prompt to double-check the agent's work.
-9. Merge your branch back into main/trunk using `X`.
-
-### Plan-Based Feature Implementation
-
-Use this when you want a `plan` -> `implement` -> `verify` workflow with control over the implementation details. The agent will surface potential issues with your plan, offer alternatives, and it won't finalize a plan until all blockers have been resolved.
-
-1. Start a new session (ideally in a new feature branch using the project picker + lifecycle script)
-2. Type `#plan` (to load the planning prompt) followed by what you want to do. The agent will ask questions to clarify things that are ambiguous, and then eventually propose a plan in the chat.
-3. You can continue to refine the plan or push back on certain elements of the plan until it looks good. Once ready, send an `#approve-plan` message to approve the plan.
-   - Using the `#approve-plan` prompt causes the agent to write a detailed plan that includes code samples and the reasoning behind particular choices. This helps the implementer avoid taking a shortcut like "Oh, we can just do `foo` instead" because the plan will specifically mention why `foo` was _not_ chosen.
-4. Tell the agent to use the `jinn-task-loop` skill to implement the plan. Also tell the agent to use whatever other project or language-specific skills you like using in the same prompt.
-5. After implementation is complete, you can optionally submit a `#gap-analysis` message.
-   - Using the `#gap-analysis` prompt tells the agent to confirm that the implementation meets the acceptance criteria. It will produce a report explaining the acceptance criteria, if it was met, and potential resolutions for gaps.
-6. Merge your branch back into main/trunk using `X`.
+9. Merge your branch back into main/trunk using `X` on the session sidebar.
 
 ## Builtin Prompts
 
@@ -357,9 +346,7 @@ Use this when you want a `plan` -> `implement` -> `verify` workflow with control
 
 ### Code-specific
 
-- `#plan <thing to make/do>`: make a high-level plan to build a thing. See [above](#plan-based-feature-implementation) for details.
-- `#approve-plan`: generates a detailed implementation specification. Used as a followup to `#plan` after the high-level plan is proposed.
-- `#goal <thing to accomplish>`: autonomously reach a goal by providing the end state. See [above](#goal-based-feature-implementation) for details.
+- `#task <thing to accomplish>`: autonomously reach a goal by converting it into a task and then implementing. See [above](#task-based-feature-implementation) for details.
 - `#gap-analysis`: check an implementation to see if it was done correctly
 
 ## Configuration
