@@ -7,6 +7,7 @@
   - The per-shape standalone-export guide moves into `references/canvas-and-applets.md`, which now covers export from workflow through proof.
   - On the next launch jinn removes an unedited installed `jinn-applets` directory, along with the empty `jinn-applets` folder its removal leaves. A copy you edited stays under its old name.
 - Remove PROGRESS.md from `#task`
+- Simplify `jinn-workflows` docs.
 
 ## 2026-12-08 v1.42.0
 
