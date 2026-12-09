@@ -47,8 +47,6 @@ pub mod get_time;
 pub mod grep;
 pub(crate) mod input_bounds;
 pub mod interactive_term;
-pub mod interactive_term_kill;
-pub mod interactive_term_send;
 pub mod lifecycle_completion_listener_actor;
 pub mod load_bot;
 /// The Windows-native PowerShell tool.

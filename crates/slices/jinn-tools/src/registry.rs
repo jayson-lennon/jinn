@@ -8,9 +8,8 @@ use jinn_core_types::tool_types::{ToolCall, ToolDefinition};
 
 use super::{
     BoxedToolFuture, bash, bot_tools, canvas, capabilities, decide, edit, get_time, grep,
-    interactive_term, interactive_term_kill, interactive_term_send, load_bot, read, read_image,
-    restart_mcp, run_lifecycle, save_plan, session_fetch, session_search, skill, spawn_subagent,
-    tell_session, write,
+    interactive_term, load_bot, read, read_image, restart_mcp, run_lifecycle, save_plan,
+    session_fetch, session_search, skill, spawn_subagent, tell_session, write,
 };
 
 /// A built-in tool entry: its definition paired with its execute function,
@@ -144,16 +143,6 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
             interactive_term::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             true,
         ),
-        (
-            interactive_term_send::definition(),
-            interactive_term_send::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            true,
-        ),
-        (
-            interactive_term_kill::definition(),
-            interactive_term_kill::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            true,
-        ),
     ]
 }
 
@@ -270,6 +259,32 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn exactly_one_terminal_tool_is_registered() {
+        // Given the builtin tool list.
+        let tools = builtin_tools(30);
+
+        // When counting the tools whose name carries the PTY interface.
+        let terminal: Vec<&str> = tools
+            .iter()
+            .map(|(d, _, _)| d.name.as_str())
+            .filter(|n| n.starts_with("interactive_term"))
+            .collect();
+
+        // Then the consolidated tool is the only one — no retired sibling
+        // survives under another name.
+        assert_eq!(terminal, ["interactive_term"]);
+        // And it is registered with the self-managed-deadline flag, so the
+        // dispatcher never wraps it and drops the ask future.
+        let managed = tools
+            .iter()
+            .find(|(d, _, _)| d.name == "interactive_term")
+            .map(|(_, _, managed)| *managed)
+            .expect("interactive_term registered");
+        assert!(managed, "interactive_term must manage its own deadline");
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn restart_mcp_server_is_registered() {
         // Given the builtin tool list.
         let tools = builtin_tools(30);
@@ -302,8 +317,6 @@ mod tests {
             "spawn_subagent",
             "canvas",
             "interactive_term",
-            "interactive_term_send",
-            "interactive_term_kill",
         ] {
             assert!(
                 names.contains(&required),

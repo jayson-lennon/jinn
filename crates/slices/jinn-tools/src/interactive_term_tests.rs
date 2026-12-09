@@ -1,13 +1,13 @@
-//! Actor-level tests for the `interactive_term` spawn tool (ask pattern).
+//! Tool-level tests for the consolidated `interactive_term` tool.
 //!
 //! Exercises the tool's `execute()` paths that don't need a running
 //! coordinator:
-//!   - spawn without a chat session context is rejected (the terminal could
-//!     never be shown or toggled),
-//!   - the working directory is taken from the tool context (agent-relative
-//!     paths resolve where the conversation runs),
-//!   - a started result surfaces the kill notice when the session already had
-//!     a live terminal.
+//!   - every action is rejected without a chat session context (the terminal
+//!     could never be shown or toggled),
+//!   - `spawn` needs a `command`, and a missing one is rejected,
+//!   - an unknown `action` fails before the coordinator is asked anything,
+//!   - `max_duration_secs` is refused for every action before any PTY write,
+//!   - the working directory, settle cap, and spawn size reach the handle.
 //!
 //! Paths that need the real coordinator are covered by the actor tests in
 //! `jinn-term::interactive_term_actor` (spawn, respawn-kill, realtime
@@ -20,21 +20,33 @@
     reason = "test assertions"
 )]
 
-use super::interactive_term::execute;
-use crate::interactive_term_kill;
-use crate::interactive_term_send;
+use super::interactive_term::{Action, execute};
 use crate::tool_types::ToolContext;
 use jinn_core_types::SessionId;
 use jinn_core_types::tool_types::ToolCall;
 use jinn_kernel::common::app_paths::AppPaths;
 use marked_path::{Absolute, MarkedPathBuf};
 
-fn call(command: &str) -> ToolCall {
+/// A call for `action` with `args` merged in (the action always wins the
+/// `action` key).
+fn action_call(action: &str, args: &serde_json::Value) -> ToolCall {
+    let mut object = args.as_object().cloned().unwrap_or_default();
+    object.insert("action".to_owned(), serde_json::json!(action));
     ToolCall {
         id: "call-1".into(),
         name: "interactive_term".into(),
-        arguments: serde_json::json!({ "command": command }).to_string(),
+        arguments: serde_json::Value::Object(object).to_string(),
     }
+}
+
+/// A `spawn` call for `command`.
+fn spawn_call(command: &str) -> ToolCall {
+    action_call("spawn", &serde_json::json!({ "command": command }))
+}
+
+/// A no-argument call for `action`.
+fn bare_call(action: &str) -> ToolCall {
+    action_call(action, &serde_json::json!({}))
 }
 
 /// Builds a tool context rooted at `app_paths_root` with `cwd` as the
@@ -70,18 +82,30 @@ fn ctx_with(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Session context and argument validation.
+// ---------------------------------------------------------------------------
+
 #[rstest::rstest]
+#[case("spawn")]
+#[case("send")]
+#[case("snapshot")]
+#[case("kill")]
 #[tokio::test]
-async fn spawn_without_a_chat_session_is_rejected() {
+async fn action_without_a_chat_session_is_rejected(#[case] action: &str) {
     // Given a tool context with no chat session (no conversation is active).
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(None, &dir.path, &dir.path);
 
-    // When executing the spawn tool.
-    let result = execute(call("htop"), ctx).await;
+    // When executing the action.
+    let result = execute(
+        action_call(action, &serde_json::json!({ "command": "htop" })),
+        ctx,
+    )
+    .await;
 
     // Then the result is a failure explaining the session requirement.
-    assert!(!result.success, "unlinked spawn must fail");
+    assert!(!result.success, "{action} without a session must fail");
     assert!(
         result.content.contains("requires a chat session"),
         "rejection should explain the chat-session requirement, got: {}",
@@ -90,34 +114,41 @@ async fn spawn_without_a_chat_session_is_rejected() {
 }
 
 #[rstest::rstest]
+#[case("spawn")]
+#[case("send")]
+#[case("snapshot")]
+#[case("kill")]
 #[tokio::test]
-async fn spawn_without_a_coordinator_reports_unavailable() {
+async fn action_without_a_coordinator_reports_unavailable(#[case] action: &str) {
     // Given a context with a chat session but no coordinator (test harnesses).
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
 
-    // When executing the spawn tool.
-    let result = execute(call("htop"), ctx).await;
+    // When executing the action.
+    let result = execute(
+        action_call(action, &serde_json::json!({ "command": "htop" })),
+        ctx,
+    )
+    .await;
 
     // Then the result is a failure naming the coordinator.
-    assert!(!result.success);
-    assert!(result.content.contains("coordinator"));
+    assert!(!result.success, "{action} without a coordinator must fail");
+    assert!(
+        result.content.contains("coordinator"),
+        "got: {}",
+        result.content
+    );
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn spawn_without_a_command_is_rejected() {
-    // Given a context with a chat session but a call missing `command`.
+    // Given a context with a chat session but a spawn call missing `command`.
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    let call = ToolCall {
-        id: "call-2".into(),
-        name: "interactive_term".into(),
-        arguments: serde_json::json!({}).to_string(),
-    };
 
-    // When executing the spawn tool.
-    let result = execute(call, ctx).await;
+    // When executing the spawn action.
+    let result = execute(bare_call("spawn"), ctx).await;
 
     // Then the result is a failure naming the missing argument.
     assert!(!result.success);
@@ -127,6 +158,64 @@ async fn spawn_without_a_command_is_rejected() {
         result.content
     );
 }
+
+#[rstest::rstest]
+#[case("bogus")]
+#[case("")]
+#[tokio::test]
+async fn unknown_action_fails_before_the_coordinator(#[case] action: &str) {
+    // Given a context with a session and a recording handle.
+    let fake = FakeTermHandle::default();
+    let dir = jinn_testutil::tempdir();
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+
+    // When executing a call with an unrecognized action.
+    let result = execute(bare_call(action), ctx).await;
+
+    // Then it fails naming the four valid values.
+    assert!(!result.success);
+    for valid in Action::VALUES {
+        assert!(
+            result.content.contains(valid),
+            "notice must name `{valid}`, got: {}",
+            result.content
+        );
+    }
+    // And the coordinator was never asked anything.
+    assert!(fake.spawns.lock().unwrap().is_empty());
+    assert!(fake.sends.lock().unwrap().is_empty());
+    assert!(fake.kills.lock().unwrap().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn missing_action_fails_before_the_coordinator() {
+    // Given a context with a session and a recording handle.
+    let fake = FakeTermHandle::default();
+    let dir = jinn_testutil::tempdir();
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let call = ToolCall {
+        id: "call-noaction".into(),
+        name: "interactive_term".into(),
+        arguments: serde_json::json!({ "command": "htop" }).to_string(),
+    };
+
+    // When executing a call with no action.
+    let result = execute(call, ctx).await;
+
+    // Then it fails naming the four valid values without touching the PTY.
+    assert!(!result.success);
+    for valid in Action::VALUES {
+        assert!(result.content.contains(valid), "got: {}", result.content);
+    }
+    assert!(fake.spawns.lock().unwrap().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Result formatting.
+// ---------------------------------------------------------------------------
 
 #[rstest::rstest]
 fn started_result_surfaces_the_kill_notice() {
@@ -201,102 +290,6 @@ fn started_result_has_no_model_facing_session_id() {
 }
 
 #[rstest::rstest]
-#[tokio::test]
-async fn send_requires_a_chat_session_context() {
-    // Given a tool context with no chat session.
-    let dir = jinn_testutil::tempdir();
-    let ctx = ctx_with(None, &dir.path, &dir.path);
-    let call = ToolCall {
-        id: "call-3".into(),
-        name: "interactive_term_send".into(),
-        arguments: serde_json::json!({}).to_string(),
-    };
-
-    // When executing the send tool.
-    let result = interactive_term_send::execute(call, ctx).await;
-
-    // Then the result is a failure explaining the session requirement.
-    assert!(!result.success, "send without a session context must fail");
-    assert!(
-        result.content.contains("requires a chat session"),
-        "rejection should explain the chat-session requirement, got: {}",
-        result.content
-    );
-}
-
-#[rstest::rstest]
-#[tokio::test]
-async fn kill_requires_a_chat_session_context() {
-    // Given a tool context with no chat session.
-    let dir = jinn_testutil::tempdir();
-    let ctx = ctx_with(None, &dir.path, &dir.path);
-    let call = ToolCall {
-        id: "call-4".into(),
-        name: "interactive_term_kill".into(),
-        arguments: serde_json::json!({}).to_string(),
-    };
-
-    // When executing the kill tool.
-    let result = interactive_term_kill::execute(call, ctx).await;
-
-    // Then the result is a failure explaining the session requirement.
-    assert!(!result.success, "kill without a session context must fail");
-    assert!(
-        result.content.contains("requires a chat session"),
-        "rejection should explain the chat-session requirement, got: {}",
-        result.content
-    );
-}
-
-#[rstest::rstest]
-#[tokio::test]
-async fn send_without_a_coordinator_reports_unavailable() {
-    // Given a context with a chat session but no coordinator.
-    let dir = jinn_testutil::tempdir();
-    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    let call = ToolCall {
-        id: "call-5".into(),
-        name: "interactive_term_send".into(),
-        arguments: serde_json::json!({ "text": "hi" }).to_string(),
-    };
-
-    // When executing the send tool.
-    let result = interactive_term_send::execute(call, ctx).await;
-
-    // Then the coordinator failure surfaces (the session context passed).
-    assert!(!result.success);
-    assert!(result.content.contains("coordinator"));
-}
-
-#[rstest::rstest]
-#[tokio::test]
-async fn kill_without_own_terminal_fails_cleanly_at_the_coordinator_layer() {
-    // Given the send and kill definitions.
-    let def = interactive_term_send::definition();
-
-    // When reading both parameter schemas.
-    // Then the schema requires no session_id — there is no model-facing
-    // terminal id to get wrong (kill's schema is likewise empty).
-    let def_json = serde_json::to_value(&def.parameters).expect("schema json");
-    assert!(
-        def_json
-            .get("required")
-            .and_then(|r| r.as_array())
-            .is_none_or(std::vec::Vec::is_empty),
-        "send schema must not require any argument, got: {def_json}"
-    );
-    let kill_def = interactive_term_kill::definition();
-    let kill_json = serde_json::to_value(&kill_def.parameters).expect("schema json");
-    assert!(
-        kill_json
-            .get("required")
-            .and_then(|r| r.as_array())
-            .is_none_or(std::vec::Vec::is_empty),
-        "kill schema must not require any argument, got: {kill_json}"
-    );
-}
-
-#[rstest::rstest]
 fn usage_footer_mentions_the_snapshot_and_no_piping() {
     // Given the shared usage footer.
 
@@ -309,13 +302,87 @@ fn usage_footer_mentions_the_snapshot_and_no_piping() {
     assert!(footer.contains("pipe or redirect"));
 }
 
+// ---------------------------------------------------------------------------
+// Schema.
+// ---------------------------------------------------------------------------
+
+fn schema_properties(def: &jinn_core_types::tool_types::ToolDefinition) -> serde_json::Value {
+    def.parameters
+        .get("properties")
+        .expect("properties object")
+        .clone()
+}
+
+#[rstest::rstest]
+fn schema_requires_action_and_enumerates_the_four_values() {
+    // Given the interactive_term definition.
+    let def = crate::interactive_term::definition();
+
+    // When reading its requirement and the action enum.
+    let required = def
+        .parameters
+        .get("required")
+        .and_then(|r| r.as_array())
+        .cloned()
+        .expect("required list");
+    let action = schema_properties(&def)
+        .get("action")
+        .cloned()
+        .expect("action");
+
+    // Then `action` is the sole required field and enumerates exactly four values.
+    assert_eq!(required, vec![serde_json::json!("action")]);
+    let values: Vec<&str> = action
+        .get("enum")
+        .and_then(|e| e.as_array())
+        .expect("enum")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(values, Action::VALUES);
+}
+
+#[rstest::rstest]
+fn schema_offers_settle_time_ms_and_omits_max_duration_secs() {
+    // Given the interactive_term definition.
+    let def = crate::interactive_term::definition();
+
+    // When reading its schema properties.
+    let props = schema_properties(&def);
+
+    // Then settle_time_ms is offered as a number and max_duration_secs is not.
+    let prop = props.get("settle_time_ms").expect("settle_time_ms offered");
+    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
+    assert!(props.get("max_duration_secs").is_none());
+}
+
+#[rstest::rstest]
+fn schema_offers_no_session_id() {
+    // Given the interactive_term definition.
+
+    // When reading the schema.
+    let props = schema_properties(&crate::interactive_term::definition());
+
+    // Then there is no model-facing terminal/session id to get wrong.
+    assert!(props.get("session_id").is_none());
+    assert!(props.get("chat_session_id").is_none());
+}
+
+// ---------------------------------------------------------------------------
+// The coordinator is reached through the handle.
+// ---------------------------------------------------------------------------
+
+/// One recorded `send` ask: the text, the named keys, and the enter flag.
+type SendInput = (Option<String>, Vec<String>, bool);
+
 /// A stub [`jinn_term_msg::TermHandle`] recording the asks it receives.
 #[derive(Debug, Clone, Default)]
 struct FakeTermHandle {
     spawns: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// The settle cap each spawn was asked with, in ask order.
     spawn_max_waits: std::sync::Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
-    sends: std::sync::Arc<std::sync::Mutex<Vec<SessionId>>>,
+    /// The `(text, keys, enter)` each send received, in ask order.
+    sends: std::sync::Arc<std::sync::Mutex<Vec<SendInput>>>,
     kills: std::sync::Arc<std::sync::Mutex<Vec<SessionId>>>,
 }
 
@@ -342,13 +409,13 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
 
     async fn send_input(
         &self,
-        chat_session_id: SessionId,
-        _text: Option<String>,
-        _keys: Vec<String>,
-        _enter: bool,
+        _chat_session_id: SessionId,
+        text: Option<String>,
+        keys: Vec<String>,
+        enter: bool,
         _max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SendTermOutcome, jinn_term_msg::TermAskError> {
-        self.sends.lock().unwrap().push(chat_session_id);
+        self.sends.lock().unwrap().push((text, keys, enter));
         Ok(jinn_term_msg::SendTermOutcome::UserHasControl)
     }
 
@@ -374,59 +441,111 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn spawn_tool_uses_the_term_handle_trait() {
+async fn spawn_reaches_the_term_handle() {
     // Given a tool context carrying a fake term handle.
     let fake = FakeTermHandle::default();
     let dir = jinn_testutil::tempdir();
     let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
     ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
-    let call = call("htop");
 
-    // When executing the spawn tool.
-    let result = execute(call, ctx).await;
+    // When executing a spawn.
+    let result = execute(spawn_call("htop"), ctx).await;
 
-    // Then the tool succeeded through the handle.
+    // Then the tool succeeded through the handle and the command reached it.
     assert!(result.success, "expected success: {:?}", result.content);
-    // And the handle received the command.
     assert_eq!(fake.spawns.lock().unwrap().as_slice(), ["htop"]);
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn kill_tool_uses_the_term_handle_trait() {
+async fn kill_reaches_the_term_handle() {
     // Given a tool context carrying a fake term handle.
     let fake = FakeTermHandle::default();
     let dir = jinn_testutil::tempdir();
     let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
     ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
-    let call = ToolCall {
-        id: "call-2".into(),
-        name: "interactive_term_kill".into(),
-        arguments: serde_json::json!({}).to_string(),
-    };
 
-    // When executing the kill tool.
-    let result = interactive_term_kill::execute(call, ctx).await;
+    // When executing a kill.
+    let _ = execute(bare_call("kill"), ctx).await;
 
-    // Then the kill reached the handle.
-    assert!(
-        result.success || result.content.contains("unknown"),
-        "unexpected: {:?}",
-        result.content
-    );
+    // Then the kill reached the handle exactly once.
     assert_eq!(fake.kills.lock().unwrap().len(), 1);
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn tools_fail_gracefully_when_the_handle_is_unset() {
+async fn snapshot_reaches_the_handle_without_input() {
+    // Given a tool context carrying a fake term handle.
+    let fake = FakeTermHandle::default();
+    let dir = jinn_testutil::tempdir();
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+
+    // When executing a snapshot.
+    let _ = execute(bare_call("snapshot"), ctx).await;
+
+    // Then the handle received a send with no text, no keys, and no enter.
+    assert_eq!(
+        fake.sends.lock().unwrap().as_slice(),
+        [(None, Vec::new(), false)]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn snapshot_ignores_send_shaped_arguments() {
+    // Given a snapshot call that also carries text and keys.
+    let fake = FakeTermHandle::default();
+    let dir = jinn_testutil::tempdir();
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let call = action_call(
+        "snapshot",
+        &serde_json::json!({ "text": "typed", "keys": ["enter"], "enter": true }),
+    );
+
+    // When executing the snapshot.
+    let _ = execute(call, ctx).await;
+
+    // Then the handle received no input — a snapshot writes nothing.
+    assert_eq!(
+        fake.sends.lock().unwrap().as_slice(),
+        [(None, Vec::new(), false)]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn send_carries_text_keys_and_enter() {
+    // Given a send call carrying text, a named key, and enter.
+    let fake = FakeTermHandle::default();
+    let dir = jinn_testutil::tempdir();
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let call = action_call(
+        "send",
+        &serde_json::json!({ "text": "q", "keys": ["ctrl+c"], "enter": true }),
+    );
+
+    // When executing the send.
+    let _ = execute(call, ctx).await;
+
+    // Then the handle received exactly those inputs, in one ask.
+    assert_eq!(
+        fake.sends.lock().unwrap().as_slice(),
+        [(Some("q".to_owned()), vec!["ctrl+c".to_owned()], true)]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn spawn_fails_gracefully_when_the_handle_is_unset() {
     // Given a tool context with no handle (slice not activated).
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    let call = call("htop");
 
-    // When executing the spawn tool.
-    let result = execute(call, ctx).await;
+    // When executing the spawn action.
+    let result = execute(spawn_call("htop"), ctx).await;
 
     // Then the tool fails with the unavailability notice — no panic.
     assert!(!result.success);
@@ -434,52 +553,35 @@ async fn tools_fail_gracefully_when_the_handle_is_unset() {
 }
 
 // ---------------------------------------------------------------------------
-// `max_duration_secs` is refused before any interactive-terminal tool runs.
+// `max_duration_secs` is refused before any action runs.
 // ---------------------------------------------------------------------------
 
-/// A call for `tool` whose arguments carry `max_duration_secs`.
-fn call_with_max_duration(tool: &str) -> ToolCall {
-    ToolCall {
-        id: "call-mds".into(),
-        name: tool.into(),
-        arguments: serde_json::json!({ "command": "htop", "max_duration_secs": 30 }).to_string(),
-    }
-}
-
-/// Runs one of the three interactive-terminal tools against a recording
-/// handle, returning the result and the handle so a test can assert on both.
-async fn run_tool(
-    tool: &str,
-    call: ToolCall,
-    ctx: ToolContext,
-) -> (jinn_core_types::tool_types::ToolResult, FakeTermHandle) {
-    let fake = FakeTermHandle::default();
-    let mut ctx = ctx;
-    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
-    let result = match tool {
-        "interactive_term" => execute(call, ctx).await,
-        "interactive_term_send" => interactive_term_send::execute(call, ctx).await,
-        "interactive_term_kill" => interactive_term_kill::execute(call, ctx).await,
-        other => panic!("unknown interactive-terminal tool {other}"),
-    };
-    (result, fake)
+/// A call for `action` whose arguments carry `max_duration_secs`.
+fn call_with_max_duration(action: &str) -> ToolCall {
+    action_call(
+        action,
+        &serde_json::json!({ "command": "htop", "max_duration_secs": 30 }),
+    )
 }
 
 #[rstest::rstest]
-#[case("interactive_term")]
-#[case("interactive_term_send")]
-#[case("interactive_term_kill")]
+#[case("spawn")]
+#[case("send")]
+#[case("snapshot")]
+#[case("kill")]
 #[tokio::test]
-async fn interactive_term_tool_with_max_duration_secs_fails_before_execution(#[case] tool: &str) {
+async fn max_duration_secs_fails_before_execution(#[case] action: &str) {
     // Given a call carrying max_duration_secs against a live handle.
+    let fake = FakeTermHandle::default();
     let dir = jinn_testutil::tempdir();
-    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake));
 
-    // When the tool executes.
-    let (result, _fake) = run_tool(tool, call_with_max_duration(tool), ctx).await;
+    // When the action executes.
+    let result = execute(call_with_max_duration(action), ctx).await;
 
     // Then the call fails with the not-applicable notice.
-    assert!(!result.success, "{tool} must refuse max_duration_secs");
+    assert!(!result.success, "{action} must refuse max_duration_secs");
     assert_eq!(
         result.content,
         super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
@@ -487,22 +589,25 @@ async fn interactive_term_tool_with_max_duration_secs_fails_before_execution(#[c
 }
 
 #[rstest::rstest]
-#[case("interactive_term")]
-#[case("interactive_term_send")]
-#[case("interactive_term_kill")]
+#[case("spawn")]
+#[case("send")]
+#[case("snapshot")]
+#[case("kill")]
 #[tokio::test]
-async fn refused_interactive_term_call_reaches_no_coordinator(#[case] tool: &str) {
+async fn refused_call_reaches_no_coordinator(#[case] action: &str) {
     // Given a call carrying max_duration_secs against a recording handle.
+    let fake = FakeTermHandle::default();
     let dir = jinn_testutil::tempdir();
-    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
 
-    // When the tool executes.
-    let (_result, fake) = run_tool(tool, call_with_max_duration(tool), ctx).await;
+    // When the action executes.
+    let _ = execute(call_with_max_duration(action), ctx).await;
 
     // Then the handle recorded no ask of any kind.
-    assert!(fake.spawns.lock().unwrap().is_empty(), "{tool} spawned");
-    assert!(fake.sends.lock().unwrap().is_empty(), "{tool} sent input");
-    assert!(fake.kills.lock().unwrap().is_empty(), "{tool} killed");
+    assert!(fake.spawns.lock().unwrap().is_empty(), "{action} spawned");
+    assert!(fake.sends.lock().unwrap().is_empty(), "{action} sent input");
+    assert!(fake.kills.lock().unwrap().is_empty(), "{action} killed");
 }
 
 #[rstest::rstest]
@@ -513,12 +618,7 @@ async fn refusal_message_is_the_approved_text() {
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
 
     // When the tool executes.
-    let (result, _fake) = run_tool(
-        "interactive_term",
-        call_with_max_duration("interactive_term"),
-        ctx,
-    )
-    .await;
+    let result = execute(call_with_max_duration("spawn"), ctx).await;
 
     // Then the notice is the approved wording, verbatim.
     assert_eq!(
@@ -534,15 +634,32 @@ async fn max_duration_secs_gate_precedes_session_check() {
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(None, &dir.path, &dir.path);
 
-    // When the spawn tool executes.
-    let (result, _fake) = run_tool(
-        "interactive_term",
-        call_with_max_duration("interactive_term"),
-        ctx,
-    )
-    .await;
+    // When the spawn action executes.
+    let result = execute(call_with_max_duration("spawn"), ctx).await;
 
     // Then the refusal names the bad argument, not the missing session.
+    assert_eq!(
+        result.content,
+        super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn max_duration_secs_gate_precedes_action_parsing() {
+    // Given a call carrying max_duration_secs but no usable action.
+    let dir = jinn_testutil::tempdir();
+    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    let call = ToolCall {
+        id: "call-mds-action".into(),
+        name: "interactive_term".into(),
+        arguments: serde_json::json!({ "action": "bogus", "max_duration_secs": 30 }).to_string(),
+    };
+
+    // When the tool executes.
+    let result = execute(call, ctx).await;
+
+    // Then the reserved-argument refusal wins, not the unknown-action notice.
     assert_eq!(
         result.content,
         super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
@@ -555,84 +672,28 @@ async fn has_max_duration_secs_ignores_malformed_json() {
     // Given a spawn call whose arguments are not JSON.
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    let mut bad = call("htop");
+    let mut bad = spawn_call("htop");
     bad.arguments = "not json".to_owned();
     let fake = FakeTermHandle::default();
-
-    // When executing the tool.
     let mut ctx = ctx;
     ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+
+    // When executing the tool.
     let result = execute(bad, ctx).await;
 
-    // Then the call is not refused as a max_duration_secs call; it runs and
-    // reaches the coordinator (the command was parsed as absent only for a
-    // missing field, and "htop" is present).
+    // Then the call is not refused as a max_duration_secs call — it fails on
+    // the unparseable action instead.
     assert_ne!(
         result.content,
         super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE
     );
+    assert!(!result.success);
+    assert!(fake.spawns.lock().unwrap().is_empty());
 }
 
 // ---------------------------------------------------------------------------
 // `settle_time_ms` — the per-call settle cap, the only time parameter.
 // ---------------------------------------------------------------------------
-
-fn schema_properties(def: &jinn_core_types::tool_types::ToolDefinition) -> serde_json::Value {
-    def.parameters
-        .get("properties")
-        .expect("properties object")
-        .clone()
-}
-
-#[rstest::rstest]
-fn interactive_term_schema_offers_settle_time_ms() {
-    // Given the interactive_term definition.
-    let def = crate::interactive_term::definition();
-
-    // When reading its schema properties.
-    let props = schema_properties(&def);
-
-    // Then settle_time_ms is offered as a number.
-    let prop = props.get("settle_time_ms").expect("settle_time_ms offered");
-    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
-}
-
-#[rstest::rstest]
-fn interactive_term_schema_omits_max_duration_secs() {
-    // Given the interactive_term definition.
-    let def = crate::interactive_term::definition();
-
-    // When reading its schema properties.
-    let props = schema_properties(&def);
-
-    // Then max_duration_secs is not advertised.
-    assert!(props.get("max_duration_secs").is_none());
-}
-
-#[rstest::rstest]
-fn interactive_term_send_schema_offers_settle_time_ms() {
-    // Given the interactive_term_send definition.
-    let def = interactive_term_send::definition();
-
-    // When reading its schema properties.
-    let props = schema_properties(&def);
-
-    // Then settle_time_ms is offered as a number.
-    let prop = props.get("settle_time_ms").expect("settle_time_ms offered");
-    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
-}
-
-#[rstest::rstest]
-fn interactive_term_send_schema_omits_max_duration_secs() {
-    // Given the interactive_term_send definition.
-    let def = interactive_term_send::definition();
-
-    // When reading its schema properties.
-    let props = schema_properties(&def);
-
-    // Then max_duration_secs is not advertised.
-    assert!(props.get("max_duration_secs").is_none());
-}
 
 #[rstest::rstest]
 #[case(r#"{"settle_time_ms": 1200}"#, Some(1200))]
@@ -660,10 +721,12 @@ async fn settle_time_ms_value_reaches_the_handle_as_max_wait() {
     // Given a spawn call asking for a 1200 ms settle.
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    let mut call = call("htop");
-    call.arguments = serde_json::json!({ "command": "htop", "settle_time_ms": 1200 }).to_string();
+    let call = action_call(
+        "spawn",
+        &serde_json::json!({ "command": "htop", "settle_time_ms": 1200 }),
+    );
 
-    // When the spawn tool executes against a recording handle.
+    // When the spawn action executes against a recording handle.
     let fake = FakeTermHandle::default();
     let mut ctx = ctx;
     ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
@@ -687,8 +750,8 @@ async fn settle_time_ms_default_comes_from_config() {
     let fake = FakeTermHandle::default();
     ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
 
-    // When the spawn tool executes.
-    let _ = execute(call("htop"), ctx).await;
+    // When the spawn action executes.
+    let _ = execute(spawn_call("htop"), ctx).await;
 
     // Then the handle was asked with the configured default.
     assert_eq!(

@@ -17,7 +17,7 @@
 ///
 /// Emitted bytes are ordered: `text` verbatim, then each named key, then the
 /// trailing `enter`. This mirrors the tool's argument semantics
-/// (`interactive_term_send {text?, keys?, enter?}`).
+/// (`interactive_term` with `action: "send"`, carrying `text`, `keys`, and `enter`).
 #[must_use]
 pub fn encode_input(text: Option<&str>, keys: &[String], enter: bool) -> Vec<u8> {
     let mut out = Vec::new();

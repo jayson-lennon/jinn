@@ -170,9 +170,10 @@ pub struct ToolContext {
     /// doesn't need it.
     pub canvas_server: Option<std::sync::Arc<dyn jinn_canvas_msg::CanvasServerHandle>>,
     /// Interactive-term coordinator handle — `Some` only for the
-    /// `interactive_term*` tools, which ask the coordinator to spawn/drive
-    /// PTY sessions. Resolved from `services.interactive_term` at dispatch
-    /// time. `None` in tests and for every tool that doesn't need it.
+    /// `interactive_term` tool, which asks the coordinator to spawn, drive,
+    /// snapshot, and kill PTY sessions. Resolved from
+    /// `services.interactive_term` at dispatch time. `None` in tests and for
+    /// every tool that doesn't need it.
     pub interactive_term: Option<std::sync::Arc<dyn jinn_term_msg::TermHandle>>,
     /// Decision-model handle — `Some` only for the `decide` tool, which
     /// asks a decision model typed questions and reads calibrated

@@ -17,9 +17,9 @@
 //! settles (spawn/send) never touch the receiver: they watch the screen
 //! version counter, so a settle and the screen task cannot race the pump.
 //!
-//! The tools (`interactive_term`, `interactive_term_send`,
-//! `interactive_term_kill`) `ask` this actor directly (request/reply,
-//! mirroring the `restart_mcp_server` tool); no bus eavesdropping, no
+//! The `interactive_term` tool `ask`s this actor directly (request/reply,
+//! mirroring the `restart_mcp_server` tool) for each of its actions —
+//! `spawn`, `send`, `snapshot`, and `kill`; no bus eavesdropping, no
 //! ordering race.
 //!
 //! The **settle decision** lives here: after a spawn or send, the ask waits
@@ -1153,6 +1153,42 @@ mod tests {
 
         // Then the echoed input appears in the returned screen (state persisted).
         assert!(plain_screen(&screen.screen).contains("ping-from-agent"));
+    }
+
+    /// A no-input send is the tool's `snapshot` action: it settles the screen
+    /// and returns it without writing a byte to the PTY.
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn no_input_send_returns_the_screen_without_writing_to_the_pty() {
+        // Given a coordinator running `cat -v`, which would echo any byte it
+        // received back as visible text.
+        let harness = TestHarness::new().await;
+        let (actor, _system) = spawn_coordinator(&harness, TermControls::default()).await;
+        let chat = jinn_core_types::SessionId::new();
+        let _: SpawnTermOutcome = actor
+            .ask::<_, SpawnTermOutcome>(spawn_msg(chat.clone(), "cat -v"))
+            .await;
+
+        // When taking a snapshot (a send carrying no text, keys, or enter).
+        let SendTermOutcome::Sent(screen) = actor
+            .ask::<_, SendTermOutcome>(send_msg(chat.clone()))
+            .await
+        else {
+            panic!("expected Sent");
+        };
+
+        // Then the screen comes back, and a following snapshot is unchanged —
+        // nothing was written for the program to echo.
+        assert!(
+            !plain_screen(&screen.screen).contains("^["),
+            "cat -v echoed a byte"
+        );
+        let SendTermOutcome::Sent(again) = actor.ask::<_, SendTermOutcome>(send_msg(chat)).await
+        else {
+            panic!("expected Sent");
+        };
+        assert_eq!(plain_screen(&again.screen), plain_screen(&screen.screen));
     }
 
     #[rstest::rstest]
