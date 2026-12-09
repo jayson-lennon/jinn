@@ -72,97 +72,21 @@ use jinn_tools_msg::SPAWN_SUBAGENT_TOOL_NAME;
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: SPAWN_SUBAGENT_TOOL_NAME.to_owned(),
-        description: r#"
-Delegate a self-contained task to a fresh subagent session.
+        description: r#"Delegate a self-contained task to a fresh subagent session.
 
-Each call creates one subagent. To use multiple subagents, make multiple spawn_subagent
-calls in the same assistant turn. Subagents inherit the model, cwd, tools,
-skills, and MCP servers, but not the parent conversation history or the parent
-task list — a subagent starts with an empty task list and receives its entire
-assignment in the prompt. Only the subagent's final message is returned; its
-intermediate tool calls and output remain in its own context.
-
-WHEN TO USE:
- - open-ended exploration or research
- - multi-step work whose intermediate output you do not need
- - broad reviews, comparisons, investigations, or implementation work that contains multiple independent concerns
- - work that can be divided into separate, bounded workstreams
-
-WHEN NOT TO USE: the work can run in the background while you continue (a bot
-reports back as a message and never blocks you), or the same worker should
-handle several dispatches over time — use load_bot + tell_session instead.
-
-**AVOID SPAWNING INDIVIDUAL SUBAGENTS. PREFER SPAWNING 2+ SUBAGENTS WITH EXPLICIT BOUNDED TASKS**
-
-PARALLEL DELEGATION DEFAULT:
-
-For requests containing two or more independent workstreams, the default is
-to delegate each workstream to a separate subagent and launch the first wave
-concurrently.
-
-Before making the first spawn_subagent call:
- 1. Identify the relevant workstreams.
- 2. Separate independent work from dependent work.
- 3. For each independent workstream, write a distinct, self-contained brief.
- 4. Emit all first-wave spawn_subagent calls in the same assistant turn.
-
-Do not default to one subagent merely because this tool creates one subagent
-per call. Multiple calls are the mechanism for fan-out.
-
-A single call is appropriate when the work is genuinely indivisible, very
-small, strictly sequential, or when delegation would cost more than doing the
-work directly.
-
-USE WAVES FOR DEPENDENT WORK:
-
-For dependent tasks, launch only the independent portion of the current wave
-concurrently. After collecting those results, determine the next wave from
-their outputs.
-
-The parent agent remains responsible for:
- - assigning clear boundaries to each workstream
- - collecting and comparing results
- - identifying duplicate or conflicting findings
- - resolving conflicts and integrating changes
- - performing final verification
-
-Do not parallelize work that:
- - depends directly on another task's result
- - would duplicate substantially the same investigation
- - is too small to benefit from delegation
- - requires multiple agents to modify the same files concurrently
-
-For concurrent code changes, assign disjoint files or scopes. Prefer parallel
-read-only investigation when ownership is unclear; let the parent integrate
-the changes.
-
-EXAMPLES:
- - "Find relevant implementation files" + "Find relevant tests" -> two concurrent spawn_subagent calls.
- - "Review correctness" + "Review security" + "Review test coverage" -> three concurrent spawn_subagent calls.
- - "Investigate possible causes A and B" -> two concurrent calls, followed by parent synthesis.
- - "Implement A, then use A's result to implement B" -> sequential waves.
- - "Make changes to files A, B, C" -> three concurrent spawn_subagent calls.
-
-PROMPT REQUIREMENTS:
- - The prompt must be self-contained: the subagent cannot see this conversation
-   or the user's original intent.
- - State the goal, relevant context, constraints, scope, and expected result.
- - Avoid giving multiple overlapping workstreams to the same subagent.
-
-TIMEOUT: unlimited by default. Pass max_duration_secs to bound the
-subagent; on expiry the subagent is cancelled and a failure is returned.
-        "# .to_owned(),
-
-
-
-     prompt_snippet: Some(
-       r#"Delegate one self-contained workstream to a fresh subagent. For multiple independent workstreams, make multiple spawn_subagent calls in the same assistant turn."#
+Each call creates one subagent and blocks until it finishes; only the
+subagent's final message is returned, and its intermediate tool calls and
+output stay in its own context. Subagents inherit the model, cwd, tools,
+skills, and MCP servers, but not the parent conversation history or the
+parent task list."#
             .to_owned(),
-    ),
-
-    prompt_guidelines: spawn_subagent_prompt_guidelines(),
-    parameters: spawn_subagent_parameters(),
-    server_tool_type: None,
+        prompt_snippet: Some(
+            r#"Delegate one self-contained workstream to a fresh subagent. For multiple independent workstreams, make multiple spawn_subagent calls in the same assistant turn."#
+                .to_owned(),
+        ),
+        prompt_guidelines: spawn_subagent_prompt_guidelines(),
+        parameters: spawn_subagent_parameters(),
+        server_tool_type: None,
     }
 }
 
@@ -203,7 +127,16 @@ fn spawn_subagent_prompt_guidelines() -> Vec<String> {
        r#"For dependent work, use waves: launch the independent tasks in the current wave, collect and synthesize their results, then launch the next wave."#
             .to_owned(),
 
-       r#"Give each subagent a distinct scope. Avoid overlapping prompts, and do not ask multiple agents to edit the same files concurrently. Prefer read-only investigation when file ownership is unclear."#
+       r#"Reach for a subagent for open-ended exploration or research, multi-step work whose intermediate output you do not need, and broad reviews, comparisons, investigations, or implementation work that contains multiple independent concerns."#
+            .to_owned(),
+
+       r#"Do not spawn a subagent when the work can run in the background while you continue, or when the same worker should handle several dispatches over time — use load_bot + tell_session instead."#
+            .to_owned(),
+
+       r#"Do not parallelize work that depends directly on another task's result, that would duplicate substantially the same investigation, or that is too small to benefit from delegation."#
+            .to_owned(),
+
+       r#"Give each subagent a distinct scope. Avoid overlapping prompts, and do not ask multiple agents to edit the same files concurrently. For concurrent code changes, assign disjoint files or scopes; prefer read-only investigation when ownership is unclear."#
             .to_owned(),
 
        r#"Write every subagent prompt as a complete brief: goal, context, constraints, relevant paths or symbols, whether to research or make changes, and the expected output."#
@@ -212,7 +145,16 @@ fn spawn_subagent_prompt_guidelines() -> Vec<String> {
        r#"A subagent starts with an empty task list; it does not see yours. Put the entire assignment in the prompt — the subagent must not be expected to read context from your task list, and its todo mutations never propagate back to you."#
             .to_owned(),
 
+       r#"The parent stays responsible for assigning clear boundaries to each workstream, collecting and comparing results, identifying duplicate or conflicting findings, resolving conflicts, and integrating changes."#
+            .to_owned(),
+
+       r#"Examples: "Find relevant implementation files" + "Find relevant tests" -> two concurrent calls. "Review correctness" + "Review security" + "Review test coverage" -> three concurrent calls. "Implement A, then use A's result to implement B" -> sequential waves."#
+            .to_owned(),
+
        r#"The model argument is only for when the user explicitly instructs a model for a subagent — you almost never need it. Its value must be an expanded provider/model id or a configured alias name; an unknown name fails the call without spawning anything."#
+            .to_owned(),
+
+       r#"The call blocks with no timeout by default. Pass max_duration_secs to bound the subagent; on expiry it is cancelled and a failure is returned."#
             .to_owned(),
     ]
 }
@@ -699,5 +641,56 @@ fn forward(call: ToolCall, success: bool, content: String) -> ToolResult {
         truncation: None,
         pin_position: None,
         attachments: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::definition;
+
+    fn description() -> String {
+        definition().description
+    }
+
+    fn guidelines() -> Vec<String> {
+        definition().prompt_guidelines
+    }
+
+    #[rstest::rstest]
+    fn description_is_the_contract() {
+        // Given the tool's definition.
+        // When reading the description.
+        // Then none of the behavioral rules live there.
+        let d = description();
+        for rule in [
+            "WHEN TO USE",
+            "WHEN NOT TO USE",
+            "AVOID SPAWNING",
+            "PARALLEL DELEGATION",
+            "USE WAVES",
+            "PROMPT REQUIREMENTS",
+            "TIMEOUT",
+        ] {
+            assert!(!d.contains(rule), "description still carries {rule:?}: {d}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case("launch them concurrently as separate spawn_subagent calls")]
+    #[case("Treat fan-out as the default")]
+    #[case("Start with a small bounded fan-out")]
+    #[case("use waves: launch the independent tasks")]
+    #[case("use load_bot + tell_session instead")]
+    #[case("Give each subagent a distinct scope")]
+    #[case("Write every subagent prompt as a complete brief")]
+    #[case("A subagent starts with an empty task list")]
+    #[case("max_duration_secs to bound the subagent")]
+    fn guidelines_hold_every_rule(#[case] rule: &str) {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        // Then each behavioral rule appears exactly once.
+        let n = guidelines().iter().filter(|g| g.contains(rule)).count();
+        assert_eq!(n, 1, "{rule:?} appears {n} times in {:?}", guidelines());
     }
 }
