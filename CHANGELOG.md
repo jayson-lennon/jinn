@@ -12,6 +12,7 @@
   - The two architecture references move to the `jinn-usage` skill: `references/workflow-format.md` (sequential step files and task-list stamping) and `references/workflows-event-driven.md` (bot-seeded session topologies).
   - On the next launch jinn removes an unedited installed `jinn-workflows` directory, along with the empty `jinn-workflows` folder its removal leaves. A copy you edited stays under its old name.
 - Simplify `jinn-workflows` docs.
+- `interactive_term*` tools consolidated into single `interactive_term` tool.
 
 ## 2026-12-08 v1.42.0
 
