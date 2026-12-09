@@ -450,7 +450,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) `interactive_term` guidance warns models not to append shell redirections, pipes, or grep because the rendered screen hides piped output.
 - (tools) interactive_term guidance names the snapshot action as the anytime screen read.
 - (tools) The usage footer on every result repeats the redirection warning and anytime screen snapshot advice.
-- (tools) An agent adjusts its session's tools, skills, and MCP servers via built-in `capabilities_query`/`capabilities_apply`, which exchange the complete on/off buffer atomically.
+- (tools) An agent adjusts its session's tools, skills, and MCP servers via built-in `capabilities`, whose apply exchanges the complete on/off buffer atomically.
 - (tools) A capabilities apply commits deny-list tool and skill filters plus enabled-server set, demoting allow-mode filters.
 - (tools) A capabilities apply changes MCP servers by publishing `McpEnablementChanged`.
 - (tools) Agent capability changes persist through the same `PersistSession` path as picker-made changes.

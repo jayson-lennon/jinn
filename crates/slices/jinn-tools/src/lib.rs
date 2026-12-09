@@ -97,7 +97,7 @@ mod tool_picker_tests;
 mod tools_actor_tests;
 pub use orchestrator::{ToolOrchestratorActor, ToolOrchestratorActorDeps};
 
-pub use capabilities::{apply_definition, apply_execute, query_definition, query_execute};
+pub use capabilities::{definition as capabilities_definition, execute as capabilities_execute};
 
 pub use jinn_tools_msg::tool_picker_scope;
 pub use tool_picker_routes::open_from_scope as open_tool_picker_from_scope;

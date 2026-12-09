@@ -60,27 +60,28 @@ page onto the same sessions — so most features have a TUI and a web way.
 ## Adjusting your own session's capabilities
 
 An agent running inside jinn can turn its own tools, skills, and MCP servers
-on or off with two built-in tools, no trip to the pickers required.
+on or off with the built-in `capabilities` tool, no trip to the pickers
+required. It has two actions.
 
-1. Call `capabilities_query` (no arguments). It returns the session's complete
-   on/off buffer as JSON: `{"tools": {...}, "skills": {...}, "mcp_servers":
-   {...}}`, one entry per registered tool (including `mcp__<server>__<tool>`
-   entries), per discovered skill, and per configured MCP server. `true` =
-   available, `false` = withheld.
-2. Flip only the states you want to change, then pass the **whole buffer** to
-   `capabilities_apply` under `capabilities`. Echo the entire thing: an
-   apply missing any entry, or naming an unknown one, is rejected whole. The
-   current buffer rides the rejection, and nothing changes until every entry
-   is present.
+1. Call `capabilities` with `action: "list"`. It returns the session's
+   complete on/off buffer as JSON: `{"tools": {...}, "skills": {...},
+   "mcp_servers": {...}}`, one entry per registered tool (including
+   `mcp__<server>__<tool>` entries), per discovered skill, and per configured
+   MCP server. `true` = available, `false` = withheld.
+2. Flip only the states you want to change, then call `capabilities` again
+   with `action: "apply"` and the **whole buffer** under `capabilities`. Echo
+   the entire thing: an apply missing any entry, or naming an unknown one, is
+   rejected whole. The current buffer rides the rejection, and nothing
+   changes until every entry is present.
 3. A successful apply is atomic and takes effect immediately. Off tools and
    skills vanish from the next prompt. Off MCP servers are disconnected. The
    change persists with the session. It commits deny-list filters, so a
    session under an allow-mode filter is demoted to the mask's deny list.
-   Turning the adjustment tools themselves off is allowed, and honored.
+   Turning `capabilities` itself off is allowed, and honored.
 
 If an apply is rejected because the session changed (tools registered or
-removed since your query), re-run `capabilities_query` (it always returns
-the current truth) and echo that.
+removed since your list), call `action: "list"` again (it always returns the
+current truth) and echo that.
 
 ## References
 

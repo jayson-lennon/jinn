@@ -1,4 +1,4 @@
-//! Tests for the `capabilities_query` / `capabilities_apply` tools.
+//! Tests for the `capabilities` tool and its two actions.
 
 #![allow(
     clippy::expect_used,
@@ -8,7 +8,7 @@
     reason = "test assertions"
 )]
 
-use super::{apply_definition, apply_execute, query_definition, query_execute};
+use super::{definition, execute};
 use crate::tool_types::ToolContext;
 use jinn_core_types::FilterMode;
 use jinn_core_types::NameFilter;
@@ -54,26 +54,26 @@ fn bare_ctx(cwd: &MarkedPathBuf<Absolute>) -> ToolContext {
     }
 }
 
-/// A tool call for one of the two tools with JSON arguments.
-fn call(name: &str, args: &serde_json::Value) -> ToolCall {
+/// A `capabilities` call running `action` with additional `args`.
+fn caps_call(action: &str, args: serde_json::Value) -> ToolCall {
+    let mut object = args;
+    object["action"] = serde_json::json!(action);
     ToolCall {
-        id: jinn_core_types::ToolCallId::from(format!("call_{name}")),
-        name: name.to_owned(),
-        arguments: args.to_string(),
+        id: jinn_core_types::ToolCallId::from(format!("call_{action}")),
+        name: "capabilities".to_owned(),
+        arguments: object.to_string(),
     }
 }
 
-/// A `capabilities_query` call.
+/// A `capabilities` call running `action: "list"`.
 fn query_call() -> ToolCall {
-    call("capabilities_query", &serde_json::json!({}))
+    caps_call("list", serde_json::json!({}))
 }
 
-/// A `capabilities_apply` call carrying `mask` under `capabilities`.
+/// A `capabilities` call running `action: "apply"` carrying `mask` under
+/// `capabilities`.
 fn apply_call(mask: &serde_json::Value) -> ToolCall {
-    call(
-        "capabilities_apply",
-        &serde_json::json!({ "capabilities": mask }),
-    )
+    caps_call("apply", serde_json::json!({ "capabilities": mask }))
 }
 
 /// The harness: catalog-backed state, one session seeded into it, the
@@ -259,7 +259,7 @@ async fn query_lists_every_registered_tool_with_its_state() {
     h.edit_session(|s| s.set_tool_filter(Some(NameFilter::deny(["bash".to_owned()]))));
 
     // When querying capabilities.
-    let result = query_execute(query_call(), h.ctx.clone()).await;
+    let result = execute(query_call(), h.ctx.clone()).await;
 
     // Then every registered tool appears exactly once, global and
     // session-scoped alike, with the filter's state on each.
@@ -292,7 +292,7 @@ async fn query_lists_every_discovered_skill_with_its_state() {
     h.edit_session(|s| s.set_skill_filter(Some(NameFilter::deny(["that-voice".to_owned()]))));
 
     // When querying capabilities.
-    let result = query_execute(query_call(), h.ctx.clone()).await;
+    let result = execute(query_call(), h.ctx.clone()).await;
 
     // Then both skills appear with the filter's state on each.
     let parsed: serde_json::Value = serde_json::from_str(&result.content).expect("json");
@@ -315,7 +315,7 @@ async fn query_reports_server_state_from_the_session_set_not_config_presence() {
     });
 
     // When querying capabilities.
-    let result = query_execute(query_call(), h.ctx.clone()).await;
+    let result = execute(query_call(), h.ctx.clone()).await;
 
     // Then both configured servers are listed, but state reads the
     // session's set: config presence alone never reports a server as on.
@@ -343,7 +343,7 @@ async fn an_allow_filter_session_reports_unlisted_entries_as_off() {
     });
 
     // When querying capabilities.
-    let result = query_execute(query_call(), h.ctx.clone()).await;
+    let result = execute(query_call(), h.ctx.clone()).await;
 
     // Then `read` is on and everything the allow filter withholds is off —
     // the same answer the prompt assembler and the gate give.
@@ -360,7 +360,7 @@ async fn query_fails_gracefully_without_state() {
     let ctx = bare_ctx(&dir.path);
 
     // When querying capabilities.
-    let result = query_execute(query_call(), ctx).await;
+    let result = execute(query_call(), ctx).await;
 
     // Then the result fails with a message, not a panic.
     assert!(!result.success);
@@ -390,7 +390,7 @@ async fn apply_writes_the_tool_deny_filter() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the session's tool filter is a deny filter naming exactly the off
     // tool.
@@ -418,7 +418,7 @@ async fn apply_writes_the_skill_deny_filter() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the session's skill filter is a deny filter naming exactly the
     // off skill.
@@ -448,7 +448,7 @@ async fn apply_writes_the_enabled_server_set() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the session's enabled set is exactly the mask's on servers.
     assert!(result.success, "apply should succeed: {}", result.content);
@@ -473,7 +473,7 @@ async fn a_successful_apply_publishes_both_messages() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then McpEnablementChanged carries the full desired set and
     // PersistSession names the session — both messages, on an unchanged
@@ -502,7 +502,7 @@ async fn a_rejected_apply_publishes_nothing() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the bus recorded nothing: rejection is whole, not partial.
     assert!(!result.success);
@@ -533,11 +533,12 @@ async fn an_incomplete_mask_is_rejected_whole_with_fields_untouched() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the apply is rejected and every field still reads as before.
     assert!(!result.success);
     assert_eq!(h.session_caps(), before, "no field may move on a rejection");
+    assert!(h.audit.is_empty(), "no message may ride a rejection");
     assert!(
         result.content.contains("Current buffer"),
         "the rejection carries the current buffer for re-echo, got: {}",
@@ -559,13 +560,14 @@ async fn an_unknown_entry_is_rejected_whole() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the apply is rejected with the stale name in the message and no
     // field moved.
     assert!(!result.success);
     assert!(result.content.contains("ghost_tool"));
     assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
 }
 
 #[rstest::rstest]
@@ -582,12 +584,13 @@ async fn an_entry_in_the_wrong_family_is_rejected() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the mask is rejected: kinds are matched exactly, and a tool
     // named `excalimate` does not exist even though the server does.
     assert!(!result.success);
     assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
 }
 
 #[rstest::rstest]
@@ -603,12 +606,13 @@ async fn a_mask_with_a_non_boolean_state_is_rejected() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the apply fails at parse time and nothing changed.
     assert!(!result.success);
     assert!(result.content.contains("true or false"));
     assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
 }
 
 #[rstest::rstest]
@@ -623,13 +627,14 @@ async fn a_mask_missing_a_section_is_rejected() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the apply fails and nothing changed: the buffer is all three
     // families or it is nothing.
     assert!(!result.success);
     assert!(result.content.contains("skills"));
     assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -657,7 +662,7 @@ async fn an_apply_demotes_an_allow_mode_tool_filter_to_the_mask_s_deny_list() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the committed filter is deny-mode naming bash, replacing the
     // allow filter entirely.
@@ -675,16 +680,14 @@ async fn an_apply_demotes_an_allow_mode_tool_filter_to_the_mask_s_deny_list() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_mask_may_turn_the_adjustment_tools_themselves_off() {
-    // Given a mask withholding capabilities_apply and capabilities_query
-    // among everything else.
+    // Given a mask withholding the capabilities tool itself among
+    // everything else.
     let h = Harness::new();
-    h.register_tool("capabilities_query");
-    h.register_tool("capabilities_apply");
+    h.register_tool("capabilities");
     h.register_tool("read");
     let mask = serde_json::json!({
         "tools": {
-            "capabilities_query": false,
-            "capabilities_apply": false,
+            "capabilities": false,
             "read": false
         },
         "skills": {},
@@ -692,10 +695,10 @@ async fn a_mask_may_turn_the_adjustment_tools_themselves_off() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then the mask's word is final: the apply succeeds and the filter
-    // withholds all three, no special case.
+    // withholds both, no special case for the tool itself.
     assert!(
         result.success,
         "self-lockout is permitted: {}",
@@ -703,8 +706,7 @@ async fn a_mask_may_turn_the_adjustment_tools_themselves_off() {
     );
     let (tool_filter, _, _) = h.session_caps();
     let filter = tool_filter.expect("a filter was committed");
-    assert!(!filter.permits("capabilities_apply"));
-    assert!(!filter.permits("capabilities_query"));
+    assert!(!filter.permits("capabilities"));
     assert!(!filter.permits("read"));
 }
 
@@ -718,9 +720,9 @@ async fn entries_already_withheld_before_apply_round_trip_as_off_and_stay_off() 
     h.edit_session(|s| s.set_tool_filter(Some(NameFilter::deny(["bash".to_owned()]))));
 
     // When querying and then applying the query's own buffer unchanged.
-    let query = query_execute(query_call(), h.ctx.clone()).await;
+    let query = execute(query_call(), h.ctx.clone()).await;
     let buffer: serde_json::Value = serde_json::from_str(&query.content).expect("json");
-    let result = apply_execute(apply_call(&buffer), h.ctx.clone()).await;
+    let result = execute(apply_call(&buffer), h.ctx.clone()).await;
 
     // Then the round trip succeeds and bash is still withheld — the mask
     // echoed the withheld entry as off and it landed as off.
@@ -748,7 +750,7 @@ async fn query_output_flipped_off_feeds_a_valid_full_shutdown_apply() {
     });
 
     // When querying, flipping every state off, and applying.
-    let query = query_execute(query_call(), h.ctx.clone()).await;
+    let query = execute(query_call(), h.ctx.clone()).await;
     let mut mask: serde_json::Value = serde_json::from_str(&query.content).expect("json");
     for family in ["tools", "skills", "mcp_servers"] {
         let Some(obj) = mask[family].as_object_mut() else {
@@ -758,7 +760,7 @@ async fn query_output_flipped_off_feeds_a_valid_full_shutdown_apply() {
             *state = serde_json::Value::Bool(false);
         }
     }
-    let result = apply_execute(apply_call(&mask), h.ctx.clone()).await;
+    let result = execute(apply_call(&mask), h.ctx.clone()).await;
 
     // Then everything is off: no tool or skill is permitted, the enabled
     // set is empty, and the coordinator's message carries that empty set.
@@ -794,7 +796,7 @@ async fn apply_fails_gracefully_without_the_bus() {
     });
 
     // When applying.
-    let result = apply_execute(apply_call(&mask), ctx).await;
+    let result = execute(apply_call(&mask), ctx).await;
 
     // Then the tool fails with a message and nothing was written — a
     // capability change must never commit without its delivery path.
@@ -810,12 +812,12 @@ async fn apply_with_invalid_json_is_rejected() {
     let h = Harness::new();
     let call = ToolCall {
         id: "call_bad".into(),
-        name: "capabilities_apply".into(),
+        name: "capabilities".into(),
         arguments: "not json".to_owned(),
     };
 
     // When applying.
-    let result = apply_execute(call, h.ctx).await;
+    let result = execute(call, h.ctx).await;
 
     // Then the result fails with a parse message.
     assert!(!result.success);
@@ -824,21 +826,98 @@ async fn apply_with_invalid_json_is_rejected() {
 
 #[rstest::rstest]
 #[test]
-fn both_definitions_carry_the_tool_names() {
-    // Given the two tool definitions.
+fn the_definition_names_one_tool_with_two_actions() {
+    // Given the tool's definition.
 
-    // When the definitions are listed.
-    let query = query_definition();
-    let apply = apply_definition();
-
-    // Then their names match the registered nouns and apply's schema
-    // requires the whole buffer.
-    assert_eq!(query.name, "capabilities_query");
-    assert_eq!(apply.name, "capabilities_apply");
-    let required = apply
+    // When reading its name, parameter schema, and required list.
+    let def = definition();
+    let actions = &def.parameters["properties"]["action"]["enum"];
+    let required = def
         .parameters
         .get("required")
         .and_then(|r| r.as_array())
         .expect("required list");
-    assert!(required.contains(&serde_json::json!("capabilities")));
+
+    // Then one name is registered, both actions are offered, and
+    // `capabilities` is optional (the apply path enforces it).
+    assert_eq!(def.name, "capabilities");
+    assert_eq!(
+        actions,
+        &serde_json::json!(["list", "apply"]),
+        "action offers both halves"
+    );
+    assert!(required.contains(&serde_json::json!("action")));
+    assert!(
+        !required.contains(&serde_json::json!("capabilities")),
+        "a tool schema cannot conditionally require the buffer"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_call_with_no_action_is_rejected_naming_both_actions() {
+    // Given a call carrying only a buffer.
+    let h = Harness::new();
+    let before = h.session_caps();
+    let call = ToolCall {
+        id: "call_no_action".into(),
+        name: "capabilities".into(),
+        arguments:
+            serde_json::json!({ "capabilities": {"tools": {}, "skills": {}, "mcp_servers": {}} })
+                .to_string(),
+    };
+
+    // When executing it.
+    let result = execute(call, h.ctx.clone()).await;
+
+    // Then it fails naming `list` and `apply`, and commits nothing.
+    assert!(!result.success);
+    assert!(result.content.contains("list"), "{}", result.content);
+    assert!(result.content.contains("apply"), "{}", result.content);
+    assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_call_with_an_unknown_action_is_rejected_and_commits_nothing() {
+    // Given a call whose action is neither list nor apply.
+    let h = Harness::new();
+    h.register_tool("read");
+    let before = h.session_caps();
+    let call = caps_call("toggle", serde_json::json!({}));
+
+    // When executing it.
+    let result = execute(call, h.ctx.clone()).await;
+
+    // Then it fails naming the offending action and the two accepted ones,
+    // and nothing changed.
+    assert!(!result.success);
+    assert!(result.content.contains("toggle"), "{}", result.content);
+    assert!(result.content.contains("list"), "{}", result.content);
+    assert!(result.content.contains("apply"), "{}", result.content);
+    assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_apply_with_no_capabilities_argument_is_rejected() {
+    // Given an apply call carrying no buffer.
+    let h = Harness::new();
+    h.register_tool("read");
+    let before = h.session_caps();
+
+    // When applying.
+    let result = execute(caps_call("apply", serde_json::json!({})), h.ctx.clone()).await;
+
+    // Then the result names the missing argument and nothing changed.
+    assert!(!result.success);
+    assert!(
+        result.content.contains("capabilities"),
+        "the message names the argument: {}",
+        result.content
+    );
+    assert_eq!(h.session_caps(), before);
+    assert!(h.audit.is_empty());
 }

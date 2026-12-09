@@ -1,13 +1,13 @@
-//! `capabilities_query` / `capabilities_apply` — the agent's handle on its own
-//! session's tools, skills, and MCP servers.
+//! `capabilities` — the agent's handle on its own session's tools, skills,
+//! and MCP servers.
 //!
 //! The pickers write the same three pieces of session state (`tool_filter`,
-//! `skill_filter`, `enabled_mcp_servers`) from the keyboard side; these two
-//! tools are the agent-side counterpart. `capabilities_query` composes the
-//! session's complete on/off buffer — one entry per tool, skill, and MCP
-//! server, as this session's state reads at call time — and
-//! `capabilities_apply` accepts that whole buffer back with a state on every
-//! entry, validating it against the same composition before touching
+//! `skill_filter`, `enabled_mcp_servers`) from the keyboard side; this tool
+//! is the agent-side counterpart, and it is one tool with two actions.
+//! `action: "list"` composes the session's complete on/off buffer — one entry
+//! per tool, skill, and MCP server, as this session's state reads at call
+//! time. `action: "apply"` accepts that whole buffer back with a state on
+//! every entry, validating it against the same composition before touching
 //! anything.
 //!
 //! The buffer is the atomicity device: an apply that misses an entry, or
@@ -59,12 +59,21 @@ pub enum CapabilitiesError {
         name: String,
     },
     /// The apply named no `capabilities` argument.
-    #[error("missing `capabilities` argument")]
+    #[error("nothing to apply: the `capabilities` argument is missing")]
     MissingCapabilities,
+    /// The call named no `action`.
+    #[error("missing `action`: expected `list` or `apply`")]
+    MissingAction,
+    /// The call named an action other than `list` or `apply`.
+    #[error("unknown action \"{action}\": expected `list` or `apply`")]
+    UnknownAction {
+        /// The refused action.
+        action: String,
+    },
     /// The mask named an entry the current buffer does not carry.
     #[error(
-        "unknown or stale {kind} `{name}`: re-run `capabilities_query` and \
-             echo its whole buffer back with states flipped"
+        "unknown or stale {kind} `{name}`: call `capabilities` with \
+             `action: \"list\"` and echo its whole buffer back with states flipped"
     )]
     UnknownEntry {
         /// The entry's kind token.
@@ -75,7 +84,8 @@ pub enum CapabilitiesError {
     /// The mask's entry count differed from the current buffer's.
     #[error(
         "mask has {mask_len} {mask_plural} but this session has {current_len}: the mask \
-             must cover every entry `capabilities_query` returns, changed or not"
+             must cover every entry `capabilities` with `action: \"list\"` returns, \
+             changed or not"
     )]
     EntryCountMismatch {
         /// Entries in the submitted mask.
@@ -204,48 +214,41 @@ impl CapabilityBuffer {
     }
 }
 
-/// Returns the definition for the `capabilities_query` built-in tool.
-pub fn query_definition() -> ToolDefinition {
+/// Returns the definition for the `capabilities` built-in tool.
+///
+/// One tool with an explicit `action`: `list` reads the session's buffer,
+/// `apply` writes it back. A tool schema cannot conditionally require a
+/// field, so `capabilities` is optional here and required by the execution
+/// path when `action` is `apply`.
+pub fn definition() -> ToolDefinition {
     ToolDefinition {
-        name: "capabilities_query".to_owned(),
-        description: "List every capability of this session — tools, skills, and MCP \
-            servers — each with its current on/off state. Returns the complete buffer as JSON."
+        name: "capabilities".to_owned(),
+        description: "List or set this session's tools, skills, and MCP servers. \
+            `action: \"list\"` returns the complete buffer as JSON: {\"tools\": {name: \
+            bool}, \"skills\": {name: bool}, \"mcp_servers\": {name: bool}}, one entry \
+            per registered tool, discovered skill, and configured MCP server, with true \
+            = available and false = withheld. `action: \"apply\"` takes that exact \
+            buffer under `capabilities` with a state on every entry and commits it in \
+            one atomic step — a mask missing any entry, or naming an unknown one, is \
+            rejected whole with the current buffer attached, and nothing changes. Off \
+            tools and skills are withheld from the prompt; off MCP servers are \
+            disconnected. The change persists with the session."
             .to_owned(),
         prompt_snippet: None,
         prompt_guidelines: vec![
-            "Use this before `capabilities_apply`: build the new mask by taking this exact output and flipping states, then pass the WHOLE buffer (every entry, changed or not) to `capabilities_apply`.".to_owned(),
+            "Call `capabilities` with `action: \"list\"` before `action: \"apply\"`: build the new mask by taking that exact buffer and flipping states, then pass the WHOLE buffer (every entry, changed or not) under `capabilities` with `action: \"apply\"`.".to_owned(),
         ],
         parameters: serde_json::json!({
             "type": "object",
-            "properties": {},
-            "required": []
-        }),
-        server_tool_type: None,
-    }
-}
-
-/// Returns the definition for the `capabilities_apply` built-in tool.
-pub fn apply_definition() -> ToolDefinition {
-    ToolDefinition {
-        name: "capabilities_apply".to_owned(),
-        description: "Set this session's tools, skills, and MCP servers in one atomic \
-            step. Pass the COMPLETE capability buffer from `capabilities_query` with a \
-            true/false state on every entry — a mask missing any entry, or naming an \
-            unknown one, is rejected whole with the current buffer attached, and nothing \
-            changes. Off tools and skills are withheld from the prompt; off MCP servers \
-            are disconnected. This change persists with the session."
-            .to_owned(),
-        prompt_snippet: None,
-        prompt_guidelines: vec![],
-        parameters: serde_json::json!({
-            "type": "object",
             "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "apply"],
+                    "description": "Which half to run: list reads the session's buffer; apply writes the whole buffer given under `capabilities`."
+                },
                 "capabilities": {
                     "type": "object",
-                    "description": "The complete buffer from `capabilities_query` with \
-                        each entry's state set: {\"tools\": {name: bool}, \"skills\": \
-                        {name: bool}, \"mcp_servers\": {name: bool}}. Every entry must \
-                        be present.",
+                    "description": "Apply only. The complete buffer from `action: \"list\"` with each entry's state set: {\"tools\": {name: bool}, \"skills\": {name: bool}, \"mcp_servers\": {name: bool}}. Every entry must be present. Ignored by list.",
                     "properties": {
                         "tools": {"type": "object", "additionalProperties": {"type": "boolean"}},
                         "skills": {"type": "object", "additionalProperties": {"type": "boolean"}},
@@ -254,140 +257,189 @@ pub fn apply_definition() -> ToolDefinition {
                     "required": ["tools", "skills", "mcp_servers"]
                 }
             },
-            "required": ["capabilities"]
+            "required": ["action"]
         }),
         server_tool_type: None,
     }
 }
 
-/// Executes the `capabilities_query` built-in tool.
-pub fn query_execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
+/// Executes the `capabilities` built-in tool.
+///
+/// The action is resolved before any work: a missing or unrecognized action
+/// is refused with a message naming `list` and `apply`, and commits nothing.
+pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     Box::pin(async move {
-        // Session state is what every family reads from; without it there is
-        // nothing to report.
-        let Some(session_id) = ctx.session_id.clone() else {
-            return failed(call.id.clone(), &call.name, "no active session");
+        let args: serde_json::Value = match serde_json::from_str(&call.arguments) {
+            Ok(value) => value,
+            Err(error) => {
+                return failed(
+                    call.id.clone(),
+                    &call.name,
+                    CapabilitiesError::InvalidArguments {
+                        detail: error.to_string(),
+                    }
+                    .to_string(),
+                );
+            }
         };
-        let Some(state) = ctx.state.clone() else {
+        let Some(object) = args.as_object() else {
             return failed(
                 call.id.clone(),
                 &call.name,
-                "no application state available",
+                CapabilitiesError::NotAnObject.to_string(),
             );
         };
-
-        let buffer = {
-            let guard = state.read();
-            let Some(session) = guard.session.get(&session_id) else {
-                return failed(call.id.clone(), &call.name, "session not found");
-            };
-            compose_buffer(&guard, session, &ctx.config)
+        let Some(action) = object.get("action").and_then(|v| v.as_str()) else {
+            return failed(
+                call.id.clone(),
+                &call.name,
+                CapabilitiesError::MissingAction.to_string(),
+            );
         };
-
-        ToolResult {
-            tool_call_id: call.id,
-            name: call.name,
-            content: buffer.to_json().to_string(),
-            success: true,
-            full_content: None,
-            truncation: None,
-            pin_position: None,
-            attachments: Vec::new(),
+        match action {
+            "list" => list(call, &ctx),
+            "apply" => apply(call, ctx, object).await,
+            other => failed(
+                call.id.clone(),
+                &call.name,
+                CapabilitiesError::UnknownAction {
+                    action: other.to_owned(),
+                }
+                .to_string(),
+            ),
         }
     })
 }
 
-/// Executes the `capabilities_apply` built-in tool.
-pub fn apply_execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
-    let publishes = (ctx.session_id.clone(), ctx.state.clone(), ctx.bus.clone());
-    Box::pin(async move {
-        let (Some(session_id), Some(state), Some(bus)) = publishes else {
+/// The `list` action: composes the session's buffer and returns it as JSON.
+fn list(call: ToolCall, ctx: &ToolContext) -> ToolResult {
+    // Session state is what every family reads from; without it there is
+    // nothing to report.
+    let Some(session_id) = ctx.session_id.clone() else {
+        return failed(call.id.clone(), &call.name, "no active session");
+    };
+    let Some(state) = ctx.state.clone() else {
+        return failed(
+            call.id.clone(),
+            &call.name,
+            "no application state available",
+        );
+    };
+
+    let buffer = {
+        let guard = state.read();
+        let Some(session) = guard.session.get(&session_id) else {
+            return failed(call.id.clone(), &call.name, "session not found");
+        };
+        compose_buffer(&guard, session, &ctx.config)
+    };
+
+    ToolResult {
+        tool_call_id: call.id,
+        name: call.name,
+        content: buffer.to_json().to_string(),
+        success: true,
+        full_content: None,
+        truncation: None,
+        pin_position: None,
+        attachments: Vec::new(),
+    }
+}
+
+/// The `apply` action: validates the whole mask, then commits it atomically.
+async fn apply(
+    call: ToolCall,
+    ctx: ToolContext,
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> ToolResult {
+    let (Some(session_id), Some(state), Some(bus)) =
+        (ctx.session_id.clone(), ctx.state.clone(), ctx.bus.clone())
+    else {
+        return failed(
+            call.id.clone(),
+            &call.name,
+            "applying capabilities requires session state and the bus \
+             (unavailable in this context)",
+        );
+    };
+
+    // Parse and validate the whole mask before the first write: a rejected
+    // apply must leave every field and message untouched.
+    let mask = match parse_mask(object) {
+        Ok(mask) => mask,
+        Err(msg) => return failed(call.id.clone(), &call.name, msg.to_string()),
+    };
+
+    let (off_tools, off_skills, enabled_servers) = {
+        let guard = state.read();
+        let Some(session) = guard.session.get(&session_id) else {
+            return failed(call.id.clone(), &call.name, "session not found");
+        };
+        let current = compose_buffer(&guard, session, &ctx.config);
+        if let Err(msg) = validate_mask(&mask, &current) {
+            // The rejection carries the current buffer so the caller can
+            // re-echo it instead of making a second list call.
             return failed(
                 call.id.clone(),
                 &call.name,
-                "capabilities_apply requires session state and the bus \
-                 (unavailable in this context)",
+                format!("{} Current buffer: {}", msg, current.to_json()),
+            );
+        }
+        let off_tools = off_names(&mask, CapabilityKind::Tool);
+        let off_skills = off_names(&mask, CapabilityKind::Skill);
+        let enabled_servers = on_names(&mask, CapabilityKind::McpServer);
+        (off_tools, off_skills, enabled_servers)
+    };
+
+    // Validation passed — commit through the same setters the pickers
+    // use. A session holding an allow-mode filter is demoted by design:
+    // the mask is a blocklist over everything this session has, and
+    // committing it as a deny filter is what the mask describes.
+    {
+        let mut guard = state.write();
+        let Some(session) = guard.session.get_mut(&session_id) else {
+            return failed(
+                call.id.clone(),
+                &call.name,
+                "session disappeared during apply",
             );
         };
+        session.set_tool_filter(Some(NameFilter::deny(off_tools.clone())));
+        session.set_skill_filter(Some(NameFilter::deny(off_skills.clone())));
+        session.set_enabled_mcp_servers(enabled_servers.clone());
+    }
 
-        // Parse and validate the whole mask before the first write: a
-        // rejected apply must leave every field and message untouched.
-        let mask = match parse_mask(&call.arguments) {
-            Ok(mask) => mask,
-            Err(msg) => return failed(call.id.clone(), &call.name, msg.to_string()),
-        };
-
-        let (off_tools, off_skills, enabled_servers) = {
-            let guard = state.read();
-            let Some(session) = guard.session.get(&session_id) else {
-                return failed(call.id.clone(), &call.name, "session not found");
-            };
-            let current = compose_buffer(&guard, session, &ctx.config);
-            if let Err(msg) = validate_mask(&mask, &current) {
-                // The rejection carries the current buffer so the caller can
-                // re-echo it instead of making a second query call.
-                return failed(
-                    call.id.clone(),
-                    &call.name,
-                    format!("{} Current buffer: {}", msg, current.to_json()),
-                );
-            }
-            let off_tools = off_names(&mask, CapabilityKind::Tool);
-            let off_skills = off_names(&mask, CapabilityKind::Skill);
-            let enabled_servers = on_names(&mask, CapabilityKind::McpServer);
-            (off_tools, off_skills, enabled_servers)
-        };
-
-        // Validation passed — commit through the same setters the pickers
-        // use. A session holding an allow-mode filter is demoted by design:
-        // the mask is a blocklist over everything this session has, and
-        // committing it as a deny filter is what the mask describes.
-        {
-            let mut guard = state.write();
-            let Some(session) = guard.session.get_mut(&session_id) else {
-                return failed(
-                    call.id.clone(),
-                    &call.name,
-                    "session disappeared during apply",
-                );
-            };
-            session.set_tool_filter(Some(NameFilter::deny(off_tools.clone())));
-            session.set_skill_filter(Some(NameFilter::deny(off_skills.clone())));
-            session.set_enabled_mcp_servers(enabled_servers.clone());
-        }
-
-        // Both publishes go out on every success, even when a family is
-        // unchanged: the coordinator diffs the desired set, and persist is
-        // cheap.
-        bus.publish(McpEnablementChanged {
-            session_id: session_id.clone(),
-            enabled: enabled_servers,
-        })
-        .await;
-        bus.publish(PersistSession { session_id }).await;
-
-        ToolResult {
-            tool_call_id: call.id,
-            name: call.name,
-            content: format!(
-                "Capabilities applied: {} tool(s) off, {} skill(s) off, {} MCP server(s) \
-                 enabled. Tools and skills are withheld from the next prompt; MCP server \
-                 connections are being reconciled; the change persists with this session.",
-                off_tools.len(),
-                off_skills.len(),
-                mask.servers_on_count(),
-            ),
-            success: true,
-            full_content: None,
-            truncation: None,
-            pin_position: None,
-            attachments: Vec::new(),
-        }
+    // Both publishes go out on every success, even when a family is
+    // unchanged: the coordinator diffs the desired set, and persist is
+    // cheap.
+    bus.publish(McpEnablementChanged {
+        session_id: session_id.clone(),
+        enabled: enabled_servers,
     })
+    .await;
+    bus.publish(PersistSession { session_id }).await;
+
+    ToolResult {
+        tool_call_id: call.id,
+        name: call.name,
+        content: format!(
+            "Capabilities applied: {} tool(s) off, {} skill(s) off, {} MCP server(s) \
+             enabled. Tools and skills are withheld from the next prompt; MCP server \
+             connections are being reconciled; the change persists with this session.",
+            off_tools.len(),
+            off_skills.len(),
+            mask.servers_on_count(),
+        ),
+        success: true,
+        full_content: None,
+        truncation: None,
+        pin_position: None,
+        attachments: Vec::new(),
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Buffer composition (the one source of truth both tools read)
+// Buffer composition (the one source of truth both actions read)
 // ---------------------------------------------------------------------------
 
 /// Composes the session's capability buffer: one entry per tool (from the
@@ -452,13 +504,12 @@ fn configured_server_names(config: &jinn_config::ConfigLayer) -> Vec<String> {
 // Mask validation + commit extraction
 // ---------------------------------------------------------------------------
 
-/// Parses the apply arguments into a `CapabilityBuffer` mask.
-fn parse_mask(args: &str) -> Result<CapabilityBuffer, Report<CapabilitiesError>> {
-    let value: serde_json::Value =
-        serde_json::from_str(args).map_err(|e| CapabilitiesError::InvalidArguments {
-            detail: e.to_string(),
-        })?;
-    let capabilities = value
+/// Parses the apply arguments' `capabilities` argument into a
+/// `CapabilityBuffer` mask.
+fn parse_mask(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Result<CapabilityBuffer, Report<CapabilitiesError>> {
+    let capabilities = object
         .get("capabilities")
         .ok_or(CapabilitiesError::MissingCapabilities)?;
     CapabilityBuffer::from_json(capabilities)
@@ -529,26 +580,29 @@ mod tests;
 #[cfg(test)]
 mod guidance_tests {
     #![allow(clippy::expect_used, reason = "test code")]
-    use super::query_definition;
+    use super::definition;
 
     #[rstest::rstest]
-    fn query_description_is_the_contract() {
+    fn description_names_both_actions() {
         // Given the tool's definition.
         // When reading the description.
-        // Then the ordering rule is not there.
-        let d = query_definition().description;
-        assert!(!d.contains("Use this before"), "{d}");
+        // Then both actions are named and no other tool is.
+        let d = definition().description;
+        assert!(d.contains("list"), "{d}");
+        assert!(d.contains("apply"), "{d}");
+        assert!(!d.contains("capabilities_query"), "{d}");
+        assert!(!d.contains("capabilities_apply"), "{d}");
     }
 
     #[rstest::rstest]
-    fn query_guideline_carries_the_ordering_rule() {
+    fn guideline_carries_the_ordering_rule() {
         // Given the tool's definition.
         // When reading the guidelines.
-        // Then the ordering rule appears exactly once.
-        let gs = query_definition().prompt_guidelines;
+        // Then the ordering rule names the one tool and its two actions.
+        let gs = definition().prompt_guidelines;
         let n = gs
             .iter()
-            .filter(|g| g.contains("Use this before `capabilities_apply`"))
+            .filter(|g| g.contains("`action: \"list\"`") && g.contains("`action: \"apply\"`"))
             .count();
         assert_eq!(n, 1, "appears {n} times in {gs:?}");
     }

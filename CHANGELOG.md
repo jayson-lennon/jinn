@@ -13,6 +13,7 @@
   - On the next launch jinn removes an unedited installed `jinn-workflows` directory, along with the empty `jinn-workflows` folder its removal leaves. A copy you edited stays under its old name.
 - Simplify `jinn-workflows` docs.
 - `interactive_term*` tools consolidated into single `interactive_term` tool.
+- `capabilities_*` tools merged into a single `capabilities` tool.
 
 ## 2026-12-08 v1.42.0
 
