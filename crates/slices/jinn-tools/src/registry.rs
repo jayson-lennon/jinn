@@ -161,13 +161,8 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
 fn session_entries() -> Vec<BuiltinToolEntry> {
     vec![
         (
-            capabilities::query_definition(),
-            capabilities::query_execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
-            capabilities::apply_definition(),
-            capabilities::apply_execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
+            capabilities::definition(),
+            capabilities::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
         (
@@ -214,24 +209,28 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn capabilities_tools_are_registered() {
+    fn capabilities_is_registered_exactly_once() {
         // Given the builtin tool list.
         let tools = builtin_tools(30);
 
         // When collecting the registered tool names.
         let names: Vec<&str> = tools.iter().map(|(d, _, _)| d.name.as_str()).collect();
 
-        // Then both capability adjustment tools are present, query before
-        // apply as the registry lists them.
-        let query_pos = names
-            .iter()
-            .position(|n| *n == "capabilities_query")
-            .expect("capabilities_query must be registered");
-        let apply_pos = names
-            .iter()
-            .position(|n| *n == "capabilities_apply")
-            .expect("capabilities_apply must be registered");
-        assert!(query_pos < apply_pos);
+        // Then the one capability tool is present once, and neither
+        // pre-consolidation name resolves.
+        assert_eq!(
+            names.iter().filter(|n| **n == "capabilities").count(),
+            1,
+            "capabilities must be registered exactly once; got: {names:?}"
+        );
+        assert!(
+            !names.contains(&"capabilities_query"),
+            "the old query name must be gone: {names:?}"
+        );
+        assert!(
+            !names.contains(&"capabilities_apply"),
+            "the old apply name must be gone: {names:?}"
+        );
     }
 
     #[cfg(windows)]
@@ -295,8 +294,7 @@ mod tests {
             "save_plan",
             "session_search",
             "session_fetch",
-            "capabilities_query",
-            "capabilities_apply",
+            "capabilities",
             "tell_session",
             "load_bot",
             "run_lifecycle",
