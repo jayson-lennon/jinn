@@ -119,7 +119,7 @@ d09GMgABAAAAAG2sAA4AAAAA+ZAAAG1TAAEAAAAA...
 ```
 
 Every vendored `.js` and `.css` is valid UTF-8, so a text read of any
-of them is byte-exact and a text tool inlines them safely. A page's own
+of them is byte-exact and a shell text pass inlines them safely. A page's own
 sibling image is bytes, under the same rule as a font.
 
 ### 4. Plain scripts

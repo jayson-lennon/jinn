@@ -69,11 +69,6 @@ macro_rules! impl_strategy_toggle {
 }
 
 impl_strategy_toggle!(
-    ReadEditAutoPruneConfig,
-    EditReadAutoPruneConfig,
-    BrokenEditAutoPruneConfig,
-    DoubleEditAutoPruneConfig,
-    ConsecutiveReadsAutoPruneConfig,
     ToolAgeWindowAutoPruneConfig,
     TodoAutoPruneConfig,
     TrivialAssistantAutoPruneConfig,
@@ -96,7 +91,7 @@ pub(crate) fn test_layer(document: &str) -> jinn_config::ConfigLayer {
 }
 
 /// A layer with one auto-prune subsection enabled and the given body
-/// appended to it, e.g. `("read_edit", "min_age = 5")`.
+/// appended to it, e.g. `("tool_age_window", "min_age = 5")`.
 #[cfg(test)]
 pub(crate) fn layer_with_strategy<T>(umbrella_path: &str, args: T) -> jinn_config::ConfigLayer
 where

@@ -99,9 +99,10 @@ prefix-cache friendly. Handoff compaction (summarizing the history) is
 the backstop; during coding, pruning keeps usage below the trigger, so
 the handoff rarely fires. The tuning lives in `jinn.toml`:
 
-- `[context_curation.auto_prune.*]`: per-strategy rules (stale reads,
-  repeated edits, old tool output, trivial assistant chatter, regex
-  rules...), each with `enabled`, `min_age`, and per-strategy thresholds.
+- `[context_curation.auto_prune.*]`: per-strategy rules (old tool
+  output, trivial assistant chatter, regex rules, the latest todo loop,
+  entries near user anchors), each with `enabled`, `min_age`, and
+  per-strategy thresholds.
 - `[context_curation.auto_prune] accumulation_threshold_tokens`: prune
   mutations batch until this token budget accumulates, protecting
   prefix-cache hits.

@@ -249,7 +249,7 @@ mod tests {
         entry.apply_context_override(
             ContextOverride::ForcedExclude,
             ChangeSource::Worker {
-                name: "edit_read".to_owned(),
+                name: "tool_age_window".to_owned(),
             },
         );
     }

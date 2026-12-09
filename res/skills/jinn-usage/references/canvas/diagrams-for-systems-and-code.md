@@ -147,7 +147,7 @@ flows, `TD` for decision trees.
 
 - **Dependency graphs / import graphs** — Mermaid flowcharts render them
   only for a handful of modules. For a real codebase: compute the graph
-  (read imports with your file tools; you already know how to grep),
+  (read imports with `rg` through `bash`),
   inline `nodes`/`links` as a JS const, and lay it out with
   `d3.forceSimulation` + drag/zoom. Color cycle edges red (madge's own
   convention: blue = has deps, green = leaf, red = cycle).

@@ -96,8 +96,8 @@ pub struct ToolAgeWindowAutoPruneWorker {
 ///   the call would orphan the future result and corrupt the next provider
 ///   request).
 ///
-/// This is the same shape as the helpers in `broken_edit`, `consecutive_reads`,
-/// and `regex`, but with an explicit `Pending` guard (see Gotcha #2).
+/// This is the same shape as the shared `find_matching_result` helper, but
+/// with an explicit `Pending` guard (see Gotcha #2).
 fn find_completed_matching_result(
     history: &[ChatEntry],
     call_idx: usize,

@@ -374,7 +374,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             return fail(format!("session {session_id} has no persisted entries"));
         }
 
-        // Apply the standard outer caps (the `read` tool convention):
+        // Apply the standard outer output caps:
         // head-truncate the transcript and carry the unclipped text in
         // `full_content` so nothing is lost.
         let max_lines = ctx

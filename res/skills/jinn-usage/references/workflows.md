@@ -32,8 +32,8 @@ supplements them. Read [`workflow-format.md`](workflow-format.md) or
 architecture first. Stamp the task list with `todo_set_list`: one phase
 named for the workflow, one task per flow step, updated the moment a
 decision or result lands. A loop round becomes new entries added before
-the current round closes and written back with `todo_set_phase`;
-iterations are new instances.
+the current round closes, written back by resending the whole list with
+`todo_set_list`; iterations are new instances.
 
 Read the step file every time; it is the prompt, and dispatching from
 memory is the failure this reference exists to prevent. Sequentially that
@@ -106,8 +106,8 @@ asked for one.
    lines, parameters with defaults, one line per step file, and for
    event-driven workflows the session topology. It reads in under a minute
    and surfaces every judgment call — a default, an instruction baked into
-   a step — or never does. Then create the directory with the `write` tool
-   and report what was created in one closing sentence; running and tweaking
+   a step — or never does. Then create the directory with `mkdir -p` through
+   `bash` and report what was created in one closing sentence; running and tweaking
    it are the user's next message, not an offer. An explicit pre-approval —
    "just make it" — collapses both gates; silence is not one.
 

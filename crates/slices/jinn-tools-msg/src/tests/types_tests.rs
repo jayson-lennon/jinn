@@ -1095,7 +1095,7 @@ fn render_next_block_after_completion_falls_back_when_phase_missing() {
 }
 
 // ---------------------------------------------------------------------------
-// set_from_inputs / set_phase_from_input (declarative writes)
+// set_from_inputs (declarative whole-list writes)
 // ---------------------------------------------------------------------------
 
 #[rstest::rstest]
@@ -1167,139 +1167,6 @@ fn set_from_inputs_mints_unique_ids_across_all_new_tasks() {
         .collect();
     let unique: std::collections::HashSet<_> = tids.iter().collect();
     assert_eq!(unique.len(), tids.len());
-}
-
-#[rstest::rstest]
-#[test]
-fn set_phase_from_input_replaces_first_matching_description() {
-    // Given a list with two phases sharing the same description.
-    let mut list = TaskList::new();
-    list.set_from_inputs(&[
-        PhaseInput {
-            description: "Build".to_owned(),
-            tasks: vec![("Old".to_owned(), TaskStatus::Pending)],
-        },
-        PhaseInput {
-            description: "Build".to_owned(),
-            tasks: vec![],
-        },
-    ]);
-
-    // When writing to the matching description.
-    let replaced = list.set_phase_from_input(&PhaseInput {
-        description: "Build".to_owned(),
-        tasks: vec![("New".to_owned(), TaskStatus::Completed)],
-    });
-
-    // Then the first match is the one replaced.
-    assert!(replaced);
-    assert_eq!(list.phases().len(), 2);
-    // And the first phase carries the new content.
-    assert_eq!(list.phases()[0].tasks()[0].description(), "New");
-    assert_eq!(list.phases()[0].tasks()[0].status(), TaskStatus::Completed);
-    // And the second duplicate phase remains untouched and empty.
-    assert_eq!(list.phases()[1].description(), "Build");
-    assert_eq!(list.phases()[1].tasks(), []);
-}
-
-#[rstest::rstest]
-#[test]
-fn set_phase_from_input_appends_when_no_description_matches() {
-    // Given a list with one phase.
-    let mut list = TaskList::new();
-    list.set_from_inputs(&[PhaseInput {
-        description: "Existing".to_owned(),
-        tasks: vec![],
-    }]);
-
-    // When writing a phase with an unmatched description.
-    let replaced = list.set_phase_from_input(&PhaseInput {
-        description: "Brand new".to_owned(),
-        tasks: vec![("Task".to_owned(), TaskStatus::Pending)],
-    });
-
-    // Then it is appended, not a replacement.
-    assert!(!replaced);
-    assert_eq!(list.phases().len(), 2);
-    assert_eq!(list.phases()[1].description(), "Brand new");
-}
-
-#[rstest::rstest]
-#[test]
-fn set_phase_from_input_preserves_sibling_phases() {
-    // Given a list with two phases.
-    let mut list = TaskList::new();
-    list.set_from_inputs(&[
-        PhaseInput {
-            description: "Alpha".to_owned(),
-            tasks: vec![("Keep me".to_owned(), TaskStatus::Pending)],
-        },
-        PhaseInput {
-            description: "Beta".to_owned(),
-            tasks: vec![("Replace target".to_owned(), TaskStatus::Pending)],
-        },
-    ]);
-
-    // When rewriting only Beta.
-    let replaced = list.set_phase_from_input(&PhaseInput {
-        description: "Beta".to_owned(),
-        tasks: vec![
-            ("Fresh".to_owned(), TaskStatus::Pending),
-            ("Extra".to_owned(), TaskStatus::Pending),
-        ],
-    });
-
-    // Then Beta was replaced.
-    assert!(replaced);
-    // And Alpha is untouched.
-    assert_eq!(list.phases()[0].tasks()[0].description(), "Keep me");
-    // And Beta has exactly the new tasks.
-    assert_eq!(list.phases()[1].tasks().len(), 2);
-    assert_eq!(list.phases()[1].tasks()[0].description(), "Fresh");
-}
-
-#[rstest::rstest]
-#[test]
-fn set_phase_from_input_mints_fresh_ids_not_shared_with_retained_phases() {
-    // Given a list with a phase holding a task.
-    let mut list = TaskList::new();
-    list.set_from_inputs(&[PhaseInput {
-        description: "Alpha".to_owned(),
-        tasks: vec![("Keep".to_owned(), TaskStatus::Pending)],
-    }]);
-    let old_tid = list.phases()[0].tasks()[0].id.clone();
-
-    // When appending a new phase via set_phase_from_input.
-    let _ = list.set_phase_from_input(&PhaseInput {
-        description: "New phase".to_owned(),
-        tasks: vec![("t".to_owned(), TaskStatus::Pending)],
-    });
-
-    // Then the new phase's task ID differs from the retained task's ID.
-    let new_tid = list.phases()[1].tasks()[0].id.clone();
-    assert_ne!(new_tid, old_tid);
-}
-
-#[rstest::rstest]
-#[test]
-fn set_phase_from_input_matches_description_after_trimming() {
-    // Given a list whose phase description has surrounding whitespace.
-    let mut list = TaskList::new();
-    list.set_from_inputs(&[PhaseInput {
-        description: "  Build  ".to_owned(),
-        tasks: vec![],
-    }]);
-
-    // When writing with a differently-trimmed description.
-    let replaced = list.set_phase_from_input(&PhaseInput {
-        description: "Build".to_owned(),
-        tasks: vec![],
-    });
-
-    // Then the existing phase is replaced (matched on trim).
-    assert!(replaced);
-    assert_eq!(list.phases().len(), 1);
-    assert_eq!(list.phases()[0].description(), "Build");
 }
 
 #[rstest::rstest]

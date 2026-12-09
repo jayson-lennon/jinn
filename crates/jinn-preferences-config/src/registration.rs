@@ -120,6 +120,53 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn a_pre_change_config_with_removed_prune_blocks_still_validates() {
+        // Given a document still carrying the five retired
+        // `[context_curation.auto_prune.*]` blocks a user wrote before they
+        // were removed, each with its own tuning keys.
+        let config = config_layer(
+            r#"
+            [context_curation.auto_prune]
+            accumulation_threshold_tokens = 170000
+
+            [context_curation.auto_prune.edit_read]
+            enabled = true
+            min_age = 100
+
+            [context_curation.auto_prune.read_edit]
+            enabled = true
+            threshold = 2
+            min_age = 80
+
+            [context_curation.auto_prune.broken_edit]
+            enabled = true
+            min_age = 30
+
+            [context_curation.auto_prune.double_edit]
+            enabled = true
+            max_file_edits = 2
+            min_age = 40
+
+            [context_curation.auto_prune.consecutive_reads]
+            enabled = true
+            keep_last = 5
+            min_age = 120
+            "#,
+        );
+
+        // When the roster is registered and the layer validated.
+        register_all_sections(&config);
+        let result = config.validate();
+
+        // Then unknown sub-tables are ignored: the file parses and launches.
+        assert!(
+            result.is_ok(),
+            "a config with retired prune blocks must still validate: {result:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn malformed_optional_field_in_a_later_section_is_rejected() {
         // Given a document whose tools optional output cap is given a string.
         let config = config_layer("[tools]\nmax_output_lines = \"lots\"");

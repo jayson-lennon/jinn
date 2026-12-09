@@ -713,13 +713,15 @@ mod tests {
     fn parse_filter_reads_an_allow_list() {
         // Given an allow filter with two names and stray whitespace.
         // When parsing.
-        let filter = parse_filter("allow: read, grep ").expect("parses");
+        let filter = parse_filter("allow: bash, save_plan ").expect("parses");
 
         // Then the mode and the trimmed names are the filter's.
         assert_eq!(filter.mode, FilterMode::Allow);
         assert_eq!(
             filter.names,
-            ["grep".to_owned(), "read".to_owned()].into_iter().collect()
+            ["bash".to_owned(), "save_plan".to_owned()]
+                .into_iter()
+                .collect()
         );
     }
 
@@ -740,11 +742,11 @@ mod tests {
     fn parse_filter_refuses_a_value_with_no_mode() {
         // Given a value with no colon.
         // When parsing.
-        let result = parse_filter("read,grep");
+        let result = parse_filter("bash,save_plan");
 
         // Then the refusal names the value and the expected shape.
         assert!(
-            matches!(result, Err(RemoteClientError::BadFlag(s)) if s.contains("read,grep") && s.contains("allow"))
+            matches!(result, Err(RemoteClientError::BadFlag(s)) if s.contains("bash,save_plan") && s.contains("allow"))
         );
     }
 

@@ -102,7 +102,7 @@ Phase: research-report
 4b. Review draft (round 2)      [pending]
 ```
 
-The next `todo_set_phase` rewrite adds only what exists: `5b. Fix issues (round 2)` appears
+The next `todo_set_list` rewrite adds only what exists: `5b. Fix issues (round 2)` appears
 only if round 2 also produces issues; a clean round stops generating instances.
 
 ## Dispatch assembly

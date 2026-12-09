@@ -67,7 +67,7 @@ mod tests {
     use super::*;
     use jinn_session_state::mutation_accumulator::MutationAccumulator;
 
-    const PRUNER_NAME: &str = "edit_read";
+    const PRUNER_NAME: &str = "tool_age_window";
 
     fn worker_prune(entry: &mut ChatEntry) {
         entry.apply_context_override(

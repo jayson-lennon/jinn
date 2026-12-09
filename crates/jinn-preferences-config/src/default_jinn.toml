@@ -19,7 +19,7 @@ max_output_bytes = 51200
 # > and permits everything else; `allow` permits the listed tools and
 # > blocks everything else. Globs are supported, so `mcp__foo__*` covers
 # > every tool the `foo` server contributes.
-tool_filter = { mode = "deny", names = ["grep"] }
+tool_filter = { mode = "deny", names = [] }
 
 # ---------------------------------------------------------------------------
 # Stream rules
@@ -853,7 +853,7 @@ State the criteria you are auditing against before you start. If recovering them
 
 ## 3. Check each criterion against the code
 
-Evaluate them one at a time. For each, read the actual implementation — do not accept the parent session's account of what it did. Use `grep` and `read` to confirm that the behavior exists and is wired up; use `bash` when a build, a test, or a lint settles the question definitively.
+Evaluate them one at a time. For each, read the actual implementation — do not accept the parent session's account of what it did. Use `bash` (`rg`, `sed -n`, `cat`) to confirm that the behavior exists and is wired up; run a build, a test, or a lint through it when a check settles the question definitively.
 
 A deterministic check beats your reading, always. If `just test` or `just check` settles a criterion, that is your evidence — do not reason about code a compiler will answer for you.
 
@@ -902,9 +902,7 @@ trigger = "parent_completed"
 tool_filter = { mode = "allow", names = [
     "bash",
     "conclude",
-    "grep",
     "notify_parent",
-    "read",
     "session_fetch",
     "session_search",
 ] }
@@ -920,32 +918,6 @@ skill_filter = { mode = "allow", names = [] }
 # > queueing is to keep cache hits high in order to take advantage of cache
 # > pricing.
 accumulation_threshold_tokens = 170000
-
-# ---------------------------------------------------------------------------
-# > Prunes `edit` and `write` tool results that precede a `read` of the same file.
-#
-#   X  edit(/foo.rs)        ← pruned
-#   X  edit applied         ← pruned
-#      read(/foo.rs)        ← trigger
-#      <contents>
-[context_curation.auto_prune.edit_read]
-enabled = true
-# > Only apply pruning after there are this many messages ahead of the prune target.
-min_age = 100
-
-# ---------------------------------------------------------------------------
-# > Prunes `read` tool results that precede an `edit` or `write` of the same file.
-#
-#     read(/foo.rs)        ← pruned
-#     <contents>
-#     edit(/foo.rs)
-#     write(/foo.rs)       ← 2nd edit: trigger, threshold = 2
-[context_curation.auto_prune.read_edit]
-enabled = true
-# > Number of edits or writes before the "read" becomes stale.
-threshold = 2
-# > Only apply pruning after there are this many messages ahead of the prune target.
-min_age = 80
 
 # ---------------------------------------------------------------------------
 # > Prunes context based on regex rules.
@@ -978,14 +950,6 @@ keep_last = 1
 min_age = 50
 
 # ---------------------------------------------------------------------------
-# > Prunes the `edit` tool if it failed.
-[context_curation.auto_prune.broken_edit]
-enabled = true
-# > Only apply pruning after there are this many messages ahead of the prune target.
-min_age = 30
-
-
-# ---------------------------------------------------------------------------
 # > Prunes todo list calls.
 #
 # > With the default settings (min_age=0, protect_latest=true), the latest todo
@@ -998,25 +962,6 @@ min_age = 0
 # > Force-include the most recent todo call+result pair so other pruners can
 # > never remove the current task list from context.
 protect_latest = true
-
-# ---------------------------------------------------------------------------
-# > Prunes files that have been edited/written multiple times.
-[context_curation.auto_prune.double_edit]
-enabled = true
-# > The number of writes/edits to keep for any particular file
-max_file_edits = 2
-# > Only apply pruning after there are this many messages ahead of the prune target.
-min_age = 40
-
-# ---------------------------------------------------------------------------
-# > Prunes reads of the same file.
-[context_curation.auto_prune.consecutive_reads]
-enabled = true
-# > Keep up to 5 reads per file. Don't set this too low because agents can read
-# > files in chunks multiple times on purpose.
-keep_last = 5
-# > Only apply pruning after there are this many messages ahead of the prune target.
-min_age = 120
 
 # ---------------------------------------------------------------------------
 # > Catch-all pruner that removes all tool results of a certain age.
@@ -1091,7 +1036,7 @@ min_age = 50
 # >   text                      assistant prose (the default)
 # >   thinking                  reasoning output
 # >   tool                      serialized tool-call arguments
-# >   tool:edit(*.ts)           `edit` calls touching a TypeScript file
+# >   tool:bash                 `bash` calls (serialized arguments)
 # >
 # > Leave `scopes` out (or empty) to test prose, reasoning, and tool arguments
 # > alike. Prefer a narrow scope when the rule is about one medium — a rule
@@ -1116,17 +1061,18 @@ min_age = 50
 # > without escape processing. A pattern the engine cannot compile is dropped
 # > with a warning; the rule's remaining patterns still apply.
 #
-# > The example below interrupts before a `: any` assertion reaches a
-# > TypeScript file. Uncomment the whole block to enable it.
+# > The example below interrupts a shell command that loosens a tsconfig
+# > strictness flag. Uncomment the whole block to enable it.
 #
 # [[stream_rules.entry]]
-# name = "ts-no-any"
-# description = "Never widen a type to `any`"
-# conditions = [': any', '\bas any\b']
-# scopes = ["tool:edit(*.ts)", "tool:write(*.tsx)", "tool:multi_edit(*.ts)"]
+# name = "ts-no-strict-off"
+# description = "Never turn off a TypeScript strictness flag"
+# conditions = ['"strict\s*:\s*false', '"noImplicitAny\s*:\s*false']
+# scopes = ["tool:bash"]
 # body = """
-# Use `unknown`, a domain type, a generic parameter, or a type guard instead.
-# Never widen a type to `any` to make an error go away.
+# Fix the type error instead of disabling strictness. Use `unknown`, a domain
+# type, a generic parameter, or a type guard; never turn a strict flag off to
+# make an error go away.
 # """
 
 # ###########################################################################

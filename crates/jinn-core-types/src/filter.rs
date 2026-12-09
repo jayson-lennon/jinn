@@ -241,15 +241,15 @@ mod tests {
         // Given a deny filter naming `bash`.
         let filter = deny(&["bash"]);
 
-        // When asking about `read`.
+        // When asking about `save_plan`.
         // Then it is permitted.
-        assert!(filter.permits("read"));
+        assert!(filter.permits("save_plan"));
     }
 
     #[rstest::rstest]
     fn allow_mode_withholds_a_name_it_does_not_list() {
-        // Given an allow filter listing only `read`.
-        let filter = allow(&["read"]);
+        // Given an allow filter listing only `save_plan`.
+        let filter = allow(&["save_plan"]);
 
         // When asking about `bash`.
         // Then it is withheld — this is what a blocklist could not express.
@@ -258,19 +258,19 @@ mod tests {
 
     #[rstest::rstest]
     fn allow_mode_permits_a_listed_name() {
-        // Given an allow filter listing only `read`.
-        let filter = allow(&["read"]);
+        // Given an allow filter listing only `save_plan`.
+        let filter = allow(&["save_plan"]);
 
-        // When asking about `read`.
+        // When asking about `save_plan`.
         // Then it is permitted.
-        assert!(filter.permits("read"));
+        assert!(filter.permits("save_plan"));
     }
 
     #[rstest::rstest]
     #[case::server_prefix_matches_its_tools("mcp__github__*", "mcp__github__create_pr", false)]
     #[case::server_prefix_does_not_match_another_server("mcp__github__*", "mcp__gitlab__x", true)]
-    #[case::a_literal_matches_itself("read", "read", false)]
-    #[case::a_literal_does_not_match_a_longer_name("read", "readdir", true)]
+    #[case::a_literal_matches_itself("save_plan", "save_plan", false)]
+    #[case::a_literal_does_not_match_a_longer_name("read", "read_image", true)]
     #[case::a_mid_pattern_star_is_a_wildcard("g*p", "grep", false)]
     #[case::everything_matches_a_star("*", "anything", false)]
     fn a_pattern_withholds_exactly_the_names_it_covers(
@@ -326,21 +326,21 @@ mod tests {
 
     #[rstest::rstest]
     fn a_deny_filter_can_un_withhold_a_name() {
-        // Given a deny filter naming `bash` and `edit`.
-        let mut filter = deny(&["bash", "edit"]);
+        // Given a deny filter naming `bash` and `canvas`.
+        let mut filter = deny(&["bash", "canvas"]);
 
         // When making `bash` permitted.
         filter.permit("bash");
 
         // Then it is permitted and the other name is untouched.
         assert!(filter.permits("bash"));
-        assert!(!filter.permits("edit"));
+        assert!(!filter.permits("canvas"));
     }
 
     #[rstest::rstest]
     fn an_allow_filter_can_un_withhold_a_name_only_by_adding_it() {
-        // Given an allow filter listing `read` only.
-        let mut filter = allow(&["read"]);
+        // Given an allow filter listing `save_plan` only.
+        let mut filter = allow(&["save_plan"]);
 
         // When making `bash` permitted.
         filter.permit("bash");
@@ -348,13 +348,13 @@ mod tests {
         // Then it is permitted — dropping the name would have withheld it,
         // which is the opposite of the intent.
         assert!(filter.permits("bash"));
-        assert!(filter.permits("read"));
+        assert!(filter.permits("save_plan"));
     }
 
     #[rstest::rstest]
     fn an_allow_filter_withholds_a_name_by_dropping_the_pattern_that_covers_it() {
         // Given an allow filter covering a whole MCP server.
-        let mut filter = allow(&["mcp__github__*", "read"]);
+        let mut filter = allow(&["mcp__github__*", "save_plan"]);
 
         // When withholding one of that server's tools.
         filter.withhold("mcp__github__create_pr");

@@ -16,13 +16,11 @@
 //! Todo list tool registry.
 //!
 //! Wires each todo list tool module into a list of (definition, execute) pairs
-//! for registration by the tool orchestrator. The surface is three tools:
-//! `todo_set_list` (whole-list write), `todo_set_phase` (one-phase write),
-//! and `todo_get_list` (read).
+//! for registration by the tool orchestrator. The surface is two tools:
+//! `todo_set_list` (whole-list write) and `todo_get_list` (read).
 
 pub mod get_task_list;
 pub mod set_list;
-pub mod set_phase;
 pub mod task_payload;
 
 use crate::BoxedToolFuture;
@@ -45,19 +43,10 @@ pub fn tool_entries() -> Vec<BuiltinToolEntry> {
             set_list::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
-        (
-            set_phase::definition(),
-            set_phase::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
     ]
 }
 
 /// Returns all todo list tool definitions (for prompt injection).
 pub fn tool_definitions() -> Vec<ToolDefinition> {
-    vec![
-        get_task_list::definition(),
-        set_list::definition(),
-        set_phase::definition(),
-    ]
+    vec![get_task_list::definition(), set_list::definition()]
 }

@@ -48,8 +48,8 @@ pub fn failed_result(tool_call_id: &ToolCallId, name: &str, msg: &str) -> ToolRe
 ///
 /// The counterpart to [`tool_error`], and the reason the two are separate: a
 /// few tools build their own failure text and must not have `Error: ` stamped
-/// onto it a second time. `bash` and `grep` phrase a failure as a sentence
-/// about the command (`"command is empty"`, `"pattern is empty"`), and the
+/// onto it a second time. `bash` phrases a failure as a sentence about the
+/// command (`"command is empty"`), and the
 /// command-policy denial reads as a block reason rather than an error
 /// message. Prepending a prefix to those would double it up and change what
 /// the model sees.
@@ -69,9 +69,9 @@ where
 
 /// [`unprefixed_failure`] for a tool that has already destructured its call.
 ///
-/// `bash` and `grep` own the `ToolCall` outright by the point they fail —
-/// it has been moved into their process orchestration — so they hold the two
-/// ids rather than the call. `restart_mcp` likewise holds the ids, because
+/// `bash` owns the `ToolCall` outright by the point it fails — it has been
+/// moved into its process orchestration — so it holds the two ids rather
+/// than the call. `restart_mcp` likewise holds the ids, because
 /// its failure text is built from a coordinator reply it has already
 /// destructured.
 #[must_use]

@@ -173,7 +173,7 @@ means _none of that thing_.
 | Knob               | Adds                                                                                                | Shape                                           |
 | ------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | `model`            | This run's model: an expanded `provider/model` id or an alias. Absent = the calling session's model, else the seed | `"zai/glm-5.3-flash"`              |
-| `tools`            | The tools the run may use, as a `[tools.tool_filter]` filter                                        | `{"mode":"allow","names":["read","grep"]}`      |
+| `tools`            | The tools the run may use, as a `[tools.tool_filter]` filter                                        | `{"mode":"allow","names":["bash","session_search"]}` |
 | `skills`           | The skills it may load, same shape                                                                  | `{"mode":"allow","names":["rust-programming"]}` |
 | `mcp`              | Configured `[mcp.<name>]` servers to enable                                                         | `["github"]`                                    |
 | `persona`          | A persona body in the system prompt; absent is `empty`                                              | `"reviewer"`                                    |
@@ -192,7 +192,7 @@ local ok, reply = pcall(jinn.llm.request, {
     model = "zai/glm-5.3-flash",              -- optional: absent = this session's model, else the seed
     prompt = "Review src/main.rs for bugs.",  -- required: the one message the model answers
 
-    tools = { mode = "allow", names = { "read", "grep" } },
+    tools = { mode = "allow", names = { "bash", "session_search" } },
                                               -- which tools the run may use; absent means none
     skills = { mode = "allow", names = { "rust-programming" } },
                                               -- which skills it may load, same filter shape
@@ -232,7 +232,7 @@ jinn luau --timeout 0 run batch.luau prompts.txt replies.txt 127.0.0.1:PORT
 ```lua
 -- batch.luau — the shape of a prompts-file loop
 local input, output, base = jinn.args[1], jinn.args[2], jinn.args[3]
-local template = { tools = { mode = "allow", names = { "read" } } }
+local template = { tools = { mode = "allow", names = { "bash" } } }
 for line in (jinn.fs.read(input) .. "\n"):gmatch("(.-)\n") do
     if line:match("^%s*$") == nil then            -- skip blank lines
         template.prompt = line

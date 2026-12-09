@@ -15,12 +15,11 @@
 
 //! Shared payload parsing for the todo write tools.
 //!
-//! [`todo_set_list`](super::set_list) and
-//! [`todo_set_phase`](super::set_phase) accept the same task-entry grammar:
-//! a task is either a bare string (created as `Pending`) or an object with a
+//! [`todo_set_list`](super::set_list) accepts the task-entry grammar: a task
+//! is either a bare string (created as `Pending`) or an object with a
 //! `description` and an optional declarative `status`. Parsing is pure — a
 //! payload is fully validated here before any task list state is touched, so
-//! the writers can build their replacement atomically.
+//! the writer can build its replacement atomically.
 //!
 //! Models do not always emit an array where the schema asks for one; they
 //! send a single object, wrap the array in a `{"item": ...}` envelope, or
@@ -309,9 +308,8 @@ fn parse_task_entry(
 /// Parses one phase payload — `{description, tasks?}` — into its trimmed
 /// description and parsed task entries.
 ///
-/// `label` names the phase in error messages (e.g. `"phase at index 0"` for
-/// `todo_set_list`, `"phase"` for `todo_set_phase`). An empty-after-trim
-/// description is rejected: it could never be matched by description again.
+/// `label` names the phase in error messages (e.g. `"phase at index 0"`).
+/// An empty-after-trim description is rejected: it could never be read back.
 ///
 /// An absent, `null`, or empty `tasks` field yields a task-less phase. A
 /// `tasks` value in any other non-array shape is run through
