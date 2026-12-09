@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-08 v1.43.0
+
 - Remove the `read`, `write`, `edit`, `grep`, and `todo_set_phase` built-in tools. `bash` is now the only tool that reads or writes arbitrary files; shipped instructions and `jinn.toml` examples name the shell equivalents (`rg`, `sed -n`, `cat`, `mkdir -p`) run through it.
   - `todo_set_list` keeps `todo_get_list`'s companion slot and now carries the day-to-day update guidance `todo_set_phase` used to own — resend the whole list with statuses flipped.
   - The shipped `[tools] tool_filter` no longer denies `grep`; a fresh install starts unrestricted.
