@@ -35,7 +35,7 @@ yours.** Walk the routing table in order, stop at the first fit.
 | the agent's personality/approach     | **Persona**        | Replaces the system prompt's identity block              |
 | colors / visual appearance           | **Theme**          | TOML color theme, `<leader>sh` picker                    |
 | a repeatable task pipeline           | **Workflow**       | Steps as editable markdown; bots for concurrency (`workflows.md`) |
-| a page or visual the user keeps      | **Canvas / applet** | Agent-built HTML, live reload; applets persist (`canvas-and-applets.md`) |
+| a page or visual the user keeps      | **Canvas / applet** | Agent-built HTML, live reload; applets persist (`canvas.md`) |
 | a _jinn feature_ (new keybind, pane) | **None: a PR**    | Jinn's own code. See "Part of jinn itself" below.       |
 
 MCP is the most-used surface. Most of what people imagine a plugin system
@@ -257,10 +257,9 @@ description = "Review the current change."
 Review the pending diff. Focus on correctness and clarity. ...
 ```
 
-jinn ships thirteen prompt templates (`plan`, `approve-plan`, `_handoff`
-among them), reconciled into place on launch. Type `#` in the input to see
-what's available, and `#foo#` to expand `foo` early for editing before
-sending.
+jinn ships prompt templates, reconciled into place on launch. Type `#` in
+the input to see what's available, and `#foo#` to expand `foo` early for
+editing before sending.
 
 ---
 
@@ -389,7 +388,9 @@ A workflow is a named procedure stored under `~/.config/jinn/workflows/`,
 run through the session: steps as editable markdown, bot definitions for
 concurrent work, lifecycle scripts for branch isolation. Build one by
 asking ("create a workflow that…"), tune it by editing the step files.
-`workflows.md` covers the file anatomy and the bundled `autodev`.
+`workflows.md` covers running and authoring one, and the bundled
+`autodev`; it points at `workflow-format.md` for the sequential step
+files and `workflows-event-driven.md` for the session topology.
 
 ---
 
@@ -398,9 +399,9 @@ asking ("create a workflow that…"), tune it by editing the step files.
 Ask for a chart, diagram, simulation, or any "show me", and the agent
 writes an HTML page and serves it; live reload makes it editable in
 place. "Keep this" turns it into an applet: a snapshot the user reopens
-from the `<leader>sa` picker any time. `canvas-and-applets.md` is the
-user guide; the `jinn-canvas` and `jinn-applets` skills carry the authoring
-workflows the agent follows.
+from the `<leader>sa` picker any time. `canvas.md` is the user guide and
+the authoring guide; this skill's `applets.md` carries the applet
+workflows and `canvas-export.md` the standalone export.
 
 ---
 

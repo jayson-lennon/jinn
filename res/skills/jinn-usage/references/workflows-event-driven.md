@@ -1,5 +1,9 @@
 # Event-driven workflows — sessions that react
 
+Part of the workflow reference: [`workflows.md`](workflows.md) covers running and
+authoring one, and [`workflow-format.md`](workflow-format.md) covers the sequential
+step-file architecture.
+
 Where a sequential workflow is a pipeline of one-shot subagents, an event-driven one is a
 **topology of sessions** exchanging messages and reacting to completion events — one
 orchestrator, specialist bots, workers on demand. `res/workflows/autodev/` shows it.

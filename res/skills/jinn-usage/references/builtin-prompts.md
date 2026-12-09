@@ -158,73 +158,46 @@ use `#answer` when you want the information in a paragraph.
 
 ## The code workflow prompts
 
-`#plan`, `#approve-plan`, `#goal`, and `#gap-analysis` implement the
-plan→implement→verify workflows described in the README.
+`#task` and `#gap-analysis` implement the plan→implement→verify workflow
+described in the README.
 
-`#plan` and `#goal` both consult `.agents/RECORD.md` (the project's record
-of current-state facts) before asking questions, and both produce a
-**Decision Ledger**: one row per question the dialogue settled, with your
-wording of the decision, the rejected alternatives, and whether the choice
-was yours (`user`) or the agent's (`agent`). This table matters because the
-implementer receives a standalone document; the ledger is the only record
+`#task` consults `.agents/RECORD.md` (the project's record of current-state
+facts) before asking questions. A contradiction with a recorded line is a
+stop condition, raised before anything is proposed and outside the question
+budget.
+
+The dialogue produces a **Decision Matrix**: one row per question it settled,
+with your wording of the decision, the rejected alternatives, and whether the
+choice was yours (`user`) or the agent's (`agent`). This table matters because
+the implementer receives a standalone document; the matrix is the only record
 of what you decided.
-
-### `#plan <thing to make/do>`
-
-A Socratic dialogue about how to build the thing. The agent asks numbered
-questions (lettered options where real alternatives exist, a recommendation
-while the question is open) and traces the code as it goes, so its
-questions describe actual current behavior.
-
-- The plan proposal waits until every question is settled.
-- A settled question re-opens once, in one sentence naming the consequence.
-- Say "just do it" (or raise the same closed question twice) and the
-  dialogue ends; it proceeds with what was decided.
-- The whole dialogue stays in chat.
-
-The output is a short High-Level Plan: Problem, Solution, Phases, Acceptance
-Criteria, and a table of test cases. When it looks right, follow up with
-`#approve-plan`.
-
-### `#approve-plan`
-
-Converts the approved plan into a detailed implementation specification,
-saved to `.plans/<task>/plan.md` with the `save_plan` tool. The spec stands
-alone: an implementer who has seen only the spec can implement from it.
-The Decision Ledger is copied in verbatim, then the spec is checked against
-it: any spec decision outside the ledger is flagged or removed. The todo
-list comes from the plan's phases, plus a final Verification phase holding
-each acceptance criterion, and the ledger comes back one last time for you
-to confirm each row.
-
-### `#goal <thing to accomplish>`
-
-The same dialogue process as `#plan`, aimed at what to accomplish; `#plan`
-aims at how. The output is a **Task Contract**: End State (checkable facts),
-Invariants, Decision Rules for choices you delegate, Constraints, Traps,
-Verification, and Acceptance Criteria. The contract names the destination
-and the rules; the agent decides the route itself.
-
-Flow: question rounds → a short CONTRACT BRIEF (Problem, End State,
-done-when) that you approve → the full contract. Approval discards the
-conversation; the implementer receives only the contract. Make sure the
-End State and Constraints sections say what you mean before you approve.
-Afterward, a common pattern is to select the contract message, press `gcip`
-to isolate-and-pin it, and tell the agent to begin.
 
 ### `#task <thing to accomplish>`
 
-The same dialogue as `#goal`, producing a shorter artifact for an agent
-that finds its own route. The task carries the destination and nothing
-about how to reach it: Problem, End State as checkable facts, Invariants,
-a Decision Matrix, Traps, and Acceptance Criteria. Every line that an
-agent could recover from the repo with one read is cut, and the whole task
-targets roughly 1,500 words.
+A Socratic dialogue about the destination, not the route. The agent grounds
+you in what the code does now, then asks numbered questions out of a budget of
+seven: each question one sentence, each option one sentence, lettered options
+where real alternatives exist, and a recommendation while the question is
+open. Everything the budget did not settle is the implementing agent's call.
 
-The Decision Matrix is where the review happens. You answer the few
-questions that pass the budget, then read the `agent` rows for the calls
-the planner already made. Each one carries a one-line reason; one without
-a reason is a call to hand back to the implementing agent.
+- The task proposal waits until every question is settled.
+- A settled question re-opens once, in one sentence naming the consequence.
+- Say "just do it" (or raise the same closed question twice) and the dialogue
+  ends; it proceeds with what was decided.
+- A question the budget did not reach is the implementing agent's at run
+  time, not an assumption in the task.
+- The whole dialogue stays in chat.
+
+The output is a short TASK BRIEF first — Problem, End State, Acceptance
+Criteria — for approval, then the full task: Problem, End State as checkable
+facts, Invariants, a Decision Matrix, Traps, and Acceptance Criteria. Every
+line an agent could recover from the repo with one read is cut, and the
+whole task runs to about 1,500 words.
+
+The Decision Matrix is where the review happens. You answer the few questions
+that pass the budget, then read the `agent` rows for the calls the planner
+already made. Each one carries a one-line reason; one without a reason is a
+call to hand back to the implementing agent.
 
 The task is the final message in chat. Trim the conversation and keep that
 message, then say "begin", or paste it into a fresh session.
@@ -242,19 +215,15 @@ newly needed.
 
 The short version:
 
-- `#goal`: you describe the end state and leave the route to the agent.
-  Fewer question rounds, then the agent works autonomously inside the
-  contract.
-- `#task`: the same, stripped to what an agent cannot recover from the
-  repo. For a model you trust to find its own route and its own way of
+- `#task`: you describe the end state and leave the route to the agent.
+  Fewer question rounds, then the agent works autonomously inside the task
+  contract; the task carries only what an agent cannot recover from the repo.
+  Use it for a model you trust to find its own route and its own way of
   working, including one running entirely on its own.
-- `#plan` + `#approve-plan`: you know how it should be built. More question
-  rounds, and the implementation follows your decisions. Implement with the
-  `jinn-task-loop`; name the skill in the same message.
 - `autodev`: fully hands-off orchestration of many issues at once (see
   `workflows.md`).
-- `#gap-analysis`: optional last step for any of them, an
-  acceptance-criteria audit report.
+- `#gap-analysis`: optional last step for either, an acceptance-criteria
+  audit report.
 
 The analysis prompts work at any point: `#diverge` before planning, `#rank`
 when choosing between approaches, `#judge` on a plan or a diff, `#falsify`

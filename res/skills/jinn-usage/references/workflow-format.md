@@ -1,5 +1,9 @@
 # Workflow format — the sequential architecture
 
+Part of the workflow reference: [`workflows.md`](workflows.md) covers running and
+authoring one, and [`workflows-event-driven.md`](workflows-event-driven.md) covers the
+session-topology architecture.
+
 ```
 ~/.config/jinn/workflows/<name>/
 ├── workflow.md

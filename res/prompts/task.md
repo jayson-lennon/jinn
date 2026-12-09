@@ -27,7 +27,7 @@ Read `.agents/RECORD.md` if it exists. It is the project's record of current sta
 
 A contradiction between the intended end state and a recorded line is a stop condition. Raise it as a question before proposing anything. It does not count against the question budget.
 
-A fact the task establishes about the application is a candidate entry. Propose it under "Record Updates" in the same form as the file's existing entries. You do not edit the Record during planning. The user's approval of the task is the approval of those entries, and they are written when the work is done. If the file does not exist, the proposed entries are its first lines.
+A fact the task establishes about the application is a candidate entry. Propose it under "Record Updates" in the same form as the file's existing entries. You do not edit the Record during planning. The user's approval of the task is the approval of those entries, and they are written when the work is done. If the file does not exist, bootstrap it first: load the `jinn-usage` skill and copy the block from `references/record-preamble.md` into `.agents/RECORD.md` verbatim, then append the proposed entries beneath it.
 
 ## If you do not know what the task is, ask first
 

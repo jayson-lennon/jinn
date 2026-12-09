@@ -157,7 +157,7 @@ problems — the usual right answer for canvas artifacts.
 - From a SMILES string: state plainly that offline rendering isn't
   available; offer the hand-drawn SVG for the specific molecule instead.
 - **3D ball-and-stick is available** via three.js from hard-coded
-  coordinates (`references/3d.md`, molecules section) — the right
+  coordinates (`3d.md`, molecules section) — the right
   shape when the question is 3D geometry (VSEPR, crystal lattices,
   chirality). It does not close the 2D gap: structural formulas with
   rings and double-bond placement stay hand-drawn SVG.
@@ -227,5 +227,5 @@ the numeric columns.
   2D artifact with better encoding beats an unrotatable 3D one. When
   the third dimension is real information — z = f(x,y), geometry,
   camera/lighting concepts — three.js is now the tool
-  (`references/3d.md`); the antipattern is the default-3D habit,
+  (`3d.md`); the antipattern is the default-3D habit,
   not 3D itself.

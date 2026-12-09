@@ -32,7 +32,7 @@ relationships, animation for temporal ones — pick per content.
   no camera/lighting model needed).
 - Anything needing **a movable camera, real lighting, or perspective
   geometry** — surfaces, fields, molecules, model files, gamedev/CG
-  demos — goes to **three.js** (`references/3d.md`). If you find
+  demos — goes to **three.js** (`3d.md`). If you find
   yourself hand-rolling a camera or fake shading in p5, that is the
   signal to move.
 
@@ -163,7 +163,7 @@ a bitmap does not — re-render on both of these, since the theme can change
 either way:
 
 ```js
-// The user picked a theme with the toggle (references/theme-toggle.md).
+// The user picked a theme with the toggle (theme-toggle.md).
 new MutationObserver(render).observe(document.documentElement,
   { attributes: true, attributeFilter: ['data-jinn-theme'] });
 // In system mode the OS setting itself changed.

@@ -282,9 +282,9 @@ function writeSkill(root, skill) {
 
 /** The scratch prompt template the prompt-popup spec pivots on. Its name is
  * chosen so a filter for `e2e-scra` matches it alone among the templates a
- * scratch session discovers — the shipped `plan`, `approve-plan`, … have no
- * such run — and its description names the feature so a test can tell the
- * row's two parts apart. */
+ * scratch session discovers — no other template carries that run of letters —
+ * and its description names the feature so a test can tell the row's two
+ * parts apart. */
 export const scratchPrompt = {
   name: "e2e-scratch-prompt",
   description: "scratch prompt for the webui2 # popup",

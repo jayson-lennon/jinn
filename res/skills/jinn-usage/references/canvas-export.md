@@ -1,14 +1,43 @@
-# Standalone export
+# Export an applet as a standalone file
 
-A saved applet becomes **one HTML file that opens from `file://`**.
-Every library, font, and data file the page uses sits inside it. The
-saved applet stays as it is.
+An export is **one HTML file that opens from `file://`**, carrying
+every library, font, and data file the page uses. It is how an applet
+leaves the machine — sent to someone, kept after jinn is gone, opened
+by double-click. The saved applet stays as it is.
+
+Saving, listing, and opening applets is [`applets.md`](applets.md).
+
+## The workflow
+
+The sections below carry the procedure in full, every page shape as a
+before and an after. Work the sections the page has.
+
+1. **Read the page** (`~/.local/share/jinn/applets/<id>/index.html`)
+   and list what it references: `/vendor/` scripts, `/vendor/`
+   stylesheets and their `media`, KaTeX, a three.js import map, sibling
+   files, any `fetch(` of a sibling.
+2. **Get the library bytes** (§2). Serve any HTML file with the `canvas`
+   tool; the first call starts the server and the result names its URL.
+   Fetch `/vendor/<path>` from that address. Fonts and images are bytes
+   (§3).
+3. **Build the file**, section by section for what you found: inline
+   scripts (§4), stylesheets with `media` (§5), KaTeX's fonts as data
+   URLs (§6), three.js as one classic script (§7), a fetched sibling as
+   a constant (§8).
+4. **Write it to the current working directory** as `<id>.html`. A
+   re-export overwrites.
+5. **Prove it** (§10): open the file by `file://` in a browser and
+   confirm it renders, made no `http(s)` requests, and logged no errors.
+   A page with fonts is checked in Firefox as well as Chromium.
+6. **Report the path.** One line: `wrote /home/me/proj/<id>.html`.
+
+# The shapes, before and after
 
 Each section below is one shape a page can have, as the **before** from
 the applet or the vendored file and the **after** that stands in the
 export. Work the sections the page has, in order, then prove the result.
 
-## 1. Why a saved applet needs jinn
+### 1. Why a saved applet needs jinn
 
 A saved applet is a directory: `index.html` plus its data files, served
 by jinn. `index.html` points at libraries by absolute path —
@@ -20,7 +49,7 @@ The export puts each library's text inside the tag that referenced it
 and brings every sibling file inside too. The result opens by
 double-click, attaches to an email, and outlives jinn.
 
-## 2. Getting the library bytes
+### 2. Getting the library bytes
 
 The vendored libraries live in the jinn binary. A running jinn serves
 them at `/vendor/<path>`.
@@ -62,7 +91,7 @@ own and sit in the same directory with no manifest row. Fonts and
 license files are identity. The first two bytes settle it: `1f 8b` is
 gzip, `2f 2a` is `/*`.
 
-## 3. Fonts and images are bytes
+### 3. Fonts and images are bytes
 
 Read a font or an image with a tool that reads **bytes**. A text read
 decodes UTF-8, and every byte that is not valid UTF-8 becomes U+FFFD:
@@ -93,7 +122,7 @@ Every vendored `.js` and `.css` is valid UTF-8, so a text read of any
 of them is byte-exact and a text tool inlines them safely. A page's own
 sibling image is bytes, under the same rule as a font.
 
-## 4. Plain scripts
+### 4. Plain scripts
 
 `calorie-counter`, lines 7–9 of its `index.html`:
 
@@ -141,7 +170,7 @@ A page with only `canvas.css` (`alphabet-party`,
 `llm-diffusion-search`) has nothing for this section; §5 is its whole
 export.
 
-## 5. Stylesheets, and `media`
+### 5. Stylesheets, and `media`
 
 A `<link rel="stylesheet" href="/vendor/...">` becomes a `<style>`
 holding the stylesheet's text. The `media` attribute moves with it.
@@ -184,7 +213,7 @@ A stylesheet whose text contains `</style>` inside a string would end
 the block early. None of the vendored ones does; a page's own CSS takes
 one grep to check.
 
-## 6. KaTeX — fonts inside the stylesheet
+### 6. KaTeX — fonts inside the stylesheet
 
 KaTeX is `katex.min.js` (a plain script, §4) and `katex.min.css`, whose
 `@font-face` rules point at fonts by relative path:
@@ -220,7 +249,7 @@ resolves against the stylesheet's directory on the server, and the file
 it names goes in as a data URL. Among the vendored set only KaTeX has
 such references.
 
-## 7. three.js — ES modules into one classic script
+### 7. three.js — ES modules into one classic script
 
 three.js ships as ES modules. The page carries an import map, and its
 scene code is a `<script type="module">` that imports from `'three'`
@@ -232,7 +261,7 @@ The export rebuilds the global build three.js shipped until r160 from
 the vendored modules, inside the page. Each file's first and last
 statement change; its body is verbatim.
 
-### 7a. The target shape
+#### 7a. The target shape
 
 `scene-camera-lab`, lines 85–90 and 129–131:
 
@@ -275,7 +304,7 @@ imported as local names, runs its body, and returns its exports, which
 merge onto `THREE`. The order is fixed: core, then the main module
 (it imports from core), then addons (they import from `THREE`).
 
-### 7b. Core
+#### 7b. Core
 
 `three.core.min.js`: a license comment, the body
 (`const t="185",e={LEFT:0,MIDDLE:1,...}`), and one export list at the
@@ -301,7 +330,7 @@ Object.assign(THREE, (function(THREE){
 })(THREE));
 ```
 
-### 7c. The main module
+#### 7c. The main module
 
 `three.module.min.js` has three statements to handle. From the top of
 the file: the import, the re-export, 353 KB of body, the plain export
@@ -350,7 +379,7 @@ Object.assign(THREE, (function(THREE){
 })(THREE));
 ```
 
-### 7d. Addons
+#### 7d. Addons
 
 Every addon under `three/addons/` imports from `'three'` by name and
 exports the classes it defines. `OrbitControls.js` opens with an import
@@ -415,7 +444,7 @@ const clone = THREE.clone;
 Order for a page using `GLTFLoader`: core, main module,
 `BufferGeometryUtils`, `SkeletonUtils`, `GLTFLoader`.
 
-### 7e. The page's module script
+#### 7e. The page's module script
 
 The page's `<script type="module">` becomes a classic `<script>` after
 the bundle, with its import lines rewritten and the rest unchanged:
@@ -446,7 +475,7 @@ as T from 'three'` is `const T = THREE;` — and a named import from
 `'three'` becomes a binding the same way an addon's does: `const
 Vector3 = THREE.Vector3;`.
 
-### 7f. Why it works
+#### 7f. Why it works
 
 Each file's internals are minified to short unique names (`e`, `t`,
 `Matrix3`), and only the export list touches the outside world. A
@@ -455,7 +484,7 @@ stay in scope and the names it imported arrive as locals at the top.
 That is the `window.THREE` namespace the addons attached themselves to
 until r160, rebuilt from the modules it was split into.
 
-## 8. A page that `fetch()`es a sibling file
+### 8. A page that `fetch()`es a sibling file
 
 A page that loads its data at runtime:
 
@@ -495,7 +524,7 @@ The same holds for `XMLHttpRequest`, `$.getJSON`, `d3.json`, and any
 other runtime load of a sibling. A sibling loaded through a tag — `<img
 src="pic.png">`, `<script src="data.js">` — is §4, §5, or §3.
 
-## 9. Where the result goes
+### 9. Where the result goes
 
 The export is written to the session's **current working directory**,
 named after the applet:
@@ -511,7 +540,7 @@ overwrites.
 Report the path, in one line: `wrote /home/me/proj/scene-camera-lab.html`.
 The user opens it.
 
-## 10. Prove it before you report
+### 10. Prove it before you report
 
 Open the exported file by `file://` in a browser and confirm:
 
@@ -550,7 +579,7 @@ prose. The request log is the measure.
 A page that renders, made no network requests, and logged no errors is
 a finished export.
 
-## Appendix — the two headless browsers
+### Appendix — the two headless browsers
 
 Both start with `--headless --no-remote --remote-debugging-port <port>`.
 

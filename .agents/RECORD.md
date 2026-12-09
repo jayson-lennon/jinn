@@ -275,7 +275,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) Skill scanning is triggered by session lifecycle events: created, cwd-changed, setup-completed, and manual `ScanSkills` commands.
 - (skills) Skill supplementals live in spec-standard scripts/, references/, and assets/ directories beside SKILL.md.
 - (skills) The `<available_skills>` block is the `skill` tool's guidance, rendered only when that tool is enabled, each entry carrying its absolute base_dir. BECAUSE: a list the model cannot act on is noise, and the tool toggle already decides whether it can.
-- (skills) A skill description is capped at 1,000 characters in the prompt, truncated at a sentence boundary. BECAUSE: a per-description cap is a format rule, while a shared budget would let one skill hide another.
+- (skills) A skill description is capped at 2,000 characters in the prompt, truncated at a sentence boundary. BECAUSE: a per-description cap is a format rule, while a shared budget would let one skill hide another.
 - (skills) The `skill` tool loads skill bodies by name from the discovered set, returning them or "already loaded" rather than reloading.
 - (skills) Session skill filter and tool filter share one mode-plus-glob filter type.
 - (skills) `skill` tool loads project-local skills from discovered file paths and refuses disabled or nonexistent skills.
@@ -901,13 +901,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (graph) graph_upsert_node embeds only when the caller passes embed_text.
 - (graph) graph_vector_search embeds its query text server-side.
 - (workflows) Workflow definitions are conventionally authored under config dir's workflows folder, one directory per workflow with workflow.md and per-step prompt files.
-- (skills) The bundled jinn-workflows skill runs workflows on the session task list.
-- (skills) The bundled jinn-workflows skill stamps workflow steps as task entries.
-- (skills) The bundled jinn-workflows skill dispatches each step to a subagent as an orchestrator.
-- (skills) The bundled jinn-workflows skill materializes loop iterations by adding task entries.
-- (skills) The bundled jinn-workflows skill gates authoring on user-approved preview, with no disk writes before approval.
-- (skills) The bundled jinn-workflows skill orients with searches on unmapped or fast-moving domains.
-- (skills) The bundled jinn-workflows skill asks one batched round covering structural forks, environment prerequisites, unnamed steps.
+- (skills) The jinn-usage skill's workflow reference runs workflows on the session task list.
+- (skills) The jinn-usage skill's workflow reference stamps workflow steps as task entries.
+- (skills) The jinn-usage skill's workflow reference dispatches each step to a subagent as an orchestrator.
+- (skills) The jinn-usage skill's workflow reference materializes loop iterations by adding task entries.
+- (skills) The jinn-usage skill's workflow reference gates authoring on user-approved preview, with no disk writes before approval.
+- (skills) The jinn-usage skill's workflow reference orients with searches on unmapped or fast-moving domains.
+- (skills) The jinn-usage skill's workflow reference asks one batched round covering structural forks, environment prerequisites, unnamed steps.
 - (skills) An explicit pre-approval collapses the gates.
 - (workflows) The `<leader>sw` picker on `<enter>` enqueues the highlighted workflow to the current session, then pops.
 - (workflows) The `<leader>sw` picker starts a new session on `<c-enter>`.
@@ -1098,11 +1098,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) The watcher filters for write-shaped filesystem events so server file reads never cause reload loops.
 - (canvas) Charting, diagram, math, physics, widget JavaScript libraries are pre-gzipped in jinn binary, served from `/vendor/`, so canvas artifacts render offline.
 - (canvas) Server injects canvas reload script only into served artifact's HTML, never modifying on-disk artifact files.
-- (canvas) The artifact skeleton ships inside the jinn-canvas skill's references, not in the binary.
+- (canvas) The artifact skeleton ships inside the jinn-usage skill's canvas references at `references/canvas/artifact-template.md`, not in the binary. BECAUSE: the template is a file the agent reads, not a binary constant.
 - (config) The `[canvas]` config section ships active in `default_jinn.toml`.
 - (config) The `[canvas]` bind defaults to `127.0.0.1:0`, an OS-assigned port per instance, and explicit values win.
-- (skills) The jinn-canvas skill teaches write-serve-edit using file tools, then the `canvas` tool, then free editing.
-- (skills) The jinn-canvas skill teaches which vendored library fits a given visual.
+- (skills) The jinn-usage skill's canvas reference teaches write-serve-edit using file tools, then the `canvas` tool, then free editing. BECAUSE: a second skill competing for the same visual asks left the entry point ambiguous.
+- (skills) The jinn-usage skill's canvas reference teaches which vendored library fits a given visual. BECAUSE: one skill's routing table now answers every chart and show-me ask.
+- (skills) The jinn-usage skill's description names canvas authoring and the visual vocabulary that triggers it. BECAUSE: skill surfacing shows only the description, so an unmatched chart ask never loads the guide.
 - (tools) The `canvas` tool is built-in.
 - (tools) The `canvas` tool reaches the canvas actor via the `Services.canvas_server` handle, which answers the serve ask with the resolved URL.
 - (tools) A missing path resolves against the session's working directory.
@@ -1275,7 +1276,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (applets) `[applets] kiosk_command` has {url}, {profile}, {id}, and {title} substituted verbatim and runs through platform shell.
 - (applets) `[applets] kiosk_command` quoting is the template author's job, as the shipped example demonstrates. BECAUSE: jinn cannot know whether placeholders sit inside user quotes, so the example shows correct quoting.
 - (applets) Kiosk launches get a jinn-managed persistent kiosk profile directory and a URL marked ?kiosk=1. BECAUSE: Chromium ignores --kiosk when a profile is in use, and pages adapt via the marker.
-- (applets) An applet exports one serverless standalone HTML opening from `file://`, agent-made per the jinn-applets skill's instructions, not a built-in command. BECAUSE: Users wanted the agent to use worked examples for rare tasks, not a picker key.
+- (applets) An applet exports one serverless standalone HTML opening from `file://`, agent-made per the `jinn-usage` skill's applet reference, not a built-in command. BECAUSE: Users wanted the agent to use worked examples for rare tasks, not a picker key.
 - (applets) Standalone export inlines every vendored library and font, rewriting three.js from ES modules into a classic script over global `THREE`. BECAUSE: `/vendor/` paths resolve only while applets server runs, so files referencing them are not standalone.
 - (applets) An applet's standalone export writes `<id>.html` to the session cwd and overwrites its previous export. BECAUSE: Stable applet ids make stale copies worse, so the user chose cwd and silent overwrite.
 - (applets) Agent verifies standalone export by opening `file://` in a browser with no network requests or console errors, then reports path. BECAUSE: A silently non-rendering export reads as broken, and only the browser shows the result.
@@ -1582,9 +1583,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) Session identity is a persisted origin enum with values user, fork, subagent, bot, and automated. BECAUSE: a script-spawned `/run` inside a session is neither user nor bot, needing its own kind.
 - (session) Session tree structure is linked via `parent_session`.
 - (session) `automated` sessions are provenance only: completion reports to the `/run` caller, not the parent session. BECAUSE: bots are the parent-interaction primitive and one-shot provider calls say nothing to sessions.
-- (prompts) `#plan` and `#goal` limit dialogue to seven one-sentence questions with one-sentence options, refusing an eighth. BECAUSE: Asking is cheap but answering is costly, while unbounded dialogues reach twenty derivable questions.
-- (prompts) `#plan` and `#goal` decide open questions at the cap, marking them `agent` in Decision Ledger. BECAUSE: the ledger separates user decisions from agent inferences, keeping cap decisions visible, not hidden assumptions.
-- (prompts) A record contradiction is raised in `#plan` and `#goal` regardless of the question budget. BECAUSE: the Record preamble makes a contradiction a stop condition, which outranks the budget.
 - (theme) The `[automated]` tag and its yellow are a theme key, `automated_fg`, beside `bot_fg` and `subagent_fg`. BECAUSE: A hard-coded yellow cannot be themed.
 - (theme) The TUI sidebar shows the color alone. BECAUSE: The TUI sidebar stays color-only by the rule that keeps bot and subagent rows clean.
 - (theme) The web UI list and both transcript surfaces show the tag in each kind's color. BECAUSE: The web UI list names every kind the same way.

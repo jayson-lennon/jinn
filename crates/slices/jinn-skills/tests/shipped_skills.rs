@@ -22,31 +22,19 @@ macro_rules! shipped {
     };
 }
 
-fn shipped_description(skill: &str) -> String {
-    let content = match skill {
-        "jinn-usage" => shipped!("jinn-usage"),
-        "jinn-applets" => shipped!("jinn-applets"),
-        "jinn-canvas" => shipped!("jinn-canvas"),
-        "jinn-task-loop" => shipped!("jinn-task-loop"),
-        "jinn-workflows" => shipped!("jinn-workflows"),
-        other => panic!("no shipped skill {other:?}"),
-    };
-    let frontmatter =
-        parse_frontmatter(content).unwrap_or_else(|| panic!("{skill} has no frontmatter"));
+fn shipped_description() -> String {
+    let frontmatter = parse_frontmatter(shipped!("jinn-usage"))
+        .unwrap_or_else(|| panic!("jinn-usage has no frontmatter"));
     frontmatter
         .description
-        .unwrap_or_else(|| panic!("{skill} has no description"))
+        .unwrap_or_else(|| panic!("jinn-usage has no description"))
 }
 
 #[rstest::rstest]
-#[case("jinn-usage")]
-#[case("jinn-applets")]
-#[case("jinn-canvas")]
-#[case("jinn-task-loop")]
-#[case("jinn-workflows")]
-fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
-    // Given a shipped skill's description.
-    let description = shipped_description(skill);
+#[test]
+fn every_shipped_description_is_under_the_cap() {
+    // Given the shipped skill's description.
+    let description = shipped_description();
 
     // When measuring it.
     let chars = description.chars().count();
@@ -54,19 +42,15 @@ fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
     // Then it fits without truncation.
     assert!(
         chars <= SKILL_DESCRIPTION_MAX_CHARS,
-        "{skill}: {chars} chars > {SKILL_DESCRIPTION_MAX_CHARS}: {description}"
+        "{chars} chars > {SKILL_DESCRIPTION_MAX_CHARS}: {description}"
     );
 }
 
 #[rstest::rstest]
-#[case("jinn-usage")]
-#[case("jinn-applets")]
-#[case("jinn-canvas")]
-#[case("jinn-task-loop")]
-#[case("jinn-workflows")]
-fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
-    // Given a shipped skill's description.
-    let description = shipped_description(skill);
+#[test]
+fn no_shipped_description_carries_an_untypeable_glyph() {
+    // Given the shipped skill's description.
+    let description = shipped_description();
 
     // When scanning for glyphs outside what a keyboard produces
     // (typography dashes, quotes, and ellipsis are fine; menu glyphs are not).
@@ -76,10 +60,7 @@ fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
         .collect();
 
     // Then there are none.
-    assert!(
-        untypeable.is_empty(),
-        "{skill}: {untypeable:?} in {description}"
-    );
+    assert!(untypeable.is_empty(), "{untypeable:?} in {description}");
 }
 
 #[rstest::rstest]
@@ -102,13 +83,15 @@ fn no_shipped_description_carries_an_untypeable_glyph(#[case] skill: &str) {
 #[case("menu bar")]
 #[case("canvas")]
 #[case("applets")]
+#[case("chart")]
+#[case("diagram")]
 #[case("terminal overlay")]
 #[case("dictation")]
 #[case("Discord")]
 #[case("Luau")]
 fn jinn_usage_names_every_reference_topic(#[case] trigger: &str) {
     // Given the jinn-usage description.
-    let description = shipped_description("jinn-usage");
+    let description = shipped_description();
 
     // When searching for the topic's trigger word.
     // Then it is present.
@@ -121,7 +104,7 @@ fn jinn_usage_names_every_reference_topic(#[case] trigger: &str) {
 #[rstest::rstest]
 fn jinn_usage_description_is_parsed_as_one_line() {
     // Given the jinn-usage skill, read through the production frontmatter parser.
-    let description = shipped_description("jinn-usage");
+    let description = shipped_description();
 
     // When reading it back.
     // Then it is the full text, not a YAML indicator like `>-`.

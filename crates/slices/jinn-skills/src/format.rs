@@ -19,7 +19,7 @@ use jinn_skills_msg::Skill;
 /// Over the cap, the description is cut at its last sentence boundary so the
 /// trigger-rich front — where authors are told to front-load keywords —
 /// survives intact.
-pub const SKILL_DESCRIPTION_MAX_CHARS: usize = 1_000;
+pub const SKILL_DESCRIPTION_MAX_CHARS: usize = 2_000;
 
 /// Formats the available skills list as an `<available_skills>` XML block.
 ///
@@ -455,8 +455,8 @@ mod tests {
     #[rstest::rstest]
     fn overlong_description_truncates_at_a_sentence_boundary() {
         // Given three sentences totalling well over the cap, the first two under it.
-        let s1 = sentence(400);
-        let s2 = sentence(400);
+        let s1 = sentence(900);
+        let s2 = sentence(900);
         let s3 = sentence(600);
         let text = format!("{s1} {s2} {s3}");
 
@@ -471,7 +471,7 @@ mod tests {
     #[rstest::rstest]
     fn overlong_description_without_a_sentence_boundary_cuts_at_a_word() {
         // Given one word-spaced sentence with no terminal punctuation, over the cap.
-        let text = "word ".repeat(300);
+        let text = "word ".repeat(500);
 
         // When truncating.
         let out = truncate_description(&text).into_owned();
@@ -486,18 +486,18 @@ mod tests {
 
     #[rstest::rstest]
     fn cap_counts_chars_not_bytes() {
-        // Given exactly 1,000 three-byte em-dashes.
+        // Given exactly 2,000 three-byte em-dashes.
         let text = "—".repeat(SKILL_DESCRIPTION_MAX_CHARS);
 
         // When truncating.
-        // Then it is under the cap — 1,000 chars, 3,000 bytes.
+        // Then it is under the cap — 2,000 chars, 6,000 bytes.
         assert!(matches!(truncate_description(&text), Cow::Borrowed(_)));
     }
 
     #[rstest::rstest]
     fn truncation_applies_before_escaping() {
         // Given a description whose `&` characters would each grow to `&amp;` on escaping.
-        let text = format!("{} & {}", sentence(997), sentence(50));
+        let text = format!("{} & {}", sentence(1_997), sentence(50));
 
         // When formatting.
         let dir = jinn_testutil::tempdir();
