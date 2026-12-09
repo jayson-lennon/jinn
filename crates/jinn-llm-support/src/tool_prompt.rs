@@ -31,14 +31,10 @@ rejected before the tool runs.";
 /// The built-in tools that do not honor `dump_to_path`, so its property is
 /// withheld from their schemas rather than advertised and ignored.
 ///
-/// The interactive-terminal tools are self-managed: the dispatcher runs them
+/// The interactive-terminal tool is self-managed: the dispatcher runs it
 /// bare, and the dump intercept lives only on the dispatcher-timed path. A
 /// rendered screen is a few hundred tokens the model can write itself.
-const DUMP_TO_PATH_EXEMPT_TOOLS: [&str; 3] = [
-    "interactive_term",
-    "interactive_term_send",
-    "interactive_term_kill",
-];
+const DUMP_TO_PATH_EXEMPT_TOOLS: [&str; 1] = ["interactive_term"];
 
 /// Adds the reserved `dump_to_path` property to a definition's schema.
 ///
@@ -119,7 +115,7 @@ pub fn tool_guidance_block(name: &str, guidelines: &[String]) -> String {
 fn reserved_argument_lines() -> [&'static str; 2] {
     [
         "max_duration_secs: per-call timeout override in seconds; 0 disables the timeout. \
-         Not accepted by the interactive_term tools; they run until killed.",
+         Not accepted by the interactive_term tool; it runs until killed.",
         "dump_to_path: HEAVILY OPTIONAL — omit the field entirely unless you deliberately \
          want this one call's ENTIRE tool result written to a file on disk. Do not set it \
          habitually, as a boolean flag, or as a discard sink: setting it replaces the \
@@ -365,7 +361,7 @@ mod tests {
         // Then the max_duration_secs line carries the interactive-terminal
         // exception, so the global advertisement matches the refusal.
         assert!(
-            block.contains("Not accepted by the interactive_term tools; they run until killed."),
+            block.contains("Not accepted by the interactive_term tool; it runs until killed."),
             "{block}"
         );
     }
@@ -417,9 +413,7 @@ mod tests {
 
     #[rstest::rstest]
     #[case("interactive_term")]
-    #[case("interactive_term_send")]
-    #[case("interactive_term_kill")]
-    fn with_reserved_arguments_skips_interactive_term_tools(#[case] name: &str) {
+    fn with_reserved_arguments_skips_the_interactive_term_tool(#[case] name: &str) {
         // Given a definition named for an interactive-terminal tool, which
         // ignores the dump argument and so must not advertise it.
         let definition = object_schema_tool(name);
