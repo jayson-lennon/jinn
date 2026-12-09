@@ -3,6 +3,7 @@
 ## (development)
 
 - Remove PROGRESS.md from `#task`
+- Simplify `jinn-workflows` docs.
 
 ## 2026-12-08 v1.42.0
 
