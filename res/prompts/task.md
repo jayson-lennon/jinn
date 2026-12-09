@@ -113,6 +113,13 @@ The Chosen cell carries the user's own words where they closed the question that
 
 Omit a section the task does not need. Do not pad one with defaults.
 
+**Process Instructions** Add the below "Process Instructions" section VERBATIM, regardless of task length:
+
+### Process Instructions
+
+- Create a task/todo list before starting work. Update it regularly.
+- Use SCM tooling as appropriate. All work must be committed before the task is finished. If no repo exists at your working directory, create a git repo with sane defaults for `.gitignore`.
+
 ## Circuit breaker
 
 The dialogue ends when the task is delivered and approved, or when the budget is spent. It also ends at once if you raised a closed question twice, or the user says the loop has become unproductive: "stop proposing", "just do it", "begin", "i dont care", or any correction about your process rather than the subject. Whatever is still open is the implementing agent's at run time; deliver the brief or the task. A correction about length or style is not one of these; change the format and keep going.
