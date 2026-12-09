@@ -25,6 +25,9 @@ local TERMS = {
     "session", "slash command", "remote", "web ui", "webui", "tui",
     "terminal overlay", "export", "market", "openrouter", "endpoint",
     "seed", "leader", "normal mode", "input mode", "library", "archive",
+    "keep this", "save this", "save as an applet", "save as applet",
+    "promote this", "promote the canvas", "standalone", "single file",
+    "send it to someone",
     "quake", "stream rule", "context", "model", "provider", "skill",
     "tool filter", "skills filter", "system template", "context files",
     "vm", "smolvm", "microvm", "overgraph", "gql", "graph database", "graph db",
@@ -93,8 +96,8 @@ local function needs_skill(prompt: string, skill_text: string): boolean
                 instructions = "Does the following message need the jinn-usage skill to be answered well?\n\nMessage: "
                     .. prompt,
                 criteria = {
-                    ["true"] = "The message asks how to use, configure, or drive jinn — a keybind, a screen surface, a setting, a workflow, a command, or what something on screen is.",
-                    ["false"] = "The message is answered without the manual: general coding or tooling work, or developing jinn's own source code, tests, or docs.",
+                    ["true"] = "The message asks how to use, configure, or drive jinn — a keybind, a screen surface, a setting, a workflow, a command, or what something on screen is; or it asks to save, keep, promote, or export a page as an applet, or to export an applet as one standalone file.",
+                    ["false"] = "The message is answered without the manual: general coding or tooling work, including an ordinary request to build me an app, CLI, or web app, or developing jinn's own source code, tests, or docs.",
                 },
             },
         },

@@ -1,8 +1,3 @@
----
-name: jinn-applets
-description: Save an agent-built HTML page as a durable applet — a small standalone web page jinn serves and the user reopens any time. Build a fresh applet from scratch, promote the current canvas artifact by copying it onto the shelf of saved applets, or export a saved applet as one standalone HTML file that opens without jinn. Listed in the `<leader>sa` picker. Use when the user wants to "keep this", "save this app/applet", "make it persistent", reopen a page later without asking you to rebuild it, or "export", "standalone", "single file", "send it to someone" for an applet they already have — but not for ordinary "build me an app/CLI/web app" requests, which are just coding tasks.
----
-
 # Applets — saved pages the user can reopen
 
 An **applet** is a snapshot of an agent-built page in
@@ -15,6 +10,10 @@ An applet is a *saved, re-openable* page — a small standalone web page
 hosted by jinn. Ordinary app-building requests ("make me a web app")
 are just coding tasks and do not involve applets; saving, re-opening,
 and exporting pages does.
+
+[`canvas-and-applets.md`](canvas-and-applets.md) is the user-facing guide
+to the feature — the picker, kiosk open, renames and deletes, and the
+export procedure with every page shape as a before and an after.
 
 ## Workflow 1 — build an applet
 
@@ -97,9 +96,9 @@ library, font, and data file inside it. It is how an applet leaves the
 machine — sent to someone, kept after jinn is gone, opened by
 double-click. The saved applet stays as it is.
 
-[`references/standalone-export.md`](references/standalone-export.md)
-shows every shape a page can have as a before and an after. Read it and
-work the sections the page has.
+[`canvas-and-applets.md`](canvas-and-applets.md#standalone-export) carries
+the export procedure in full, every page shape as a before and an
+after. Work the sections the page has.
 
 1. **Read the page** (`~/.local/share/jinn/applets/<id>/index.html`)
    and list what it references: `/vendor/` scripts, `/vendor/`

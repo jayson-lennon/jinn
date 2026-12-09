@@ -18,8 +18,8 @@
 //!   answer with.
 //!
 //! Pure data + pure functions — no actors, no server, no I/O. The
-//! promotion path (canvas artifact → saved applet) is skill text, not a
-//! function here.
+//! promotion path (canvas artifact → saved applet) is the `jinn-usage`
+//! skill's applet reference, not a function here.
 
 mod catalog;
 mod messages;

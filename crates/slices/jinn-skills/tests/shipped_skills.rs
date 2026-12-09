@@ -25,7 +25,6 @@ macro_rules! shipped {
 fn shipped_description(skill: &str) -> String {
     let content = match skill {
         "jinn-usage" => shipped!("jinn-usage"),
-        "jinn-applets" => shipped!("jinn-applets"),
         "jinn-canvas" => shipped!("jinn-canvas"),
         "jinn-task-loop" => shipped!("jinn-task-loop"),
         "jinn-workflows" => shipped!("jinn-workflows"),
@@ -40,7 +39,6 @@ fn shipped_description(skill: &str) -> String {
 
 #[rstest::rstest]
 #[case("jinn-usage")]
-#[case("jinn-applets")]
 #[case("jinn-canvas")]
 #[case("jinn-task-loop")]
 #[case("jinn-workflows")]
@@ -60,7 +58,6 @@ fn every_shipped_description_is_under_the_cap(#[case] skill: &str) {
 
 #[rstest::rstest]
 #[case("jinn-usage")]
-#[case("jinn-applets")]
 #[case("jinn-canvas")]
 #[case("jinn-task-loop")]
 #[case("jinn-workflows")]
