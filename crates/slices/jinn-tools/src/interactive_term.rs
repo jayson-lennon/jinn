@@ -213,12 +213,13 @@ pub fn definition() -> ToolDefinition {
                 .to_owned(),
         ),
         prompt_guidelines: vec![
-            "Prefer `bash` for one-shot commands; use this only when the program runs for a long time, needs a full-screen TUI, cursor addressing, or incremental input.".to_owned(),
-            "Do NOT add shell redirections, pipes, or grep to the `command` (e.g. \"htop | grep foo\" or \"psql > out.txt\") — the tool returns the rendered SCREEN, so piped/redirected output is silently lost. Run the command bare; filter nothing.".to_owned(),
-            "After typing text with `send`, include \"enter\": true or the keys entry \"enter\" — text alone does not submit.".to_owned(),
-            "Snapshot the terminal at any time with `action: \"snapshot\"`: it writes nothing and returns the current screen, useful for polling progress.".to_owned(),
-            "The user may take over the terminal from the TUI. If a call reports the user has control, stop and wait — the screen will be delivered to you when they hand it back.".to_owned(),
-            "Kill the session with `action: \"kill\"` when finished so no processes are left running; a repeat kill is safe and returns the recorded final state.".to_owned(),
+            r#"Prefer `bash` for one-shot commands; use this only when the program runs for a long time, needs a full-screen TUI, cursor addressing, or incremental input.
+Do NOT add shell redirections, pipes, or grep to the `command` (e.g. "htop | grep foo" or "psql > out.txt") — the tool returns the rendered SCREEN, so piped/redirected output is silently lost. Run the command bare; filter nothing.
+After typing text with `send`, include "enter": true or the keys entry "enter" — text alone does not submit.
+Snapshot the terminal at any time with `action: "snapshot"`: it writes nothing and returns the current screen, useful for polling progress.
+The user may take over the terminal from the TUI. If a call reports the user has control, stop and wait — the screen will be delivered to you when they hand it back.
+Kill the session with `action: "kill"` when finished so no processes are left running; a repeat kill is safe and returns the recorded final state."#
+                .to_owned(),
         ],
         parameters: serde_json::json!({
             "type": "object",

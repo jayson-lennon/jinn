@@ -115,46 +115,20 @@ fn spawn_subagent_parameters() -> serde_json::Value {
 /// The per-call guidelines the model sees for `spawn_subagent`.
 fn spawn_subagent_prompt_guidelines() -> Vec<String> {
     vec![
-       r#"Before delegating, identify independent workstreams and their dependencies. If two or more workstreams can proceed without waiting for each other, launch them concurrently as separate spawn_subagent calls in the same assistant turn."#
-            .to_owned(),
-
-       r#"Treat fan-out as the default for multi-part work. Do not stop after one subagent when the request contains additional independent concerns. Use one subagent only when the work is tiny, indivisible, strictly sequential, or not worth coordinating."#
-            .to_owned(),
-
-       r#"Start with a small bounded fan-out, typically 2–4 subagents, and increase it only when the workstreams are substantial, clearly independent, and non-conflicting."#
-            .to_owned(),
-
-       r#"For dependent work, use waves: launch the independent tasks in the current wave, collect and synthesize their results, then launch the next wave."#
-            .to_owned(),
-
-       r#"Reach for a subagent for open-ended exploration or research, multi-step work whose intermediate output you do not need, and broad reviews, comparisons, investigations, or implementation work that contains multiple independent concerns."#
-            .to_owned(),
-
-       r#"Do not spawn a subagent when the work can run in the background while you continue, or when the same worker should handle several dispatches over time — use load_bot + tell_session instead."#
-            .to_owned(),
-
-       r#"Do not parallelize work that depends directly on another task's result, that would duplicate substantially the same investigation, or that is too small to benefit from delegation."#
-            .to_owned(),
-
-       r#"Give each subagent a distinct scope. Avoid overlapping prompts, and do not ask multiple agents to edit the same files concurrently. For concurrent code changes, assign disjoint files or scopes; prefer read-only investigation when ownership is unclear."#
-            .to_owned(),
-
-       r#"Write every subagent prompt as a complete brief: goal, context, constraints, relevant paths or symbols, whether to research or make changes, and the expected output."#
-            .to_owned(),
-
-       r#"A subagent starts with an empty task list; it does not see yours. Put the entire assignment in the prompt — the subagent must not be expected to read context from your task list, and its todo mutations never propagate back to you."#
-            .to_owned(),
-
-       r#"The parent stays responsible for assigning clear boundaries to each workstream, collecting and comparing results, identifying duplicate or conflicting findings, resolving conflicts, and integrating changes."#
-            .to_owned(),
-
-       r#"Examples: "Find relevant implementation files" + "Find relevant tests" -> two concurrent calls. "Review correctness" + "Review security" + "Review test coverage" -> three concurrent calls. "Implement A, then use A's result to implement B" -> sequential waves."#
-            .to_owned(),
-
-       r#"The model argument is only for when the user explicitly instructs a model for a subagent — you almost never need it. Its value must be an expanded provider/model id or a configured alias name; an unknown name fails the call without spawning anything."#
-            .to_owned(),
-
-       r#"The call blocks with no timeout by default. Pass max_duration_secs to bound the subagent; on expiry it is cancelled and a failure is returned."#
+        r#"Before delegating, identify independent workstreams and their dependencies. If two or more workstreams can proceed without waiting for each other, launch them concurrently as separate spawn_subagent calls in the same assistant turn.
+Treat fan-out as the default for multi-part work. Do not stop after one subagent when the request contains additional independent concerns. Use one subagent only when the work is tiny, indivisible, strictly sequential, or not worth coordinating.
+Start with a small bounded fan-out, typically 2–4 subagents, and increase it only when the workstreams are substantial, clearly independent, and non-conflicting.
+For dependent work, use waves: launch the independent tasks in the current wave, collect and synthesize their results, then launch the next wave.
+Reach for a subagent for open-ended exploration or research, multi-step work whose intermediate output you do not need, and broad reviews, comparisons, investigations, or implementation work that contains multiple independent concerns.
+Do not spawn a subagent when the work can run in the background while you continue, or when the same worker should handle several dispatches over time — use load_bot + tell_session instead.
+Do not parallelize work that depends directly on another task's result, that would duplicate substantially the same investigation, or that is too small to benefit from delegation.
+Give each subagent a distinct scope. Avoid overlapping prompts, and do not ask multiple agents to edit the same files concurrently. For concurrent code changes, assign disjoint files or scopes; prefer read-only investigation when ownership is unclear.
+Write every subagent prompt as a complete brief: goal, context, constraints, relevant paths or symbols, whether to research or make changes, and the expected output.
+A subagent starts with an empty task list; it does not see yours. Put the entire assignment in the prompt — the subagent must not be expected to read context from your task list, and its todo mutations never propagate back to you.
+The parent stays responsible for assigning clear boundaries to each workstream, collecting and comparing results, identifying duplicate or conflicting findings, resolving conflicts, and integrating changes.
+Examples: "Find relevant implementation files" + "Find relevant tests" -> two concurrent calls. "Review correctness" + "Review security" + "Review test coverage" -> three concurrent calls. "Implement A, then use A's result to implement B" -> sequential waves.
+The model argument is only for when the user explicitly instructs a model for a subagent — you almost never need it. Its value must be an expanded provider/model id or a configured alias name; an unknown name fails the call without spawning anything.
+The call blocks with no timeout by default. Pass max_duration_secs to bound the subagent; on expiry it is cancelled and a failure is returned."#
             .to_owned(),
     ]
 }
