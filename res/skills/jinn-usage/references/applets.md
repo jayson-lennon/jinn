@@ -11,17 +11,61 @@ hosted by jinn. Ordinary app-building requests ("make me a web app")
 are just coding tasks and do not involve applets; saving, re-opening,
 and exporting pages does.
 
-[`canvas-and-applets.md`](canvas-and-applets.md) is the user-facing guide
-to the feature — the picker, kiosk open, renames and deletes, and the
-export procedure with every page shape as a before and an after.
+Building and serving the page itself is [`canvas.md`](canvas.md);
+the standalone export is [`canvas-export.md`](canvas-export.md).
 
-## Workflow 1 — build an applet
+## The picker and the saved copies
+
+"Keep this" or "save this as an applet" turns the current canvas page
+into a snapshot under `~/.local/share/jinn/applets/`. The agent can also
+build an applet from scratch. The agent's authoring workflows — build one
+from scratch, promote the current canvas — are below; export is
+[`canvas-export.md`](canvas-export.md). Either way:
+
+- Open the picker with `<leader>sa`; it shows every saved applet with a
+  live filter, and a status line in its footer: `<server offline>` until
+  the applets server has bound, then `serving http://127.0.0.1:<port>`
+  in green. Opening the picker wakes the server (it binds on the first
+  picker open, or on the first `<enter>`), so the address is visible
+  without opening an applet first. `<enter>` opens it in your browser,
+  `<c-enter>` opens it in a **kiosk window** — full-screen, chromeless,
+  even while your normal browser is running (jinn launches a
+  Chromium-family browser it finds with its own profile; set
+  `[applets] kiosk_command` in `jinn.toml` to launch a specific browser
+  instead — `{url}`, `{profile}`, `{id}`, and `{title}` are substituted
+  into your command verbatim). `<c-r>` renames, `<c-d>` deletes (removes
+  the saved copy for good), `<esc>` closes.
+- In the web UI, the `☰` menu's **Applets** item opens the saved applets
+  as a filterable list of new-tab links; rename, delete, and kiosk are
+  the TUI's (`webui.md` → [Pickers](webui.md#pickers)).
+- An applet is a **snapshot**. Later improvements to the canvas page it
+  came from stay on the canvas; the applet keeps the copy it was made
+  from. Ask the agent to re-promote (a fresh copy) when you want the
+  improvements.
+- Click metrics come only from a live canvas page. The applets server
+  sends the page exactly as saved, so an opened applet is a static copy.
+- Asking the agent to **export** an applet produces one self-contained
+  HTML file in the session's working directory, named after the applet
+  (`scene-camera-lab.html`), that opens straight from the file with no
+  jinn running — every library and font it uses is inside it. The agent
+  checks it in a browser before it reports the path. It is a copy: the
+  saved applet stays on the shelf, and re-exporting overwrites the file.
+  The procedure is [`canvas-export.md`](canvas-export.md).
+- Hand edits work too: each applet is a plain directory with
+  `index.html` plus any data files, cataloged in `applets.json` beside
+  them. The picker rescans when opened, so external changes show up; an
+  applet whose directory is deleted disappears from the list.
+
+Renaming and deleting in the picker rewrite the catalog. The picker is
+the source of truth for titles and order.
+
+## Build an applet from scratch
 
 1. **Build the page** as a self-contained HTML file, following the
-   jinn-canvas skill's authoring rules (self-contained file, `/vendor/`
-   library paths only, no network fetches, inline your data). Do **not**
-   serve it with the `canvas` tool — the saved applet is how the user
-   opens it.
+   authoring rules in [`canvas.md`](canvas.md) (self-contained file,
+   `/vendor/` library paths only, no network fetches, inline your data).
+   Do **not** serve it with the `canvas` tool — the saved applet is how
+   the user opens it.
 2. **Choose an id and a title**. The id is the directory name and URL
    segment: lowercase letters, digits, and hyphens (`sales-dashboard`,
    `ph-equilibrium-lab`). The title is what the picker shows (`Sales
@@ -51,7 +95,7 @@ export procedure with every page shape as a before and an after.
    `ENTER` in the picker. Do not paste a URL — the server binds lazily
    on the first open, so the port does not exist until then.
 
-## Workflow 2 — promote the current canvas
+## Promote the current canvas
 
 1. **Locate the canvas artifact** you are serving: the path from the
    original `canvas` tool call. The artifact is an HTML file; any
@@ -88,36 +132,6 @@ export procedure with every page shape as a before and an after.
    `ENTER` in the picker. If the canvas artifact improves later and the
    user wants the improvements, re-do the promotion (a fresh copy), not
    an edit in place.
-
-## Workflow 3 — export an applet as a standalone file
-
-An export is **one HTML file that opens from `file://`**: every
-library, font, and data file inside it. It is how an applet leaves the
-machine — sent to someone, kept after jinn is gone, opened by
-double-click. The saved applet stays as it is.
-
-[`canvas-and-applets.md`](canvas-and-applets.md#standalone-export) carries
-the export procedure in full, every page shape as a before and an
-after. Work the sections the page has.
-
-1. **Read the page** (`~/.local/share/jinn/applets/<id>/index.html`)
-   and list what it references: `/vendor/` scripts, `/vendor/`
-   stylesheets and their `media`, KaTeX, a three.js import map, sibling
-   files, any `fetch(` of a sibling.
-2. **Get the library bytes** (§2). Serve any HTML file with the `canvas`
-   tool; the first call starts the server and the result names its URL.
-   Fetch `/vendor/<path>` from that address. Fonts and images are bytes
-   (§3).
-3. **Build the file**, section by section for what you found: inline
-   scripts (§4), stylesheets with `media` (§5), KaTeX's fonts as data
-   URLs (§6), three.js as one classic script (§7), a fetched sibling as
-   a constant (§8).
-4. **Write it to the current working directory** as `<id>.html`. A
-   re-export overwrites.
-5. **Prove it** (§10): open the file by `file://` in a browser and
-   confirm it renders, made no `http(s)` requests, and logged no errors.
-   A page with fonts is checked in Firefox as well as Chromium.
-6. **Report the path.** One line: `wrote /home/me/proj/<id>.html`.
 
 ## Rules
 

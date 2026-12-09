@@ -16,7 +16,7 @@ the canvas server itself, so the artifact works offline.
   <!-- REQUIRED: read the user's saved light/dark/system choice before first
        paint. Keep this block, and keep it above the canvas.css link. Without
        it the page follows the OS but silently ignores a theme the user picked
-       in the jinn web UI. This is Part A of references/theme-toggle.md, and
+       in the jinn web UI. This is Part A of theme-toggle.md, and
        it is not the optional toggle button (Parts B-D below). -->
   <script>
   (function () {
@@ -31,7 +31,7 @@ the canvas server itself, so the artifact works offline.
 
   <!-- OPTIONAL: an in-page Light/Dark/System button. Most pages do not need
        it — omit everything below unless the page should let the user change
-       the theme itself. Parts B-D of references/theme-toggle.md. -->
+       the theme itself. Parts B-D of theme-toggle.md. -->
   <!-- <style>
   .jinn-theme-toggle { position: relative; display: inline-block; }
   .jinn-theme-toggle-button {
@@ -127,7 +127,7 @@ the canvas server itself, so the artifact works offline.
 <body>
   <main>
     <h1>canvas</h1>
-    <!-- Theme toggle, part C of four: the markup (references/theme-toggle.md).
+    <!-- Theme toggle, part C of four: the markup (theme-toggle.md).
          Move it wherever the page needs it and restyle it freely. -->
     <!-- <div class="jinn-theme-toggle">
       <button type="button" class="jinn-theme-toggle-button"
@@ -144,7 +144,7 @@ the canvas server itself, so the artifact works offline.
     <div id="canvas-root"><!-- your visualization mounts here --></div>
   </main>
 
-  <!-- Theme toggle, part D of four: the behaviour (references/theme-toggle.md). -->
+  <!-- Theme toggle, part D of four: the behaviour (theme-toggle.md). -->
   <!-- <script>
   (function () {
     var root = document.documentElement;

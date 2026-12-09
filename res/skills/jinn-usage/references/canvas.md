@@ -1,15 +1,53 @@
----
-name: jinn-canvas
-description: Produce visual artifacts the user can see in their browser — charts, diagrams, math, simulations, dashboards, generative sketches. Write one self-contained HTML file with the ordinary file tools, serve it with the `canvas` tool, then edit it (live reload is automatic). Use when the user asks for a chart, plot, diagram, visualization, dashboard, infographic, timeline, mind map, study guide, math rendering, animation, physics demo, or any "show me" or "help me understand" output; also when a task says to use the canvas.
----
+# Canvas
 
-# Canvas — visible artifacts for the user
+The canvas is a scratch surface for pages the agent builds and serves:
+ask for a chart, diagram, simulation, or "show me" anything, and the
+agent writes an HTML page and serves it. The same kind of page saved
+permanently is an **applet** — see [`applets.md`](applets.md).
+
+## The "show me" surface
+
+Ask naturally: "chart my benchmark numbers", "show me how this state
+machine works", "make an interactive demo of that algorithm". The agent
+writes the page, serves it, and puts the URL in its reply. You click the
+link to open it.
+
+What you get:
+
+- **Libraries included.** Chart.js, Mermaid, KaTeX, three.js, p5, Vega,
+  and more are embedded in the jinn binary and served offline at
+  `/vendor/…`; the agent picks one, and npm and the network stay out of
+  it.
+- **Live reload.** Every save to the page (or its data files) refreshes
+  your tab. Say "make the bars red" and watch it change: the tab is a
+  live view of the file.
+- **Your clicks report back.** Interactive pages track what you click
+  (quiz answers, slider positions, buttons). The clicks ride your **next
+  chat message** as a numbered `<canvas-metrics>` list, so the agent sees
+  what you did without you describing it. The terminal shows the list in
+  its quiet metrics colour; the web UI shows it as a collapsed `canvas
+  metrics · N events · <artifact>` line above your message.
+- **One page at a time.** A second `canvas` call re-targets the same
+  server: same URL, your tab follows to the new page. Artifacts live in
+  your project directory as plain HTML files; edit them by hand if you
+  like.
+- **Light/dark.** A canvas page follows your OS light/dark setting and
+  mirrors the web UI's palette in both themes: its page surfaces, its text
+  greys, and its accent, error, success, and warning inks. It carries none
+  of the web UI's session-kind or unread-mark colours, which a canvas page
+  has no use for. A page that carries the theme
+  toggle has a button showing the current mode; it opens **Light**,
+  **Dark**, and **System**. The choice is remembered by your browser and
+  applies to every canvas page and applet on that host, so you set it
+  once.
+
+## Authoring a page
 
 You can produce visuals the user opens in their browser. The whole workflow
 is file-based: write one HTML file, serve it, edit it. No Python, no npm, no
 environment sidequests — every library is already inside the jinn binary.
 
-## Think before you build
+### Think before you build
 
 Most requests name a thing, not a spec: "a stopwatch", "a mini golf
 score card", "a graph of how the parser works". Before writing code,
@@ -29,11 +67,11 @@ This is one shot: decide what makes sense for this particular thing,
 build it without being asked, and tell the user what you added. They
 give feedback once it's on screen.
 
-## The workflow
+### The workflow
 
 1. **Create the artifact** as an HTML file at any writable path (use the
    session's project directory so it sits beside the code it describes).
-   Start from the skeleton in `references/artifact-template.md` — copy it
+   Start from the skeleton in `canvas/artifact-template.md` — copy it
    into the file with the ordinary file tools. The skeleton is a ready
    HTML page with every library available as a commented script tag. The
    page follows the user's OS light/dark setting on its own, but **the
@@ -43,7 +81,7 @@ give feedback once it's on screen.
    `data-jinn-theme`. Without it the page silently ignores a theme the
    user picked in the jinn web UI. Part A is not the toggle button —
    it is required on every artifact. The optional Light/Dark/System
-   button (Parts B–D) is documented in `references/theme-toggle.md`.
+   button (Parts B–D) is documented in `canvas/theme-toggle.md`.
 2. **Uncomment the script tag(s)** for the library the visualization needs
    (mapping tables below). Write the visualization code in a `<script>`
    block at the end of `<body>`.
@@ -61,7 +99,7 @@ give feedback once it's on screen.
    path: the same server re-targets in place at the same URL and
    connected browsers follow.
 
-## Rules
+### Rules
 
 - **One artifact = one self-contained HTML file.** Styles and data may be
   sibling files in the same directory (a sibling change also triggers
@@ -102,14 +140,14 @@ give feedback once it's on screen.
   syntax shapes that are verified against this binary (architecture edge
   syntax and diagram-type names differ between Mermaid versions).
 
-## Feedback from the page (metrics)
+### Feedback from the page (metrics)
 
 Every served page already carries a small interaction tracker (injected
 next to the reload script — never add it by hand; a second copy would
 report every click twice). Clicks reach you with the user's **next chat
 message** inside a `<canvas-metrics>` block.
 
-### When to use
+#### When to use
 
 Use metrics whenever you generate something that is interactive and has clickable things:
 
@@ -124,7 +162,7 @@ If you are unsure if you should add metrics, err on the side of adding metrics. 
 of the metrics is so that you have visibility into how the user is actually interacting
 with the canvas application.
 
-### Integrating the metrics
+#### Integrating the metrics
 
 Two ways to report — `data-metric` attributes on elements, or
 `canvas.track(name, props)` from script:
@@ -167,7 +205,7 @@ Notes:
 - The delivery is one-way, page → you. To push updates the other way,
   keep using live reload: edit the file.
 
-## Testing and debugging
+### Testing and debugging
 
 The user's browser tab is not your test bench — for anything nontrivial
 (surface plots, simulations, multi-library pages), verify the artifact
@@ -175,7 +213,7 @@ yourself before telling the user it works. Everything you need is already
 on the machine: a headless Chromium/Chrome binary. No Node, no npm, no
 test framework.
 
-### Verify headlessly
+#### Verify headlessly
 
 Serve the artifact (or just open it via the served URL), then load it in
 headless Chromium and **make the page write its own verdict into the DOM**:
@@ -207,7 +245,7 @@ For interactive checks beyond the settled state, drive the page from a
 tiny injected `<script>` (dispatch synthetic events, step an animation,
 set slider values) and let it stamp results into the same verdict div.
 
-### Reading failures
+#### Reading failures
 
 - **Verdict div missing entirely** → the script never produced output:
   classic-script syntax error, or a module whose import graph failed to
@@ -229,14 +267,14 @@ set slider values) and let it stamp results into the same verdict div.
   not the pixels: dump the computed counts/min/max/first-row into the div
   and compare against the source data.
 
-### Mermaid is its own debugger
+#### Mermaid is its own debugger
 
 Mermaid does not throw on bad syntax — it renders a visible error box
 into the page. The dump-dom output contains the box's text: read it, fix
 the diagram source, re-dump. The type references list syntax shapes
 verified against this exact vendored build; stay inside them.
 
-### Do not
+#### Do not
 
 - Don't screenshot as your only check — a screenshot shows pixels but not
   state, and you can't compare values from one.
@@ -246,7 +284,7 @@ verified against this exact vendored build; stay inside them.
   final artifact — strip it once it passes, or gate it behind a
   `?debug=1` check.
 
-## Picking the library
+### Picking the library
 
 | The user wants                                                  | Use                                      |
 | --------------------------------------------------------------- | ---------------------------------------- |
@@ -285,16 +323,16 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/preact/standalone.umd.js`                        | Preact + htm           | Same idea as Vue with a JSX-less `html\`\`` tagged templates.                                                                                             | One global: `htmPreact` (contains `html`, `render`, hooks). Smaller ecosystem than Vue.                                                                                                          |
 | `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the saved theme choice (it follows the OS only).                                    |
 | `/vendor/matter/matter.min.js`                            | matter.js              | 2D rigid-body physics: gravity, collisions, constraints.                                                                                                  | Ties to your own canvas/render loop; it simulates, you draw.                                                                                                                                     |
-| `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `references/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
+| `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `canvas/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
 | `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link.         | Pure CSS custom properties; does not style charts.                                                                                                                                               |
 
-## The mapping: what to build for the request
+### The mapping: what to build for the request
 
 Route by what the user _asked for_, not by which library you know best.
 Full per-area guidance, snippets, and antipatterns live in the reference
 files listed after the tables.
 
-### Learning, study & explanation
+#### Learning, study & explanation
 
 | The user asks for                             | Represent it as                                                      | Libraries                |
 | --------------------------------------------- | -------------------------------------------------------------------- | ------------------------ |
@@ -310,7 +348,7 @@ files listed after the tables.
 | Summarize a paper/lecture visually            | Sketchnote-style page (icons, arrows, short text)                    | HTML + inline SVG        |
 | Study sheet / cheat sheet                     | Card grid: sections → cards, 2–3 columns, code highlighted           | HTML + highlight.js      |
 
-### Systems, code & process
+#### Systems, code & process
 
 | The user asks for                                | Represent it as                                     | Libraries                       |
 | ------------------------------------------------ | --------------------------------------------------- | ------------------------------- |
@@ -331,7 +369,7 @@ files listed after the tables.
 | Plan / schedule with dependencies                | Gantt chart                                         | Mermaid gantt                   |
 | Sprint progress / work remaining                 | Burndown line; cumulative-flow stacked area         | Chart.js                        |
 
-### Data questions
+#### Data questions
 
 | The user asks for                             | Represent it as                                      | Libraries                          |
 | --------------------------------------------- | ---------------------------------------------------- | ---------------------------------- |
@@ -355,7 +393,7 @@ files listed after the tables.
 | Strategy / evolution map                      | Wardley-style map                                    | Mermaid flowchart styled as stages |
 | Cost / token usage over time                  | Stacked time series + summary table                  | uPlot or Vega-Lite                 |
 
-### Specialist, science & play
+#### Specialist, science & play
 
 | The user asks for                                                    | Represent it as                                    | Libraries                        |
 | -------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------- |
@@ -379,24 +417,24 @@ Default to the **simplest genre that answers the question** — the smallest
 diagram or plainest chart that carries the point beats an elaborate one,
 and a static page beats an interactive one unless a parameter is the point.
 
-## References
+### References
 
 Read the one that matches the request; each carries detailed mappings,
 verified snippets, and its own antipatterns section (paths relative to this
-skill's base directory):
+file's directory):
 
 | File                                          | Covers                                                                                                                                           |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `references/artifact-template.md`             | The single-file HTML skeleton with every library tag ready to uncomment                                                                          |
-| `references/charts-and-data.md`               | Chart selection by intent, statistical marks, business chart genres (waterfall, Pareto, bump, waffle, quadrant), dashboards                      |
-| `references/diagrams-for-systems-and-code.md` | The verified Mermaid type catalog and syntax notes, C4/UML selection, dependency graphs, annotated code and diff pages                           |
-| `references/learning-and-study.md`            | Infographic page layouts, graphic organizers (Frayer, T-chart, concept maps), timelines, flashcards, cheat sheets                                |
-| `references/flows-hierarchies-networks.md`    | Sankey/alluvial, treemap/sunburst/icicle, dendrograms, force-directed graphs, heatmaps                                                           |
-| `references/interactive-and-simulation.md`    | Explorable-explanation discipline, p5 sketches, matter.js, Vue widgets, when interactive beats static                                            |
-| `references/specialist-and-scientific.md`     | Math pages, function plots, physics/force diagrams, schematics, maps, and the honest gaps                                                        |
-| `references/3d.md`                            | Real 3D with three.js: the import-map loading pattern, surfaces/vector fields, molecules, model viewers, gamedev/CG scenes, and when 2D beats 3D |
+| `canvas/artifact-template.md`             | The single-file HTML skeleton with every library tag ready to uncomment                                                                          |
+| `canvas/charts-and-data.md`               | Chart selection by intent, statistical marks, business chart genres (waterfall, Pareto, bump, waffle, quadrant), dashboards                      |
+| `canvas/diagrams-for-systems-and-code.md` | The verified Mermaid type catalog and syntax notes, C4/UML selection, dependency graphs, annotated code and diff pages                           |
+| `canvas/learning-and-study.md`            | Infographic page layouts, graphic organizers (Frayer, T-chart, concept maps), timelines, flashcards, cheat sheets                                |
+| `canvas/flows-hierarchies-networks.md`    | Sankey/alluvial, treemap/sunburst/icicle, dendrograms, force-directed graphs, heatmaps                                                           |
+| `canvas/interactive-and-simulation.md`    | Explorable-explanation discipline, p5 sketches, matter.js, Vue widgets, when interactive beats static                                            |
+| `canvas/specialist-and-scientific.md`     | Math pages, function plots, physics/force diagrams, schematics, maps, and the honest gaps                                                        |
+| `canvas/3d.md`                            | Real 3D with three.js: the import-map loading pattern, surfaces/vector fields, molecules, model viewers, gamedev/CG scenes, and when 2D beats 3D |
 
-### Combining libraries
+#### Combining libraries
 
 - Vega-Lite: include all three vega tags and call `vegaEmbed('#el', spec)`.
 - Observable Plot + D3: Plot renders into a div; D3 selects inside it for
@@ -410,14 +448,14 @@ skill's base directory):
   a KaTeX label layer over a 3D scene works; so does a Vue panel
   driving a three.js scene's uniforms.
 
-### Data in
+#### Data in
 
 Inline small datasets as JS consts. For bigger data or data shared across
 artifacts, write a sibling file (`data.json`) and `fetch('./data.json')` —
 the server serves the artifact's directory watch scope over the same
 origin, and a sibling change triggers reload like an artifact change does.
 
-### Styling
+#### Styling
 
 Link `/vendor/canvas.css` (the template does). Use its custom properties
 (`--jinn-bg`, `--jinn-fg`, `--jinn-accent`, `--jinn-space`, font stack) so
@@ -429,11 +467,11 @@ and with no attribute the page follows the OS. **Honouring a saved choice
 is not automatic**: the user's light/dark/system pick is stored in a
 `jinn-theme` cookie, and the page must read it before first paint and set
 the attribute. That is the four-line script in the skeleton and in
-`references/theme-toggle.md` Part A — copy it in and do not remove it.
+`canvas/theme-toggle.md` Part A — copy it in and do not remove it.
 Parts B–D of that reference add an optional in-page toggle button that
 *writes* the cookie; most pages do not need it.
 
 Only a `<canvas>`/WebGL page needs extra work: CSS repaints itself when
 the attribute changes, but painted bitmaps do not, so re-render on a
 `data-jinn-theme` mutation and on a `prefers-color-scheme` change (see
-`references/theme-toggle.md`).
+`canvas/theme-toggle.md`).
