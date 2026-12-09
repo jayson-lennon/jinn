@@ -25,8 +25,8 @@ and install path are in `extending-jinn.md`.
 Pairings worth knowing: `learning-tutor` asks you to think out loud;
 dictation (`<M-i>`) or long pasted answers feed the curriculum. The
 analysis prompts (`#diverge`, `#rank`) are `brainstorm`'s single-turn
-cousins. `coding-assistant` carries the coding workflow prompts
-(`#plan`, `#goal`) well.
+cousins. `coding-assistant` carries the coding workflow prompt
+(`#task`) well.
 
 ## Writing your own
 

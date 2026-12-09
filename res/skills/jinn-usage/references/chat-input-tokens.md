@@ -12,7 +12,7 @@ Templates are markdown files (with TOML frontmatter) loaded from
 `~/.config/jinn/prompts/` and the project's `.agents/prompts/` directories;
 when a name exists in both, the most-local file wins.
 
-- `#plan` might expand into your standard planning instructions.
+- A `#review` template might expand into your standard code-review instructions.
 - Browse the available templates in the popup as you type after `#`.
 - **Added a file? Refresh with `gcr` in normal mode**; it re-scans every
   project resource (prompt templates included), and the new template is

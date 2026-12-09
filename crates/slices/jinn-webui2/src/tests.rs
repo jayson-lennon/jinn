@@ -7915,7 +7915,7 @@ fn a_templates_scan_pushes_the_sessions_templates_to_every_page() {
     // templates in a known order.
     let h = harness();
     let (_id, mut inbox, _connection) = h.handle.register();
-    seed_prompts(&h, &[("plan", "plan it"), ("approve-plan", "judge it")]);
+    seed_prompts(&h, &[("task", "plan it"), ("gap-analysis", "judge it")]);
     let _ = drain(&mut inbox);
 
     // When a prompt scan lands for that session.
@@ -7929,7 +7929,7 @@ fn a_templates_scan_pushes_the_sessions_templates_to_every_page() {
     };
     assert_eq!(body.session_id, active_id(&h.state));
     let names: Vec<_> = body.templates.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["plan", "approve-plan"]);
+    assert_eq!(names, ["task", "gap-analysis"]);
 }
 
 #[rstest::rstest]
@@ -7938,7 +7938,7 @@ fn a_templates_scan_pushes_the_store_never_the_event() {
     // Given a session whose store holds one template.
     let h = harness();
     let (_id, mut inbox, _connection) = h.handle.register();
-    seed_prompts(&h, &[("plan", "plan it")]);
+    seed_prompts(&h, &[("task", "plan it")]);
     let _ = drain(&mut inbox);
 
     // When the event arrives carrying a template the store does not hold.
@@ -7961,7 +7961,7 @@ fn a_templates_scan_pushes_the_store_never_the_event() {
         unreachable!("one prompt-templates frame expected");
     };
     let names: Vec<_> = body.templates.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["plan"]);
+    assert_eq!(names, ["task"]);
 }
 
 #[rstest::rstest]
@@ -7992,7 +7992,7 @@ fn a_templates_scan_pushes_to_every_connected_page() {
     let h = harness();
     let (_a, mut inbox_a, _conn_a) = h.handle.register();
     let (_b, mut inbox_b, _conn_b) = h.handle.register();
-    seed_prompts(&h, &[("plan", "plan it")]);
+    seed_prompts(&h, &[("task", "plan it")]);
     let _ = drain(&mut inbox_a);
     let _ = drain(&mut inbox_b);
 
@@ -8009,7 +8009,7 @@ fn a_templates_scan_pushes_to_every_connected_page() {
 async fn snapshot_carries_the_active_sessions_prompt_templates() {
     // Given an active session whose store holds a template.
     let h = harness();
-    seed_prompts(&h, &[("plan", "Discuss and plan.")]);
+    seed_prompts(&h, &[("task", "Discuss and plan.")]);
     let (_id, _inbox, _connection) = h.handle.register();
 
     // When the page connects and is answered with a snapshot.
@@ -8028,7 +8028,7 @@ async fn snapshot_carries_the_active_sessions_prompt_templates() {
     let [template] = meta.prompt_templates.as_slice() else {
         unreachable!("one template expected");
     };
-    assert_eq!(template.name, "plan");
+    assert_eq!(template.name, "task");
     assert_eq!(template.description, "Discuss and plan.");
 }
 
@@ -8077,17 +8077,17 @@ async fn a_sent_hash_token_from_the_web_expands() {
         .expect("the active session is in memory")
         .set_discovered_prompt_templates(jinn_kernel::PromptTemplateStore::from_vec(vec![
             jinn_kernel::PromptTemplate {
-                name: "plan".to_owned(),
+                name: "task".to_owned(),
                 description: String::new(),
-                body: "PLAN_BODY_MARKER".to_owned(),
+                body: "TASK_BODY_MARKER".to_owned(),
             },
         ]));
 
-    // When the page sends `#plan` as its message.
+    // When the page sends `#task` as its message.
     say(
         &h,
         ClientMsg::Send {
-            text: "#plan".to_owned(),
+            text: "#task".to_owned(),
             images: Vec::new(),
         },
     )
@@ -8102,7 +8102,7 @@ async fn a_sent_hash_token_from_the_web_expands() {
         .get(&id)
         .expect("still in memory")
         .expand_entry(&mut entry);
-    assert_eq!(entry.prompt_text(), Some("PLAN_BODY_MARKER"));
+    assert_eq!(entry.prompt_text(), Some("TASK_BODY_MARKER"));
 }
 
 // The session status bar: the persona and the context figure, pushed on change

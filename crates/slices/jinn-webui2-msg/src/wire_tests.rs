@@ -1071,12 +1071,12 @@ fn prompt_templates_round_trips_with_its_session_and_templates() {
         session_id: session.clone(),
         templates: vec![
             PromptTemplateBody {
-                name: "plan".to_owned(),
-                description: "Discuss and plan software implementation.".to_owned(),
+                name: "task".to_owned(),
+                description: "Turn a goal into a task.".to_owned(),
             },
             PromptTemplateBody {
-                name: "approve-plan".to_owned(),
-                description: "Judge a plan.".to_owned(),
+                name: "gap-analysis".to_owned(),
+                description: "Check for gaps.".to_owned(),
             },
         ],
     });
@@ -1090,7 +1090,7 @@ fn prompt_templates_round_trips_with_its_session_and_templates() {
     };
     assert_eq!(body.session_id, session);
     let names: Vec<_> = body.templates.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["plan", "approve-plan"]);
+    assert_eq!(names, ["task", "gap-analysis"]);
 }
 
 #[rstest]

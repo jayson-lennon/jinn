@@ -275,7 +275,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) Skill scanning is triggered by session lifecycle events: created, cwd-changed, setup-completed, and manual `ScanSkills` commands.
 - (skills) Skill supplementals live in spec-standard scripts/, references/, and assets/ directories beside SKILL.md.
 - (skills) The `<available_skills>` block is the `skill` tool's guidance, rendered only when that tool is enabled, each entry carrying its absolute base_dir. BECAUSE: a list the model cannot act on is noise, and the tool toggle already decides whether it can.
-- (skills) A skill description is capped at 1,000 characters in the prompt, truncated at a sentence boundary. BECAUSE: a per-description cap is a format rule, while a shared budget would let one skill hide another.
+- (skills) A skill description is capped at 2,000 characters in the prompt, truncated at a sentence boundary. BECAUSE: a per-description cap is a format rule, while a shared budget would let one skill hide another.
 - (skills) The `skill` tool loads skill bodies by name from the discovered set, returning them or "already loaded" rather than reloading.
 - (skills) Session skill filter and tool filter share one mode-plus-glob filter type.
 - (skills) `skill` tool loads project-local skills from discovered file paths and refuses disabled or nonexistent skills.
@@ -1583,9 +1583,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) Session identity is a persisted origin enum with values user, fork, subagent, bot, and automated. BECAUSE: a script-spawned `/run` inside a session is neither user nor bot, needing its own kind.
 - (session) Session tree structure is linked via `parent_session`.
 - (session) `automated` sessions are provenance only: completion reports to the `/run` caller, not the parent session. BECAUSE: bots are the parent-interaction primitive and one-shot provider calls say nothing to sessions.
-- (prompts) `#plan` and `#goal` limit dialogue to seven one-sentence questions with one-sentence options, refusing an eighth. BECAUSE: Asking is cheap but answering is costly, while unbounded dialogues reach twenty derivable questions.
-- (prompts) `#plan` and `#goal` decide open questions at the cap, marking them `agent` in Decision Ledger. BECAUSE: the ledger separates user decisions from agent inferences, keeping cap decisions visible, not hidden assumptions.
-- (prompts) A record contradiction is raised in `#plan` and `#goal` regardless of the question budget. BECAUSE: the Record preamble makes a contradiction a stop condition, which outranks the budget.
 - (theme) The `[automated]` tag and its yellow are a theme key, `automated_fg`, beside `bot_fg` and `subagent_fg`. BECAUSE: A hard-coded yellow cannot be themed.
 - (theme) The TUI sidebar shows the color alone. BECAUSE: The TUI sidebar stays color-only by the rule that keeps bot and subagent rows clean.
 - (theme) The web UI list and both transcript surfaces show the tag in each kind's color. BECAUSE: The web UI list names every kind the same way.

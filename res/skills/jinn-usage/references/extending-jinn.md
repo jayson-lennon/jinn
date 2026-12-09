@@ -257,10 +257,9 @@ description = "Review the current change."
 Review the pending diff. Focus on correctness and clarity. ...
 ```
 
-jinn ships thirteen prompt templates (`plan`, `approve-plan`, `_handoff`
-among them), reconciled into place on launch. Type `#` in the input to see
-what's available, and `#foo#` to expand `foo` early for editing before
-sending.
+jinn ships prompt templates, reconciled into place on launch. Type `#` in
+the input to see what's available, and `#foo#` to expand `foo` early for
+editing before sending.
 
 ---
 

@@ -139,7 +139,7 @@ human reappears to QA the result, then lands the branch.
 
 Run it via the picker or a single message ("run the autodev workflow and
 add dark mode to the settings panel"). See `builtin-prompts.md` for how
-it compares against the `#goal` and `#plan` single-session workflows.
+it compares against the `#task` single-session workflow.
 
 ## Where to look next
 

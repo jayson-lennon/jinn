@@ -419,7 +419,7 @@ mod tests {
     #[rstest::rstest]
     #[case("themes/default.toml", Kind::Theme, "default.toml")]
     #[case("personas/general.md", Kind::Persona, "general.md")]
-    #[case("prompts/plan.md", Kind::Prompt, "plan.md")]
+    #[case("prompts/task.md", Kind::Prompt, "task.md")]
     #[case("smolvm/alpine.toml", Kind::Smolvm, "alpine.toml")]
     #[case(
         "system-templates/behavioral.j2",

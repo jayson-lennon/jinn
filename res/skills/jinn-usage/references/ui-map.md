@@ -195,8 +195,8 @@ fixed column drawn here, and the `#` button goes away.
 │              │                                        [⇲]   │ ← jump to end (bottom-right, when off the end)
 │              ├──────────────────────────────────────────────┤
 │              │ [chip: dot.png ✕]                            │ ← chips
-│              │ ┌ plan - Discuss and plan software ─────────┐│
-│              │ └ approve-plan - Generate a context-rich ──┘│ ← `#` prompt popup (above the composer, while the caret is in a `#` token)
+│              │ ┌ task - Turn a goal into a task an agent ──┐│
+│              │ └ gap-analysis - Check for gaps versus ────┘│ ← `#` prompt popup (above the composer, while the caret is in a `#` token)
 │              │ [Message jinn…      ] [+]        [Send]      │ ← composer
 │              │ [Message jinn…      ] [+]     [Q] [Cancel]   │
 └──────────────┴──────────────────────────────────────────────┘
