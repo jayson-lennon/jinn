@@ -83,9 +83,10 @@ impl BusMessage for SetEndpointDefault {}
 /// Route one session through a chosen OpenRouter endpoint.
 ///
 /// This is the session's own route — the override dispatch prefers over the
-/// model's seed for every turn the session runs. `None` clears the override,
-/// so the session follows the model's seed again. The provider actor applies
-/// it to the named session by id and persists it.
+/// model's seed, for as long as the session is on the model the route was
+/// chosen on. `None` clears the override, so the session follows each
+/// model's seed again. The provider actor applies it to the named session by
+/// id, for the model that session is on, and persists it.
 ///
 /// The model market publishes this *after* the [`ProviderSwitch`] it sends
 /// for the same key: the switch is asynchronous, and a route written before

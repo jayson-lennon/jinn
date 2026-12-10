@@ -107,6 +107,11 @@ prefix-cache hits, and you can set that at either of two scopes:
 - **The session's route** — this conversation's choice, which wins over the
   seed for this session only.
 
+A session's route belongs to the model it was chosen on. Switch the session
+to another model and it follows that model's seed, as though it had never
+chosen; switch back and the route is in effect again. A session holds one
+route: choosing one on a second model replaces the first.
+
 On the "Default (auto-route)" row, `<enter>` clears the session's route so it
 follows the seed again, and `<c-enter>` clears both.
 

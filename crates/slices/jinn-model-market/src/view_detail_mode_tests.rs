@@ -135,6 +135,81 @@ fn cell_col_of(buffer: &Buffer, y: u16, width: u16, needle: &str) -> Option<u16>
         .map(|idx| idx as u16)
 }
 
+/// The circle marker that marks a row as the session's route.
+const ROUTE_MARKER: &str = "\u{25cf}";
+
+/// A rendered frame of the detail page for `detail_model`, with the session
+/// on `session_model` sending its own route `route` when the two models
+/// agree. The page lists one upstream whose tag is the route's own, so a
+/// marker that ignores which model the route belongs to would land on it.
+fn detail_frame_route_page(detail_model: &str, session_model: &str, route: &str) -> Buffer {
+    let harness = Harness::new();
+    harness.ui.update(|s| {
+        s.enter_detail(detail_model.to_owned());
+        s.session_model = Some(session_model.to_owned());
+        s.session_endpoint = Some(route.to_owned());
+    });
+    harness.data.update(|d| {
+        d.rows = vec![
+            listed_row("openrouter/a/model-a"),
+            listed_row("openrouter/b/model-b"),
+        ];
+        d.detail = Some(detail_for(
+            detail_model,
+            vec![MarketEndpointRow {
+                tag: route.to_owned(),
+                ..full_endpoint()
+            }],
+        ));
+    });
+    let popup = ratatui::layout::Rect::new(5, 2, 130, 16);
+    harness.render(popup, 140, 100)
+}
+
+/// Whether the endpoint row showing `name` carries the route marker.
+fn endpoint_row_marks_the_route(buffer: &Buffer, name: &str) -> bool {
+    (0..buffer.area.height).any(|y| {
+        let row = row_text(buffer, y, buffer.area.width);
+        row.contains(name) && row.contains(ROUTE_MARKER)
+    })
+}
+
+#[rstest::rstest]
+fn the_sessions_route_is_marked_on_its_own_models_page() {
+    // Given a session on model A routed through Azure, viewing A's page.
+    let buffer = detail_frame_route_page(
+        "openrouter/a/model-a",
+        "openrouter/a/model-a",
+        "azure/us-east",
+    );
+
+    // When the endpoint rows render.
+    // Then the row it routes through carries the route marker.
+    assert!(
+        endpoint_row_marks_the_route(&buffer, "Azure"),
+        "the session's own route is marked on its model's page"
+    );
+}
+
+#[rstest::rstest]
+fn the_sessions_route_is_not_marked_on_another_models_page() {
+    // Given the same session viewing model B's page, where an upstream
+    // happens to carry the same tag as A's route.
+    let buffer = detail_frame_route_page(
+        "openrouter/b/model-b",
+        "openrouter/a/model-a",
+        "azure/us-east",
+    );
+
+    // When the endpoint rows render.
+    // Then no endpoint row carries the route marker: on B the session
+    // follows B's seed, whatever the tag reads.
+    assert!(
+        !endpoint_row_marks_the_route(&buffer, "Azure"),
+        "a route chosen on model A must not be marked as the route on B's page"
+    );
+}
+
 #[rstest::rstest]
 fn detail_mode_renders_the_eight_column_headers() {
     // Given detail mode with its detail landed.

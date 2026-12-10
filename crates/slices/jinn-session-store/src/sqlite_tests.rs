@@ -4128,6 +4128,79 @@ async fn bare_system_prompt_survives_the_sqlite_column() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn the_routes_model_survives_the_sqlite_column() {
+    // Given a session saved on a model, with a route chosen on another.
+    let dir = jinn_testutil::tempdir();
+    let store = SqliteSessionStore::new_in(&dir.path).await.expect("store");
+    let session_id = SessionId::new();
+    let session = {
+        let mut session = ChatSessionState::new();
+        session.set_session_id(session_id.clone());
+        session.mark_interacted();
+        session.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+        session.set_endpoint_override(Some("foo".to_owned()));
+        session.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+        session.push_entry(ChatEntry::user("hi"));
+        session
+    };
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When reading the raw metadata blob and reloading through the store.
+    let json = raw_metadata_json(&dir, &session_id);
+    let reloaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+
+    // Then the owning model is a real key in the blob, and comes back with the tag.
+    assert_eq!(
+        json["endpoint_override_model"],
+        serde_json::Value::String("openrouter/b/model-b".to_owned())
+    );
+    assert_eq!(
+        reloaded.metadata.endpoint_override_model.as_deref(),
+        Some("openrouter/b/model-b")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_blob_without_the_routes_model_loads_and_treats_the_route_as_the_sessions() {
+    // Given a saved row stripped back to the on-disk shape every row written
+    // before routes remembered their model has: a tag, no owning model.
+    let (dir, session_id, store) = saved_session_with_storage_fields().await;
+    {
+        let conn = rusqlite::Connection::open(dir.path.join("sessions.db").expect("db path"))
+            .expect("open sessions.db");
+        conn.execute(
+            "UPDATE sessions SET metadata = json_remove(metadata, '$.endpoint_override_model') WHERE id = ?1",
+            [session_id.to_string()],
+        )
+        .expect("strip the key");
+    }
+
+    // When loading it and restoring a live session.
+    let reloaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let stored_tag = reloaded.metadata.endpoint_override.clone();
+    let live = reloaded.restore_live();
+
+    // Then the tag is kept and belongs to the session's own model, so it is
+    // in effect there with no migration.
+    assert_eq!(stored_tag.as_deref(), Some("anthropic"));
+    assert_eq!(
+        live.endpoint_override(),
+        Some("anthropic"),
+        "a pre-change route applies on the session's model"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn endpoint_override_survives_the_sqlite_column() {
     // Given a session saved with an endpoint override.
     let (dir, session_id, store) = saved_session_with_storage_fields().await;

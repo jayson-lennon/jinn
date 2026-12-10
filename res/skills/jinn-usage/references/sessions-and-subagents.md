@@ -131,8 +131,8 @@ Ask the agent to "spawn a subagent for X"; it calls the `spawn_subagent`
 tool, which creates a **regular session** linked as a child:
 
 - **Fresh history.** It inherits your model, cwd, tools, skills, and MCP
-  servers. It starts with an **empty task list** of its own: put the
-  whole assignment in the prompt.
+  servers, and your endpoint route when it runs your model. It starts with
+  an **empty task list** of its own: put the whole assignment in the prompt.
 - **Give it the context it needs.** The parent's history stays in the
   parent; everything the child knows arrives in its prompt.
 - **The parent blocks.** The `spawn_subagent` tool call waits until the

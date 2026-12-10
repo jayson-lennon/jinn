@@ -1358,6 +1358,63 @@ model = "openrouter/anthropic/claude-sonnet-4-20250514"
     }
 
     #[rstest::rstest]
+    fn save_config_reseeding_one_model_leaves_its_provider_siblings_rows_intact() {
+        // Given a providers.toml shaped like a real one: several models
+        // under one OpenRouter block, each already seeded with its own
+        // tag, plus a second, unrelated provider block.
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("providers.toml")
+            .expect("temp root joins a bare name");
+        let original = r#"
+[[endpoint_defaults]]
+model = "openrouter/a/model-a"
+tag = "bar"
+
+[[endpoint_defaults]]
+model = "openrouter/b/model-b"
+tag = "foo"
+
+[providers.openrouter]
+backend = "openrouter"
+models = ["a/model-a", "b/model-b"]
+requires_key = true
+
+[providers.ollama]
+backend = "ollama"
+models = ["llama3"]
+requires_key = false
+"#;
+        std::fs::write(&path, original).expect("write the starting file");
+
+        // When the seed for model B alone is changed.
+        let mut config: ProvidersConfig = toml::from_str(original).expect("parse");
+        {
+            let row = config
+                .endpoint_defaults
+                .iter_mut()
+                .find(|row| row.model == "openrouter/b/model-b")
+                .expect("B's row");
+            row.tag = "baz".to_owned();
+        }
+        save_config_to(&config, &path).expect("save");
+
+        // Then model A's row is the one it started with.
+        let after = std::fs::read_to_string(&path).expect("read back");
+        let reloaded: ProvidersConfig = toml::from_str(&after).expect("re-parse");
+        let a = reloaded
+            .endpoint_defaults
+            .iter()
+            .find(|row| row.model == "openrouter/a/model-a");
+        assert_eq!(
+            a.map(|row| row.tag.as_str()),
+            Some("bar"),
+            "saving B's seed rewrote A's row\n{after}"
+        );
+    }
+
+    #[rstest::rstest]
     fn save_config_changing_one_endpoint_default_preserves_the_other_rows_comments() {
         // Given a providers.toml whose endpoint rows each carry a comment.
         let original = r#"[providers.openrouter]

@@ -366,6 +366,30 @@ mod tests {
     }
 
     #[rstest::rstest]
+    fn a_bot_created_on_another_model_carries_no_endpoint_route() {
+        // Given a parent that chose a route on its own model, and an entry
+        // that configures a different one.
+        let mut parent = ChatSessionState::new();
+        parent.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+        parent.set_endpoint_override(Some("foo".to_owned()));
+        let entry = BotEntryConfig {
+            model: Some(ModelSelection::Single("openrouter/b/model-b".to_owned())),
+            ..entry_with(None, None)
+        };
+
+        // When a bot is created from that entry under the parent.
+        let bot = build(&entry, &parent);
+
+        // Then the bot runs the entry's model and sends no route: the
+        // parent's was chosen for another model.
+        assert_eq!(
+            bot.model_selection(),
+            &ModelSelection::Single("openrouter/b/model-b".to_owned())
+        );
+        assert_eq!(bot.endpoint_override(), None);
+    }
+
+    #[rstest::rstest]
     fn a_created_bot_inherits_the_parents_untouched_fields() {
         // Given a parent on a specific model.
         let mut parent = ChatSessionState::new();

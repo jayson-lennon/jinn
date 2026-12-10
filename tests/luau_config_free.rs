@@ -11,6 +11,8 @@
 //! - `jinn luau check` accepts a valid script (exit 0) and rejects a
 //!   broken one with a line-positioned diagnostic (exit non-zero).
 //! - `jinn luau --eval` evaluates one expression and prints its result.
+//! - The shipped `load-jinn-usage` hook script makes no decision call once
+//!   the session already holds the skill.
 //!
 //! The `XDG_*` variables stay set for Linux parity, mirroring
 //! `tests/install_cli.rs`: `dirs` reads them there and `JINN_PATHS_ROOT`
@@ -272,4 +274,140 @@ fn a_runaway_loop_dies_at_the_timeout_with_the_gnu_code() {
         String::from_utf8_lossy(&output.stderr)
     );
     drop(guard);
+}
+
+// ---------------------------------------------------------------------------
+// The shipped hook script
+// ---------------------------------------------------------------------------
+
+/// The shipped `load-jinn-usage.luau`, as a path the real binary can run.
+/// The script is compiled into the binary too, but `jinn luau run` takes a
+/// file, and the source tree's copy is the one under test.
+fn shipped_hook_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("res/hooks/load-jinn-usage.luau")
+}
+
+/// One JSON array of strings.
+fn json_strings(names: &[&str]) -> String {
+    let items: Vec<String> = names
+        .iter()
+        .map(|name| serde_json::to_string(name).expect("a string serializes"))
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+/// The input jinn writes to a `user_prompt_submit` child's stdin: every
+/// field present, `jinn-usage` enabled, and `loaded` already in the session.
+fn hook_input(prompt: &str, loaded: &[&str]) -> String {
+    format!(
+        concat!(
+            "{{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":{prompt},",
+            "\"session_id\":\"\",\"cwd\":\"/nowhere\",",
+            "\"skills\":[{{\"name\":\"jinn-usage\",\"description\":\"The manual.\"}}],",
+            "\"enabled_skills\":[\"jinn-usage\"],\"loaded_skills\":{loaded},",
+            "\"tools\":[],\"enabled_tools\":[],\"mcp_servers\":[],\"enabled_mcp_servers\":[]}}"
+        ),
+        prompt = serde_json::to_string(prompt).expect("a string serializes"),
+        loaded = json_strings(loaded),
+    )
+}
+
+/// Runs the shipped hook through the real binary with `input` on its stdin
+/// and `JINN_PORT` pointed at the mock, so a decision call lands there.
+fn run_shipped_hook(work: &std::path::Path, input: &str, port: u16) -> std::process::Output {
+    use std::io::Write as _;
+
+    let mut command = std::process::Command::new(jinn_bin());
+    command
+        .env("JINN_PATHS_ROOT", work)
+        .env("XDG_CONFIG_HOME", work)
+        .env("XDG_DATA_HOME", work)
+        .env("JINN_PORT", port.to_string())
+        .current_dir(work)
+        .args(["luau", "run"])
+        .arg(shipped_hook_path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("spawn jinn");
+    child
+        .stdin
+        .take()
+        .expect("a piped stdin")
+        .write_all(input.as_bytes())
+        .expect("write the hook's input");
+    child.wait_with_output().expect("the hook exits")
+}
+
+/// A project copy of the `jinn-usage` skill under `work`, where the hook's
+/// walk finds it first: without a skill file the hook exits before it would
+/// ask anything, and reading the real home directory would tie the test to
+/// the machine it runs on.
+fn seed_skill_file(work: &std::path::Path) {
+    let dir = work.join(".agents/skills/jinn-usage");
+    std::fs::create_dir_all(&dir).expect("create the skill dir");
+    std::fs::write(dir.join("SKILL.md"), "---\nname: jinn-usage\n---\nbody\n")
+        .expect("write the skill file");
+}
+
+/// A `/decide` endpoint answering `noul` with high confidence, expected
+/// `hits` times: a session that already holds the skill must never reach
+/// it, so the first test passes `0`.
+async fn confident_decide(server: &mut mockito::Server, hits: usize) -> mockito::Mock {
+    server
+        .mock("POST", "/decide")
+        .with_status(200)
+        .with_body(r#"{"answers":{"needs_skill":{"type":"noul","noul":0.99}}}"#)
+        .expect(hits)
+        .create_async()
+        .await
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_shipped_hook_makes_no_decision_call_once_the_skill_is_loaded() {
+    // Given a session that already holds `jinn-usage`, a prompt that
+    // matches the term list, and a `/decide` that must never be asked.
+    let mut server = mockito::Server::new_async().await;
+    let decide = confident_decide(&mut server, 0).await;
+    let (_guard, work) = work_dir();
+    seed_skill_file(work.as_path());
+    let input = hook_input("what is the jinn keybind for the picker", &["jinn-usage"]);
+
+    // When the shipped hook runs over that input.
+    let output = run_shipped_hook(work.as_path(), &input, server.socket_address().port());
+
+    // Then it exits 0, prints nothing, and `/decide` was not called.
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "stdout: {:?}", output.stdout);
+    decide.assert_async().await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_shipped_hook_still_asks_and_loads_when_the_skill_is_not_loaded() {
+    // Given a session that does not hold the skill, a matching prompt, and
+    // a `/decide` expected exactly once.
+    let mut server = mockito::Server::new_async().await;
+    let decide = confident_decide(&mut server, 1).await;
+    let (_guard, work) = work_dir();
+    seed_skill_file(work.as_path());
+    let input = hook_input("what is the jinn keybind for the picker", &[]);
+
+    // When the shipped hook runs over that input.
+    let output = run_shipped_hook(work.as_path(), &input, server.socket_address().port());
+
+    // Then it asks once, and replies with the skill to load.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("load_skills"),
+        "stdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    decide.assert_async().await;
 }

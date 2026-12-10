@@ -125,6 +125,11 @@ pub struct SessionSnapshotMetadata {
     /// blob, so a reloaded session routes the same way.
     #[serde(default)]
     pub endpoint_override: Option<String>,
+    /// The model [`Self::endpoint_override`] was chosen on. Omitted when
+    /// absent, so a blob written before routes remembered their model reads
+    /// back unchanged: its tag then belongs to [`Self::profile`]'s model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_override_model: Option<String>,
     /// The decision model this session's `decide` calls use when the call
     /// names none; `None` is the seed. Absent in older blobs.
     #[serde(default)]
@@ -190,6 +195,7 @@ impl From<&SessionCore> for SessionSnapshotMetadata {
             in_library: core.storage.in_library,
             bare_system_prompt: core.storage.bare_system_prompt,
             endpoint_override: core.storage.endpoint_override.clone(),
+            endpoint_override_model: core.storage.endpoint_override_model.clone(),
             decision_model_override: core.storage.decision_model_override.clone(),
             behavior: core.bot.behavior,
             prep_mode: core.bot.prep_mode,
@@ -233,6 +239,17 @@ impl From<SessionSnapshotMetadata> for SessionCore {
         core.storage.in_library = metadata.in_library;
         core.storage.bare_system_prompt = metadata.bare_system_prompt;
         core.storage.endpoint_override = metadata.endpoint_override;
+        // A tag saved before routes remembered their model belongs to the
+        // session's own, decided here once so the next save records it. An
+        // alloy names no single model to own it: the tag is kept as loaded
+        // and is in effect on no model.
+        core.storage.endpoint_override_model = metadata.endpoint_override_model.or_else(|| {
+            core.integrations
+                .profile
+                .model
+                .as_single()
+                .map(ToOwned::to_owned)
+        });
         core.storage.decision_model_override = metadata.decision_model_override;
         core.bot.behavior = metadata.behavior;
         core.bot.prep_mode = metadata.prep_mode;

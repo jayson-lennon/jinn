@@ -6,11 +6,10 @@ impl ChatSessionState {
     /// Set the model selection for this session.
     ///
     /// A routing seed is a per-model value in `providers.toml`, so
-    /// switching models switches which seed applies by construction. A
-    /// session-level [`endpoint_override`](Self::endpoint_override) is
-    /// carried across the switch unchanged: a `/run` sets one for the one
-    /// model it runs, and a surface that lets a user switch models with an
-    /// override in place must clear or re-validate it itself.
+    /// switching models switches which seed applies by construction. The
+    /// session's own route is held for the model it was chosen on:
+    /// [`endpoint_override`](Self::endpoint_override) reads `None` on any
+    /// other model, and reads the tag again once the session returns.
     pub fn set_model(&mut self, model: ModelSelection) {
         self.core.integrations.profile.model = model;
     }
