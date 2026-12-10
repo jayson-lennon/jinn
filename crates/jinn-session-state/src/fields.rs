@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use jiff::Timestamp;
 use jinn_bot_msg::{BotBehavior, BotModelSetting, BotReport, BotTrigger, default_seed_template};
+use jinn_core_types::model_selection::ModelSelection;
 use jinn_core_types::{ChatHistory, SessionId};
 use jinn_session_lifecycle_msg::LifecycleScriptState;
 use jinn_session_msg::SessionOrigin;
@@ -284,6 +285,54 @@ pub struct SessionIntegrationFields {
     pub enabled_mcp_servers: BTreeSet<String>,
 }
 
+/// One session's own choice of OpenRouter routing endpoint, named with the
+/// model it was chosen on.
+///
+/// A routing tag means nothing on its own: the same tag names an upstream of
+/// one model and may not serve another, so a route belongs to the model it
+/// was chosen on. A session holds at most one, and it is in effect only
+/// while the session is on that model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointRoute {
+    /// The OpenRouter routing slug sent as `provider.order[0]`.
+    tag: String,
+    /// The `{provider}/{model}` id the route was chosen on.
+    model: String,
+}
+
+impl EndpointRoute {
+    /// A route through `tag`, chosen on the single model `selection` names.
+    ///
+    /// `None` when `selection` is an alloy: a route serves one model, and an
+    /// alloy names none.
+    #[must_use]
+    pub fn for_model(tag: String, selection: &ModelSelection) -> Option<Self> {
+        Some(Self {
+            tag,
+            model: selection.as_single()?.to_owned(),
+        })
+    }
+
+    /// The routing tag, as a request sends it upstream.
+    #[must_use]
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// The model the route was chosen on.
+    #[must_use]
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// Whether the route is in effect on `selection`: a single model, and
+    /// the one it was chosen on.
+    #[must_use]
+    pub fn serves(&self, selection: &ModelSelection) -> bool {
+        selection.as_single() == Some(self.model.as_str())
+    }
+}
+
 /// Loaded/archived state, library membership, and persistence policy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionStorageFields {
@@ -308,12 +357,19 @@ pub struct SessionStorageFields {
     /// session sets it.
     #[serde(default)]
     pub bare_system_prompt: bool,
-    /// The routing tag this session sends every turn through, when the
-    /// caller asked for one. `None` means the model's seeded endpoint.
-    /// Persisted with the session, so a reloaded session routes the same
-    /// way it was built to.
+    /// The routing tag this session sends every turn through while it is
+    /// on the model the route was chosen on. `None` means every model
+    /// follows its own seeded endpoint.
     #[serde(default)]
     pub endpoint_override: Option<String>,
+    /// The model [`Self::endpoint_override`] was chosen on. Persisted beside
+    /// the tag, so a route held through a model switch is still held for the
+    /// right model after a reload.
+    ///
+    /// A tag with no model beside it was saved before routes remembered
+    /// their model: it belongs to the session's own model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_override_model: Option<String>,
     /// The decision model this session's `decide` calls use when the call
     /// names none, when the session has one of its own. `None` means the
     /// seed decides. Persisted with the session, so a reloaded session
@@ -330,8 +386,32 @@ impl Default for SessionStorageFields {
             persist: true,
             bare_system_prompt: false,
             endpoint_override: None,
+            endpoint_override_model: None,
             decision_model_override: None,
         }
+    }
+}
+
+impl SessionStorageFields {
+    /// The routing tag held here, when `model` is the one it was chosen on.
+    ///
+    /// `None` when no tag is held, and on every other model. A tag held with
+    /// no model was read from a blob written before routes remembered their
+    /// model, on a session that names no single model to own it; it is in
+    /// effect on none.
+    #[must_use]
+    pub fn endpoint_override_on(&self, model: &ModelSelection) -> Option<&str> {
+        if model.as_single() == self.endpoint_override_model.as_deref() {
+            self.endpoint_override.as_deref()
+        } else {
+            None
+        }
+    }
+
+    /// Stores `route` as the route held here, replacing any it held.
+    pub fn set_endpoint_route(&mut self, route: Option<EndpointRoute>) {
+        self.endpoint_override_model = route.as_ref().map(|route| route.model().to_owned());
+        self.endpoint_override = route.map(|route| route.tag().to_owned());
     }
 }
 

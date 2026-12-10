@@ -850,6 +850,48 @@ async fn spawn_subagent_child_carries_the_parents_endpoint_route() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn spawn_subagent_child_on_its_own_model_carries_no_endpoint_route() {
+    // Given a parent session on one OpenRouter model, routed through its own
+    // endpoint.
+    const PARENT_MODEL: &str = "openrouter/anthropic/claude-sonnet-4";
+    let harness = TestHarness::new().await;
+    let dir = jinn_testutil::tempdir();
+    let (state, parent_id) = parent_fixture(&dir.path);
+    {
+        let mut w = state.write();
+        let parent = w.session.get_mut(&parent_id).expect("parent seeded");
+        parent.set_model(ModelSelection::Single(PARENT_MODEL.to_owned()));
+        parent.set_endpoint_override(Some("azure/us-east".to_owned()));
+    }
+    let ctx =
+        spawn_subagent_ctx_with_resolver(&harness, &state, parent_id.clone(), &dir.path).await;
+    let created_rec = harness.spawn_recorder::<SessionCreated>().await;
+
+    // When executing a spawn_subagent call that names another model.
+    let pending = tokio::spawn(execute(
+        spawn_subagent_call(r#"{"prompt": "Explore.", "model": "ollama/llama3"}"#),
+        ctx,
+    ));
+    let created = await_recorded(&created_rec, 1, AWAIT_TIMEOUT).await;
+    let child_id = created[0].session_id.clone();
+    settle_child_discovery(&harness.bus(), &child_id, &parent_servers()).await;
+    finish_child_like_session_actor(&harness.bus(), &state, &child_id, "Done.").await;
+    let result = pending.await.expect("task join");
+    assert!(result.success, "expected success; got: {}", result.content);
+
+    // Then the child is on the model it was given and carries no route: the
+    // parent's was chosen for a different model.
+    let snapshot = state.read();
+    let child = snapshot.session.get(&child_id).expect("child present");
+    assert_eq!(
+        child.profile().model,
+        ModelSelection::Single("ollama/llama3".to_owned())
+    );
+    assert_eq!(child.endpoint_override(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn spawn_subagent_child_carries_the_parents_decision_model() {
     // Given a parent session with its own decision model override.
     let harness = TestHarness::new().await;

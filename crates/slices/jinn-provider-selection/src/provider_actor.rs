@@ -2325,11 +2325,14 @@ mod session_endpoint_tests {
     use std::sync::Arc;
 
     use jinn_core_types::SessionId;
+    use jinn_core_types::model_selection::ModelSelection;
     use jinn_kernel::AppState;
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_kernel::common::state::State;
     use jinn_provider_config::{InMemoryConfigStorage, ProviderRegistry};
-    use jinn_provider_selection_msg::{ProviderCell, SetSessionEndpoint, provider_state_slot};
+    use jinn_provider_selection_msg::{
+        ProviderCell, ProviderSwitch, SetSessionEndpoint, provider_state_slot,
+    };
     use jinn_testutil::bus_harness::TestHarness;
     use trouper::actor::ActorPath;
 
@@ -2418,6 +2421,105 @@ mod session_endpoint_tests {
                 .get(id)
                 .and_then(|session| session.endpoint_override().map(str::to_owned))
         })
+    }
+
+    /// Tells the actor to switch a session's model and waits for it to drain.
+    async fn tell_switch(deps: &jinn_kernel::common::actor_deps::ActorDeps, msg: ProviderSwitch) {
+        deps.services
+            .trouper_system
+            .tell(ActorPath::new(PROVIDER_ACTOR_PATH), msg)
+            .await
+            .expect("command delivers");
+        jinn_testutil::wait::await_inbox_drained(
+            &deps.services.trouper_system,
+            &ActorPath::new(PROVIDER_ACTOR_PATH),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+    }
+
+    const MODEL_A: &str = "openrouter/a/model-a";
+    const MODEL_B: &str = "openrouter/b/model-b";
+
+    /// The sequence a model market confirm publishes, message for message:
+    /// the switch to `model`, then the route `tag`.
+    async fn switch_then_route(
+        deps: &jinn_kernel::common::actor_deps::ActorDeps,
+        id: &SessionId,
+        model: &str,
+        tag: &str,
+    ) {
+        tell_switch(
+            deps,
+            ProviderSwitch {
+                session_id: id.clone(),
+                provider_id: ModelSelection::Single(model.to_owned()),
+            },
+        )
+        .await;
+        tell(
+            deps,
+            SetSessionEndpoint {
+                session_id: id.clone(),
+                tag: Some(tag.to_owned()),
+            },
+        )
+        .await;
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_route_set_through_the_actor_stays_with_the_model_it_was_set_on() {
+        // Given a session switched to model B and routed through foo, then
+        // switched to model A with the picker's plain confirm.
+        let id = SessionId::new();
+        let (_harness, state, deps) = ctx_with_sessions(std::slice::from_ref(&id)).await;
+        switch_then_route(&deps, &id, MODEL_B, "foo").await;
+        assert_eq!(route_of(&state, &id).as_deref(), Some("foo"));
+        tell_switch(
+            &deps,
+            ProviderSwitch {
+                session_id: id.clone(),
+                provider_id: ModelSelection::Single(MODEL_A.to_owned()),
+            },
+        )
+        .await;
+
+        // When the session's route is read on model A.
+        let on_a = route_of(&state, &id);
+
+        // Then it carries none: foo was chosen for B, so A follows its seed.
+        assert_eq!(on_a, None);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_route_set_through_the_actor_is_sent_again_when_the_session_returns() {
+        // Given a session routed through foo on model B, then switched to A.
+        let id = SessionId::new();
+        let (_harness, state, deps) = ctx_with_sessions(std::slice::from_ref(&id)).await;
+        switch_then_route(&deps, &id, MODEL_B, "foo").await;
+        tell_switch(
+            &deps,
+            ProviderSwitch {
+                session_id: id.clone(),
+                provider_id: ModelSelection::Single(MODEL_A.to_owned()),
+            },
+        )
+        .await;
+
+        // When the session switches back to model B.
+        tell_switch(
+            &deps,
+            ProviderSwitch {
+                session_id: id.clone(),
+                provider_id: ModelSelection::Single(MODEL_B.to_owned()),
+            },
+        )
+        .await;
+
+        // Then its route is foo again.
+        assert_eq!(route_of(&state, &id).as_deref(), Some("foo"));
     }
 
     #[rstest::rstest]

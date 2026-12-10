@@ -46,7 +46,7 @@ use jinn_session_lifecycle_msg::LifecycleScriptState;
 use jinn_session_msg::SessionOrigin;
 
 use crate::core::SessionCore;
-use crate::fields::{LifecycleArgs, SessionProfile};
+use crate::fields::{EndpointRoute, LifecycleArgs, SessionProfile};
 use crate::runtime::SessionUi;
 use crate::steering_buffer::SteeringBuffer;
 
@@ -225,6 +225,10 @@ impl ChatSessionState {
                 .storage
                 .endpoint_override
                 .clone_from(&parent.core.storage.endpoint_override);
+            bot_core
+                .storage
+                .endpoint_override_model
+                .clone_from(&parent.core.storage.endpoint_override_model);
             bot_core
                 .storage
                 .decision_model_override

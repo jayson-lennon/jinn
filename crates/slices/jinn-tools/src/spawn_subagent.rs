@@ -254,7 +254,12 @@ fn build_child(
     // spawned from a session that picked its own endpoint or decision model
     // runs on the same ones, and a parent following the seed leaves the child
     // following it too.
-    child.set_endpoint_override(parent.endpoint_override().map(ToOwned::to_owned));
+    //
+    // The route is copied with the model it was chosen on, so it is in effect
+    // on the child only when the child runs that model. A child spawned with
+    // a `model` of its own follows that model's seed: the route was never
+    // chosen for it.
+    child.set_endpoint_route(parent.held_endpoint_route());
     child.set_decision_model_override(parent.decision_model_override().map(ToOwned::to_owned));
     child.set_cwd(parent.cwd().clone());
     // Subagents inherit the parent's project association (stamped at the

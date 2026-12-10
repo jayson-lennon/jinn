@@ -50,6 +50,7 @@ use marked_path::MarkedPathAccess as _;
 
 /// The model the endpoint-pin tests configure, as a full provider id.
 const PINNED_MODEL: &str = "openrouter/anthropic/claude-sonnet-4";
+const OTHER_MODEL: &str = "openrouter/openai/gpt-oss-120b";
 
 async fn create_actor() -> (QueueActor, State, BusAudit) {
     let (bus, audit) = jinn_kernel::BusService::new_recording();
@@ -1349,7 +1350,10 @@ async fn services_pinning(model: &str, tag: Option<&str>) -> Services {
             ProviderEntry {
                 model_info: Vec::new(),
                 backend: "openrouter".to_owned(),
-                models: vec!["anthropic/claude-sonnet-4".to_owned()],
+                models: vec![
+                    "anthropic/claude-sonnet-4".to_owned(),
+                    "openai/gpt-oss-120b".to_owned(),
+                ],
                 base_url: None,
                 api_key_env: None,
                 requires_key: false,
@@ -1462,6 +1466,70 @@ async fn dispatch_auto_routes_a_model_with_no_pinned_endpoint() {
     assert!(
         sends.first().expect("one send").endpoint_tag.is_none(),
         "a model with no [[endpoint_defaults]] row must auto-route"
+    );
+}
+
+/// A session on `OTHER_MODEL` that chose the route `tag` while it was on
+/// `PINNED_MODEL`, as a model picker's confirm leaves it.
+async fn routed_then_switched(tag: &str) -> (QueueActor, State, SessionId, BusAudit) {
+    let (actor, state, sid, audit) =
+        actor_on(services_pinning(PINNED_MODEL, None).await, PINNED_MODEL);
+    {
+        let mut state = state.write();
+        let session = state.session.get_mut(&sid).expect("session");
+        session.set_endpoint_override(Some(tag.to_owned()));
+        session.set_model(jinn_core_types::model_selection::ModelSelection::Single(
+            OTHER_MODEL.to_owned(),
+        ));
+    }
+    (actor, state, sid, audit)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_route_chosen_on_another_model_is_not_sent_on_this_one() {
+    // Given a registry seeding neither model, and a session that chose a
+    // route on model A before switching to model B.
+    let (actor, _state, sid, audit) = routed_then_switched("foo").await;
+
+    // When B's turn is dispatched.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the request names no routing tag: B follows its own seed, which
+    // is auto-route here, and A's route stays A's.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert!(
+        sends.first().expect("one send").endpoint_tag.is_none(),
+        "a route chosen on another model must not be sent"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_route_is_sent_again_once_the_session_returns_to_its_model() {
+    // Given a session that chose a route on model A and switched to model B.
+    let (actor, state, sid, audit) = routed_then_switched("foo").await;
+
+    // When it switches back to A and A's turn is dispatched.
+    state
+        .write()
+        .session
+        .get_mut(&sid)
+        .expect("session")
+        .set_model(jinn_core_types::model_selection::ModelSelection::Single(
+            PINNED_MODEL.to_owned(),
+        ));
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the request carries the route chosen for A, with no seed involved.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert_eq!(
+        sends.first().expect("one send").endpoint_tag.as_deref(),
+        Some("foo")
     );
 }
 
