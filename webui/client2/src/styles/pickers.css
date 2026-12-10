@@ -100,12 +100,23 @@
 .profile-rows .profile-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* The filter and the save square share one row: the box takes the width
    and the square sits to its right, where the skills rows put theirs. */
-.profile-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.profile-head .modal-filter { flex: 1; min-width: 0; margin-bottom: 0; }
+/* The filter box and the save square share one height, so they line up
+   exactly. It is the filter box's own: at the page's 16px it is 40px — a
+   `normal` line of about 22px, the box's 8px padding, and its 1px border,
+   top and bottom. The box is held at it and the square takes it as both
+   its width and its height.
+   The shell renders the head as `.modal-head` (the row the model picker's
+   Refresh button shares), so the height is set there, reached only through
+   a head that holds a save square. An `aspect-ratio` cannot do this on a
+   flex item: it derives the height from the width, never the width from a
+   stretched height. */
+.modal-head:has(.profile-save) { --profile-control: 40px; align-items: center; }
+.modal-head:has(.profile-save) .modal-filter { box-sizing: border-box; min-height: var(--profile-control); }
 .profile-save {
   flex: none;
-  width: 1.6em;
-  height: 1.6em;
+  box-sizing: border-box;
+  width: var(--profile-control);
+  height: var(--profile-control);
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -129,8 +140,7 @@
 }
 @media (max-width: 767px) {
   .profile-rows .profile-load { min-height: 40px; align-items: center; }
-  .profile-rows .profile-delete,
-  .profile-save { width: 2.25em; height: 2.25em; }
+  .profile-rows .profile-delete { width: 2.25em; height: 2.25em; }
 }
 /* The model and session pickers draw a plain `.modal-list` row; their
    matched runs highlight the same way the picker rows above do. */

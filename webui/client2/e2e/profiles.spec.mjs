@@ -384,20 +384,33 @@ test.with({ profiles: true })("clicking a profile row far from its marker loads 
   await expect(page.locator(sel.MODEL_CHIP)).toHaveText(OTHER_MODEL_LABEL);
 });
 
-test.with({ profiles: true })("the save square sits to the right of the filter box, on the same row", async ({ page }) => {
-  // Given the picker is open, viewed at a phone's width.
-  await page.setViewportSize(PHONE);
+for (const [device, viewport] of [["phone", PHONE], ["desktop", DESKTOP]]) {
+  test.with({ profiles: true })(`the save square matches the filter box's height on a ${device}`, async ({ page }) => {
+    // Given the picker is open at this width.
+    await page.setViewportSize(viewport);
+    await openProfiles(page);
+
+    // Then the `+` is as tall as the filter box, top and bottom aligned
+    // with it, and is a square sitting to the box's right.
+    const filter = (await page.locator(sel.PROFILE_FILTER).boundingBox());
+    const save = (await page.locator('[data-testid="profile-save"]').boundingBox());
+    expect(Math.abs(save.height - filter.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(save.y - filter.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(save.width - save.height)).toBeLessThanOrEqual(1);
+    expect(save.x).toBeGreaterThanOrEqual(filter.x + filter.width);
+
+    // And the filter box is still the tall one it is in every other
+    // picker: the square grew to it, not the box to the square.
+    expect(filter.height).toBeGreaterThan(30);
+  });
+}
+
+test.with({ profiles: true })("the list holds no save row", async ({ page }) => {
+  // Given the picker is open.
   await openProfiles(page);
 
-  // Then the `+` is a square, to the right of the filter box, and the two
-  // share a row: their vertical centres agree.
-  const filter = (await page.locator(sel.PROFILE_FILTER).boundingBox());
-  const save = (await page.locator('[data-testid="profile-save"]').boundingBox());
-  expect(save.x).toBeGreaterThanOrEqual(filter.x + filter.width);
-  expect(Math.abs(save.y + save.height / 2 - (filter.y + filter.height / 2))).toBeLessThan(3);
-  expect(Math.abs(save.width - save.height)).toBeLessThanOrEqual(1);
-
-  // And it is the list's one way to save: no save row is left in the list.
+  // Then saving is reached only from the `+` beside the filter: no save
+  // control is left inside the list.
   await expect(page.locator('[data-testid="profile-rows"] [data-testid="profile-save"]')).toHaveCount(0);
 });
 
