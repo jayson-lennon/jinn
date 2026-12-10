@@ -71,7 +71,8 @@ and archives the session once the reply is out. **Only the
 model and the route are inherited**: omit `--model` and the run uses the
 calling session's model (found through `JINN_SESSION_ID`), else the
 instance's seed model; omit `--endpoint` and it takes the calling
-session's own route, else the model's seed. Every other knob you omit
+session's own route when the run lands on that session's model, else the
+model's seed. Every other knob you omit
 means *none of that thing*: a run starts with nothing enabled, and
 each call supplies what it wants. The prompt it assembles comes from
 your `behavioral` system template, so a line you have added to that
@@ -122,8 +123,9 @@ to the Archive picker. Nothing in the TUI or the page moves to it: the
 active session and the viewed session stay where you left them.
 
 **`--endpoint` is a selector.** An endpoint seed is a per-model value in
-`providers.toml`. Without the flag the run takes the calling session's
-own route when it chose one, else routes through the seed; with the flag
+`providers.toml`. A session's route belongs to the model it was chosen on:
+without the flag the run takes the calling session's route when the run's
+model is that session's model, else routes through the seed; with the flag
 it routes through the named tag for this one request, whatever either
 says. The tag must be one of the model's —
 `jinn remote endpoints <model>` lists them — and a model whose provider
@@ -378,7 +380,8 @@ dashboard row names the new port.
   request names a parent, else the instance's own — because a
   file-reading run needs a directory and cannot otherwise name one.
   `model` and `endpoint` are the two it takes from the caller first: the
-  session's own model and route when the request names neither.
+  session's own model and route when the request names neither. A request
+  that names another model takes no route from the caller.
 - **A run's tool filter is always concrete.** Even with no `--tools`, the
   run carries an explicit allow-nothing filter holding the four withheld
   names, so the result is the same from every starting point.

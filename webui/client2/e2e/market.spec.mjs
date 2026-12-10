@@ -16,6 +16,7 @@ import {
   expect,
   MARKET_CHEAP_ID,
   MARKET_CHEAP_NAME,
+  MARKET_DEAR_ID,
   MARKET_DEAR_FAST_TAG,
   MARKET_DEAR_NAME,
   MARKET_DEAR_SLOW_TAG,
@@ -442,6 +443,41 @@ test.with({ market: true })("Use this model on an endpoint row pins that endpoin
     .toContain(`model = "${MARKET_CHEAP_ID}"`);
   const toml = fs.readFileSync(path.join(jinn.root, "config", "jinn", "providers.toml"), "utf8");
   expect(toml).toContain(`tag = "${MARKET_ENDPOINT_TAG}"`);
+});
+
+test.with({ market: true })("Use this model on two models of one provider keeps each seed on its own model", async ({ page, jinn }) => {
+  const tomlPath = path.join(jinn.root, "config", "jinn", "providers.toml");
+  const readToml = () => fs.readFileSync(tomlPath, "utf8");
+
+  // Given the file as the harness ships it: no endpoint is seeded.
+  expect(readToml()).not.toMatch(/^\[\[endpoint_defaults\]\]/m);
+
+  // When using the dear model on its fast endpoint...
+  await openMarket(page);
+  await page.locator(sel.MARKET_ROW).filter({ hasText: MARKET_DEAR_NAME }).click();
+  await page.locator(`${sel.MARKET_ENDPOINT}[data-tag="${MARKET_DEAR_FAST_TAG}"]`).click();
+  await page.locator('[data-testid="market-use"]').click();
+  await expect(page.locator(sel.MARKET_MODAL)).toHaveCount(0);
+  await expect.poll(readToml).toContain(`tag = "${MARKET_DEAR_FAST_TAG}"`);
+
+  // ...and then the cheap model on its own endpoint.
+  await openMarket(page);
+  await page.locator(sel.MARKET_ROW).filter({ hasText: MARKET_CHEAP_NAME }).click();
+  await page.locator(`${sel.MARKET_ENDPOINT}[data-tag="${MARKET_ENDPOINT_TAG}"]`).click();
+  await page.locator('[data-testid="market-use"]').click();
+  await expect(page.locator(sel.MARKET_MODAL)).toHaveCount(0);
+  await expect.poll(readToml).toContain(`tag = "${MARKET_ENDPOINT_TAG}"`);
+
+  // Then the file holds exactly two rows: the dear model on its endpoint
+  // and the cheap model on its own, and nothing else.
+  const toml = readToml();
+  const rows = [...toml.matchAll(/^\[\[endpoint_defaults\]\]\nmodel = "([^"]+)"\ntag = "([^"]+)"/gm)].map((m) => [m[1], m[2]]);
+  expect(rows.sort()).toEqual(
+    [
+      [MARKET_CHEAP_ID, MARKET_ENDPOINT_TAG],
+      [MARKET_DEAR_ID, MARKET_DEAR_FAST_TAG],
+    ].sort(),
+  );
 });
 
 test.with({ market: true })("Use this model on the Default row clears the pin", async ({ page, jinn }) => {

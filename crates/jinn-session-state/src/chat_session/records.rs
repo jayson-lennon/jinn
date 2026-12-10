@@ -352,18 +352,52 @@ impl ChatSessionState {
         self.core.storage.bare_system_prompt = bare;
     }
 
-    /// The routing tag this session sends every turn through, when one
-    /// was asked for. `None` means the model's seeded endpoint decides.
+    /// The routing tag this session's next request goes through by its own
+    /// choice, when the session is on the model the route was chosen on.
+    ///
+    /// `None` when the session chose no route, and on every model but that
+    /// one: the model's seeded endpoint then decides, exactly as for a
+    /// session that never chose. The route is still held, and switching
+    /// back to its model puts it in effect again.
+    #[must_use]
     pub fn endpoint_override(&self) -> Option<&str> {
-        self.core.storage.endpoint_override.as_deref()
+        self.core
+            .storage
+            .endpoint_override_on(&self.core.integrations.profile.model)
     }
 
-    /// Routes every turn of this session through `tag` instead of the
-    /// model's seeded endpoint. `None` returns to the seed. Persisted with
-    /// the session. The tag is not validated here: a `/run` validates it
-    /// against the model's endpoint list before the session exists.
+    /// The route this session holds and the model it was chosen on, whether
+    /// or not the session is on that model now.
+    ///
+    /// `None` when the session holds none. A caller handing a session's
+    /// route to another session reads this, not [`Self::endpoint_override`],
+    /// which reads `None` whenever the session is on another model.
+    #[must_use]
+    pub fn held_endpoint_route(&self) -> Option<EndpointRoute> {
+        EndpointRoute::for_model(
+            self.core.storage.endpoint_override.clone()?,
+            &ModelSelection::Single(self.core.storage.endpoint_override_model.clone()?),
+        )
+    }
+
+    /// Routes this session through `tag` from the model it is on now.
+    /// `None` drops the route, so every model follows its own seeded
+    /// endpoint. A later model switch holds the route for the model it was
+    /// chosen on. Persisted with the session. The tag is not validated
+    /// here: a `/run` validates it against the model's endpoint list before
+    /// the session exists.
     pub fn set_endpoint_override(&mut self, tag: Option<String>) {
-        self.core.storage.endpoint_override = tag;
+        let route = tag
+            .and_then(|tag| EndpointRoute::for_model(tag, &self.core.integrations.profile.model));
+        self.set_endpoint_route(route);
+    }
+
+    /// Holds `route` as this session's route, replacing any it held.
+    ///
+    /// For a caller that builds a session on a model it has not put on the
+    /// profile yet. `None` drops the route.
+    pub fn set_endpoint_route(&mut self, route: Option<EndpointRoute>) {
+        self.core.storage.set_endpoint_route(route);
     }
 
     /// The decision model this session's `decide` calls use when the call

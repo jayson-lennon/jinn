@@ -2374,6 +2374,154 @@ fn endpoint_override_defaults_to_none_for_a_snapshot_written_before_it_existed()
     assert_eq!(back.endpoint_override(), None);
 }
 
+/// A session on `model`, routed through `tag` by its own choice.
+fn session_routed_on(model: &str, tag: &str) -> ChatSessionState {
+    let mut session = ChatSessionState::new();
+    session.set_model(ModelSelection::Single(model.to_owned()));
+    session.set_endpoint_override(Some(tag.to_owned()));
+    session
+}
+
+#[rstest::rstest]
+fn a_route_is_in_effect_on_the_model_it_was_chosen_on() {
+    // Given a session that chose a route while on one model.
+    let session = session_routed_on("openrouter/a/model-a", "foo");
+
+    // When reading the route the session is on that model.
+    // Then the chosen tag is the one it sends.
+    assert_eq!(session.endpoint_override(), Some("foo"));
+}
+
+#[rstest::rstest]
+fn a_route_is_held_and_not_sent_on_another_model() {
+    // Given a session that chose a route on model A.
+    let mut session = session_routed_on("openrouter/a/model-a", "foo");
+
+    // When the session switches to model B.
+    session.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+
+    // Then it sends no route of its own, so B's seed decides.
+    assert_eq!(session.endpoint_override(), None);
+}
+
+#[rstest::rstest]
+fn a_route_returns_when_the_session_switches_back_to_its_model() {
+    // Given a session that chose a route on model A and switched to B.
+    let mut session = session_routed_on("openrouter/a/model-a", "foo");
+    session.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+
+    // When the session switches back to A.
+    session.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+
+    // Then the route is in effect again.
+    assert_eq!(session.endpoint_override(), Some("foo"));
+}
+
+#[rstest::rstest]
+fn choosing_a_route_on_another_model_replaces_the_one_held() {
+    // Given a session that chose a route on model A and switched to B.
+    let mut session = session_routed_on("openrouter/a/model-a", "foo");
+    session.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+
+    // When it chooses a route on B.
+    session.set_endpoint_override(Some("bar".to_owned()));
+
+    // Then the session holds one route, B's: back on A it sends none.
+    session.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+    assert_eq!(session.endpoint_override(), None);
+}
+
+#[rstest::rstest]
+fn choosing_a_route_on_another_model_leaves_it_in_effect_on_that_model() {
+    // Given a session that chose a route on model A and switched to B.
+    let mut session = session_routed_on("openrouter/a/model-a", "foo");
+    session.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+
+    // When it chooses a route on B.
+    session.set_endpoint_override(Some("bar".to_owned()));
+
+    // Then B's route is the one it sends on B.
+    assert_eq!(session.endpoint_override(), Some("bar"));
+}
+
+#[rstest::rstest]
+fn clearing_the_route_leaves_every_model_on_its_own_seed() {
+    // Given a session that chose a route on model A.
+    let mut session = session_routed_on("openrouter/a/model-a", "foo");
+
+    // When the route is cleared.
+    session.set_endpoint_override(None);
+
+    // Then it sends none on the model it was chosen on.
+    assert_eq!(session.endpoint_override(), None);
+}
+
+#[rstest::rstest]
+fn a_route_survives_a_model_switch_and_reload() {
+    // Given a session that chose a route on model A and switched to B.
+    let session = {
+        let mut session = session_routed_on("openrouter/a/model-a", "foo");
+        session.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+        session
+    };
+
+    // When it is saved and loaded.
+    let back = session.capture_snapshot().restore_live();
+
+    // Then the route is still A's: none on B, and the tag on A.
+    assert_eq!(back.endpoint_override(), None);
+    let mut back = back;
+    back.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+    assert_eq!(back.endpoint_override(), Some("foo"));
+}
+
+#[rstest::rstest]
+fn a_route_saved_without_its_model_belongs_to_the_sessions_model() {
+    // Given a snapshot saved before routes remembered their model: a tag,
+    // no owning model, and the session on model B.
+    let mut value =
+        serde_json::to_value(session_routed_on("openrouter/b/model-b", "foo").capture_snapshot())
+            .expect("serialize");
+    value["metadata"]
+        .as_object_mut()
+        .expect("metadata object")
+        .remove("endpoint_override_model");
+
+    // When it is loaded.
+    let snapshot: crate::snapshot::SessionSnapshot =
+        serde_json::from_value(value).expect("pre-change snapshot");
+    let back = snapshot.restore_live();
+
+    // Then the route is in effect on B, the model the session was on.
+    assert_eq!(back.endpoint_override(), Some("foo"));
+}
+
+#[rstest::rstest]
+fn a_route_saved_without_its_model_stays_with_that_model_after_a_switch() {
+    // Given a snapshot saved before routes remembered their model, loaded
+    // on model B.
+    let back = {
+        let mut value = serde_json::to_value(
+            session_routed_on("openrouter/b/model-b", "foo").capture_snapshot(),
+        )
+        .expect("serialize");
+        value["metadata"]
+            .as_object_mut()
+            .expect("metadata object")
+            .remove("endpoint_override_model");
+        let snapshot: crate::snapshot::SessionSnapshot =
+            serde_json::from_value(value).expect("pre-change snapshot");
+        snapshot.restore_live()
+    };
+
+    // When the loaded session switches to model A.
+    let mut back = back;
+    back.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+
+    // Then it sends no route on A: the old tag never followed the switch.
+    assert_eq!(back.endpoint_override(), None);
+}
+
 #[rstest::rstest]
 fn serde_lifecycle_group_remains_flat() {
     // Given a session with lifecycle fields set.
@@ -7152,6 +7300,22 @@ fn new_bot_carries_the_parents_endpoint_route() {
 
     // Then the bot is routed through the same endpoint.
     assert_eq!(bot.endpoint_override(), Some("azure/us-east"));
+}
+
+#[rstest::rstest]
+fn a_bots_copied_route_holds_to_the_model_it_was_chosen_on() {
+    // Given a parent that chose a route on model B and has since switched
+    // to model A, so the route is held and not in effect.
+    let mut parent = ChatSessionState::new();
+    parent.set_model(ModelSelection::Single("openrouter/b/model-b".to_owned()));
+    parent.set_endpoint_override(Some("foo".to_owned()));
+    parent.set_model(ModelSelection::Single("openrouter/a/model-a".to_owned()));
+
+    // When creating a bot of that parent.
+    let bot = ChatSessionState::new_bot(&parent, true);
+
+    // Then the bot is on model A and sends no route, as its parent does.
+    assert_eq!(bot.endpoint_override(), None);
 }
 
 #[rstest::rstest]

@@ -1601,7 +1601,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (remote) The run session omits env chrome, so date and cwd are left out. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.
 - (remote) Run cwd resolves to its `cwd` knob, else named parent session's cwd, else instance's own. BECAUSE: a run needs the caller's cwd and cannot otherwise name it.
 - (remote) Run endpoint resolves to the `endpoint` knob, else the model's seed. BECAUSE: a run needs the route the model already takes and cannot otherwise name it.
-- (session) Session endpoint uses the model's seed unless a persisted session override wins each turn. BECAUSE: per-model seeds must not re-route sessions that chose a route on reload or config change.
+- (session) Session endpoint uses the model's seed unless the session's route, chosen for that model, wins each turn. BECAUSE: per-model seeds must not re-route sessions that chose a route on reload or config change.
+- (session) A session's endpoint route is stored with the model it was chosen on. BECAUSE: a bare tag leaked onto every model the session switched to.
+- (session) An endpoint route is in effect only while the session is on the model it was chosen on. BECAUSE: the route was never chosen for any other model.
+- (session) A route saved without its model belongs to the session's model at load. BECAUSE: the user refused any retroactive repair of saved sessions.
 - (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: Routing tags are OpenRouter's vocabulary, so live-list validation avoids silent seed fallback.
 - (remote) A model whose provider has no endpoints refuses the `endpoint` knob outright. BECAUSE: Only live-list validation is honest, so refuse the knob when no list exists.
 - (remote) `jinn remote endpoints <model>` lists routing tags line-by-line from the same endpoint list `/run` validates against, marking the seeded one. BECAUSE: Tags come only from the live list, and scripts need commands, not visual pickers.
@@ -1634,6 +1637,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) A session's decision model is its own override when set, else the seed. BECAUSE: a per-session decider must not move every session's decider.
 - (session) A decide call's model argument outranks the session override, which outranks the seed. BECAUSE: the caller naming a model is the most specific intent.
 - (session) A subagent or bot copies its parent's endpoint route and decision model override at spawn. BECAUSE: a child runs the parent's task, so it takes the parent's routing choices.
+- (session) A copied or inherited route stays bound to the model it was chosen on. BECAUSE: one rule then holds for every path that changes a session's model.
 - (skills) The jinn-usage skill calls the two values seed and session across all pickers. BECAUSE: the user rejected default as implying shipped values and pin as colliding with pinned messages.
 - (export) The HTML export folds each turn's intermediate entries into one disclosure, keeping the final assistant reply visible. BECAUSE: a reader wants my-turn, your-turn, with tool work one click away.
 - (export) The export links only http, https, and ftp addresses, in prose and Sources alike. BECAUSE: link addresses are model output, and the file is deliberately script-free.

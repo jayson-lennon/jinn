@@ -688,8 +688,8 @@ fn detail_table_row(
 ///
 /// The row's own tag — `None` for the Default sentinel — is the pin when it
 /// equals the detail's stamped seed, and is the session's route when it equals
-/// the session's effective route. The two facts are independent, so one row
-/// can carry both.
+/// the session's effective route on the page's model. The two facts are
+/// independent, so one row can carry both.
 fn endpoint_markers_line(
     row: &DetailRow,
     pinned: Option<&str>,
@@ -702,7 +702,7 @@ fn endpoint_markers_line(
         DetailRow::Endpoint(endpoint) => Some(endpoint.tag.as_str()),
     };
     let is_seed = tag.is_some() && tag == pinned;
-    let effective = ui.session_endpoint.as_deref().or(pinned);
+    let effective = session_route_on_page(ui).or(pinned);
     let is_session_route = tag == effective;
     let (star, circle) =
         jinn_provider_selection_msg::endpoint::endpoint_markers(is_seed, is_session_route, theme);
@@ -750,6 +750,18 @@ fn model_column(row: &MarketRow, ui: &MarketUiState, theme: &Theme) -> Line<'sta
     let mut line = vec![seed_cell, session_cell];
     line.append(&mut spans);
     Line::from(line)
+}
+
+/// The session's own route, when the page shows the session's model.
+///
+/// A route belongs to the model it was chosen on. On another model's page
+/// the session follows that model's seed, so no row is its own route there
+/// however its tag reads.
+fn session_route_on_page(ui: &MarketUiState) -> Option<&str> {
+    let shows_session_model = ui.detail_model.as_deref() == ui.session_model.as_deref();
+    shows_session_model
+        .then_some(ui.session_endpoint.as_deref())
+        .flatten()
 }
 
 /// The two marker cells for one model, read off the stamped seed model and

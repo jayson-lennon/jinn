@@ -937,6 +937,63 @@ async fn confirming_remarks_the_rows_before_closing() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn opening_on_another_model_shows_no_route_of_the_sessions() {
+    // Given a session that chose a route on model B, since switched to A by
+    // the model picker's plain confirm.
+    const MODEL_B: &str = "openrouter/openai/gpt-oss-120b";
+    let wired = Wired::new().await;
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .profile_mut()
+        .model = ModelSelection::Single(MODEL_B.to_owned());
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .set_endpoint_override(Some("us-east".to_owned()));
+    wired.set_single_model();
+
+    // When the endpoint picker opens on model A.
+    wired.open();
+
+    // Then the session reports no route here: the one it holds is B's.
+    assert_eq!(wired.session_route(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn confirming_a_route_on_the_open_model_leaves_the_other_models_route_replaced() {
+    // Given a session that chose a route through eu-west on model B, since
+    // switched to A, with the picker open on A and us-east highlighted.
+    const MODEL_B: &str = "openrouter/openai/gpt-oss-120b";
+    let wired = Wired::new().await;
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .profile_mut()
+        .model = ModelSelection::Single(MODEL_B.to_owned());
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .set_endpoint_override(Some("eu-west".to_owned()));
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+    wired.fire("move-endpoint-picker-down");
+
+    // When the user routes this session through us-east on model A.
+    wired.fire("confirm-session-route");
+
+    // Then the session holds one route, A's.
+    assert_eq!(wired.session_route().as_deref(), Some("us-east"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn enter_on_the_auto_route_sentinel_clears_the_sessions_route() {
     // Given the picker open on a session a script routed through us-east,
     // with the auto-route sentinel highlighted.

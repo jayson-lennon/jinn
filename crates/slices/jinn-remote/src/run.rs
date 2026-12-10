@@ -246,13 +246,10 @@ pub(crate) async fn build_session(
         session.set_bare_system_prompt(true);
         // The knob is a selector: `Some(tag)` routes every turn of this run
         // through that tag; absent, the run takes the calling session's own
-        // route when it chose one, and otherwise follows the model's seed.
-        session.set_endpoint_override(
-            request
-                .endpoint
-                .clone()
-                .or_else(|| inherit_endpoint(ctx, caller.as_ref())),
-        );
+        // route when it chose one for the run's model, and otherwise follows
+        // the model's seed.
+        let inherited = inherit_endpoint(ctx, caller.as_ref(), &session.profile().model);
+        session.set_endpoint_override(request.endpoint.clone().or(inherited));
         session.set_origin(jinn_session_msg::SessionOrigin::Automated);
         if let Some(parent) = caller {
             session.set_parent_session(parent);
@@ -319,9 +316,9 @@ async fn build_profile(
 /// resolved name then goes through the registry exactly as a named one
 /// would, so an inherited model is validated, not trusted. The `endpoint`
 /// knob follows the same ladder: the request's tag, else the caller's own
-/// route, else the model's seed. Only a request-named tag is validated
-/// against the model's endpoints: the caller's own route is one it is
-/// already running on.
+/// route when the run lands on the caller's model, else the model's seed.
+/// Only a request-named tag is validated against the model's endpoints: the
+/// caller's own route is one it is already running on.
 async fn resolve_model(
     ctx: &RunCtx,
     request: &RunRequest,
@@ -357,13 +354,23 @@ fn inherit_model(ctx: &RunCtx, caller: Option<&jinn_core_types::SessionId>) -> O
         .map(ToOwned::to_owned)
 }
 
-/// The calling session's own endpoint route, else none (the seed decides).
-fn inherit_endpoint(ctx: &RunCtx, caller: Option<&jinn_core_types::SessionId>) -> Option<String> {
+/// The calling session's own endpoint route when it was chosen for `model`,
+/// else none (the seed decides).
+///
+/// A route belongs to the model it was chosen on, so a run landing on the
+/// caller's model takes it and a run naming another model does not: the
+/// caller's route was never chosen for that one.
+fn inherit_endpoint(
+    ctx: &RunCtx,
+    caller: Option<&jinn_core_types::SessionId>,
+    model: &ModelSelection,
+) -> Option<String> {
     let guard = ctx.state.read();
     caller
         .and_then(|id| guard.session.get(id))
-        .and_then(|session| session.endpoint_override())
-        .map(ToOwned::to_owned)
+        .and_then(ChatSessionState::held_endpoint_route)
+        .filter(|route| route.serves(model))
+        .map(|route| route.tag().to_owned())
 }
 
 /// The `endpoint` knob is a selector: absent means the model's seed, and

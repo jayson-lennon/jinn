@@ -50,6 +50,7 @@ use marked_path::MarkedPathAccess as _;
 
 /// The model the endpoint-pin tests configure, as a full provider id.
 const PINNED_MODEL: &str = "openrouter/anthropic/claude-sonnet-4";
+const OTHER_MODEL: &str = "openrouter/openai/gpt-oss-120b";
 
 async fn create_actor() -> (QueueActor, State, BusAudit) {
     let (bus, audit) = jinn_kernel::BusService::new_recording();
@@ -1349,7 +1350,10 @@ async fn services_pinning(model: &str, tag: Option<&str>) -> Services {
             ProviderEntry {
                 model_info: Vec::new(),
                 backend: "openrouter".to_owned(),
-                models: vec!["anthropic/claude-sonnet-4".to_owned()],
+                models: vec![
+                    "anthropic/claude-sonnet-4".to_owned(),
+                    "openai/gpt-oss-120b".to_owned(),
+                ],
                 base_url: None,
                 api_key_env: None,
                 requires_key: false,
@@ -1365,6 +1369,47 @@ async fn services_pinning(model: &str, tag: Option<&str>) -> Services {
                 tag: tag.to_owned(),
             }]
         }),
+    };
+    let (bus, _audit) = jinn_kernel::BusService::new_recording();
+    let services = Services::new_fake_with_bus(bus).await;
+    services
+        .provider_registry
+        .replace(jinn_kernel::ProviderRegistry::from_config(config).expect("registry"));
+    services
+}
+
+/// Services whose registry seeds each of `seeds` as `(model, tag)`.
+///
+/// The fixture the one-seed `services_pinning` cannot express: two models
+/// of one provider, each with its own row.
+#[must_use]
+async fn services_seeding(seeds: &[(&str, &str)]) -> Services {
+    let config = ProvidersConfig {
+        providers: std::collections::BTreeMap::from([(
+            "openrouter".to_owned(),
+            ProviderEntry {
+                model_info: Vec::new(),
+                backend: "openrouter".to_owned(),
+                models: vec![
+                    "anthropic/claude-sonnet-4".to_owned(),
+                    "openai/gpt-oss-120b".to_owned(),
+                ],
+                base_url: None,
+                api_key_env: None,
+                requires_key: false,
+                extra_body: None,
+                context_length: None,
+            },
+        )]),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: seeds
+            .iter()
+            .map(|(model, tag)| jinn_kernel::EndpointDefault {
+                model: (*model).to_owned(),
+                tag: (*tag).to_owned(),
+            })
+            .collect(),
     };
     let (bus, _audit) = jinn_kernel::BusService::new_recording();
     let services = Services::new_fake_with_bus(bus).await;
@@ -1397,6 +1442,36 @@ fn actor_on(services: Services, model: &str) -> (QueueActor, State, SessionId, B
         sid,
         audit,
     )
+}
+
+/// Two models of one provider, each seeded to the other's endpoint tag, so a
+/// seed read through anything the two share would return the wrong one.
+const SEEDED_A: &str = "openrouter/anthropic/claude-sonnet-4";
+const SEEDED_B: &str = "openrouter/openai/gpt-oss-120b";
+
+#[rstest::rstest]
+#[tokio::test]
+#[case::model_a(SEEDED_A, "foo")]
+#[case::model_b(SEEDED_B, "bar")]
+async fn each_of_two_seeded_models_sends_its_own_seed(
+    #[case] model: &'static str,
+    #[case] tag: &'static str,
+) {
+    // Given both models seeded, each to the tag the other also serves.
+    let services = services_seeding(&[(SEEDED_A, "foo"), (SEEDED_B, "bar")]).await;
+    let (actor, _state, sid, audit) = actor_on(services, model);
+
+    // When a session on this model dispatches.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the request carries this model's seed and not the other's.
+    let [send] = audit
+        .of_type::<SendToLlmProvider>()
+        .try_into()
+        .expect("the dispatch published exactly one request");
+    assert_eq!(send.endpoint_tag.as_deref(), Some(tag));
 }
 
 #[rstest::rstest]
@@ -1462,6 +1537,70 @@ async fn dispatch_auto_routes_a_model_with_no_pinned_endpoint() {
     assert!(
         sends.first().expect("one send").endpoint_tag.is_none(),
         "a model with no [[endpoint_defaults]] row must auto-route"
+    );
+}
+
+/// A session on `OTHER_MODEL` that chose the route `tag` while it was on
+/// `PINNED_MODEL`, as a model picker's confirm leaves it.
+async fn routed_then_switched(tag: &str) -> (QueueActor, State, SessionId, BusAudit) {
+    let (actor, state, sid, audit) =
+        actor_on(services_pinning(PINNED_MODEL, None).await, PINNED_MODEL);
+    {
+        let mut state = state.write();
+        let session = state.session.get_mut(&sid).expect("session");
+        session.set_endpoint_override(Some(tag.to_owned()));
+        session.set_model(jinn_core_types::model_selection::ModelSelection::Single(
+            OTHER_MODEL.to_owned(),
+        ));
+    }
+    (actor, state, sid, audit)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_route_chosen_on_another_model_is_not_sent_on_this_one() {
+    // Given a registry seeding neither model, and a session that chose a
+    // route on model A before switching to model B.
+    let (actor, _state, sid, audit) = routed_then_switched("foo").await;
+
+    // When B's turn is dispatched.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the request names no routing tag: B follows its own seed, which
+    // is auto-route here, and A's route stays A's.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert!(
+        sends.first().expect("one send").endpoint_tag.is_none(),
+        "a route chosen on another model must not be sent"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_route_is_sent_again_once_the_session_returns_to_its_model() {
+    // Given a session that chose a route on model A and switched to model B.
+    let (actor, state, sid, audit) = routed_then_switched("foo").await;
+
+    // When it switches back to A and A's turn is dispatched.
+    state
+        .write()
+        .session
+        .get_mut(&sid)
+        .expect("session")
+        .set_model(jinn_core_types::model_selection::ModelSelection::Single(
+            PINNED_MODEL.to_owned(),
+        ));
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the request carries the route chosen for A, with no seed involved.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert_eq!(
+        sends.first().expect("one send").endpoint_tag.as_deref(),
+        Some("foo")
     );
 }
 

@@ -981,6 +981,33 @@ async fn run_without_an_endpoint_takes_the_calling_sessions_route() {
     assert_eq!(built.session.endpoint_override(), Some("anthropic"));
 }
 
+#[rstest::rstest]
+#[tokio::test]
+async fn run_naming_another_model_takes_no_route_from_the_calling_session() {
+    // Given a caller routed through its own endpoint, and a request naming
+    // a different model.
+    let fixture = Fixture::new("").await;
+    let caller = seed_active_session_on(&fixture.state, MODEL);
+    fixture.state.with_session(|view| {
+        view.session
+            .map()
+            .get_mut(&caller)
+            .expect("the caller")
+            .set_endpoint_override(Some("anthropic".to_owned()));
+    });
+    let mut request = base_request();
+    request.model = Some(MODEL2.to_owned());
+    request.endpoint = None;
+
+    // When building the session for that caller.
+    let built = build_session(&fixture.ctx, &request, Some(caller))
+        .await
+        .expect("the run builds");
+
+    // Then the run carries no route: the caller's was chosen for another model.
+    assert_eq!(built.session.endpoint_override(), None);
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
