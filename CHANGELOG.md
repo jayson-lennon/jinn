@@ -2,6 +2,9 @@
 
 ## (development)
 
+- Add "session profiles" which save tools, skills, MCP, model, endpoint, reasoning effort, persona, system template into `jinn.toml`.
+  - `<leader>sP` opens the profile picker to save or load a profile.
+
 ## 2026-12-08 v1.43.0
 
 - Remove the `read`, `write`, `edit`, `grep`, and `todo_set_phase` built-in tools. `bash` is now the only tool that reads or writes arbitrary files; shipped instructions and `jinn.toml` examples name the shell equivalents (`rg`, `sed -n`, `cat`, `mkdir -p`) run through it.
