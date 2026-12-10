@@ -1378,6 +1378,47 @@ async fn services_pinning(model: &str, tag: Option<&str>) -> Services {
     services
 }
 
+/// Services whose registry seeds each of `seeds` as `(model, tag)`.
+///
+/// The fixture the one-seed `services_pinning` cannot express: two models
+/// of one provider, each with its own row.
+#[must_use]
+async fn services_seeding(seeds: &[(&str, &str)]) -> Services {
+    let config = ProvidersConfig {
+        providers: std::collections::BTreeMap::from([(
+            "openrouter".to_owned(),
+            ProviderEntry {
+                model_info: Vec::new(),
+                backend: "openrouter".to_owned(),
+                models: vec![
+                    "anthropic/claude-sonnet-4".to_owned(),
+                    "openai/gpt-oss-120b".to_owned(),
+                ],
+                base_url: None,
+                api_key_env: None,
+                requires_key: false,
+                extra_body: None,
+                context_length: None,
+            },
+        )]),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: seeds
+            .iter()
+            .map(|(model, tag)| jinn_kernel::EndpointDefault {
+                model: (*model).to_owned(),
+                tag: (*tag).to_owned(),
+            })
+            .collect(),
+    };
+    let (bus, _audit) = jinn_kernel::BusService::new_recording();
+    let services = Services::new_fake_with_bus(bus).await;
+    services
+        .provider_registry
+        .replace(jinn_kernel::ProviderRegistry::from_config(config).expect("registry"));
+    services
+}
+
 /// A queue actor on `services`, with `sid`'s model set to `model`.
 fn actor_on(services: Services, model: &str) -> (QueueActor, State, SessionId, BusAudit) {
     let (bus, audit) = jinn_kernel::BusService::new_recording();
@@ -1401,6 +1442,36 @@ fn actor_on(services: Services, model: &str) -> (QueueActor, State, SessionId, B
         sid,
         audit,
     )
+}
+
+/// Two models of one provider, each seeded to the other's endpoint tag, so a
+/// seed read through anything the two share would return the wrong one.
+const SEEDED_A: &str = "openrouter/anthropic/claude-sonnet-4";
+const SEEDED_B: &str = "openrouter/openai/gpt-oss-120b";
+
+#[rstest::rstest]
+#[tokio::test]
+#[case::model_a(SEEDED_A, "foo")]
+#[case::model_b(SEEDED_B, "bar")]
+async fn each_of_two_seeded_models_sends_its_own_seed(
+    #[case] model: &'static str,
+    #[case] tag: &'static str,
+) {
+    // Given both models seeded, each to the tag the other also serves.
+    let services = services_seeding(&[(SEEDED_A, "foo"), (SEEDED_B, "bar")]).await;
+    let (actor, _state, sid, audit) = actor_on(services, model);
+
+    // When a session on this model dispatches.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the request carries this model's seed and not the other's.
+    let [send] = audit
+        .of_type::<SendToLlmProvider>()
+        .try_into()
+        .expect("the dispatch published exactly one request");
+    assert_eq!(send.endpoint_tag.as_deref(), Some(tag));
 }
 
 #[rstest::rstest]

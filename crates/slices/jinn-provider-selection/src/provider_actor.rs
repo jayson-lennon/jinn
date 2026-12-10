@@ -2082,6 +2082,78 @@ mod endpoint_default_tests {
 
     const CLAUDE: &str = "openrouter/anthropic/claude-sonnet-4";
 
+    /// Tells the running actor to switch `session` to the single `model`,
+    /// and waits for the switch to be handled.
+    async fn tell_switch(deps: &ActorDeps, session: &jinn_core_types::SessionId, model: &str) {
+        deps.services
+            .trouper_system
+            .tell(
+                ActorPath::new(PROVIDER_ACTOR_PATH),
+                jinn_provider_selection_msg::ProviderSwitch {
+                    session_id: session.clone(),
+                    provider_id: jinn_core_types::model_selection::ModelSelection::Single(
+                        model.to_owned(),
+                    ),
+                },
+            )
+            .await
+            .expect("switch command delivers");
+        jinn_testutil::wait::await_inbox_drained(
+            &deps.services.trouper_system,
+            &ActorPath::new(PROVIDER_ACTOR_PATH),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+    }
+
+    /// A config listing the two scenario models under one OpenRouter
+    /// provider, with no endpoint seeded. Two models of one provider is the
+    /// shape a seed written for one could reach the other through.
+    #[must_use]
+    fn two_model_config() -> ProvidersConfig {
+        let mut config = openrouter_config();
+        config
+            .providers
+            .get_mut("openrouter")
+            .expect("the fixture provider")
+            .models
+            .push("openai/gpt-oss-120b".to_owned());
+        config
+    }
+
+    const OTHER: &str = "openrouter/openai/gpt-oss-120b";
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn seeding_one_model_then_leaving_it_leaves_the_other_unseeded() {
+        // Given two models, both at Default (auto-route).
+        let storage = CountingConfigStorage::working();
+        let (_harness, state, deps) = ctx_with(two_model_config(), storage).await;
+        let session_id = state.read().session.active_session_id().clone();
+
+        // When switching to the other model and seeding it, as `<c-enter>`
+        // does, then switching back.
+        tell_switch(&deps, &session_id, OTHER).await;
+        tell(
+            &deps,
+            SetEndpointDefault {
+                model: OTHER.to_owned(),
+                tag: Some("foo".to_owned()),
+            },
+        )
+        .await;
+        tell_switch(&deps, &session_id, CLAUDE).await;
+
+        // Then the first model is still unseeded: nothing wrote a row for it.
+        let registry = &deps.services.provider_registry;
+        assert_eq!(
+            registry.pinned_endpoint_tag(CLAUDE),
+            None,
+            "model A gained a seed from a gesture on model B"
+        );
+        assert_eq!(registry.pinned_endpoint_tag(OTHER).as_deref(), Some("foo"));
+    }
+
     #[rstest::rstest]
     #[tokio::test]
     async fn set_endpoint_default_pins_the_tag_for_the_named_model() {

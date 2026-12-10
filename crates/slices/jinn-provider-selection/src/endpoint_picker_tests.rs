@@ -852,6 +852,45 @@ async fn enter_leaves_the_models_pin_alone() {
     assert!(seed.is_none(), "Enter must not touch the seed");
 }
 
+/// The picker's rows belong to the model the session was on when it opened,
+/// and `<c-enter>` seeds the model the session is on when it is pressed.
+///
+/// The two come apart when a switch lands under an open picker — the web
+/// UI's model switch publishes one from outside the keymap. The test fails
+/// today: the row fetched for model A is written as model B's seed. It is
+/// kept, ignored, so the first step of a fix has a red test to turn green.
+#[rstest::rstest]
+#[tokio::test]
+#[ignore = "the endpoint picker seeds the keypress-time model from open-time rows"]
+async fn ctrl_enter_after_the_session_moved_to_another_model_seeds_no_other_model() {
+    // Given model A's rows on screen, and the session since moved to model B
+    // the way a switch published from outside the keymap lands under an
+    // open picker.
+    const MODEL_B: &str = "openrouter/openai/gpt-oss-120b";
+    let wired = Wired::new().await;
+    wired.set_single_model();
+    wired.open();
+    wired.with_entries(sample_entries());
+    wired.fire("move-endpoint-picker-down");
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .profile_mut()
+        .model = ModelSelection::Single(MODEL_B.to_owned());
+
+    // When pressing Ctrl+Enter on a row fetched for model A.
+    let result = wired.fire("confirm-seed-and-session");
+
+    // Then no seed names model B: the row was never one of B's endpoints.
+    let seed = Wired::published_message::<SetEndpointDefault>(result, "SetEndpointDefault");
+    assert_ne!(
+        seed.as_ref().map(|s| s.model.as_str()),
+        Some(MODEL_B),
+        "a row fetched for model A seeded model B: {seed:?}"
+    );
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn ctrl_enter_seeds_the_highlighted_row_for_the_model() {
