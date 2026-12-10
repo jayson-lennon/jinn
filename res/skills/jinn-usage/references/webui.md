@@ -520,18 +520,20 @@ says **No projects are configured** while the answer is still coming.
   a session is active), or the profile name in the
   [status bar](#status-bar), opens the profiles saved in `jinn.toml`: a
   `●` on the profile the session was last loaded from and a `○` on the
-  rest, the name, and a `×` on each row. Last in the list is
-  **+ Save as profile…**. The two surfaces share the one list: a profile
-  saved from the TUI's `<leader>sP` picker is listed here, and one saved
-  here is listed there.
+  rest, the name, and a square `×` at the row's end. The rows are laid
+  out as the Skills picker's are, with `×` where that picker has `+`. A
+  square `+` sits to the right of the filter box. The two surfaces share
+  the one list: a profile saved from the TUI's `<leader>sP` picker is
+  listed here, and one saved here is listed there.
   - Clicking a row loads the profile onto the session and **closes the
     modal** — the same load as the TUI's `<enter>`, model, persona,
     system template, tools, skills and MCP servers alike.
   - `×` deletes that profile from `jinn.toml` at once, with no
     confirmation, and the modal **stays open** on the profiles that
     remain. A profile the session names stays named.
-  - **+ Save as profile…** opens a small prompt over the picker: a name
-    field, **Cancel** and **Save**. `Enter` saves. It saves the session's
+  - The `+` beside the filter box saves this session as a profile: it
+    opens a small prompt over the picker with a name field, **Cancel**
+    and **Save**. `Enter` saves. It saves the session's
     current settings under that name; a profile of the same name is
     replaced. **Save** is disabled while the name is blank. A session
     with no model is refused with the reason in the prompt, which stays

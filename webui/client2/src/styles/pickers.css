@@ -39,33 +39,88 @@
 .picker-rows .picker-row mark { background: transparent; color: var(--accent); font-weight: 600; }
 
 /* ---- profile picker ---- */
-/* A profile row is a load button beside a delete button, so a click can
-   only ever mean one of the two. The load button is the picker row; the
-   delete button is pinned to the row's end and takes the 40px touch floor
-   on a phone, like the composer's controls. */
-.profile-rows .profile-row { display: flex; align-items: center; }
-.profile-rows .profile-load { flex: 1 1 auto; min-width: 0; }
-.profile-rows .profile-load .picker-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-delete {
-  flex: none;
-  margin-right: 8px;
-  width: 28px;
-  height: 28px;
+/* A profile row is laid out exactly as a skills row is — the marker, the
+   name, and one square button pinned to the end — so the two pickers read
+   as one family. The row's click target is everything but that square, and
+   it is the square that deletes: a click can only ever mean one of the two.
+   Scoped under .profile-rows so each rule outranks .modal-list button, whose
+   full-width column rule would otherwise stack the two buttons and scroll
+   the list sideways. */
+.profile-rows .profile-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: 100%;
   padding: 0;
+  color: var(--fg);
+}
+.profile-rows .profile-row:hover { background: var(--bg-hover); }
+/* The load target: the whole line but the square. */
+.profile-rows .profile-load {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 12px;
   border: 0;
-  border-radius: var(--radius);
   background: transparent;
-  color: var(--fg-faint);
-  font-size: 18px;
-  line-height: 1;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.profile-delete:hover { background: var(--bg-hover); color: var(--danger); }
-.profile-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* The save row: the list's last, after every profile. */
-.profile-rows .profile-save { width: 100%; color: var(--fg-dim); }
-.profile-rows .profile-save:hover { color: var(--fg); }
-/* A delete's refusal, under the list: the sentence names the profile. */
+.profile-rows .profile-marker { width: 1.2em; flex: none; color: var(--fg-dim); text-align: center; }
+.profile-rows .profile-row[data-active='true'] .profile-marker { color: var(--accent); }
+.profile-rows .profile-name { flex: none; font-weight: 400; }
+.profile-rows .profile-row[data-active='true'] .profile-name { font-weight: 600; }
+/* The delete square: the skills row's `+`, with an `×` in it. */
+.profile-rows .profile-delete {
+  flex: none;
+  margin: 0 12px 0 auto;
+  width: 1.6em;
+  height: 1.6em;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  /* Centred so the glyph sits in the middle of its square. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.profile-rows .profile-delete:hover { border-color: var(--danger); color: var(--danger); }
+.profile-rows .profile-row mark { background: transparent; color: var(--accent); font-weight: 600; }
+.profile-rows .profile-load:focus-visible,
+.profile-rows .profile-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The filter and the save square share one row: the box takes the width
+   and the square sits to its right, where the skills rows put theirs. */
+.profile-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.profile-head .modal-filter { flex: 1; min-width: 0; margin-bottom: 0; }
+.profile-save {
+  flex: none;
+  width: 1.6em;
+  height: 1.6em;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.profile-save:hover { border-color: var(--accent); color: var(--accent); }
+.profile-save:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A refused request, under the list: the sentence names what went wrong. */
 .profile-refusal {
   padding: 6px 12px 8px;
   color: var(--danger);
@@ -73,7 +128,9 @@
   overflow-wrap: anywhere;
 }
 @media (max-width: 767px) {
-  .profile-delete { width: 40px; height: 40px; }
+  .profile-rows .profile-load { min-height: 40px; align-items: center; }
+  .profile-rows .profile-delete,
+  .profile-save { width: 2.25em; height: 2.25em; }
 }
 /* The model and session pickers draw a plain `.modal-list` row; their
    matched runs highlight the same way the picker rows above do. */

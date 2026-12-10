@@ -115,8 +115,8 @@ highlights:
   applets. The persona list is also reached by clicking the persona name in
   the status bar, and the MCP list by clicking the dash's MCP section.
   Its **Session profile** item opens the same saved profiles as the TUI's
-  `<leader>sP`: a row click loads, a `×` deletes, and **+ Save as
-  profile…** saves this session under a name. The profile list is also
+  `<leader>sP`: a row click loads, the `×` at a row's end deletes, and
+  the `+` beside the filter box saves this session under a name. The profile list is also
   reached by clicking the profile name the status bar shows once a
   profile has been loaded.
   The markdown preview, the inspector panes, and the context-cost footer

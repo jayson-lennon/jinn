@@ -1,6 +1,7 @@
 // The profile picker: the profiles saved in jinn.toml, the active session's
-// own marked, with a filter, a delete control on each row, and the name
-// prompt that saves the session as a new profile.
+// own marked, with a filter, a delete square on each row, and — beside the
+// filter box — the `+` that opens the name prompt saving the session as a
+// new profile.
 //
 // The rows live in the store and are the server's own — this component only
 // renders them and forwards four requests. A request's answer is a
@@ -105,11 +106,27 @@ export function ProfilesModal(props: ProfilesModalProps): JSX.Element {
         onFilter={props.onFilter}
         onClose={props.onClose}
         loading={props.loading}
+        filterTrailing={
+          <button
+            type="button"
+            class="profile-save"
+            data-testid="profile-save"
+            aria-label="Save this session as a profile"
+            title="Save as profile"
+            onClick={() => setNaming(true)}
+          >
+            +
+          </button>
+        }
       >
         <ul class="modal-list picker-rows profile-rows" data-testid="profile-rows">
           <For each={props.rows}>
             {(row) => (
               <li>
+                {/* The row is a skills row: the click target is the whole
+                    line but the square at its end, and it is the square
+                    that deletes. The two are disjoint buttons, so a click
+                    can never mean both. */}
                 <div
                   class="profile-row"
                   data-testid="profile-row"
@@ -118,19 +135,17 @@ export function ProfilesModal(props: ProfilesModalProps): JSX.Element {
                 >
                   <button
                     type="button"
-                    class="picker-row profile-load"
+                    class="profile-load"
                     aria-current={row.is_active ? 'true' : undefined}
                     onClick={() => load(row.name)}
                   >
-                    <span class="picker-marker" aria-hidden="true">
+                    <span class="profile-marker" aria-hidden="true">
                       {row.is_active ? '\u25CF' : '\u25CB'}
                     </span>
-                    <span class="picker-name">
+                    <span class="profile-name">
                       <Runs runs={row.name_runs} />
                     </span>
                   </button>
-                  {/* The delete target is its own button, disjoint from the
-                      load button, so a click can never mean both. */}
                   <button
                     type="button"
                     class="profile-delete"
@@ -145,17 +160,6 @@ export function ProfilesModal(props: ProfilesModalProps): JSX.Element {
               </li>
             )}
           </For>
-          <li>
-            <button
-              type="button"
-              class="picker-row profile-save"
-              data-testid="profile-save"
-              onClick={() => setNaming(true)}
-            >
-              <span class="picker-marker" aria-hidden="true">+</span>
-              <span class="picker-name">Save as profile&hellip;</span>
-            </button>
-          </li>
         </ul>
         <Show when={props.answered === 'delete' && props.refusal !== ''}>
           <div class="profile-refusal" role="alert" data-testid="profile-refusal">
