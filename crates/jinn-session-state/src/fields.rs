@@ -376,6 +376,16 @@ pub struct SessionStorageFields {
     /// decides the same way it was built to.
     #[serde(default)]
     pub decision_model_override: Option<String>,
+    /// The name of the session profile last loaded onto this session, when
+    /// one was. `None` until a profile is loaded. Persisted with the
+    /// session, so a reloaded session still names the profile it was set
+    /// up from.
+    ///
+    /// It records what was loaded, not whether the session still matches
+    /// it: a setting changed by hand afterwards leaves the name in place,
+    /// and only loading another profile replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
 }
 
 impl Default for SessionStorageFields {
@@ -388,6 +398,7 @@ impl Default for SessionStorageFields {
             endpoint_override: None,
             endpoint_override_model: None,
             decision_model_override: None,
+            profile_name: None,
         }
     }
 }

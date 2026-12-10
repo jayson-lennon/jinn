@@ -822,6 +822,11 @@ pub(crate) struct PersistableCore {
     /// names none; `None` is the seed. Absent in older blobs.
     #[serde(default)]
     decision_model_override: Option<String>,
+    /// The name of the session profile last loaded onto this session;
+    /// `None` until one is. Omitted when absent, so a blob written before
+    /// profiles existed reads back unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile_name: Option<String>,
     /// What a run in a bot sees of the conversation.
     #[serde(default)]
     behavior: BotBehavior,
@@ -876,6 +881,7 @@ impl From<&SessionSnapshotMetadata> for PersistableCore {
             endpoint_override: metadata.endpoint_override.clone(),
             endpoint_override_model: metadata.endpoint_override_model.clone(),
             decision_model_override: metadata.decision_model_override.clone(),
+            profile_name: metadata.profile_name.clone(),
             behavior: metadata.behavior,
             prep_mode: metadata.prep_mode,
             trigger: metadata.trigger,
@@ -912,6 +918,7 @@ impl From<PersistableCore> for SessionSnapshotMetadata {
             endpoint_override: core.endpoint_override.clone(),
             endpoint_override_model: core.endpoint_override_model.clone(),
             decision_model_override: core.decision_model_override.clone(),
+            profile_name: core.profile_name,
             behavior: core.behavior,
             prep_mode: core.prep_mode,
             trigger: core.trigger,

@@ -111,6 +111,8 @@ struct Seed {
     projects: Vec<jinn_preferences_config::schemas::ProjectConfig>,
     /// Lifecycles placed in `[[session_lifecycle.script]]`.
     lifecycles: Vec<jinn_preferences_config::schemas::SessionLifecycle>,
+    /// Saved session profiles placed in `[[profile.entry]]`, by name.
+    profiles: Vec<&'static str>,
 }
 
 /// A harness over a registry, a session store, and a pre-seeded set of
@@ -195,6 +197,17 @@ fn outbound_deps(
             .config
             .put_list::<jinn_preferences_config::schemas::SessionLifecycle>(&seed.lifecycles)
             .expect("the test config accepts the lifecycle list");
+    }
+    if !seed.profiles.is_empty() {
+        let profiles = seed
+            .profiles
+            .iter()
+            .map(|name| profile_entry(name, "openrouter/a/dear"))
+            .collect::<Vec<_>>();
+        services
+            .config
+            .put_list::<jinn_preferences_config::schemas::ProfileEntryConfig>(&profiles)
+            .expect("the test config accepts the profile list");
     }
 
     (
@@ -9968,4 +9981,509 @@ fn a_settled_hold_that_aborted_reaches_the_page_with_the_reason() {
         panic!("one hold-ended frame expected, got {frames:?}");
     };
     assert_eq!(body.error.as_deref(), Some("hook refused"));
+}
+
+// ---------------------------------------------------------------------------
+// Session profiles
+// ---------------------------------------------------------------------------
+
+/// A saved profile called `name`, on the "dear" model, carrying every key a
+/// load needs and a tool filter naming `bash`.
+fn profile_entry(name: &str, model: &str) -> jinn_preferences_config::schemas::ProfileEntryConfig {
+    jinn_preferences_config::schemas::ProfileEntryConfig {
+        name: name.to_owned(),
+        model: Some(ModelSelection::Single(model.to_owned())),
+        persona_name: Some("coding-assistant".to_owned()),
+        system_template: Some("behavioral".to_owned()),
+        tool_filter: Some(jinn_core_types::NameFilter {
+            mode: jinn_core_types::FilterMode::Allow,
+            names: std::collections::BTreeSet::from(["bash".to_owned()]),
+        }),
+        ..Default::default()
+    }
+}
+
+/// A harness with the given profiles saved in `jinn.toml`, two tools in the
+/// registry, and the active session on a real model.
+fn harness_with_profiles(profiles: &[&'static str]) -> Harness {
+    let h = harness_seeded(
+        empty_providers(),
+        &Seed {
+            profiles: profiles.to_vec(),
+            tools: vec![
+                ("bash", "Runs a command."),
+                ("read_image", "Reads an image."),
+            ],
+            ..Seed::default()
+        },
+    );
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_model(ModelSelection::Single("openrouter/a/other".to_owned()));
+    h
+}
+
+/// The one profile result a reply carries.
+fn profile_result(reply: &crate::protocol::Reply) -> &jinn_webui2_msg::ProfileResultBody {
+    let [ServerMsg::ProfileResult(body)] = reply.frames.as_slice() else {
+        unreachable!("one profile_result frame expected: {reply:?}");
+    };
+    body
+}
+
+/// The names of every profile saved in the harness's `jinn.toml`.
+fn saved_profile_names(h: &Harness) -> Vec<String> {
+    jinn_profiles_msg::store::read(h.handle.config())
+        .expect("the test config's profile list parses")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn profile_rows_list_every_saved_profile() {
+    // Given two saved profiles.
+    let h = harness_with_profiles(&["review", "bare"]);
+
+    // When the page asks for the picker's rows.
+    let reply = dispatch(
+        ClientMsg::ProfileRows {
+            filter: String::new(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then both are listed, in the saved order.
+    let [ServerMsg::ProfileRows(body)] = reply.frames.as_slice() else {
+        unreachable!("one profile_rows frame expected: {reply:?}");
+    };
+    let names: Vec<&str> = body.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["review", "bare"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn profile_rows_match_the_shared_filter() {
+    // Given two saved profiles whose names share no letter run.
+    let h = harness_with_profiles(&["review", "bare"]);
+
+    // When the page asks for the rows matching `rev`.
+    let reply = dispatch(
+        ClientMsg::ProfileRows {
+            filter: "rev".to_owned(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then only the one that matches is listed.
+    let [ServerMsg::ProfileRows(body)] = reply.frames.as_slice() else {
+        unreachable!("one profile_rows frame expected: {reply:?}");
+    };
+    assert_eq!(body.rows.len(), 1);
+    assert_eq!(body.rows[0].name, "review");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn profile_rows_mark_the_sessions_profile_active() {
+    // Given a saved profile, and a session last loaded from it.
+    let h = harness_with_profiles(&["review"]);
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_profile_name(Some("review".to_owned()));
+
+    // When the page asks for the rows.
+    let reply = dispatch(
+        ClientMsg::ProfileRows {
+            filter: String::new(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then that profile is marked active.
+    let [ServerMsg::ProfileRows(body)] = reply.frames.as_slice() else {
+        unreachable!("one profile_rows frame expected: {reply:?}");
+    };
+    assert!(body.rows[0].is_active);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loading_a_profile_writes_the_session_and_records_its_name() {
+    // Given a saved profile and a session on none of it.
+    let h = harness_with_profiles(&["review"]);
+
+    // When the page loads it.
+    say(
+        &h,
+        ClientMsg::LoadProfile {
+            name: "review".to_owned(),
+        },
+    )
+    .await;
+
+    // Then the session carries the profile's persona, tools, and name.
+    let guard = h.state.read();
+    let session = guard.session.active_session();
+    assert_eq!(session.profile().persona_name, "coding-assistant");
+    let filter = session
+        .tool_filter()
+        .expect("the profile carries a tool filter");
+    assert_eq!(
+        filter.names.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["bash"]
+    );
+    assert_eq!(session.profile_name(), Some("review"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loading_a_profile_publishes_the_model_and_template_switches() {
+    // Given a saved profile on another model.
+    let h = harness_with_profiles(&["review"]);
+
+    // When the page loads it.
+    say(
+        &h,
+        ClientMsg::LoadProfile {
+            name: "review".to_owned(),
+        },
+    )
+    .await;
+
+    // Then both switches are published, and the session is persisted.
+    let names = h.audit.names();
+    assert!(names.iter().any(|name| name == "ProviderSwitch"));
+    assert!(names.iter().any(|name| name == "SetSystemTemplate"));
+    assert!(names.iter().any(|name| name == "MarkSessionInteracted"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loading_a_profile_answers_with_no_refusal() {
+    // Given a saved profile.
+    let h = harness_with_profiles(&["review"]);
+
+    // When the page loads it.
+    let reply = dispatch(
+        ClientMsg::LoadProfile {
+            name: "review".to_owned(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the answer says the load stood.
+    let body = profile_result(&reply);
+    assert_eq!(body.request, "load");
+    assert_eq!(body.message, "");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loading_an_unsaved_profile_is_refused_with_nothing_written() {
+    // Given no saved profiles, and a session on a known persona.
+    let h = harness_with_profiles(&[]);
+    let persona = h
+        .state
+        .read()
+        .session
+        .active_session()
+        .profile()
+        .persona_name
+        .clone();
+
+    // When the page loads a profile that does not exist.
+    let reply = dispatch(
+        ClientMsg::LoadProfile {
+            name: "ghost".to_owned(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the answer says so, and the session is untouched.
+    let body = profile_result(&reply);
+    assert_eq!(body.request, "load");
+    assert_eq!(body.message, "no saved profile named \"ghost\"");
+    let guard = h.state.read();
+    assert_eq!(
+        guard.session.active_session().profile().persona_name,
+        persona
+    );
+    assert_eq!(guard.session.active_session().profile_name(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_writes_the_sessions_settings_under_the_name() {
+    // Given a session on a real model, with the registry's two tools.
+    let h = harness_with_profiles(&[]);
+
+    // When the page saves it as `mine`.
+    say(
+        &h,
+        ClientMsg::SaveProfile {
+            name: "mine".to_owned(),
+        },
+    )
+    .await;
+
+    // Then the saved profile carries the session's model and both tools.
+    let saved = jinn_profiles_msg::store::read(h.handle.config()).expect("the list parses");
+    let [entry] = saved.as_slice() else {
+        unreachable!("one profile expected: {saved:?}");
+    };
+    assert_eq!(entry.name, "mine");
+    assert_eq!(
+        entry.model,
+        Some(ModelSelection::Single("openrouter/a/other".to_owned()))
+    );
+    let tools = entry
+        .tool_filter
+        .as_ref()
+        .expect("tools are always captured");
+    assert_eq!(
+        tools.names.iter().collect::<Vec<_>>(),
+        vec!["bash", "read_image"]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_keeps_every_other_saved_profile() {
+    // Given two saved profiles.
+    let h = harness_with_profiles(&["review", "bare"]);
+
+    // When the page saves a third.
+    say(
+        &h,
+        ClientMsg::SaveProfile {
+            name: "mine".to_owned(),
+        },
+    )
+    .await;
+
+    // Then all three are saved.
+    let mut names = saved_profile_names(&h);
+    names.sort();
+    assert_eq!(names, vec!["bare", "mine", "review"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_over_an_existing_name_replaces_it() {
+    // Given one saved profile, `review`, on the "dear" model.
+    let h = harness_with_profiles(&["review"]);
+
+    // When the page saves the session, on another model, as `review`.
+    say(
+        &h,
+        ClientMsg::SaveProfile {
+            name: "review".to_owned(),
+        },
+    )
+    .await;
+
+    // Then one profile of that name is saved, and it carries the session's model.
+    assert_eq!(saved_profile_names(&h), vec!["review"]);
+    let saved = jinn_profiles_msg::store::read(h.handle.config()).expect("the list parses");
+    assert_eq!(
+        saved[0].model,
+        Some(ModelSelection::Single("openrouter/a/other".to_owned()))
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_blank_name_is_refused_with_nothing_written() {
+    // Given no saved profiles.
+    let h = harness_with_profiles(&[]);
+
+    // When the page saves under a blank name.
+    let reply = dispatch(
+        ClientMsg::SaveProfile {
+            name: "   ".to_owned(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the answer says so, and nothing was written.
+    let body = profile_result(&reply);
+    assert_eq!(body.request, "save");
+    assert_eq!(body.message, "the profile needs a name");
+    assert_eq!(saved_profile_names(&h), Vec::<String>::new());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_session_with_no_model_is_refused_with_nothing_written() {
+    // Given a session still on the no-provider placeholder.
+    let h = harness();
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_model(ModelSelection::Single(
+            jinn_core_types::NO_PROVIDER_ID.to_owned(),
+        ));
+
+    // When the page saves it.
+    let reply = dispatch(
+        ClientMsg::SaveProfile {
+            name: "mine".to_owned(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the answer says why, and nothing was written.
+    let body = profile_result(&reply);
+    assert_eq!(body.request, "save");
+    assert_eq!(
+        body.message,
+        "this session has no model to save — pick a model first"
+    );
+    assert_eq!(saved_profile_names(&h), Vec::<String>::new());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn deleting_a_profile_keeps_every_other_one() {
+    // Given two saved profiles.
+    let h = harness_with_profiles(&["review", "bare"]);
+
+    // When the page deletes one.
+    say(
+        &h,
+        ClientMsg::DeleteProfile {
+            name: "review".to_owned(),
+        },
+    )
+    .await;
+
+    // Then only the other is saved.
+    assert_eq!(saved_profile_names(&h), vec!["bare"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn deleting_answers_with_the_rows_that_remain() {
+    // Given two saved profiles.
+    let h = harness_with_profiles(&["review", "bare"]);
+
+    // When the page deletes one.
+    let reply = dispatch(
+        ClientMsg::DeleteProfile {
+            name: "review".to_owned(),
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the answer lists only the other, with no refusal.
+    let body = profile_result(&reply);
+    assert_eq!(body.request, "delete");
+    assert_eq!(body.message, "");
+    assert_eq!(body.rows.len(), 1);
+    assert_eq!(body.rows[0].name, "bare");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_session_header_carries_the_sessions_profile_name() {
+    // Given a session last loaded from a profile.
+    let page = connected_page();
+    page.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_profile_name(Some("review".to_owned()));
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &page.handle,
+        &page.jump_cancelled,
+    )
+    .await;
+
+    // Then the header names the profile, so the bar is whole on arrival.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.profile_name, "review");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_profile_name_that_changes_alone_is_pushed_to_the_page() {
+    // Given a connected page on a session naming no profile, with an idle
+    // tick having run so the baseline is seeded.
+    let mut page = connected_page();
+    let _ = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &page.handle,
+        &page.jump_cancelled,
+    )
+    .await;
+    flush_frames(&mut page);
+
+    // When the session is loaded from a profile, changing nothing else, and
+    // a tick runs.
+    page.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_profile_name(Some("review".to_owned()));
+    let frames = flush_frames(&mut page);
+
+    // Then one status frame is pushed, and it carries the name.
+    let [ServerMsg::ContextUsage(body)] = frames.as_slice() else {
+        unreachable!("one status frame expected, got {frames:?}");
+    };
+    assert_eq!(body.profile_name, "review");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_session_header_carries_no_name_for_a_session_on_no_profile() {
+    // Given a session that names no profile.
+    let page = connected_page();
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &page.handle,
+        &page.jump_cancelled,
+    )
+    .await;
+
+    // Then the header's name is empty, so the bar shows none.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.profile_name, "");
 }

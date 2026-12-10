@@ -25,6 +25,9 @@ export interface FilterableModalProps {
    *  list gives way to a loading state, so an empty list never reads as
    *  "nothing found" before the answer has arrived. Off by default. */
   readonly loading?: boolean;
+  /** A control beside the filter box, at the row's end. Off by default, so
+   *  the filter fills the row as the tools, MCP, and persona modals have it. */
+  readonly filterTrailing?: JSX.Element;
   readonly children: JSX.Element;
 }
 
@@ -56,14 +59,26 @@ export function FilterableModal(props: FilterableModalProps): JSX.Element {
       }}
     >
       <div class="modal picker-modal" role="dialog" aria-label={props.label} data-testid={`${props.testId}-modal`}>
-        <input
+        <Show when={props.filterTrailing} fallback={<input
           class="modal-filter"
           data-testid={`${props.testId}-filter`}
           autofocus
           placeholder={props.placeholder}
           value={props.filter}
           onInput={(e) => props.onFilter(e.currentTarget.value)}
-        />
+        />}>
+          <div class="modal-head">
+            <input
+              class="modal-filter"
+              data-testid={`${props.testId}-filter`}
+              autofocus
+              placeholder={props.placeholder}
+              value={props.filter}
+              onInput={(e) => props.onFilter(e.currentTarget.value)}
+            />
+            {props.filterTrailing}
+          </div>
+        </Show>
         {/* The filter stays while loading, so a filter typed ahead is kept
             for the rows when they land. */}
         <Show when={!props.loading} fallback={<ModalLoading />}>

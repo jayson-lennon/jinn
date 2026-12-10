@@ -141,6 +141,29 @@ pub enum ClientMsg {
         /// The persona's name.
         persona: String,
     },
+    /// Ask for the profile picker's rows: every profile saved in
+    /// `jinn.toml`, filtered by name.
+    ProfileRows {
+        /// The filter (empty for the unfiltered list).
+        filter: String,
+    },
+    /// Load a saved profile onto the active session, exactly as the
+    /// terminal's picker does.
+    LoadProfile {
+        /// The profile's name.
+        name: String,
+    },
+    /// Save the active session's current settings as a profile, replacing
+    /// one of the same name.
+    SaveProfile {
+        /// The name to save under.
+        name: String,
+    },
+    /// Delete a saved profile.
+    DeleteProfile {
+        /// The profile's name.
+        name: String,
+    },
     /// Pin the entry at its relative position, or unpin it when it is
     /// already pinned. The entry is in the active session, and a pin
     /// takes its whole tool loop — the same command the terminal's `p`
@@ -334,6 +357,10 @@ pub const fn tag_of(msg: &ClientMsg) -> &'static str {
         ClientMsg::ToggleMcp { .. } => "toggle_mcp",
         ClientMsg::PersonaRows { .. } => "persona_rows",
         ClientMsg::SwitchPersona { .. } => "switch_persona",
+        ClientMsg::ProfileRows { .. } => "profile_rows",
+        ClientMsg::LoadProfile { .. } => "load_profile",
+        ClientMsg::SaveProfile { .. } => "save_profile",
+        ClientMsg::DeleteProfile { .. } => "delete_profile",
         ClientMsg::TogglePin { .. } => "toggle_pin",
         ClientMsg::ToggleContext { .. } => "toggle_context",
         ClientMsg::Fork { .. } => "fork",

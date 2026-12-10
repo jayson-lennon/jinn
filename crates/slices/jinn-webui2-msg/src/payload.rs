@@ -140,6 +140,10 @@ pub struct SessionMetaBody {
     /// whole the moment a page lands or switches: the tick that pushes the
     /// figure only speaks when it changes, and an idle session never does.
     pub context_label: String,
+    /// The name of the session profile the active session was last loaded
+    /// from, as the status bar shows it beside the persona. Empty when the
+    /// session names none, and when no session is active.
+    pub profile_name: String,
     /// The active session's history revision. The page echoes it back
     /// in `Hello` so the server can tell a safe incremental resume from
     /// one that needs the whole transcript again.
@@ -427,7 +431,7 @@ pub struct TitleBody {
     pub title: String,
 }
 
-/// A session's status-bar facts, pushed when either changed.
+/// A session's status-bar facts, pushed when any of them changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextUsageBody {
     /// The session the facts describe, so a page that has switched
@@ -438,6 +442,55 @@ pub struct ContextUsageBody {
     /// The context usage figure, already formatted by the terminal's own
     /// shared function — the page renders the string and computes nothing.
     pub label: String,
+    /// The name of the session profile the session was last loaded from,
+    /// as the status bar shows it beside the persona. Empty when the
+    /// session names none.
+    pub profile_name: String,
+}
+
+/// One row of the profile picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileRowBody {
+    /// The profile's name — what a `LoadProfile`, `SaveProfile`, or
+    /// `DeleteProfile` sends back.
+    pub name: String,
+    /// Whether this is the profile the active session was last loaded from.
+    pub is_active: bool,
+    /// The name, split into matched and plain runs for the filter the rows
+    /// answer. One plain run when the filter is empty.
+    pub name_runs: Vec<TextRunBody>,
+}
+
+/// The profile picker's rows for one filter.
+///
+/// Carries no session: saved profiles belong to the instance, not to one
+/// session. The filter is echoed so a page that has re-filtered drops a
+/// late frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileRowsBody {
+    /// The filter the rows answer (empty for the unfiltered list).
+    pub filter: String,
+    /// The rows, in the saved profiles' own order, filtered by name.
+    pub rows: Vec<ProfileRowBody>,
+}
+
+/// The answer to a profile load, save, or delete.
+///
+/// A refusal is a message here rather than an `error` frame, because it is
+/// shown inside the surface that asked — the name prompt for a save — and
+/// that surface must be able to tell its own answer from any other error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileResultBody {
+    /// Which request this answers, so a surface shows only its own
+    /// refusal: `load`, `save`, or `delete`.
+    pub request: String,
+    /// Empty when the request succeeded; otherwise the sentence to show.
+    pub message: String,
+    /// The picker's rows as they stand after the request, in the filter the
+    /// picker last asked for.
+    pub filter: String,
+    /// The rows answering `filter`.
+    pub rows: Vec<ProfileRowBody>,
 }
 
 /// One row of the stored-session picker.

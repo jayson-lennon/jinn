@@ -11,12 +11,14 @@ import {
   applyModelRows,
   applyPersonaRows,
   applyPickerRows,
+  applyProfileResult,
+  applyProfileRows,
   applySkillRows,
   applyToolRows,
   applyMcpRows,
   resetSessionPickerRows,
 } from './picker_rows';
-import type { PickerRow } from '../protocol/protocol';
+import type { PickerRow, ProfileRow } from '../protocol/protocol';
 
 /** Awaits the microtask a store write needs before it can be read back. */
 async function settled(): Promise<void> {
@@ -210,6 +212,131 @@ describe('applyPersonaRows', () => {
 
     // Then the frame is accepted.
     expect(store.state.personaRows).toEqual([]);
+  });
+});
+
+/** A profile picker row, with only the name an assertion reads. */
+function profile(name: string): ProfileRow {
+  return { name, is_active: false, name_runs: [{ text: name, matched: false }] };
+}
+
+describe('applyProfileRows', () => {
+  it('lands the rows when the filter is the one the page last asked for', async () => {
+    // Given a page whose profile filter is `re`.
+    const store = createStore();
+    store.set((s) => {
+      s.profileFilter = 're';
+    });
+    await settled();
+
+    // When a profile_rows frame answers that filter.
+    applyProfileRows(store, { type: 'profile_rows', filter: 're', rows: [profile('review')] });
+    await settled();
+
+    // Then the rows land.
+    expect(store.state.profileRows.map((r) => r.name)).toEqual(['review']);
+  });
+
+  it('drops a frame that answers a filter the page has typed past', async () => {
+    // Given a page whose profile filter has moved on to `rev`.
+    const store = createStore();
+    store.set((s) => {
+      s.profileFilter = 'rev';
+    });
+    await settled();
+
+    // When a late frame answers the earlier `re`.
+    applyProfileRows(store, { type: 'profile_rows', filter: 're', rows: [profile('stale')] });
+    await settled();
+
+    // Then no rows land.
+    expect(store.state.profileRows).toEqual([]);
+  });
+});
+
+describe('applyProfileResult', () => {
+  it('records the request a refusal answers and its message', async () => {
+    // Given a page with no profile request answered.
+    const store = createStore();
+
+    // When a refused save is answered.
+    applyProfileResult(store, {
+      type: 'profile_result',
+      request: 'save',
+      message: 'this session has no model to save',
+      filter: '',
+      rows: [],
+    });
+    await settled();
+
+    // Then the store names the request and carries its message.
+    expect(store.state.profileAnswered).toBe('save');
+    expect(store.state.profileRefusal).toBe('this session has no model to save');
+  });
+
+  it('clears the refusal when a request stands', async () => {
+    // Given a page whose last profile request was refused.
+    const store = createStore();
+    applyProfileResult(store, {
+      type: 'profile_result',
+      request: 'save',
+      message: 'refused',
+      filter: '',
+      rows: [],
+    });
+    await settled();
+
+    // When a request is answered with no message.
+    applyProfileResult(store, {
+      type: 'profile_result',
+      request: 'delete',
+      message: '',
+      filter: '',
+      rows: [],
+    });
+    await settled();
+
+    // Then no refusal is held.
+    expect(store.state.profileRefusal).toBe('');
+  });
+
+  it('counts every result, so two that both stand are still two answers', async () => {
+    // Given a page with no profile result arrived.
+    const store = createStore();
+    const before = store.state.profileResultId;
+
+    // When two results that both stand arrive.
+    applyProfileResult(store, { type: 'profile_result', request: 'save', message: '', filter: '', rows: [] });
+    await settled();
+    applyProfileResult(store, { type: 'profile_result', request: 'save', message: '', filter: '', rows: [] });
+    await settled();
+
+    // Then the count rose by two.
+    expect(store.state.profileResultId).toBe(before + 2);
+  });
+
+  it('replaces the rows with the unfiltered list the answer carries', async () => {
+    // Given a page whose picker was filtered to one profile.
+    const store = createStore();
+    store.set((s) => {
+      s.profileFilter = 'rev';
+      s.profileRows = [profile('review')];
+    });
+    await settled();
+
+    // When a delete is answered with every profile that remains.
+    applyProfileResult(store, {
+      type: 'profile_result',
+      request: 'delete',
+      message: '',
+      filter: '',
+      rows: [profile('bare'), profile('review')],
+    });
+    await settled();
+
+    // Then the picker shows them all, in no filter.
+    expect(store.state.profileFilter).toBe('');
+    expect(store.state.profileRows.map((r) => r.name)).toEqual(['bare', 'review']);
   });
 });
 

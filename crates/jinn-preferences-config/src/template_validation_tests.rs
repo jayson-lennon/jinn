@@ -170,6 +170,7 @@ const OWNED_KEYS: &[&str] = &[
     "hooks",
     "session_lifecycle",
     "project",
+    "profile",
     "bot",
     "stream_rules",
 ];
@@ -562,5 +563,50 @@ fn template_ships_browser_as_auto_detect() {
     assert!(
         DEFAULT_CONFIG.contains("# binary = "),
         "the commented binary example documents auto-detect"
+    );
+}
+
+/// The documented `[[profile.entry]]` example is a valid entry. It is
+/// commented out, so no roster validates it; a user who copies it in by
+/// hand must get an entry that reads, not one that fails at first read.
+#[rstest::rstest]
+#[test]
+fn documented_profile_example_reads_as_an_entry() {
+    // Given the template's profile example uncommented on its own.
+    let example: String = DEFAULT_CONFIG
+        .lines()
+        .skip_while(|line| !line.contains("[[profile.entry]]"))
+        .take_while(|line| !line.starts_with("# ###"))
+        .filter_map(|line| line.strip_prefix("# "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = jinn_config::testutil::config_layer(&example);
+
+    // When reading the profile list.
+    let profiles = config
+        .get_list::<crate::schemas::ProfileEntryConfig>()
+        .expect("the documented example parses");
+
+    // Then it is one entry, carrying the documented values in the
+    // documented places.
+    let [entry] = profiles.as_slice() else {
+        panic!(
+            "the documented example is one entry, found {}",
+            profiles.len()
+        );
+    };
+    assert_eq!(entry.name, "review");
+    assert_eq!(
+        entry.reasoning_effort,
+        Some(jinn_core_types::ReasoningEffort::High)
+    );
+    assert_eq!(entry.endpoint.as_deref(), Some("anthropic"));
+    assert_eq!(
+        entry.enabled_mcp_servers.iter().collect::<Vec<_>>(),
+        vec!["parallel"]
+    );
+    assert_eq!(
+        entry.tool_filter.as_ref().map(|filter| filter.mode),
+        Some(jinn_core_types::FilterMode::Allow)
     );
 }

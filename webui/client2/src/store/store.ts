@@ -34,6 +34,8 @@ import {
   applyModelRows,
   applyPersonaRows,
   applyPickerRows,
+  applyProfileResult,
+  applyProfileRows,
   applySkillRows,
   applyToolRows,
 } from '../pickers/picker_rows';
@@ -56,6 +58,7 @@ import type {
   ModelRow,
   PersonaRow,
   Phase,
+  ProfileRow,
   PickerRow,
   PromptTemplate,
   ServerMsg,
@@ -202,6 +205,23 @@ export interface ViewState {
   /** The persona modal's rows, for the filter the page last asked for. */
   personaRows: PersonaRow[];
   personaFilter: string;
+  /** The profile picker's rows, for the filter the page last asked for. */
+  profileRows: ProfileRow[];
+  profileFilter: string;
+  /** The name of the profile the active session was last loaded from, as
+   *  the status bar shows it beside the persona. Empty when the session
+   *  names none. Kept until another profile is loaded, whatever is changed
+   *  by hand in between. */
+  profileName: string;
+  /** The request the last profile result answered: `load`, `save`, or
+   *  `delete`. A surface shows a refusal only when it is its own. */
+  profileAnswered: 'load' | 'save' | 'delete' | null;
+  /** The refusal the last profile result carried. Empty when it stood. */
+  profileRefusal: string;
+  /** How many profile results have arrived. Two saves that both stand leave
+   *  the refusal empty twice, so this is what tells a surface that a new
+   *  answer has landed. */
+  profileResultId: number;
   /** The applets modal's rows, for the filter the page last asked for. */
   appletRows: AppletRow[];
   appletFilter: string;
@@ -308,6 +328,12 @@ const INITIAL_STATE: ViewState = {
   mcpFilter: '',
   personaRows: [],
   personaFilter: '',
+  profileRows: [],
+  profileFilter: '',
+  profileName: '',
+  profileAnswered: null,
+  profileRefusal: '',
+  profileResultId: 0,
   appletRows: [],
   appletFilter: '',
   appletServing: { serving: false, bind: '' },
@@ -434,6 +460,7 @@ function applyFrame(store: ClientStore, msg: ServerMsg): void {
       store.set((s) => {
         s.persona = msg.persona;
         s.contextLabel = msg.label;
+        s.profileName = msg.profile_name;
       });
       return;
     }
@@ -489,6 +516,14 @@ function applyFrame(store: ClientStore, msg: ServerMsg): void {
     }
     case 'persona_rows': {
       applyPersonaRows(store, msg);
+      return;
+    }
+    case 'profile_rows': {
+      applyProfileRows(store, msg);
+      return;
+    }
+    case 'profile_result': {
+      applyProfileResult(store, msg);
       return;
     }
     case 'applet_rows': {

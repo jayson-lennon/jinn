@@ -2,6 +2,9 @@
 
 ## (development)
 
+- Add "session profiles" which save tools, skills, MCP, model, endpoint, reasoning effort, persona, system template into `jinn.toml`.
+  - `<leader>sP` opens the profile picker to save or load a profile.
+  - Web UI shows the last picked profile next to the persona in the session status bar.
 - Endpoint configuration is now keyed by model (switching endpoints on one model no longer impacts other models that hapen to have the same endpoint).
 - The shipped `load-jinn-usage.luau` hook only loads `jinn-usage` once.
 

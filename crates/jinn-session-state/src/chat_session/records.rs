@@ -413,6 +413,24 @@ impl ChatSessionState {
         self.core.storage.decision_model_override = model;
     }
 
+    /// The name of the session profile last loaded onto this session, when
+    /// one was.
+    ///
+    /// `None` until a profile is loaded. It names what was loaded, not
+    /// whether the session still matches it: a setting changed by hand
+    /// afterwards leaves it unchanged.
+    #[must_use]
+    pub fn profile_name(&self) -> Option<&str> {
+        self.core.storage.profile_name.as_deref()
+    }
+
+    /// Records `name` as the session profile this session was last loaded
+    /// from. `None` forgets it. Persisted with the session, so a reloaded
+    /// session still names the profile.
+    pub fn set_profile_name(&mut self, name: Option<String>) {
+        self.core.storage.profile_name = name;
+    }
+
     /// Restore the token ledger from persisted data.
     pub fn restore_token_ledger(&mut self, records: Vec<TokenRecord>) {
         self.core.history_work.token_ledger = records;

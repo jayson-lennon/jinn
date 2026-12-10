@@ -18,6 +18,10 @@ active model is chosen per session at runtime.
 The choice persists with the session. The last-selected model is remembered
 across launches.
 
+To switch the model together with the persona, system template, tools,
+skills, and MCP servers in one go, save them as a **session profile** and
+load it onto any session — `pickers-and-search.md` → [Session profile](pickers-and-search.md).
+
 ## The OpenRouter model market
 
 `<leader>so` opens a searchable table of OpenRouter's catalog with per-model

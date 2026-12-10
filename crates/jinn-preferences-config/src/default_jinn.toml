@@ -411,6 +411,34 @@ teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIR
 # path = "/foo/bar"
 
 # ###########################################################################
+# Session profiles
+# ###########################################################################
+#
+# > A session profile is a saved set of session settings: the model, the
+# > OpenRouter endpoint route, the persona, the system template, the
+# > reasoning effort, the enabled tools, the enabled skills, and the enabled
+# > MCP servers. Set a session up the way you like it, then open the profile
+# > picker (`<leader>sP`) and press `<c-s>` to save it under a name. `<enter>`
+# > in that picker loads the highlighted profile onto the active session.
+#
+# > Tools and skills are saved as an allow list of exactly what the session
+# > had enabled, so a tool or skill installed later does not leak into a
+# > session a profile was loaded onto.
+#
+# > This section is managed by jinn, but you can manually edit it as well.
+#
+# [[profile.entry]]
+# name = "review"
+# model = { single = "openrouter/anthropic/claude-sonnet-4" }
+# persona_name = "coding-assistant"
+# system_template = "behavioral"
+# reasoning_effort = "high"
+# endpoint = "anthropic"
+# tool_filter = { mode = "allow", names = ["bash", "session_fetch"] }
+# skill_filter = { mode = "allow", names = ["jinn-usage"] }
+# enabled_mcp_servers = ["parallel"]
+
+# ###########################################################################
 # MCP servers (Model Context Protocol)
 # ###########################################################################
 # > jinn acts as an MCP *client*: each entry below declares a server it can

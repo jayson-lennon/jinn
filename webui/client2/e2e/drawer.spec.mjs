@@ -168,6 +168,7 @@ test("the menu renders its rule between the session items and New session", asyn
     "menu-item-copy-session-id",
     "menu-item-skills",
     "menu-item-persona",
+    "menu-item-profile",
     "menu-item-tools",
     "menu-item-mcp",
     "menu-item-fullscreen",

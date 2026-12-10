@@ -82,6 +82,7 @@ export function applySessionMeta(
     // The figure is the header's own, so the bar is whole on arrival: the
     // tick pushes it only when it changes, and an idle session never does.
     s.contextLabel = msg.context_label;
+    s.profileName = msg.profile_name;
     s.revision = msg.revision;
     // The transcript belonged to the session just left. It goes now, and the
     // area reads as loading until this session's tail lands.

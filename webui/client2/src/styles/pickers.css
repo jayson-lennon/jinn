@@ -37,6 +37,111 @@
   white-space: nowrap;
 }
 .picker-rows .picker-row mark { background: transparent; color: var(--accent); font-weight: 600; }
+
+/* ---- profile picker ---- */
+/* A profile row is laid out exactly as a skills row is — the marker, the
+   name, and one square button pinned to the end — so the two pickers read
+   as one family. The row's click target is everything but that square, and
+   it is the square that deletes: a click can only ever mean one of the two.
+   Scoped under .profile-rows so each rule outranks .modal-list button, whose
+   full-width column rule would otherwise stack the two buttons and scroll
+   the list sideways. */
+.profile-rows .profile-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  padding: 0;
+  color: var(--fg);
+}
+.profile-rows .profile-row:hover { background: var(--bg-hover); }
+/* The load target: the whole line but the square. */
+.profile-rows .profile-load {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.profile-rows .profile-marker { width: 1.2em; flex: none; color: var(--fg-dim); text-align: center; }
+.profile-rows .profile-row[data-active='true'] .profile-marker { color: var(--accent); }
+.profile-rows .profile-name { flex: none; font-weight: 400; }
+.profile-rows .profile-row[data-active='true'] .profile-name { font-weight: 600; }
+/* The delete square: the skills row's `+`, with an `×` in it. */
+.profile-rows .profile-delete {
+  flex: none;
+  margin: 0 12px 0 auto;
+  width: 1.6em;
+  height: 1.6em;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  /* Centred so the glyph sits in the middle of its square. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.profile-rows .profile-delete:hover { border-color: var(--danger); color: var(--danger); }
+.profile-rows .profile-row mark { background: transparent; color: var(--accent); font-weight: 600; }
+.profile-rows .profile-load:focus-visible,
+.profile-rows .profile-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The filter and the save square share one row: the box takes the width
+   and the square sits to its right, where the skills rows put theirs. */
+/* The filter box and the save square share one height, so they line up
+   exactly. It is the filter box's own: at the page's 16px it is 40px — a
+   `normal` line of about 22px, the box's 8px padding, and its 1px border,
+   top and bottom. The box is held at it and the square takes it as both
+   its width and its height.
+   The shell renders the head as `.modal-head` (the row the model picker's
+   Refresh button shares), so the height is set there, reached only through
+   a head that holds a save square. An `aspect-ratio` cannot do this on a
+   flex item: it derives the height from the width, never the width from a
+   stretched height. */
+.modal-head:has(.profile-save) { --profile-control: 40px; align-items: center; }
+.modal-head:has(.profile-save) .modal-filter { box-sizing: border-box; min-height: var(--profile-control); }
+.profile-save {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--profile-control);
+  height: var(--profile-control);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.profile-save:hover { border-color: var(--accent); color: var(--accent); }
+.profile-save:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A refused request, under the list: the sentence names what went wrong. */
+.profile-refusal {
+  padding: 6px 12px 8px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .profile-rows .profile-load { min-height: 40px; align-items: center; }
+  .profile-rows .profile-delete { width: 2.25em; height: 2.25em; }
+}
 /* The model and session pickers draw a plain `.modal-list` row; their
    matched runs highlight the same way the picker rows above do. */
 .modal-list mark { background: transparent; color: var(--accent); font-weight: 600; }

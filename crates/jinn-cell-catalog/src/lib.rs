@@ -76,7 +76,7 @@ pub fn register_all_cells(slices: &Slices) {
 /// The `jinn-slices` infrastructure slots are not counted: they are
 /// registered lazily by the first caller that resolves one, and a harness
 /// that never renders never creates them.
-const EXPECTED_CELL_COUNT: usize = 54;
+const EXPECTED_CELL_COUNT: usize = 55;
 
 // ── The catalog ─────────────────────────────────────────────────────
 //
@@ -251,6 +251,15 @@ fn register_catalog(slices: &Slices) -> usize {
         count,
         jinn_persona_msg::persona_picker_slot(),
         jinn_persona_msg::PersonaPickerState::default()
+    );
+
+    // jinn-profiles — the session-profile picker, whose cell also holds
+    // the save popup's name input.
+    register!(
+        slices,
+        count,
+        jinn_profiles_msg::profile_picker_slot(),
+        jinn_profiles_msg::ProfilePickerState::default()
     );
 
     // jinn-preferences — the pruner accumulation threshold popup.

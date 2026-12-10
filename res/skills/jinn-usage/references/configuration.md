@@ -32,7 +32,7 @@ one of three schedules:
 
 | Category | What it covers | When the edit takes effect |
 | --- | --- | --- |
-| **Re-read at next use** | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[hooks]]` | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value |
+| **Re-read at next use** | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]` | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value |
 | **Deferred update** | `[canvas]`, `[applets]`, `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml` | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens |
 | **New session only** | `[tools].tool_filter`, `[skills].skill_filter`, the session's enabled-MCP set (`auto_enable = true`) | in sessions created after the edit: existing sessions keep their picker/session configuration, which is the point. A session's pickers (`<leader>st` / `<leader>sk` / `<leader>sM`) are that session's control |
 
@@ -163,6 +163,45 @@ bot is created under. **`prep_mode` defaults to `true`**; set
 This list is re-read on every saved-bots picker (`<leader>sb`) open, so
 a hand edit shows up at the next picker open or bot creation. `name` is
 the match key: same name, replaced in place.
+
+**Session profiles** (`[[profile.entry]]`; load and save them from the
+session-profile picker, `<leader>sP`, or from the web UI's **Session
+profile** picker — both surfaces read and write this one list):
+
+```toml
+[[profile.entry]]
+name = "review"
+model = { single = "openrouter/anthropic/claude-sonnet-4" }
+persona_name = "coding-assistant"
+system_template = "behavioral"
+reasoning_effort = "high"
+endpoint = "anthropic"
+tool_filter = { mode = "allow", names = ["bash", "session_fetch"] }
+skill_filter = { mode = "allow", names = ["jinn-usage"] }
+enabled_mcp_servers = ["parallel"]
+```
+
+A profile is a snapshot of one session's settings, saved with `<c-s>` and
+loaded onto any session with `<enter>`. `name` is the match key: saving
+over an existing name replaces that entry in place. `model`,
+`persona_name`, `system_template`, `tool_filter`, `skill_filter`, and
+`enabled_mcp_servers` are always written and always applied on a load.
+`tool_filter` and `skill_filter` are allow lists of exactly what the saved
+session had enabled, whatever its filter was; an empty list enables
+nothing. `enabled_mcp_servers` names the servers the saved session had
+enabled, whether or not they started; an empty list enables none. The
+optional keys, `endpoint` and `reasoning_effort`, apply only when they are
+present, so a hand-written profile without one leaves the session's own
+value alone. The decision model is not part of a profile. This list is
+re-read on every picker open; a save shows up in the open picker without
+one.
+
+A session remembers the name of the profile it was last loaded from — the
+TUI and the web UI both record it — and keeps it until another profile is
+loaded, even after a setting is changed by hand or the profile itself is
+deleted. The web UI shows that name in its status bar
+(`webui.md` → [Status bar](webui.md#status-bar)); the keys of the TUI's
+picker are in `pickers-and-search.md`.
 
 **Blocking a command before it runs** is a stream rule (see **Stream rules**
 below) with a tool scope:
