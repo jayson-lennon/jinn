@@ -3,7 +3,8 @@
 -- Loads the jinn-usage skill before a message that needs the manual. The
 -- skill is large, and its one-line description is not enough for a model to
 -- know when to open it, so this hook decides instead: a cheap term match
--- first, then one question to the decision model.
+-- first, then one question to the decision model. A session that already
+-- holds the skill answers nothing at all.
 --
 -- This hook never stops or rewrites a message. Every failure path — input
 -- it cannot read, a skill file it cannot find, a decision that cannot be
@@ -92,9 +93,19 @@ local function skill_enabled(input: any): boolean
     return false
 end
 
+-- Whether the session already holds the skill's body.
+local function skill_loaded(input: any): boolean
+    for _, name in ipairs(input.loaded_skills or {}) do
+        if name == SKILL then
+            return true
+        end
+    end
+    return false
+end
+
 -- The one question put to the decision model. The skill's full text is the
 -- state, so the model reads what the manual covers before answering; the
-    -- question itself names what does not count.
+-- question itself names what does not count.
 local function needs_skill(prompt: string, skill_text: string): boolean
     local ok, reply = pcall(jinn.llm.decide, {
         state = skill_text,
@@ -135,6 +146,12 @@ end
 
 -- The session may not load the skill: nothing to decide.
 if not skill_enabled(input) then
+    return 0
+end
+
+-- The skill is already in context. Nothing to load, so nothing to ask: the
+-- term match and the decision call both cost more than they could return.
+if skill_loaded(input) then
     return 0
 end
 

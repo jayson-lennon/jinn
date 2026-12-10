@@ -2,6 +2,8 @@
 
 ## (development)
 
+- The shipped `load-jinn-usage.luau` hook only loads `jinn-usage` once.
+
 ## 2026-12-08 v1.43.0
 
 - Remove the `read`, `write`, `edit`, `grep`, and `todo_set_phase` built-in tools. `bash` is now the only tool that reads or writes arbitrary files; shipped instructions and `jinn.toml` examples name the shell equivalents (`rg`, `sed -n`, `cat`, `mkdir -p`) run through it.

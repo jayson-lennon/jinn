@@ -38,6 +38,37 @@ pub enum HookRun {
     Failed(String),
 }
 
+/// What a session has and may use, as its hooks read it: each capability
+/// family as the catalog the session sees, and the part of it the session
+/// permits.
+///
+/// One value for every session field of a hook's input: the snapshot a hold
+/// takes when it opens fills this, the request carries it unchanged through
+/// the run, and the wire fields are written from it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HookSessionCapabilities {
+    /// Every skill the session discovered.
+    pub skills: Vec<HookInputSkill>,
+    /// The names in `skills` the session's skill filter permits, in
+    /// discovery order.
+    pub enabled_skills: Vec<String>,
+    /// The names in `enabled_skills` whose body is already pinned in the
+    /// session, in the same order: naming one in `load_skills` loads nothing.
+    pub loaded_skills: Vec<String>,
+    /// Every tool the session's provider offers it, by name — the list its
+    /// prompt offers — sorted case-insensitively.
+    pub tools: Vec<String>,
+    /// The names in `tools` the session's tool filter permits, in the same
+    /// order.
+    pub enabled_tools: Vec<String>,
+    /// Every MCP server configured in `jinn.toml`, by name, sorted
+    /// case-insensitively.
+    pub mcp_servers: Vec<String>,
+    /// The names in `mcp_servers` this session has enabled, in the same
+    /// order.
+    pub enabled_mcp_servers: Vec<String>,
+}
+
 /// The session-side facts one hook entry needs to run.
 #[derive(Debug, Clone)]
 pub struct HookRunRequest {
@@ -49,10 +80,8 @@ pub struct HookRunRequest {
     pub session_id: SessionId,
     /// The session's working directory — the child's cwd and an input field.
     pub cwd: String,
-    /// Every skill the session discovered.
-    pub skills: Vec<HookInputSkill>,
-    /// The names in `skills` the session's filter permits.
-    pub enabled_skills: Vec<String>,
+    /// What the session has and may use, as it stood when the hold opened.
+    pub capabilities: HookSessionCapabilities,
     /// This instance's remote port, exported as `JINN_PORT` once bound.
     pub remote_port: Option<u16>,
 }
@@ -61,13 +90,27 @@ impl HookRunRequest {
     /// The JSON object the child receives on stdin.
     #[must_use]
     pub fn stdin_json(&self) -> String {
+        let HookSessionCapabilities {
+            skills,
+            enabled_skills,
+            loaded_skills,
+            tools,
+            enabled_tools,
+            mcp_servers,
+            enabled_mcp_servers,
+        } = &self.capabilities;
         let input = HookInput {
             hook_event_name: USER_PROMPT_SUBMIT_HOOK_EVENT,
             prompt: &self.prompt,
             session_id: &self.session_id.to_string(),
             cwd: &self.cwd,
-            skills: self.skills.clone(),
-            enabled_skills: self.enabled_skills.clone(),
+            skills: skills.clone(),
+            enabled_skills: enabled_skills.clone(),
+            loaded_skills: loaded_skills.clone(),
+            tools: tools.clone(),
+            enabled_tools: enabled_tools.clone(),
+            mcp_servers: mcp_servers.clone(),
+            enabled_mcp_servers: enabled_mcp_servers.clone(),
         };
         serde_json::to_string(&input).unwrap_or_else(|_| "{}".to_owned())
     }
@@ -310,8 +353,11 @@ fn reason_from_stderr(stderr: &str) -> String {
 
 /// Runs every entry in array order, stopping at the first abort or failure.
 ///
-/// Later entries see the `prompt` as the earlier replies left it. Returns
-/// the final text and every skill any entry asked to load, in order.
+/// Later entries see the `prompt` as the earlier replies left it, and every
+/// entry sees the same `capabilities` — the snapshot taken when the hold
+/// opened. Returns the final text and every skill any entry asked to load,
+/// in order, repeats included: whether a name is still worth loading is
+/// settled when the settle applies them, against the session as it is then.
 ///
 /// # Errors
 ///
@@ -324,8 +370,7 @@ pub async fn run_entries(
     prompt: &str,
     session_id: &SessionId,
     cwd: &str,
-    skills: Vec<HookInputSkill>,
-    enabled_skills: Vec<String>,
+    capabilities: HookSessionCapabilities,
     remote_port: Option<u16>,
     cancel: &CancellationToken,
 ) -> Result<(String, Vec<String>), String> {
@@ -340,8 +385,7 @@ pub async fn run_entries(
             prompt: text.clone(),
             session_id: session_id.clone(),
             cwd: cwd.to_owned(),
-            skills: skills.clone(),
-            enabled_skills: enabled_skills.clone(),
+            capabilities: capabilities.clone(),
             remote_port,
         };
         let outcome = with_timeout(
@@ -510,8 +554,7 @@ mod process_tests {
             prompt: "review this".to_owned(),
             session_id: SessionId::new(),
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-            skills: Vec::new(),
-            enabled_skills: Vec::new(),
+            capabilities: HookSessionCapabilities::default(),
             remote_port: None,
         }
     }
@@ -573,8 +616,7 @@ mod process_tests {
             "review this",
             &SessionId::new(),
             &std::env::temp_dir().to_string_lossy(),
-            Vec::new(),
-            Vec::new(),
+            HookSessionCapabilities::default(),
             None,
             &CancellationToken::new(),
         )
