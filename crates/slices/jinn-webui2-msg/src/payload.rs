@@ -6,7 +6,12 @@
 //! core newtypes.
 
 use jiff::Timestamp;
-use jinn_core_types::{ChatEntry, ChatEntryId, SessionId};
+use jinn_core_types::chat_entry::{AttachmentOutcome, ChatEntryKind};
+use jinn_core_types::tool_types::TruncationMeta;
+use jinn_core_types::{
+    Attachment, ChatEntry, ChatEntryId, ContextChangeEvent, ContextOverride, EntryTiming,
+    PinPosition, SessionId, ToolResultStatus,
+};
 use jinn_session_store_msg::SessionState;
 use jinn_tools_msg::TaskStatus;
 use serde::{Deserialize, Serialize};
@@ -293,8 +298,130 @@ impl<'de> Deserialize<'de> for WireEntry {
     }
 }
 
+/// An attachment as the wire carries it: its kind and media type, and no
+/// bytes.
+///
+/// The browser fetches an image from the attachment route, which needs an
+/// address rather than the bytes themselves. This is built by hand from an
+/// [`Attachment`] and never serializes one, so an image's bytes are not so
+/// much as visited on the way to a frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireAttachment {
+    /// The attachment's kind, spelled as the persisted form spells it.
+    pub kind: &'static str,
+    /// The image MIME type (e.g. `"image/png"`).
+    pub media_type: String,
+}
+
+impl From<&Attachment> for WireAttachment {
+    fn from(attachment: &Attachment) -> Self {
+        Self {
+            kind: "image",
+            media_type: attachment.media_type().to_owned(),
+        }
+    }
+}
+
+/// The attachments of an entry kind that carries them, projected for the
+/// wire: a media type per attachment, and no bytes.
+fn wire_attachments(attachments: &[Attachment]) -> Vec<WireAttachment> {
+    attachments.iter().map(WireAttachment::from).collect()
+}
+
+/// A user entry as the wire carries it.
+#[derive(Serialize)]
+struct WireUser<'a> {
+    display: &'a str,
+    expanded: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<WireAttachment>,
+    #[serde(skip_serializing_if = "AttachmentOutcome::is_empty")]
+    outcome: &'a AttachmentOutcome,
+}
+
+/// A tool result as the wire carries it.
+#[derive(Serialize)]
+struct WireToolResult<'a> {
+    id: String,
+    name: &'a str,
+    content: &'a str,
+    status: ToolResultStatus,
+    /// Present whenever there is a full output to fetch; the output itself
+    /// is never carried here, only served by the tool-output route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncation: Option<&'a TruncationMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin_position: Option<PinPosition>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_alert: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<WireAttachment>,
+}
+
+/// The kind of an entry as the wire carries it.
+///
+/// Every variant is the persisted serde form with one difference: the two
+/// kinds that carry attachments carry them as [`WireAttachment`]s — no
+/// bytes — and a tool result's `full_content` is left out. Every other
+/// variant serializes through its own `Serialize`, untouched.
+enum WireKind<'a> {
+    User(WireUser<'a>),
+    ToolResult(WireToolResult<'a>),
+    Other(&'a ChatEntryKind),
+}
+
+impl Serialize for WireKind<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            // The persisted form is a one-key map: `{"User": {...}}`.
+            Self::User(user) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("User", user)?;
+                map.end()
+            }
+            Self::ToolResult(result) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("ToolResult", result)?;
+                map.end()
+            }
+            Self::Other(kind) => kind.serialize(serializer),
+        }
+    }
+}
+
+/// A [`ChatEntry`] whose `kind` is projected for the wire.
+///
+/// Its fields are the entry's own, restated here, because the entry's
+/// `Serialize` cannot be asked for everything-but-`kind`: serializing the
+/// real entry would serialize its attachments. A test pins this list to the
+/// core type, so a field added there fails there instead of silently
+/// vanishing from the page.
+#[derive(Serialize)]
+struct WireEntryRef<'a> {
+    id: &'a ChatEntryId,
+    kind: WireKind<'a>,
+    timing: &'a EntryTiming,
+    #[serde(default)]
+    pin_position: Option<PinPosition>,
+    #[serde(default)]
+    context_override: ContextOverride,
+    #[serde(default)]
+    context_history: &'a [ContextChangeEvent],
+    #[serde(default)]
+    token_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_used: Option<&'a str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_requested: Option<&'a str>,
+}
+
 /// Projects one entry onto the web UI's wire: the entry's persisted serde
-/// form minus the two fields the browser never reads from the socket.
+/// form minus the fields the browser never reads from the socket.
 ///
 /// - `ToolResult.full_content` — a tool result's full untruncated output,
 ///   up to hundreds of kilobytes the page only shows inside a collapsed
@@ -303,41 +430,66 @@ impl<'de> Deserialize<'de> for WireEntry {
 ///   is how the page knows there is a full output to fetch.
 /// - `attachments[*].data` — an attachment's raw bytes, on a user entry or
 ///   a tool result alike. The page fetches each image from the attachment
-///   route, because an `<img>` needs an address; the bytes on the socket
-///   were dead weight, serialized as a JSON number array.
+///   route, because an `<img>` needs an address. The bytes are not
+///   serialized and then removed: they are never serialized at all, so a
+///   3 MB image never becomes a twelve-million-element number tree on its
+///   way to a frame.
 ///
 /// The projection is wire-only. The core types' serde form is the session
-/// store's on-disk format and is never changed by this; the strip happens
-/// in the JSON tree after serialization.
+/// store's on-disk format and is never changed by this.
 #[must_use]
 pub fn wire_entry(entry: &ChatEntry) -> serde_json::Value {
-    let mut value = serde_json::to_value(entry).unwrap_or(serde_json::Value::Null);
-    let Some(kind) = value
-        .get_mut("kind")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return value;
-    };
-    for body in kind
-        .values_mut()
-        .filter_map(serde_json::Value::as_object_mut)
-    {
-        if body.get("full_content").is_some() {
-            body.remove("full_content");
-        }
-        if let Some(attachments) = body
-            .get_mut("attachments")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for attachment in attachments
-                .iter_mut()
-                .filter_map(serde_json::Value::as_object_mut)
-            {
-                attachment.remove("data");
-            }
-        }
+    let kind = wire_kind(&entry.kind);
+    serde_json::to_value(WireEntryRef {
+        id: &entry.id,
+        kind,
+        timing: &entry.timing,
+        pin_position: entry.pin_position,
+        context_override: entry.context_override,
+        context_history: &entry.context_history,
+        token_count: entry.token_count,
+        model_used: entry.model_used.as_deref(),
+        model_requested: entry.model_requested.as_deref(),
+    })
+    .unwrap_or(serde_json::Value::Null)
+}
+
+/// The wire form of an entry's kind.
+fn wire_kind(kind: &ChatEntryKind) -> WireKind<'_> {
+    match kind {
+        ChatEntryKind::User {
+            display,
+            expanded,
+            attachments,
+            outcome,
+        } => WireKind::User(WireUser {
+            display,
+            expanded,
+            attachments: wire_attachments(attachments),
+            outcome,
+        }),
+        ChatEntryKind::ToolResult {
+            id,
+            name,
+            content,
+            status,
+            full_content: _,
+            truncation,
+            pin_position,
+            is_alert,
+            attachments,
+        } => WireKind::ToolResult(WireToolResult {
+            id: id.as_str().to_owned(),
+            name,
+            content,
+            status: *status,
+            truncation: truncation.as_ref(),
+            pin_position: *pin_position,
+            is_alert: *is_alert,
+            attachments: wire_attachments(attachments),
+        }),
+        other => WireKind::Other(other),
     }
-    value
 }
 
 /// A whole entry, placed at its position in the transcript.

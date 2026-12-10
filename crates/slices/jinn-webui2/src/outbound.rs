@@ -16,6 +16,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
+use jinn_core_types::ChatEntryId;
 use jinn_core_types::SessionId;
 use jinn_kernel::{State, common::actor_deps::BusPublish};
 use jinn_slices::bus::BusService;
@@ -295,8 +297,9 @@ pub(crate) use handlers::{
     applets_rescanned, applets_serving_changed, archive_failed, context_override_changed,
     elapsed_ms_since, flush, follow_active_session, hold_ended, library_membership_changed,
     mcp_runtime_stored, model_cache_stored, phase_changed, picker_entries_loaded, pin_changed,
-    prompt_templates_loaded, provider_switched, reconcile, session_cwd_changed, sessions_changed,
-    skills_loaded, startup_hydration_finished, teardown_finished, teardown_started,
+    prompt_templates_loaded, provider_switched, reconcile, session_cwd_changed, session_removed,
+    sessions_changed, skills_loaded, startup_hydration_finished, teardown_finished,
+    teardown_started,
 };
 
 /// The outbound actor.
@@ -473,6 +476,24 @@ impl OutboundHandle {
     #[must_use]
     pub(crate) fn tearing_down(&self) -> std::collections::HashSet<SessionId> {
         self.tearing_down.lock().clone()
+    }
+
+    /// Every entry signature the page bookkeeping holds, as (entry id, bytes).
+    ///
+    /// A test seam: which entries are still held, and how large each
+    /// signature is, are how a test proves bookkeeping was dropped and that
+    /// an image stayed out of a signature.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn signature_sizes(&self) -> Vec<(ChatEntryId, usize)> {
+        let sent = self.sent.lock();
+        sent.signature_ids()
+            .into_iter()
+            .map(|id| {
+                let bytes = sent.signature_len(&id).unwrap_or_default();
+                (id, bytes)
+            })
+            .collect()
     }
 
     /// Records that a session's history changed; returns the new revision.
@@ -670,9 +691,15 @@ pub(crate) fn spawn_with_mailbox(
         .handles::<jinn_session_store_msg::SessionPickerEntriesLoaded>()
         // An archive landed: the row leaves every page's rail. An archived
         // active session's successor arrives through the
-        // `ActiveSessionChanged` snapshot below. Never `SessionRemoved`: it
-        // fires just before `SessionArchived` and would only duplicate this.
+        // `ActiveSessionChanged` snapshot below. This handler is the rail's
+        // refresh and only that.
         .handles::<jinn_session_msg::SessionArchived>()
+        // A session left memory: its page bookkeeping — signatures, held
+        // ids, streaming lengths, watermark — is dropped here, because this
+        // event is published once per session strictly after the removal.
+        // It refreshes no frame: the rail is `SessionArchived`'s, and a
+        // second refresh would only duplicate it.
+        .handles::<jinn_session_msg::SessionRemoved>()
         // A failed archive keeps the session live; the page is told why.
         .handles::<jinn_session_msg::SessionArchiveFailed>()
         // A teardown command was spawned: the row's busy dot lights. And

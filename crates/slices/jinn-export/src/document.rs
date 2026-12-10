@@ -245,7 +245,7 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
                 .map(|a| match a {
                     Attachment::Image { media_type, data } => ExportImage {
                         media_type: media_type.clone(),
-                        data: data.clone(),
+                        data: data.as_slice().to_vec(),
                     },
                 })
                 .collect();
@@ -273,7 +273,7 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
                 .map(|a| match a {
                     Attachment::Image { media_type, data } => ExportImage {
                         media_type: media_type.clone(),
-                        data: data.clone(),
+                        data: data.as_slice().to_vec(),
                     },
                 })
                 .collect();

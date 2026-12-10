@@ -12,7 +12,7 @@
 //! seen — so any number of tokens become one frame per entry per tick, and
 //! the frames can never disagree with the history.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jinn_core_types::{ChatEntry, ChatEntryId, ChatEntryKind, SessionId};
 use jinn_webui2_msg::{
@@ -109,6 +109,44 @@ impl SentLengths {
         self.held.insert(entry_id.clone());
     }
 
+    /// Forgets everything held for a session that has left memory.
+    ///
+    /// Called once the session is gone from state, so the entries these
+    /// maps key on can no longer be reached by any frame. Without this the
+    /// maps only grew: a signature per entry ever sent, held for the life
+    /// of the process, across every session the user ever archived.
+    pub(crate) fn forget_session(&mut self, session_id: &SessionId) {
+        self.held_through.remove(session_id);
+    }
+
+    /// Forgets every entry of `gone`: the ids no loaded session shows.
+    ///
+    /// An entry belongs to the session that shows it, so an entry id no
+    /// longer in any loaded session's history is unreachable. The sweep is
+    /// what covers a removal that published nothing — the prune sweep, a
+    /// test harness — which [`Self::forget_session`] alone would miss.
+    pub(crate) fn forget_unreachable(&mut self, live_entry_ids: &HashSet<ChatEntryId>) {
+        self.lengths.retain(|id, _| live_entry_ids.contains(id));
+        self.signatures.retain(|id, _| live_entry_ids.contains(id));
+        self.held.retain(|id| live_entry_ids.contains(id));
+    }
+
+    /// The ids of every entry a signature is held for.
+    ///
+    /// A test seam: the set is how a test proves bookkeeping was dropped.
+    #[cfg(test)]
+    pub(crate) fn signature_ids(&self) -> Vec<ChatEntryId> {
+        self.signatures.keys().cloned().collect()
+    }
+
+    /// One entry's signature, in bytes.
+    ///
+    /// A test seam: its size is how a test proves an image stayed out.
+    #[cfg(test)]
+    pub(crate) fn signature_len(&self, entry_id: &ChatEntryId) -> Option<usize> {
+        self.signatures.get(entry_id).map(String::len)
+    }
+
     /// Records that the entry at `history_index` of `session_id` reached
     /// pages exactly as it stands, and moves the watermark past it when
     /// that is forward.
@@ -125,8 +163,18 @@ impl SentLengths {
 
     /// Whether `entry` differs from the last one sent for its id, and
     /// remembers it either way.
+    ///
+    /// The signature is the entry's **wire** form, not its persisted one.
+    /// The two differ in exactly the fields the page never receives — an
+    /// image's bytes, a tool result's full output — so signing the wire
+    /// form asks the only question that matters here: would the page be
+    /// sent something different? It also keeps an image out of the
+    /// signature entirely. The persisted form put every image in as a JSON
+    /// number array, 3.6 times its size, and this map kept one per entry
+    /// for the life of the process while every committed entry re-signed
+    /// the whole history.
     fn changed(&mut self, entry: &ChatEntry) -> bool {
-        let signature = serde_json::to_string(entry).unwrap_or_default();
+        let signature = signature_of(entry);
         match self.signatures.entry(entry.id.clone()) {
             std::collections::hash_map::Entry::Occupied(slot) if *slot.get() == signature => false,
             std::collections::hash_map::Entry::Occupied(mut slot) => {
@@ -139,6 +187,15 @@ impl SentLengths {
             }
         }
     }
+}
+
+/// The change-detection signature of an entry: its wire form, serialized.
+///
+/// Built by [`jinn_webui2_msg::wire_entry`], which never serializes an
+/// image's bytes, so this allocates in proportion to what the page would
+/// receive and not to what the entry holds.
+fn signature_of(entry: &ChatEntry) -> String {
+    serde_json::to_string(&jinn_webui2_msg::wire_entry(entry)).unwrap_or_default()
 }
 
 impl OutboundActor {
@@ -740,6 +797,38 @@ pub(crate) fn library_membership_changed(handle: &super::OutboundHandle) {
         handle.settles(),
         &handle.tearing_down(),
     ));
+}
+
+impl MsgHandler<jinn_session_msg::SessionRemoved> for OutboundActor {
+    async fn handle(&mut self, msg: &jinn_session_msg::SessionRemoved, _ctx: &mut MsgCtx<'_>) {
+        session_removed(&self.handle, msg);
+    }
+}
+
+/// Drops the page bookkeeping held for a session that has left memory.
+///
+/// The store publishes `SessionRemoved` once per session, strictly after
+/// the removal, so nothing the dropped keys named can be reached again.
+/// This is the eviction, and only that: the rail's rows are refreshed by
+/// `SessionArchived`, which follows, so subscribing there would send the
+/// same frame twice.
+pub(crate) fn session_removed(
+    handle: &super::OutboundHandle,
+    msg: &jinn_session_msg::SessionRemoved,
+) {
+    let mut sent = handle.sent.lock();
+    sent.forget_session(&msg.session_id);
+    sent.forget_unreachable(&live_entry_ids(&handle.deps.state));
+}
+
+/// The ids of every entry a loaded session currently shows.
+fn live_entry_ids(state: &jinn_kernel::State) -> HashSet<ChatEntryId> {
+    state
+        .read()
+        .session
+        .iter()
+        .flat_map(|(_, session)| session.history().iter().map(|entry| entry.id.clone()))
+        .collect()
 }
 
 impl MsgHandler<jinn_session_msg::SessionArchived> for OutboundActor {
