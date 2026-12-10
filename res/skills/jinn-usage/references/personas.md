@@ -12,6 +12,10 @@ web UI, click the persona name in the status bar, or the `☰` menu's
 bar](webui.md#status-bar), [Pickers](webui.md#pickers)). The file format
 and install path are in `extending-jinn.md`.
 
+To switch a persona together with the model, tools, skills, and MCP
+servers in one go, save them as a **session profile** and load it onto
+any session — `pickers-and-search.md` → [Session profile](pickers-and-search.md).
+
 ## The builtin personas
 
 | Persona           | What it does for you                                                                                      | Reach for it when                            |

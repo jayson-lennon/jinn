@@ -451,3 +451,19 @@ test.with({ profiles: true, skill: true })("a profile row is sized as a skills r
   const profileInset = profileRowBox.x + profileRowBox.width - (del.x + del.width);
   expect(profileInset).toBe(skillInset);
 });
+
+test.with({ profiles: true })("deleting the profile a session was loaded from leaves its name in the status bar", async ({ page }) => {
+  // Given a session loaded from a profile, so the bar shows its name.
+  await openProfiles(page);
+  await row(page, PROFILE_REVIEW).locator(".profile-load").click();
+  await expect(statusProfile(page)).toHaveText(PROFILE_REVIEW);
+
+  // When that profile is deleted.
+  await statusProfile(page).click();
+  await row(page, PROFILE_REVIEW).locator('[data-testid="profile-delete"]').click();
+  await expect(row(page, PROFILE_REVIEW)).toHaveCount(0);
+
+  // Then the bar still shows the name: it records what was loaded, not
+  // what still exists.
+  await expect(statusProfile(page)).toHaveText(PROFILE_REVIEW);
+});

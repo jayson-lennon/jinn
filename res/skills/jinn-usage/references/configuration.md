@@ -165,7 +165,8 @@ a hand edit shows up at the next picker open or bot creation. `name` is
 the match key: same name, replaced in place.
 
 **Session profiles** (`[[profile.entry]]`; load and save them from the
-session-profile picker, `<leader>sP`):
+session-profile picker, `<leader>sP`, or from the web UI's **Session
+profile** picker — both surfaces read and write this one list):
 
 ```toml
 [[profile.entry]]
@@ -194,6 +195,13 @@ present, so a hand-written profile without one leaves the session's own
 value alone. The decision model is not part of a profile. This list is
 re-read on every picker open; a save shows up in the open picker without
 one.
+
+A session remembers the name of the profile it was last loaded from — the
+TUI and the web UI both record it — and keeps it until another profile is
+loaded, even after a setting is changed by hand or the profile itself is
+deleted. The web UI shows that name in its status bar
+(`webui.md` → [Status bar](webui.md#status-bar)); the keys of the TUI's
+picker are in `pickers-and-search.md`.
 
 **Blocking a command before it runs** is a stream rule (see **Stream rules**
 below) with a tool scope:

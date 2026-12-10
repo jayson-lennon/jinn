@@ -15,6 +15,10 @@ Pick one with the system template picker: `<leader>sY` from anywhere, or
 section's row shows the active session's template, prefixed `[EDIT]` in
 cyan when that template self-edits.
 
+To switch the template together with the persona, model, tools, skills,
+and MCP servers in one go, save them as a **session profile** and load it
+onto any session — `pickers-and-search.md` → [Session profile](pickers-and-search.md).
+
 `empty` is the floor. It renders to nothing, so the model gets only your
 message and the tools you've left on. It is the same prompt a `POST /run`
 session gets (`remote.md`). Its file is frontmatter alone:
