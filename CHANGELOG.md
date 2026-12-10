@@ -2,6 +2,12 @@
 
 ## (development)
 
+- A `user_prompt_submit` hook's stdin carries `loaded_skills`, `tools`, `enabled_tools`, `mcp_servers`, and `enabled_mcp_servers`.
+  - `loaded_skills` names the skills already in the session, so a hook can tell a loaded skill from one it should load again.
+  - `tools` and `mcp_servers` list what the session has; `enabled_tools` and `enabled_mcp_servers` list what it permits.
+- `load_skills` from a hook skips a skill already loaded, so a repeated name no longer pins a second copy.
+- The shipped `load-jinn-usage.luau` hook no longer asks the decision model once the session holds the `jinn-usage` skill.
+
 ## 2026-12-08 v1.43.0
 
 - Remove the `read`, `write`, `edit`, `grep`, and `todo_set_phase` built-in tools. `bash` is now the only tool that reads or writes arbitrary files; shipped instructions and `jinn.toml` examples name the shell equivalents (`rg`, `sed -n`, `cat`, `mkdir -p`) run through it.
