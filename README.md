@@ -215,6 +215,7 @@ print(reply.text)
 `jinn` support many standard agent harness-y things, including:
 
 - Web interface
+- Quick loading of session configuration profiles
 - `AGENTS.md` and `~/.agents` skill discovery
 - Live configuration reload
 - Decision model support
