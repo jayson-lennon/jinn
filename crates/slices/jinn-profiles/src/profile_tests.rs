@@ -16,7 +16,7 @@
     reason = "test module, panics are acceptable"
 )]
 
-use jinn_core_types::ModelSelection;
+use jinn_core_types::{ModelSelection, ToolDefinition};
 use jinn_kernel::AppState;
 use jinn_persona_msg::{Personas, personas_slot};
 use jinn_preferences_config::schemas::ProfileEntryConfig;
@@ -27,6 +27,7 @@ use jinn_slices::Persona;
 use jinn_slices::cell::TypedCell;
 use jinn_slices::route::{EditIntent, ScopeSignal};
 use jinn_slices::{KeyRoutes, SliceHost, Slices};
+use jinn_testutil::volume_root;
 
 /// A complete saved profile, as a document fragment.
 const REVIEW: &str = r#"
@@ -40,6 +41,15 @@ endpoint = "anthropic"
 tool_filter = { mode = "allow", names = ["bash"] }
 skill_filter = { mode = "allow", names = [] }
 enabled_mcp_servers = ["parallel"]
+"#;
+
+/// A saved profile that enables no MCP server.
+const BARE: &str = r#"
+[[profile.entry]]
+name = "bare"
+model = { single = "openrouter/a/dear" }
+persona_name = "tutor"
+system_template = "behavioral"
 "#;
 
 /// The slice wired exactly as composition wires it, over a `jinn.toml`.
@@ -350,18 +360,9 @@ system_template = "behavioral"
 
 #[rstest::rstest]
 #[tokio::test]
-async fn loading_a_profile_with_no_mcp_set_leaves_the_sessions_servers_enabled() {
-    // Given a profile carrying no MCP servers, on a session with one enabled.
-    let wired = Wired::new(
-        r#"
-[[profile.entry]]
-name = "bare"
-model = { single = "openrouter/a/dear" }
-persona_name = "tutor"
-system_template = "behavioral"
-"#,
-    )
-    .await;
+async fn loading_a_profile_with_no_mcp_servers_turns_the_sessions_servers_off() {
+    // Given a profile enabling no MCP server, on a session with one enabled.
+    let wired = Wired::new(BARE).await;
     wired
         .state
         .borrow_mut()
@@ -372,46 +373,10 @@ system_template = "behavioral"
     // When the profile is loaded.
     let result = wired.fire_picker("load-highlighted-profile");
 
-    // Then the session still has it enabled, and no MCP change is published.
+    // Then the session has no server enabled, and the change is published.
     let state = wired.state.borrow();
-    assert!(
-        state
-            .active_session()
-            .enabled_mcp_servers()
-            .contains("github")
-    );
-    assert!(!Wired::published(&result).contains(&"McpEnablementChanged"));
-}
-
-// ── Saving ──────────────────────────────────────────────────────────────
-
-#[rstest::rstest]
-#[tokio::test]
-async fn saving_writes_the_session_as_a_named_profile() {
-    // Given an open picker, on a configured session with no saved profiles.
-    let wired = Wired::new("").await;
-    wired.set_model("openrouter/a/dear");
-    wired.open();
-    wired.open_name_popup();
-    type_name(&wired, "review");
-
-    // When the name is confirmed.
-    let signal = wired.fire_name("profile-name-confirm").scope_signal;
-    if let Some(signal) = signal {
-        wired.apply_signal(signal);
-    }
-
-    // Then the document holds one profile with the session's settings.
-    let saved = wired.saved();
-    let [entry] = saved.as_slice() else {
-        panic!("one profile was saved, found {}", saved.len());
-    };
-    assert_eq!(entry.name, "review");
-    assert_eq!(
-        entry.model,
-        Some(ModelSelection::Single("openrouter/a/dear".to_owned()))
-    );
-    assert_eq!(entry.reasoning_effort, None);
+    assert_eq!(state.active_session().enabled_mcp_servers().len(), 0);
+    assert!(Wired::published(&result).contains(&"McpEnablementChanged"));
 }
 
 #[rstest::rstest]
@@ -644,4 +609,178 @@ async fn the_picker_registers_a_scope_enter_hook() {
 
     // Then the picker has one.
     assert!(hook.is_some());
+}
+
+// ── The brief's criteria ─────────────────────────────────────────────────
+
+/// A minimal tool definition called `name`.
+fn tool_definition(name: &str) -> ToolDefinition {
+    ToolDefinition {
+        name: name.to_owned(),
+        description: String::new(),
+        parameters: serde_json::json!({ "type": "object" }),
+        prompt_snippet: None,
+        prompt_guidelines: Vec::new(),
+        server_tool_type: None,
+    }
+}
+
+/// Puts three tools in the registry and two skills on the active session.
+fn give_the_session_tools_and_skills(wired: &Wired) {
+    {
+        let state = wired.state.borrow();
+        let registry = state
+            .tool_registry()
+            .expect("the catalog registers the tool registry cell");
+        registry.update(|registry| {
+            for tool in ["bash", "read_image", "decide"] {
+                registry
+                    .global
+                    .insert(tool.to_owned(), tool_definition(tool));
+            }
+        });
+    }
+    let root = volume_root();
+    let skills = ["jinn-usage", "rust-programming"]
+        .into_iter()
+        .map(|name| jinn_skills_msg::Skill {
+            name: name.to_owned(),
+            description: String::new(),
+            body: String::new(),
+            file_path: root
+                .join_all(["skills", name, "SKILL.md"])
+                .expect("a rooted path"),
+            base_dir: root.join_all(["skills", name]).expect("a rooted path"),
+            source: jinn_skills_msg::SkillSource::Global,
+        })
+        .collect();
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .set_discovered_skills(skills);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_session_that_toggled_nothing_writes_its_tool_and_skill_lists() {
+    // Given a session with no tool or skill filter of its own, on a real
+    // model, with three tools in the registry and two skills discovered.
+    let wired = Wired::new("").await;
+    wired.set_model("openrouter/a/dear");
+    give_the_session_tools_and_skills(&wired);
+    wired.open();
+    wired.open_name_popup();
+    type_name(&wired, "fresh");
+
+    // When the name is confirmed.
+    wired.fire_name("profile-name-confirm");
+
+    // Then the saved profile allows exactly those tools and those skills.
+    let saved = wired.saved();
+    let [entry] = saved.as_slice() else {
+        panic!("one profile was saved, found {}", saved.len());
+    };
+    let tools = entry.tool_filter.as_ref().expect("tools are always saved");
+    assert_eq!(
+        tools.names.iter().collect::<Vec<_>>(),
+        vec!["bash", "decide", "read_image"]
+    );
+    let skills = entry
+        .skill_filter
+        .as_ref()
+        .expect("skills are always saved");
+    assert_eq!(
+        skills.names.iter().collect::<Vec<_>>(),
+        vec!["jinn-usage", "rust-programming"]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_session_with_an_enabled_server_names_it() {
+    // Given a session with a server enabled. Whether it started is not part
+    // of the session, so a server that failed to start is exactly this.
+    let wired = Wired::new("").await;
+    wired.set_model("openrouter/a/dear");
+    wired
+        .state
+        .borrow_mut()
+        .active_session_mut()
+        .enable_mcp_server("flaky");
+    wired.open();
+    wired.open_name_popup();
+    type_name(&wired, "with-server");
+
+    // When the name is confirmed.
+    wired.fire_name("profile-name-confirm");
+
+    // Then the saved profile names it.
+    let saved = wired.saved();
+    let [entry] = saved.as_slice() else {
+        panic!("one profile was saved, found {}", saved.len());
+    };
+    assert_eq!(
+        entry.enabled_mcp_servers.iter().collect::<Vec<_>>(),
+        vec!["flaky"]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_session_with_no_servers_writes_an_empty_mcp_list() {
+    // Given a session with no MCP server enabled.
+    let wired = Wired::new("").await;
+    wired.set_model("openrouter/a/dear");
+    wired.open();
+    wired.open_name_popup();
+    type_name(&wired, "no-servers");
+
+    // When the name is confirmed.
+    wired.fire_name("profile-name-confirm");
+
+    // Then the document carries an empty MCP list.
+    let text = wired.config.document_text();
+    assert!(text.contains("enabled_mcp_servers = []"), "{text}");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_third_profile_keeps_the_other_two() {
+    // Given a document already holding two profiles.
+    let wired = Wired::new(&format!("{REVIEW}{}", REVIEW.replace("review", "plain"))).await;
+    wired.set_model("openrouter/a/dear");
+
+    // When a third is saved.
+    wired.open();
+    wired.open_name_popup();
+    type_name(&wired, "third");
+    wired.fire_name("profile-name-confirm");
+
+    // Then the document holds all three.
+    let mut names = wired
+        .saved()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, vec!["plain", "review", "third"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_saved_profile_is_a_row_in_the_picker_without_reopening() {
+    // Given a profile saved from the open picker.
+    let wired = Wired::new("").await;
+    wired.set_model("openrouter/a/dear");
+    wired.open();
+    wired.open_name_popup();
+    type_name(&wired, "review");
+    wired.fire_name("profile-name-confirm");
+
+    // When the picker's rows are read.
+    let names = wired.visible_names();
+
+    // Then the saved profile is listed.
+    assert_eq!(names, vec!["review"]);
 }

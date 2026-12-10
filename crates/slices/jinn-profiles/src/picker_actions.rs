@@ -10,16 +10,33 @@ use jinn_theme::Theme;
 
 /// Installs the saved profiles as the picker's rows on a fresh open: filter
 /// cleared, highlight on the first row, any stale refusal gone.
-pub fn open(state: &mut ProfilePickerState, entries: &[ProfileEntryConfig], theme: &Theme) {
+///
+/// `None` is a list that could not be read: the picker opens with no rows
+/// and remembers that, so a save or a delete is refused rather than
+/// overwriting profiles it cannot see.
+pub fn open(state: &mut ProfilePickerState, entries: Option<&[ProfileEntryConfig]>, theme: &Theme) {
     state.theme = theme.clone();
-    state.open(build_entries(entries, theme));
+    match entries {
+        Some(entries) => {
+            let rows = build_entries(entries, theme);
+            state.open(rows, Some(entries.to_vec()));
+        }
+        None => {
+            let rows = build_entries(&[], theme);
+            state.open(rows, None);
+        }
+    }
 }
 
-/// Rebuilds the rows after a save or a delete, keeping the filter and the
-/// highlight where they are.
-pub fn reload(state: &mut ProfilePickerState, entries: &[ProfileEntryConfig]) {
+/// Installs `entries` as the picker's rows and its loaded list, keeping the
+/// filter and the highlight where they are.
+///
+/// Called after a save or a delete with the list that was just written, so
+/// the picker shows the change without reading the document again.
+pub fn reload(state: &mut ProfilePickerState, entries: Vec<ProfileEntryConfig>) {
     let theme = state.theme.clone();
-    state.reload(build_entries(entries, &theme));
+    let rows = build_entries(&entries, &theme);
+    state.reload(rows, entries);
 }
 
 /// Whether the filter box is empty, and `<c-c>` should therefore close.

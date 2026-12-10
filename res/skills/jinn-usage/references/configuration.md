@@ -183,14 +183,17 @@ enabled_mcp_servers = ["parallel"]
 A profile is a snapshot of one session's settings, saved with `<c-s>` and
 loaded onto any session with `<enter>`. `name` is the match key: saving
 over an existing name replaces that entry in place. `model`,
-`persona_name`, and `system_template` are always written and always
-applied on a load. Every other key applies only when it is present, so a
-profile without `endpoint` or `reasoning_effort` leaves the session's own
-values alone. `tool_filter` and `skill_filter` are allow lists of exactly
-what the saved session had enabled; a present empty list enables nothing.
-`enabled_mcp_servers` names the servers the saved session had enabled. The
-decision model is not part of a profile. This list is re-read on every
-picker open.
+`persona_name`, `system_template`, `tool_filter`, `skill_filter`, and
+`enabled_mcp_servers` are always written and always applied on a load.
+`tool_filter` and `skill_filter` are allow lists of exactly what the saved
+session had enabled, whatever its filter was; an empty list enables
+nothing. `enabled_mcp_servers` names the servers the saved session had
+enabled, whether or not they started; an empty list enables none. The
+optional keys, `endpoint` and `reasoning_effort`, apply only when they are
+present, so a hand-written profile without one leaves the session's own
+value alone. The decision model is not part of a profile. This list is
+re-read on every picker open; a save shows up in the open picker without
+one.
 
 **Blocking a command before it runs** is a stream rule (see **Stream rules**
 below) with a tool scope:

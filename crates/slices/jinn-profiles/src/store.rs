@@ -15,13 +15,10 @@ use jinn_preferences_config::schemas::ProfileEntryConfig;
 
 /// What went wrong writing a profile, phrased for the name popup's status
 /// line.
-///
-/// One type for both failure points — the read before the write, and the
-/// write itself — because the popup has room for one sentence and both mean
-/// "your profiles were left exactly as they were".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteFailure {
-    /// The saved profiles could not be read, so nothing was written.
+    /// The saved profiles could not be read when the picker opened, so the
+    /// other profiles are unknown and nothing was written.
     Unreadable,
     /// The document could not be written.
     Unwritable,
@@ -54,41 +51,36 @@ pub fn read(config: &ConfigLayer) -> Option<Vec<ProfileEntryConfig>> {
     }
 }
 
-/// The entry the log names when the saved profiles cannot be read.
+/// The log entry's text when the saved profiles cannot be read.
 #[must_use]
 pub fn unreadable_message() -> &'static str {
     "Could not read saved profiles from jinn.toml — the [[profile.entry]] list could not be parsed. See the log for the offending entry."
 }
 
-/// Saves `entry` under its own name, replacing an existing profile of that
-/// name in place.
+/// Saves `entry` and carries every other profile through unchanged.
 ///
-/// Saving over an existing name is an overwrite with no confirmation: the
-/// name is the entry's identity, and the user typed it.
+/// `carried` is the list the picker already loaded, which the picker has
+/// brought up to date with `entry` added or replacing its namesake. Nothing
+/// is read here: a profile save takes the session's settings from memory
+/// and writes them beside the profiles it already knows about.
 ///
 /// # Errors
 ///
-/// Returns [`WriteFailure::Unreadable`] when the list cannot be read, in
-/// which case nothing is written, and [`WriteFailure::Unwritable`] when the
-/// document cannot be written.
-pub fn save(config: &ConfigLayer, entry: ProfileEntryConfig) -> Result<(), WriteFailure> {
-    let mut entries = read(config).ok_or(WriteFailure::Unreadable)?;
-    entries.retain(|existing| existing.name != entry.name);
-    entries.push(entry);
-    write(config, &entries)
+/// Returns [`WriteFailure::Unwritable`] when the document cannot be written.
+pub fn save(config: &ConfigLayer, carried: &[ProfileEntryConfig]) -> Result<(), WriteFailure> {
+    write(config, carried)
 }
 
-/// Deletes the profile called `name`.
+/// Deletes the profile called `name`, carrying every other profile through.
+///
+/// As with [`save`], `carried` is the picker's list, already without the
+/// deleted profile.
 ///
 /// # Errors
 ///
-/// Returns [`WriteFailure::Unreadable`] when the list cannot be read, in
-/// which case nothing is written, and [`WriteFailure::Unwritable`] when the
-/// document cannot be written.
-pub fn delete(config: &ConfigLayer, name: &str) -> Result<(), WriteFailure> {
-    let mut entries = read(config).ok_or(WriteFailure::Unreadable)?;
-    entries.retain(|existing| existing.name != name);
-    write(config, &entries)
+/// Returns [`WriteFailure::Unwritable`] when the document cannot be written.
+pub fn delete(config: &ConfigLayer, carried: &[ProfileEntryConfig]) -> Result<(), WriteFailure> {
+    write(config, carried)
 }
 
 /// The one write, shared by save and delete.
@@ -105,19 +97,18 @@ fn write(config: &ConfigLayer, entries: &[ProfileEntryConfig]) -> Result<(), Wri
 mod tests {
     #![allow(clippy::expect_used, clippy::panic, reason = "test code")]
 
-    use std::collections::BTreeSet;
-
-    use jinn_config::ConfigLayer;
-    use jinn_core_types::{ModelSelection, ReasoningEffort};
+    use jinn_core_types::ReasoningEffort;
 
     use super::{WriteFailure, delete, read, save};
     use jinn_preferences_config::schemas::ProfileEntryConfig;
 
-    /// An entry carrying the three keys every profile carries.
+    /// An entry carrying the keys every profile carries.
     fn entry(name: &str) -> ProfileEntryConfig {
         ProfileEntryConfig {
             name: name.to_owned(),
-            model: Some(ModelSelection::Single("openrouter/a/dear".to_owned())),
+            model: Some(jinn_core_types::ModelSelection::Single(
+                "openrouter/a/dear".to_owned(),
+            )),
             persona_name: Some("tutor".to_owned()),
             system_template: Some("freehand".to_owned()),
             ..Default::default()
@@ -125,7 +116,7 @@ mod tests {
     }
 
     /// A layer over a document holding three profiles.
-    fn three_profiles() -> ConfigLayer {
+    fn three_profiles() -> jinn_config::ConfigLayer {
         jinn_config::testutil::config_layer(
             r#"
 [[profile.entry]]
@@ -150,7 +141,7 @@ system_template = "behavioral"
     }
 
     /// The names a layer's profile list holds.
-    fn names(layer: &ConfigLayer) -> Vec<String> {
+    fn names(layer: &jinn_config::ConfigLayer) -> Vec<String> {
         read(layer)
             .expect("the list parses")
             .into_iter()
@@ -183,108 +174,122 @@ system_template = "behavioral"
     }
 
     #[rstest::rstest]
-    fn saving_adds_the_entry_to_the_list() {
+    fn writing_a_new_profile_adds_it_to_the_list() {
         // Given a document with no profiles.
         let layer = jinn_config::testutil::config_layer("");
 
-        // When an entry is saved.
-        save(&layer, entry("review")).expect("saves");
+        // When a list of one profile is written.
+        save(&layer, &[entry("review")]).expect("saves");
 
         // Then the list holds it.
         assert_eq!(names(&layer), vec!["review"]);
     }
 
     #[rstest::rstest]
-    fn saving_over_an_existing_name_keeps_the_siblings() {
-        // Given a document holding three profiles.
-        let layer = three_profiles();
+    fn writing_keeps_every_profile_in_the_list_it_is_given() {
+        // Given a document holding no profiles.
+        let layer = jinn_config::testutil::config_layer("");
 
-        // When "beta" is saved over.
-        let mut replacement = entry("beta");
-        replacement.reasoning_effort = Some(ReasoningEffort::High);
-        save(&layer, replacement).expect("saves");
+        // When a list of three profiles is written.
+        save(&layer, &[entry("alpha"), entry("beta"), entry("gamma")]).expect("saves");
 
-        // Then the list holds the same three names, and beta carries the new value.
+        // Then all three are in the document.
         assert_eq!(names(&layer), vec!["alpha", "beta", "gamma"]);
-        let beta = read(&layer).expect("parses").remove(1);
-        assert_eq!(beta.reasoning_effort, Some(ReasoningEffort::High));
     }
 
     #[rstest::rstest]
-    fn deleting_removes_only_the_named_entry() {
-        // Given a document holding three profiles.
+    fn deleting_removes_only_the_named_profile() {
+        // Given a document holding three profiles, and the list minus "beta".
         let layer = three_profiles();
 
-        // When "beta" is deleted.
-        delete(&layer, "beta").expect("deletes");
+        // When that list is written.
+        delete(&layer, &[entry("alpha"), entry("gamma")]).expect("deletes");
 
         // Then the other two remain.
         assert_eq!(names(&layer), vec!["alpha", "gamma"]);
     }
 
     #[rstest::rstest]
-    fn a_save_over_a_malformed_list_is_refused_and_writes_nothing() {
-        // Given a document whose profile list cannot be parsed.
-        let layer = jinn_config::testutil::config_layer("[[profile.entry]]\nname = 7\n");
-
-        // When an entry is saved.
-        let result = save(&layer, entry("review"));
-
-        // Then the save is refused and the document is byte-identical.
-        assert_eq!(result, Err(WriteFailure::Unreadable));
-        assert_eq!(layer.document_text(), "[[profile.entry]]\nname = 7\n");
-    }
-
-    #[rstest::rstest]
-    fn a_delete_over_a_malformed_list_is_refused_and_writes_nothing() {
-        // Given a document whose profile list cannot be parsed.
-        let layer = jinn_config::testutil::config_layer("[[profile.entry]]\nname = 7\n");
-
-        // When an entry is deleted.
-        let result = delete(&layer, "review");
-
-        // Then the delete is refused and the document is byte-identical.
-        assert_eq!(result, Err(WriteFailure::Unreadable));
-        assert_eq!(layer.document_text(), "[[profile.entry]]\nname = 7\n");
-    }
-
-    #[rstest::rstest]
-    fn a_save_preserves_a_comment_on_a_sibling_entry() {
+    fn a_write_preserves_a_comment_on_a_sibling_entry() {
         // Given a document holding one profile with a comment.
         let layer = jinn_config::testutil::config_layer(
             "# for late nights\n[[profile.entry]]\nname = \"alpha\"\nmodel = { single = \"openrouter/a/dear\" }\npersona_name = \"coder\"\nsystem_template = \"behavioral\"\n",
         );
 
-        // When another profile is saved.
-        save(&layer, entry("beta")).expect("saves");
+        // When another profile is written beside it.
+        save(&layer, &[entry("alpha"), entry("beta")]).expect("saves");
 
         // Then the comment survives, word for word.
-        assert!(
-            layer.document_text().contains("# for late nights"),
-            "{}",
-            layer.document_text()
-        );
+        let text = layer.document_text();
+        assert!(text.contains("# for late nights"), "{text}");
     }
 
     #[rstest::rstest]
-    fn an_empty_allow_list_round_trips_through_the_document() {
-        // Given an entry carrying an allow list that names nothing.
-        let layer = jinn_config::testutil::config_layer("");
-        let mut empty = entry("none");
-        empty.tool_filter = Some(jinn_core_types::NameFilter {
+    fn an_empty_allow_list_is_written_rather_than_dropped() {
+        // Given a profile whose tool filter permits nothing.
+        let mut none = entry("none");
+        none.tool_filter = Some(jinn_core_types::NameFilter {
             mode: jinn_core_types::FilterMode::Allow,
-            names: BTreeSet::new(),
+            names: std::collections::BTreeSet::new(),
         });
 
-        // When it is saved and read back.
-        save(&layer, empty).expect("saves");
+        // When it is written and read back.
+        let layer = jinn_config::testutil::config_layer("");
+        save(&layer, std::slice::from_ref(&none)).expect("saves");
         let read_back = read(&layer).expect("parses");
 
-        // Then the filter is present and empty — not dropped.
-        let [entry] = read_back.as_slice() else {
+        // Then the filter is present and empty: not dropped.
+        let [saved] = read_back.as_slice() else {
             panic!("one entry was saved, found {}", read_back.len());
         };
-        let filter = entry.tool_filter.as_ref().expect("present");
+        let filter = saved.tool_filter.as_ref().expect("present");
         assert_eq!(filter.names.len(), 0);
+    }
+
+    #[rstest::rstest]
+    fn an_empty_mcp_list_is_written_rather_than_dropped() {
+        // Given a profile that enables no MCP server.
+        let none = entry("none");
+
+        // When it is written and read back.
+        let layer = jinn_config::testutil::config_layer("");
+        save(&layer, std::slice::from_ref(&none)).expect("saves");
+        let read_back = read(&layer).expect("parses");
+
+        // Then the document carries an empty list, and reading it back
+        // distinguishes nothing: an empty set, present.
+        assert!(layer.document_text().contains("enabled_mcp_servers = []"));
+        let [saved] = read_back.as_slice() else {
+            panic!("one entry was saved, found {}", read_back.len());
+        };
+        assert_eq!(saved.enabled_mcp_servers.len(), 0);
+    }
+
+    #[rstest::rstest]
+    fn every_carried_value_survives_the_write() {
+        // Given a profile carrying every key.
+        let mut full = entry("full");
+        full.reasoning_effort = Some(ReasoningEffort::High);
+        full.endpoint = Some("anthropic".to_owned());
+
+        // When it is written and read back.
+        let layer = jinn_config::testutil::config_layer("");
+        save(&layer, std::slice::from_ref(&full)).expect("saves");
+        let read_back = read(&layer).expect("parses");
+
+        // Then the read returns the same values.
+        assert_eq!(read_back, vec![full]);
+    }
+
+    #[rstest::rstest]
+    fn the_write_failure_names_an_unwritable_document() {
+        // Given the one failure a write can report.
+        let failure = WriteFailure::Unwritable;
+
+        // When its sentence is read.
+        let message = failure.message();
+
+        // Then it says the file could not be written.
+        assert!(message.contains("could not be written"), "{message}");
     }
 }

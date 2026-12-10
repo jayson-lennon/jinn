@@ -57,11 +57,13 @@ highlights:
   route, persona, system template, reasoning effort, and enabled tools,
   skills, and MCP servers under that name. `<c-d>` deletes the highlighted
   profile with no confirmation, and saving over an existing name replaces
-  it. A profile always carries its model, persona, and system template;
-  every other setting applies only when the profile has it, so loading one
-  leaves the rest of the session as it was. Tools and skills are saved as
-  allow lists of exactly what the session had enabled, so a tool or skill
-  you add later stays out of a profile-loaded session until you re-save.
+  it. A profile carries its model, persona, system template, tools, skills,
+  and MCP servers, and a load applies each exactly as saved, so one saved
+  with no MCP servers turns the session's servers off. Tools and skills
+  are saved as allow lists of exactly what the session had enabled, so a
+  tool or skill you add later stays out of a profile-loaded session until
+  you re-save. A hand-written profile with no endpoint or reasoning effort
+  leaves the session's own in place.
 - **Reasoning effort**: `<enter>` sets this session's effort; `<c-enter>`
   also seeds it for new sessions.
 - **Decision model**: lists every decision model the cache knows, filtered

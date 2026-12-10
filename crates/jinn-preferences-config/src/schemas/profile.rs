@@ -46,11 +46,13 @@ impl jinn_config::ConfigList for ProfileEntryConfig {
 /// saving over an existing name replaces that entry in place — comments on
 /// its siblings survive.
 ///
-/// Three keys are always written by a save — `model`, `persona_name`, and
-/// `system_template` — because a session always has them, so a profile
+/// Six keys are always written by a save — `model`, `persona_name`,
+/// `system_template`, `tool_filter`, `skill_filter`, and
+/// `enabled_mcp_servers` — because a session always has them: the last three
+/// as exact lists of what it had enabled, including empty ones. A profile
 /// that omitted one would load with whatever the loading session already
-/// had. Every other key means "not carried" when absent, and a load leaves
-/// the session's own value in place for it.
+/// had. The remaining keys mean "not carried" when absent, and a load
+/// leaves the session's own value in place for them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProfileEntryConfig {
     /// The entry's identity, and the name the picker lists.
@@ -67,22 +69,25 @@ pub struct ProfileEntryConfig {
     /// Which tools the session had enabled.
     ///
     /// Saved as an allow list naming exactly the tools the session had
-    /// enabled, so a tool that appears later is withheld rather than
-    /// leaking into a profile-loaded session. Absent when the session had
-    /// no filter at all.
+    /// enabled, whichever filter it had and including none, so a tool that
+    /// appears later is withheld rather than leaking into a
+    /// profile-loaded session.
     ///
-    /// A present allow list naming nothing is a profile with no tools, and
-    /// is not the same as an absent key.
+    /// An allow list naming nothing is a profile with no tools. Absent only
+    /// in a hand-written entry, which a load then leaves alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_filter: Option<NameFilter>,
     /// Which skills the session had enabled, as above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_filter: Option<NameFilter>,
-    /// The MCP servers the session had enabled, by name.
+    /// The MCP servers the session had enabled, by name — every one it had
+    /// enabled, whether or not the server started.
     ///
-    /// Absent when the session had none enabled; the load then leaves the
-    /// session's own set in place, as for every other optional key.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    /// Always written by a save, including as an empty list: a session with
+    /// no servers enabled is a profile that enables none, and loading it
+    /// turns the session's servers off. Absent only in a hand-written entry,
+    /// which a load then leaves alone.
+    #[serde(default)]
     pub enabled_mcp_servers: BTreeSet<String>,
     /// The OpenRouter routing endpoint the session was routed through, when
     /// it had a route of its own.
@@ -198,8 +203,8 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_empty_mcp_set_writes_no_key() {
-        // Given an entry that enables no MCP server and carries no optional key.
+    fn an_empty_mcp_set_is_written_as_an_empty_list() {
+        // Given an entry that enables no MCP server.
         let entry = ProfileEntryConfig {
             name: "bare".to_owned(),
             model: Some(ModelSelection::Single("ollama/llama3".to_owned())),
@@ -215,15 +220,32 @@ mod tests {
             .put_list::<ProfileEntryConfig>(&[entry])
             .expect("save");
 
-        // Then none of the optional keys appears in the document.
+        // Then the document carries an empty MCP list.
         let text = storage.text();
-        for key in [
-            "tool_filter",
-            "skill_filter",
-            "enabled_mcp_servers",
-            "endpoint",
-            "reasoning_effort",
-        ] {
+        assert!(text.contains("enabled_mcp_servers = []"), "`{text}`");
+    }
+
+    #[rstest::rstest]
+    fn keys_a_save_did_not_carry_are_not_written() {
+        // Given an entry with no endpoint and no reasoning effort.
+        let entry = ProfileEntryConfig {
+            name: "bare".to_owned(),
+            model: Some(ModelSelection::Single("ollama/llama3".to_owned())),
+            persona_name: Some("coding-assistant".to_owned()),
+            system_template: Some("behavioral".to_owned()),
+            ..ProfileEntryConfig::default()
+        };
+        let storage = Arc::new(InMemoryConfigStorage::new("".parse().expect("parses")));
+        let layer = ConfigLayer::load(storage.clone()).expect("load");
+
+        // When saving the entry.
+        layer
+            .put_list::<ProfileEntryConfig>(&[entry])
+            .expect("save");
+
+        // Then neither key appears in the document.
+        let text = storage.text();
+        for key in ["endpoint", "reasoning_effort"] {
             assert!(!text.contains(key), "`{key}` was written:\n{text}");
         }
     }

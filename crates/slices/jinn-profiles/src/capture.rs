@@ -5,13 +5,16 @@
 //! exactly what a load leaves alone, so the pairing with `apply` is what
 //! makes a profile honest — see `apply` for the other half.
 //!
-//! Tools and skills are captured as **allow lists** over what the session
-//! currently has enabled. A session is normally configured by *denying* a
-//! few names, and that shape does not survive being saved: a tool that
-//! appears after the save would be permitted by a deny list and withheld by
-//! an allow list, and the latter is the one a profile means. The cost is
-//! stated rather than hidden — a skill installed next month is not in a
-//! profile saved today, and the user re-saves to add it.
+//! Tools, skills, and MCP servers are captured as **exact lists of what the
+//! session has enabled**. Tools and skills become allow lists, whichever
+//! mode the session's own filter is in and including when it has none: a
+//! session is normally configured by *denying* a few names, and that shape
+//! does not survive being saved. A tool that appears after the save would be
+//! permitted by a deny list and withheld by an allow list, and the latter is
+//! the one a profile means. The cost is stated rather than hidden — a skill
+//! installed next month is not in a profile saved today, and the user
+//! re-saves to add it. The MCP list is every server the session has enabled,
+//! started or not.
 
 use std::collections::BTreeSet;
 
@@ -85,16 +88,20 @@ pub fn capture(source: &CaptureSource<'_>) -> Result<ProfileEntryConfig, Capture
         model: Some(profile.model.clone()),
         persona_name: Some(profile.persona_name.clone()),
         system_template: Some(profile.system_template.clone()),
-        // Carried exactly when the session has a filter. A session with no
-        // filter has decided nothing about this family, so the profile
-        // carries nothing and a load leaves the loading session's filter
-        // alone — the same rule as every other optional setting.
-        tool_filter: session
-            .tool_filter()
-            .map(|_| enabled_allow_list(&source.tool_names, |name| session.is_tool_enabled(name))),
-        skill_filter: session.skill_filter().map(|_| {
-            enabled_allow_list(&source.skill_names, |name| session.is_skill_enabled(name))
-        }),
+        // Always carried, whatever filter the session has — including none,
+        // which is the common case and the one a new session is in. A
+        // session with no filter permits everything it has, and recording
+        // that as "nothing to carry" would leave the next tool that appears
+        // enabled on a profile-loaded session. The allow list names what the
+        // session has right now, and no more.
+        tool_filter: Some(enabled_allow_list(&source.tool_names, |name| {
+            session.is_tool_enabled(name)
+        })),
+        skill_filter: Some(enabled_allow_list(&source.skill_names, |name| {
+            session.is_skill_enabled(name)
+        })),
+        // Every server the session has enabled, whether or not it started:
+        // the session records what the user turned on, not what connected.
         enabled_mcp_servers: session.enabled_mcp_servers().clone(),
         endpoint: session.endpoint_override().map(str::to_owned),
         reasoning_effort: profile.reasoning_effort,
@@ -103,12 +110,12 @@ pub fn capture(source: &CaptureSource<'_>) -> Result<ProfileEntryConfig, Capture
 
 /// The names a session currently permits, as an allow list.
 ///
-/// Always an allow list, whichever mode the session's own filter is in. A
-/// session is normally configured by denying a few names, and that shape
-/// does not survive a save: a tool that appears later would be permitted by
-/// the deny list and withheld by the allow list. The allow list is the
-/// whole point of a profile: what the session had at save time, and no
-/// more.
+/// Always an allow list, whichever mode the session's own filter is in —
+/// including no filter at all. A session is normally configured by denying a
+/// few names, and that shape does not survive a save: a tool that appears
+/// later would be permitted by the deny list and withheld by the allow list.
+/// The allow list is the whole point of a profile: what the session had at
+/// save time, and no more.
 ///
 /// A session that permits nothing is captured as an allow list naming
 /// nothing, which withholds every name. It must not collapse into "not
@@ -256,15 +263,51 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_unfiltered_session_carries_no_tool_filter() {
+    fn a_session_with_no_tool_filter_is_captured_as_an_allow_list_of_all_its_tools() {
         // Given a session with no tool filter, which permits everything.
         let session = configured_session();
 
         // When capturing it.
         let entry = capture(&source(&session, &["bash", "canvas"], &[])).expect("captures");
 
-        // Then the profile carries no tool filter.
-        assert!(entry.tool_filter.is_none());
+        // Then the profile allows every tool the session has, and no others.
+        let filter = entry.tool_filter.expect("tools are always captured");
+        assert_eq!(filter.mode, FilterMode::Allow);
+        assert_eq!(
+            filter.names.iter().collect::<Vec<_>>(),
+            vec!["bash", "canvas"]
+        );
+        assert!(!filter.permits("a-tool-installed-later"));
+    }
+
+    #[rstest::rstest]
+    fn a_session_with_no_skill_filter_is_captured_as_an_allow_list_of_all_its_skills() {
+        // Given a session with no skill filter, which permits everything.
+        let session = configured_session();
+
+        // When capturing it.
+        let entry =
+            capture(&source(&session, &[], &["jinn-usage", "web-coder"])).expect("captures");
+
+        // Then the profile allows every skill the session has.
+        let filter = entry.skill_filter.expect("skills are always captured");
+        assert_eq!(filter.mode, FilterMode::Allow);
+        assert_eq!(
+            filter.names.iter().collect::<Vec<_>>(),
+            vec!["jinn-usage", "web-coder"]
+        );
+    }
+
+    #[rstest::rstest]
+    fn a_session_with_no_mcp_servers_is_captured_with_an_empty_list() {
+        // Given a session with no MCP server enabled.
+        let session = configured_session();
+
+        // When capturing it.
+        let entry = capture(&source(&session, &[], &[])).expect("captures");
+
+        // Then the profile's MCP list is present and empty.
+        assert_eq!(entry.enabled_mcp_servers.len(), 0);
     }
 
     #[rstest::rstest]
@@ -346,6 +389,24 @@ mod tests {
         assert_eq!(
             entry.reasoning_effort,
             Some(jinn_core_types::ReasoningEffort::High)
+        );
+    }
+
+    #[rstest::rstest]
+    fn an_enabled_server_is_captured_whether_or_not_it_started() {
+        // Given a session with a server enabled. The session records only
+        // that it was turned on; whether it connected is not part of it, so
+        // a server that failed to start looks exactly like this.
+        let mut session = configured_session();
+        session.enable_mcp_server("flaky");
+
+        // When capturing it.
+        let entry = capture(&source(&session, &[], &[])).expect("captures");
+
+        // Then the profile names it.
+        assert_eq!(
+            entry.enabled_mcp_servers.iter().collect::<Vec<_>>(),
+            vec!["flaky"]
         );
     }
 

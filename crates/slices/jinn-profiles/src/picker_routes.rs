@@ -237,11 +237,9 @@ pub fn register_enter_hook(routes: &KeyRoutes, cell: &ProfilePickerCell) {
         let theme = app(&mut ctx).map_or_else(jinn_theme::default_theme, |state| {
             state.frontend.theme.clone()
         });
-        let (entries, unreadable) = match store::read(ctx.config) {
-            Some(entries) => (entries, false),
-            None => (Vec::new(), true),
-        };
-        owned.update(|picker| picker_actions::open(picker, &entries, &theme));
+        let entries = store::read(ctx.config);
+        let unreadable = entries.is_none();
+        owned.update(|picker| picker_actions::open(picker, entries.as_deref(), &theme));
         if unreadable {
             ctx.state.push_session_error(store::unreadable_message());
         }
@@ -294,20 +292,22 @@ fn begin_save(ctx: &mut ActionCtx<'_>, cell: &ProfilePickerCell) -> IntentResult
 
 /// `<c-d>`: delete the highlighted profile.
 ///
-/// The list is rebuilt from the document afterwards, so the picker shows the
-/// profile is gone without reopening.
+/// The picker's own list, minus the profile, is what gets written, and it
+/// becomes the picker's rows afterwards, so the profile is seen to go
+/// without reading the document again.
 fn delete_profile(ctx: &mut ActionCtx<'_>, cell: &ProfilePickerCell) -> IntentResult {
     let Some(name) = cell.read().highlighted_name() else {
         return IntentResult::empty();
     };
-    match store::delete(ctx.config, &name) {
+    let Some(carried) = cell.read().list_without(&name) else {
+        return unreadable(ctx);
+    };
+    match store::delete(ctx.config, &carried) {
         Ok(()) => {
-            if let Some(entries) = store::read(ctx.config) {
-                cell.update(|picker| picker_actions::reload(picker, &entries));
-            }
+            cell.update(|picker| picker_actions::reload(picker, carried));
             IntentResult::empty()
         }
-        Err(_) => unreadable(ctx),
+        Err(_) => write_failed(ctx, &store::WriteFailure::Unwritable),
     }
 }
 
@@ -352,5 +352,11 @@ fn open_picker(_ctx: &mut ActionCtx<'_>, _cell: &ProfilePickerCell) -> IntentRes
 /// Reports an unreadable profile list in the session's log.
 fn unreadable(ctx: &mut ActionCtx<'_>) -> IntentResult {
     ctx.state.push_session_error(store::unreadable_message());
+    IntentResult::empty()
+}
+
+/// Reports a failed write in the session's log.
+fn write_failed(ctx: &mut ActionCtx<'_>, failure: &store::WriteFailure) -> IntentResult {
+    ctx.state.push_session_error(failure.message());
     IntentResult::empty()
 }

@@ -243,6 +243,10 @@ fn app<'a>(ctx: &'a mut ActionCtx<'_>) -> Option<&'a mut AppState> {
 
 /// `<enter>`: save the active session's settings under the typed name.
 ///
+/// The profile is built from the session in memory and written beside the
+/// profiles the picker already loaded, with an entry of the same name
+/// replaced in place. Nothing is read from `jinn.toml` here.
+///
 /// A blank name is refused silently — no partial write, nothing on the
 /// status line; the hint to type a name is already there. A session with no
 /// model keeps its refusal: the popup stays open and says why. A failed
@@ -263,26 +267,33 @@ fn confirm_save(mut ctx: ActionCtx<'_>, cell: &TypedCell<ProfilePickerState>) ->
         let source = capture::snapshot_source(state);
         match capture::capture(&source) {
             Ok(entry) => jinn_preferences_config::schemas::ProfileEntryConfig { name, ..entry },
-            Err(_) => return refuse_no_model(cell),
+            Err(_) => return refuse(cell, capture::CaptureRefusal::NoModel.message()),
         }
     };
-    match store::save(ctx.config, entry) {
+    // The picker's list, with the new profile added or its namesake
+    // replaced, is what gets written. A picker that could not read the
+    // list has nothing to carry the other profiles through, so it refuses.
+    let Some(carried) = cell.read().list_with_saved(entry) else {
+        return refuse(cell, store::WriteFailure::Unreadable.message());
+    };
+    match store::save(ctx.config, &carried) {
         Ok(()) => {}
-        Err(failure) => {
-            cell.update(|picker| picker.refusal = Some(failure.message().to_owned()));
-            return IntentResult::empty();
-        }
+        Err(failure) => return refuse(cell, failure.message()),
     }
-    // The list is rebuilt from the document, so the new profile is a row
-    // the moment the popup closes.
-    if let Some(entries) = store::read(ctx.config) {
-        cell.update(|picker| picker_actions::reload(picker, &entries));
-    }
+    // The rows follow from the list that was just written, so the new
+    // profile is a row the moment the popup closes.
     cell.update(|picker| {
+        picker_actions::reload(picker, carried);
         picker.name_input = jinn_slices::LineInput::new();
         picker.refusal = None;
     });
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(profile_name_scope()))
+}
+
+/// Puts `reason` on the status line and keeps the popup open.
+fn refuse(cell: &TypedCell<ProfilePickerState>, reason: &str) -> IntentResult {
+    cell.update(|picker| picker.refusal = Some(reason.to_owned()));
+    IntentResult::empty()
 }
 
 /// `<esc>`: close the popup, discarding the name.
@@ -301,14 +312,6 @@ fn clear_or_leave(cell: &TypedCell<ProfilePickerState>) -> IntentResult {
         return cancel(cell);
     }
     cell.update(|picker| picker.name_input = jinn_slices::LineInput::new());
-    IntentResult::empty()
-}
-
-/// Puts the no-model refusal on the status line.
-fn refuse_no_model(cell: &TypedCell<ProfilePickerState>) -> IntentResult {
-    cell.update(|picker| {
-        picker.refusal = Some(capture::CaptureRefusal::NoModel.message().to_owned());
-    });
     IntentResult::empty()
 }
 

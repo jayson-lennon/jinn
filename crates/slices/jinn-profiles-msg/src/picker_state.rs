@@ -1,9 +1,13 @@
 //! The profile picker's state cell payload and its row type.
 //!
 //! The picker is owned entirely by the profiles slice: this payload is what
-//! its cell holds, so no other crate names a field for it. The rows are
-//! rebuilt from `jinn.toml` on every open, after a save, and after a delete;
-//! the picker never caches the document between opens.
+//! its cell holds, so no other crate names a field for it.
+//!
+//! The cell holds the profiles it loaded when it opened, and the rows are
+//! built from them. That list is what a save writes back with the new entry
+//! added, so saving reads nothing from `jinn.toml`: the profiles were read
+//! once, when the picker opened, and the file is read again only when the
+//! picker next opens.
 
 use jinn_picker::RowCtx;
 use jinn_picker::picker_style::{active_marker, selected_style};
@@ -150,6 +154,12 @@ pub struct ProfilePickerState {
     /// the user edits the name, so a refusal does not outlive the text it
     /// was about.
     pub refusal: Option<String>,
+    /// The saved profiles as `jinn.toml` held them when the picker opened.
+    ///
+    /// `None` means the list could not be read: the picker then shows no
+    /// rows and refuses to save or delete, because a write has to carry the
+    /// other profiles through and it does not know what they are.
+    pub loaded: Option<Vec<ProfileEntryConfig>>,
 }
 
 impl Default for ProfilePickerState {
@@ -162,19 +172,53 @@ impl Default for ProfilePickerState {
             theme: jinn_theme::default_theme(),
             name_input: jinn_slices::LineInput::new(),
             refusal: None,
+            loaded: None,
         }
     }
 }
 
 impl ProfilePickerState {
-    /// Installs freshly built rows, keeping the filter and the highlight
-    /// where they are.
+    /// The profiles to write so that `entry` is saved and every other
+    /// profile is carried through unchanged.
+    ///
+    /// An entry already saved under the same name is replaced in place;
+    /// a new one is appended. `None` when the picker holds no list, in
+    /// which case there is nothing to carry the other profiles through.
+    #[must_use]
+    pub fn list_with_saved(&self, entry: ProfileEntryConfig) -> Option<Vec<ProfileEntryConfig>> {
+        let mut entries = self.loaded.clone()?;
+        match entries
+            .iter_mut()
+            .find(|existing| existing.name == entry.name)
+        {
+            Some(existing) => *existing = entry,
+            None => entries.push(entry),
+        }
+        Some(entries)
+    }
+
+    /// The profiles to write so that the profile called `name` is gone.
+    ///
+    /// `None` when the picker holds no list.
+    #[must_use]
+    pub fn list_without(&self, name: &str) -> Option<Vec<ProfileEntryConfig>> {
+        let mut entries = self.loaded.clone()?;
+        entries.retain(|existing| existing.name != name);
+        Some(entries)
+    }
+    /// Installs freshly built rows and records them as the loaded list,
+    /// keeping the filter and the highlight where they are.
     ///
     /// The highlight is kept on the same *name* when that profile survived
     /// the rebuild: a save or a delete rebuilds the list under the user's
     /// cursor, and the cursor must not jump to the top of the list.
-    pub fn reload(&mut self, entries: Vec<jinn_picker::PickerEntry<ProfileEntry>>) {
+    pub fn reload(
+        &mut self,
+        entries: Vec<jinn_picker::PickerEntry<ProfileEntry>>,
+        loaded: Vec<ProfileEntryConfig>,
+    ) {
         let highlighted = self.highlighted_name();
+        self.loaded = Some(loaded);
         self.selection.set_items(entries);
         if let Some(name) = highlighted
             && let Some(index) = self
@@ -189,10 +233,15 @@ impl ProfilePickerState {
 
     /// Starts a fresh, unfiltered list: rows installed, filter cleared,
     /// highlight on the first row.
-    pub fn open(&mut self, entries: Vec<jinn_picker::PickerEntry<ProfileEntry>>) {
+    pub fn open(
+        &mut self,
+        entries: Vec<jinn_picker::PickerEntry<ProfileEntry>>,
+        loaded: Option<Vec<ProfileEntryConfig>>,
+    ) {
         self.selection.reset();
         self.selection.set_items(entries);
         self.refusal = None;
+        self.loaded = loaded;
     }
 
     /// The highlighted profile's name, when a row is highlighted.
@@ -305,35 +354,86 @@ mod tests {
     fn reload_keeps_the_highlight_on_the_same_profile() {
         // Given a picker over two profiles with the second highlighted.
         let mut state = ProfilePickerState::default();
-        state.open(build_entries(
-            &[entry("alpha"), entry("beta")],
-            &default_theme(),
-        ));
+        state.open(
+            build_entries(&[entry("alpha"), entry("beta")], &default_theme()),
+            Some(vec![entry("alpha"), entry("beta")]),
+        );
         state.selection.move_down(state.results_viewport);
         assert_eq!(state.highlighted_name().as_deref(), Some("beta"));
 
         // When the list is rebuilt with a profile inserted ahead of the
         // highlighted one.
-        let rebuilt = build_entries(
-            &[entry("aaa"), entry("alpha"), entry("beta")],
-            &default_theme(),
-        );
-        state.reload(rebuilt);
+        let rebuilt = [entry("aaa"), entry("alpha"), entry("beta")];
+        state.reload(build_entries(&rebuilt, &default_theme()), rebuilt.to_vec());
 
         // Then the highlight is still on beta.
         assert_eq!(state.highlighted_name().as_deref(), Some("beta"));
     }
 
     #[rstest::rstest]
+    fn a_new_profile_is_appended_to_the_list_to_write() {
+        // Given a picker that loaded two profiles.
+        let state = ProfilePickerState {
+            loaded: Some(vec![entry("alpha"), entry("beta")]),
+            ..ProfilePickerState::default()
+        };
+
+        // When a profile with a new name is saved.
+        let list = state
+            .list_with_saved(entry("gamma"))
+            .expect("a loaded list");
+
+        // Then it holds all three, the new one last.
+        let names = list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, vec!["alpha", "beta", "gamma"]);
+    }
+
+    #[rstest::rstest]
+    fn saving_over_an_existing_name_replaces_it_in_the_list_to_write() {
+        // Given a picker that loaded two profiles.
+        let state = ProfilePickerState {
+            loaded: Some(vec![entry("alpha"), entry("beta")]),
+            ..ProfilePickerState::default()
+        };
+
+        // When a profile named "alpha" is saved over it.
+        let list = state
+            .list_with_saved(entry("alpha"))
+            .expect("a loaded list");
+
+        // Then the list still holds two, and the first is the new one.
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.first().map(|e| e.name.as_str()), Some("alpha"));
+    }
+
+    #[rstest::rstest]
+    fn a_picker_with_no_loaded_list_has_nothing_to_write() {
+        // Given a picker that could not read the list.
+        let state = ProfilePickerState::default();
+
+        // When a profile is saved.
+        let list = state.list_with_saved(entry("gamma"));
+
+        // Then there is no list to write.
+        assert!(list.is_none());
+    }
+
+    #[rstest::rstest]
     fn open_clears_the_filter_and_a_stale_refusal() {
         // Given a picker with a typed filter and a refusal on its status line.
         let mut state = ProfilePickerState::default();
-        state.open(build_entries(&[entry("alpha")], &default_theme()));
+        state.open(
+            build_entries(&[entry("alpha")], &default_theme()),
+            Some(vec![entry("alpha")]),
+        );
         state.selection.insert_char('z');
         state.refusal = Some("old refusal".to_owned());
 
         // When the picker is opened fresh.
-        state.open(build_entries(&[entry("alpha")], &default_theme()));
+        state.open(
+            build_entries(&[entry("alpha")], &default_theme()),
+            Some(vec![entry("alpha")]),
+        );
 
         // Then the filter and the refusal are both gone.
         assert_eq!(state.selection.filter(), "");

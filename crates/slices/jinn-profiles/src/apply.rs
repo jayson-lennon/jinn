@@ -8,18 +8,15 @@
 //!   has all three, so a profile that skipped one would leave the loading
 //!   session's own in place — a "reviewer" profile that kept whatever
 //!   persona the session happened to be on.
-//! - **Every other setting applies only when the profile carries it.** A
-//!   profile without an effort does not clear the session's, and one without
-//!   an MCP set does not disconnect its servers. Clearing to "unconfigured"
-//!   could strand a session; leaving it is the safe move.
-//! - **The endpoint route is the one exception, and only across a model
-//!   change.** A route is a choice made *for a model*, and a session's own
-//!   route wins over every model's seeded one. A profile that switches the
-//!   model and carries no route therefore clears the session's: left in
-//!   place it would send the new model through a tag chosen for another.
-//!   The session then follows the new model's seed, which is its working
-//!   state. A profile that keeps the model, or carries a route of its own,
-//!   follows the ordinary rule.
+//! - **What the profile carries applies, exactly as carried.** Model,
+//!   persona, and system template always apply, because a save always
+//!   writes them. The tool, skill, and MCP lists apply as exact lists: an
+//!   empty one replaces the session's list with an empty one, so a profile
+//!   with no MCP servers leaves the session with none.
+//! - **What the profile does not carry is left alone.** A hand-written
+//!   entry with no effort does not clear the session's, and one with no
+//!   endpoint route leaves the session's route in place. Clearing to
+//!   "unconfigured" could strand a session; leaving it is the safe move.
 //!
 //! The model switch and the template switch are published as commands
 //! rather than written straight onto the session, because each command's
@@ -86,10 +83,6 @@ pub fn apply_to_active(
             .is_some_and(|p| p.handoff_prompt.is_empty())
     });
 
-    // Whether this load moves the session to a different model, decided
-    // before the model command lands.
-    let model_changes = state.active_session().profile().model != model;
-
     {
         let session = state.active_session_mut();
         session.set_persona_name(persona.clone());
@@ -99,19 +92,12 @@ pub fn apply_to_active(
         if let Some(filter) = &entry.skill_filter {
             session.set_skill_filter(Some(filter.clone()));
         }
-        if !entry.enabled_mcp_servers.is_empty() {
-            session.set_enabled_mcp_servers(entry.enabled_mcp_servers.clone());
-        }
+        session.set_enabled_mcp_servers(entry.enabled_mcp_servers.clone());
         if let Some(effort) = entry.reasoning_effort {
             session.profile_mut().reasoning_effort = Some(effort);
         }
-        // The route: a carried one replaces the session's; none carried
-        // across a model change clears it (see the module docs); otherwise
-        // it stays, as every other optional setting does.
-        match (&entry.endpoint, model_changes) {
-            (Some(tag), _) => session.set_endpoint_override(Some(tag.clone())),
-            (None, true) => session.set_endpoint_override(None),
-            (None, false) => {}
+        if let Some(tag) = &entry.endpoint {
+            session.set_endpoint_override(Some(tag.clone()));
         }
     }
 
@@ -124,12 +110,12 @@ pub fn apply_to_active(
         name: template,
     });
 
-    if !entry.enabled_mcp_servers.is_empty() {
-        result = result.with_message(McpEnablementChanged {
-            session_id: session_id.clone(),
-            enabled: entry.enabled_mcp_servers.clone(),
-        });
-    }
+    // Always published: an empty set is a change too, and this is what
+    // makes the coordinator stop the servers the profile does not name.
+    result = result.with_message(McpEnablementChanged {
+        session_id: session_id.clone(),
+        enabled: entry.enabled_mcp_servers.clone(),
+    });
 
     if blockless {
         state
@@ -169,8 +155,8 @@ mod tests {
         }
     }
 
-    /// A bare entry: only the three keys every profile carries, on the
-    /// "dear" model.
+    /// A bare entry: the keys every profile carries, with empty tool, skill,
+    /// and MCP lists, on the "dear" model.
     fn bare_entry() -> ProfileEntryConfig {
         ProfileEntryConfig {
             name: "bare".to_owned(),
@@ -260,21 +246,16 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_uncarried_mcp_set_leaves_the_session_servers_enabled() {
-        // Given a session with a server enabled, and an entry carrying none.
+    fn an_empty_mcp_list_turns_the_session_servers_off() {
+        // Given a session with a server enabled, and an entry enabling none.
         let mut state = state_on("openrouter/a/dear");
         state.active_session_mut().enable_mcp_server("github");
 
         // When the entry is applied.
         apply_to_active(&mut state, &bare_entry()).expect("applies");
 
-        // Then the session still has it enabled.
-        assert!(
-            state
-                .active_session()
-                .enabled_mcp_servers()
-                .contains("github")
-        );
+        // Then the session has no server enabled.
+        assert_eq!(state.active_session().enabled_mcp_servers().len(), 0);
     }
 
     #[rstest::rstest]
@@ -310,8 +291,8 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_uncarried_endpoint_leaves_the_session_route_in_place_when_the_model_stays() {
-        // Given a session with a route, on the entry's own model.
+    fn an_uncarried_endpoint_leaves_the_session_route_in_place() {
+        // Given a session with a route.
         let mut state = state_on("openrouter/a/dear");
         state
             .active_session_mut()
@@ -328,7 +309,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_uncarried_endpoint_clears_the_session_route_when_the_model_changes() {
+    fn an_uncarried_endpoint_leaves_the_route_in_place_across_a_model_change() {
         // Given a session with a route, on a model the entry does not name.
         let mut state = state_on("openrouter/a/other");
         state
@@ -338,8 +319,11 @@ mod tests {
         // When the entry is applied.
         apply_to_active(&mut state, &bare_entry()).expect("applies");
 
-        // Then the session has no route: it follows the new model's seed.
-        assert_eq!(state.active_session().endpoint_override(), None);
+        // Then the session keeps its route.
+        assert_eq!(
+            state.active_session().endpoint_override(),
+            Some("openrouter")
+        );
     }
 
     #[rstest::rstest]
@@ -385,15 +369,15 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn an_uncarried_mcp_set_publishes_no_change() {
-        // Given an entry carrying no MCP set.
+    fn an_empty_mcp_list_is_published_so_the_servers_stop() {
+        // Given an entry enabling no MCP server.
         let mut state = state_on("openrouter/a/dear");
 
         // When the entry is applied.
         let result = apply_to_active(&mut state, &bare_entry()).expect("applies");
 
-        // Then no MCP change is published.
-        assert!(!published(&result).contains(&"McpEnablementChanged"));
+        // Then the change is published.
+        assert!(published(&result).contains(&"McpEnablementChanged"));
     }
 
     #[rstest::rstest]
