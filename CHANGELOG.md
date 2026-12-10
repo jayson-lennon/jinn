@@ -2,11 +2,8 @@
 
 ## (development)
 
-- An endpoint route chosen for one model no longer follows the session onto its other models. A session keeps its route for the model it was chosen on: on any other model it follows that model's seed, as if it had never chosen one, and switching back puts the route in effect again.
-  - The same rule holds for a subagent or a `POST /run` on another model: neither inherits the caller's route. On the caller's own model they still do.
-  - A route saved by an earlier version is kept and belongs to whichever model its session is on when the session next loads. A session that had already carried a route onto another model stays on it until the route is cleared from the "Default (auto-route)" row.
-  - The model market's detail page marks the session's route only on the route's own model.
-  - A session remembers one route. Choosing a route on a second model replaces the first.
+- Endpoint configuration is now keyed by model (switching endpoints on one model no longer impacts other models that hapen to have the same endpoint).
+
 ## 2026-12-08 v1.43.0
 
 - Remove the `read`, `write`, `edit`, `grep`, and `todo_set_phase` built-in tools. `bash` is now the only tool that reads or writes arbitrary files; shipped instructions and `jinn.toml` examples name the shell equivalents (`rg`, `sed -n`, `cat`, `mkdir -p`) run through it.
