@@ -22,6 +22,19 @@ pub struct HookInput<'a> {
     /// The skills in `skills` the session's filter permits: the ones a reply
     /// may name in `load_skills` without the send refusing.
     pub enabled_skills: Vec<String>,
+    /// The skills in `enabled_skills` whose body is already pinned in the
+    /// session. A reply naming one in `load_skills` loads nothing: it is in
+    /// context already.
+    pub loaded_skills: Vec<String>,
+    /// Every tool the session's provider offers it, by name — the list its
+    /// prompt offers.
+    pub tools: Vec<String>,
+    /// The tools in `tools` the session's tool filter permits.
+    pub enabled_tools: Vec<String>,
+    /// Every MCP server configured in `jinn.toml`, by name.
+    pub mcp_servers: Vec<String>,
+    /// The servers in `mcp_servers` this session has enabled.
+    pub enabled_mcp_servers: Vec<String>,
 }
 
 /// One skill in a hook's input.

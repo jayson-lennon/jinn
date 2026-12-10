@@ -50,9 +50,12 @@ command = "jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau"
 ```
 
 `load-jinn-usage.luau` checks `enabled_skills` first, so a session whose
-skill filter withholds `jinn-usage` sends every message untouched. When the
-decision model cannot be reached, the message goes on without the skill —
-the hook never stops or rewrites a message.
+skill filter withholds `jinn-usage` sends every message untouched. It
+checks `loaded_skills` next: once the session holds the skill, the script
+exits at once, asking the decision model nothing, so a follow-up question
+costs no decision call and pins no second copy. When the decision model
+cannot be reached, the message goes on without the skill — the hook never
+stops or rewrites a message.
 
 ## The contract
 
@@ -115,24 +118,43 @@ One JSON object arrives on stdin:
     { "name": "code-review", "description": "Reviews a diff for bugs." },
     { "name": "rust-programming", "description": "Idiomatic Rust." }
   ],
-  "enabled_skills": ["code-review"]
+  "enabled_skills": ["code-review"],
+  "loaded_skills": [],
+  "tools": ["bash", "decide", "mcp__github__create_pr"],
+  "enabled_tools": ["bash", "mcp__github__create_pr"],
+  "mcp_servers": ["github", "overgraph"],
+  "enabled_mcp_servers": ["github"]
 }
 ```
 
-| Field              | Meaning                                                            |
-| ------------------ | ------------------------------------------------------------------ |
-| `hook_event_name`  | `"UserPromptSubmit"`.                                              |
-| `prompt`           | The message's text, as the earlier entries' replies left it.       |
-| `session_id`       | The session the message is for.                                    |
-| `cwd`              | The session's working directory, which is also the child's cwd.    |
-| `skills`           | Every skill the session discovered: `{ name, description }` pairs — the same list the Skills picker shows. |
-| `enabled_skills`   | The names from `skills` the session's filter permits: the ones `load_skills` may name without the send refusing. |
+| Field                   | Meaning                                                            |
+| ----------------------- | ------------------------------------------------------------------ |
+| `hook_event_name`       | `"UserPromptSubmit"`.                                              |
+| `prompt`                | The message's text, as the earlier entries' replies left it.       |
+| `session_id`            | The session the message is for.                                    |
+| `cwd`                   | The session's working directory, which is also the child's cwd.    |
+| `skills`                | Every skill the session discovered: `{ name, description }` pairs — the same list the Skills picker shows. |
+| `enabled_skills`        | The names from `skills` the session's filter permits: the ones `load_skills` may name without the send refusing. |
+| `loaded_skills`         | The names from `enabled_skills` whose body is already in the session: there is nothing to load. |
+| `tools`                 | Every tool the session's provider offers it, by name — the list its prompt offers. |
+| `enabled_tools`         | The names from `tools` the session's tool filter permits.          |
+| `mcp_servers`           | Every MCP server configured in `jinn.toml`, by name.               |
+| `enabled_mcp_servers`   | The names from `mcp_servers` the session has enabled.              |
 
 The shape is the cross-tool one, so a hook script written for another
-agent runs here; jinn adds `skills` and `enabled_skills`. A hook that
-reads only `prompt` needs nothing else. The example above shows a session
-whose filter withholds `rust-programming`: it is still listed under
-`skills`, and absent from `enabled_skills`.
+agent runs here; jinn adds the skills, tools, and MCP server fields. A
+hook that reads only `prompt` needs nothing else. The example above shows
+a session whose filter withholds `rust-programming`: it is still listed
+under `skills`, and absent from `enabled_skills`. Its tool filter
+withholds `decide` the same way.
+
+Each enabled list keeps its catalog's order. `tools` and `mcp_servers`
+are sorted case-insensitively; `skills` is in discovery order. Every
+array is present even when empty.
+
+`loaded_skills` holds a skill only while the session's filter still
+permits it. A skill that is in the session but has since been withheld is
+in neither list: a hook that names it in `load_skills` is refused.
 
 #### Reply
 
@@ -143,12 +165,14 @@ the message as the earlier replies left it.
 | Key            | Effect                                                                         |
 | -------------- | ------------------------------------------------------------------------------ |
 | `continue`     | `false` stops the send; `reason` is why. A missing `reason` reads as a default sentence. |
-| `load_skills`  | An array of skill names. Each loads exactly as the `skill` tool loads it — a pinned `<skill name="…">` result in history — and lands before the message. |
+| `load_skills`  | An array of skill names. Each loads exactly as the `skill` tool loads it — a pinned `<skill name="…">` result in history — and lands before the message. A skill already in the session is skipped, and a name repeated in one run loads once. |
 | `replace_text` | The text to send instead of the message. `#prompt` and `@attachment` tokens in it expand as they do for a typed message. |
 
 A skill the session has not discovered, or one its filter withholds, stops
 the send with an error naming the skill. A hook that wants to load a skill
-only when it can therefore checks `enabled_skills`, not `skills`.
+only when it can therefore checks `enabled_skills`, not `skills`, and one
+that wants to load it only once checks `loaded_skills` too — the send goes
+on either way, but asking for a skill the session has costs nothing.
 
 #### What the user sees
 
@@ -266,7 +290,7 @@ return 0
 Run the entry by hand with the input on stdin, the way jinn does:
 
 ```sh
-printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"hello","session_id":"","cwd":"'"$PWD"'","skills":[],"enabled_skills":[]}' \
+printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"hello","session_id":"","cwd":"'"$PWD"'","skills":[],"enabled_skills":[],"loaded_skills":[],"tools":[],"enabled_tools":[],"mcp_servers":[],"enabled_mcp_servers":[]}' \
   | jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau
 ```
 

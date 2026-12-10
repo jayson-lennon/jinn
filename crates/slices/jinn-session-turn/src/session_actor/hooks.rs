@@ -29,6 +29,7 @@ use jinn_chat_input_msg::{
 use jinn_core_types::{ChatEntry, PinPosition, SessionId, ToolCallId};
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::protocol::{ChatEntryKind, ToolResultStatus};
+use jinn_session_state::ChatSessionState;
 use jinn_skills_msg::SKILL_TOOL_NAME;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -36,7 +37,10 @@ use tokio_util::sync::CancellationToken;
 use super::SessionPersistenceActor;
 
 pub use reply::{HookInputSkill, HookReply};
-pub use runner::{HookRun, HookRunRequest, HookRunner, ProcessHookRunner, SharedHookRunner};
+pub use runner::{
+    HookRun, HookRunRequest, HookRunner, HookSessionCapabilities, ProcessHookRunner,
+    SharedHookRunner,
+};
 
 /// The message a hold kept, settled: what the hooks decided about it.
 ///
@@ -195,35 +199,21 @@ impl SessionPersistenceActor {
         }
 
         // Snapshot everything the hooks need under one read, before the
-        // composer is touched. `enabled_skills` is derived from the same
-        // discovered list under the same guard, so the two never disagree
-        // about what the session knew at this moment.
-        let (cwd, skills, enabled_skills) = {
+        // composer is touched: the session's directory and, from the same
+        // state, what it has and may use. Every list of the hook's input is
+        // derived under this one guard, so no two of them can disagree about
+        // what the session knew at this moment.
+        let (cwd, capabilities) = {
             let guard = self.state.read();
             let session = guard.session.get(&msg.session_id);
             let cwd = session.map_or_else(
                 || self.services.paths.home_dir().to_string(),
                 |session| session.cwd().to_string(),
             );
-            let skills = session.map_or_else(Vec::new, |session| {
-                session
-                    .discovered_skills()
-                    .iter()
-                    .map(|skill| HookInputSkill {
-                        name: skill.name.clone(),
-                        description: skill.description.clone(),
-                    })
-                    .collect()
+            let capabilities = session.map_or_else(HookSessionCapabilities::default, |session| {
+                session_capabilities(session, guard.tool_registry(), &self.services.config)
             });
-            let enabled_skills = session.map_or_else(Vec::new, |session| {
-                session
-                    .discovered_skills()
-                    .iter()
-                    .filter(|skill| session.is_skill_enabled(&skill.name))
-                    .map(|skill| skill.name.clone())
-                    .collect()
-            });
-            (cwd, skills, enabled_skills)
+            (cwd, capabilities)
         };
         let (hold_id, cancel) = self.holds.open(msg.clone());
         let prompt = user_display_text(&msg.entry).unwrap_or_default();
@@ -259,8 +249,7 @@ impl SessionPersistenceActor {
                 &prompt,
                 &session_id,
                 &cwd,
-                skills,
-                enabled_skills,
+                capabilities,
                 remote_port,
                 &cancel,
             )
@@ -422,6 +411,9 @@ impl SessionPersistenceActor {
     /// Loads a skill the way the `skill` tool does: a `skill` tool call
     /// and its pinned result, landing in history before the message.
     ///
+    /// A skill whose body is already pinned is left as it is, so a hook that
+    /// names a loaded skill — or the same skill twice — pins one body.
+    ///
     /// # Errors
     ///
     /// Returns the reason when the session has not discovered the skill or
@@ -440,6 +432,12 @@ impl SessionPersistenceActor {
                 return Err(format!(
                     "skill '{name}' is withheld by this session's filter"
                 ));
+            }
+            // A body already in context is not pinned again. The filter
+            // check stays first: a pinned skill the filter has since
+            // withheld is refused, not quietly counted as loaded.
+            if session.loaded_skills().contains(name) {
+                return Ok(());
             }
             session
                 .discovered_skills()
@@ -473,6 +471,110 @@ impl SessionPersistenceActor {
         });
         Ok(())
     }
+}
+
+/// What one session has and may use, for a hook's input.
+///
+/// Each family is read as the catalog the session sees and the part of it
+/// the session permits, so a hook can tell "the session has this" from "the
+/// session will let me use it". The lists and their gates are the ones the
+/// session's own prompt and pickers read:
+///
+/// - skills are the discovered set, gated by `is_skill_enabled`; the loaded
+///   ones are those of the enabled whose body is pinned in history.
+/// - tools are the session's registered definitions that pass the provider
+///   gate and the bot gate — the list its prompt offers — sorted
+///   case-insensitively, then gated by `is_tool_enabled`.
+/// - MCP servers are the configured `[mcp.<name>]` tables, sorted
+///   case-insensitively, gated by the session's enabled set.
+///
+/// Each enabled list keeps its catalog's order. A session with no registry
+/// attached offers no tools, and one with no servers configured names none:
+/// an empty list is an honest answer.
+fn session_capabilities(
+    session: &ChatSessionState,
+    registry: Option<jinn_slices::cell::TypedCell<jinn_tools_msg::ToolRegistry>>,
+    config: &jinn_config::ConfigLayer,
+) -> HookSessionCapabilities {
+    let skills: Vec<HookInputSkill> = session
+        .discovered_skills()
+        .iter()
+        .map(|skill| HookInputSkill {
+            name: skill.name.clone(),
+            description: skill.description.clone(),
+        })
+        .collect();
+
+    let pinned = session.loaded_skills();
+    let enabled_skills: Vec<String> = session
+        .discovered_skills()
+        .iter()
+        .filter(|skill| session.is_skill_enabled(&skill.name))
+        .map(|skill| skill.name.clone())
+        .collect();
+    let loaded_skills: Vec<String> = enabled_skills
+        .iter()
+        .filter(|name| pinned.contains(*name))
+        .cloned()
+        .collect();
+
+    let tools = offered_tools(session, registry);
+    let enabled_tools: Vec<String> = tools
+        .iter()
+        .filter(|name| session.is_tool_enabled(name))
+        .cloned()
+        .collect();
+
+    let mcp_servers = configured_mcp_servers(config);
+    let enabled_mcp_servers: Vec<String> = mcp_servers
+        .iter()
+        .filter(|name| session.is_mcp_server_enabled(name))
+        .cloned()
+        .collect();
+
+    HookSessionCapabilities {
+        skills,
+        enabled_skills,
+        loaded_skills,
+        tools,
+        enabled_tools,
+        mcp_servers,
+        enabled_mcp_servers,
+    }
+}
+
+/// The tools the session's prompt offers — its registered definitions that
+/// pass the provider gate and the bot gate — sorted case-insensitively by
+/// name. No registry attached means no tools.
+fn offered_tools(
+    session: &ChatSessionState,
+    registry: Option<jinn_slices::cell::TypedCell<jinn_tools_msg::ToolRegistry>>,
+) -> Vec<String> {
+    let mut names: Vec<String> = registry
+        .map_or_else(Vec::new, |registry| {
+            registry.read().tools_for_session(session.session_id())
+        })
+        .into_iter()
+        .filter(|def| def.available_for_provider(session.model_selection().provider_name()))
+        .filter(|def| {
+            jinn_tools_msg::bot_sees_tool(session.is_bot(), session.parent_session().is_some(), def)
+        })
+        .map(|def| def.name)
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
+
+/// The `[mcp.<name>]` tables of the config, sorted case-insensitively by name.
+fn configured_mcp_servers(config: &jinn_config::ConfigLayer) -> Vec<String> {
+    let mut names: Vec<String> = config
+        .get::<jinn_preferences_config::schemas::mcp::McpServersConfig>()
+        .unwrap_or_default()
+        .keys()
+        .cloned()
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
 }
 
 /// The display text of a user entry, if it is one.

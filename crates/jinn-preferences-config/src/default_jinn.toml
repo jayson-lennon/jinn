@@ -1134,7 +1134,11 @@ min_age = 50
 # > Every entry runs as a child process in the session's working directory,
 # > with `JINN_SESSION_ID` and `JINN_PORT` exported, and receives one JSON
 # > object on stdin: the prompt, the session, its cwd, every discovered skill
-# > under `skills`, and the ones its filter permits under `enabled_skills`.
+# > under `skills`, the ones its filter permits under `enabled_skills`, and
+# > those already in the session under `loaded_skills`. The session's tools
+# > follow under `tools` and `enabled_tools`, and its MCP servers under
+# > `mcp_servers` and `enabled_mcp_servers`: every one in the first list,
+# > the ones the session permits in the second.
 # > Entries for the same event run in array order; the first reply that stops
 # > the action ends the run.
 #
@@ -1145,7 +1149,8 @@ min_age = 50
 # > `user_prompt_submit` reply keys:
 # >
 # >   {"continue": false, "reason": "..."}       stop the send
-# >   {"load_skills": ["name", ...]}             load skills, as the `skill` tool does
+# >   {"load_skills": ["name", ...]}             load skills, as the `skill` tool does;
+# >                                             a skill already loaded is skipped
 # >   {"replace_text": "..."}                    send this text instead of the message
 #
 # > `timeout_secs` defaults to 30; `0` disables it. The jinn-usage skill's
@@ -1156,7 +1161,8 @@ min_age = 50
 # >
 # >   load-jinn-usage.luau   loads the jinn-usage skill before a message that
 # >                          needs the manual: a term match on the prompt,
-# >                          then one question to the decision model
+# >                          then one question to the decision model. It asks
+# >                          nothing once the session holds the skill.
 #
 # Uncomment below to activate.
 # [[hooks]]

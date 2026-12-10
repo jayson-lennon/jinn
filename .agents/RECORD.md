@@ -1655,3 +1655,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) A decision call made from a hook records its node like any other call. BECAUSE: the user requires that calls are logged.
 - (hooks) A `hold_ended` frame carrying a reason drops the page's placeholder and raises the reason. BECAUSE: an abort pushes an `Error` entry, which never supersedes a placeholder.
 - (hooks) A `user_prompt_submit` hook's stdin carries `enabled_skills`, the discovered skills the session's filter permits. BECAUSE: a hook loading a skill needs to know the session may load it, or the send aborts.
+- (hooks) A `user_prompt_submit` hook's stdin carries `loaded_skills`, the pinned skills the session's filter still permits. BECAUSE: a hook cannot otherwise tell a loaded skill from one it should load again.
+- (hooks) `load_skills` skips a skill already pinned in the session and sends the message on. BECAUSE: a second pinned body per skill would repeat its call id and its content.
+- (hooks) A hook's `tools` lists the session's registered tools that pass the provider and bot gates. BECAUSE: one list with the prompt keeps a hook from naming a tool the session cannot call.
+- (hooks) A hook's `mcp_servers` names every configured server, `enabled_mcp_servers` the session's enabled subset. BECAUSE: a hook choosing by server needs both the catalog and the session's on set.

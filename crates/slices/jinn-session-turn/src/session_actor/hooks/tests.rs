@@ -186,6 +186,181 @@ fn add_discovered_skill(
     });
 }
 
+/// The stdin the first hook run received, as JSON.
+async fn stdin_of_first_run(runner: &RecordingHookRunner) -> serde_json::Value {
+    serde_json::from_str(&runner.request(0).await.stdin_json()).expect("json")
+}
+
+/// The names under an array key of the hook's stdin.
+fn names_of(stdin: &serde_json::Value, key: &str) -> Vec<String> {
+    stdin[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("`{key}` is an array"))
+        .iter()
+        .map(|name| {
+            name.as_str()
+                .unwrap_or_else(|| panic!("`{key}` holds strings"))
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Registers built-in tools under the names given, as the orchestrator
+/// would for a session: the registry the session's prompt reads.
+fn register_tools(actor: &SessionPersistenceActor, names: &[&str]) {
+    let cell = actor
+        .state
+        .read()
+        .tool_registry()
+        .expect("registry cell attached");
+    cell.update(|registry| {
+        for name in names {
+            registry.global.insert(
+                (*name).to_owned(),
+                jinn_core_types::ToolDefinition {
+                    name: (*name).to_owned(),
+                    description: String::new(),
+                    parameters: serde_json::json!({}),
+                    prompt_snippet: None,
+                    prompt_guidelines: vec![],
+                    server_tool_type: None,
+                },
+            );
+        }
+    });
+}
+
+/// Registers one tool the named MCP server contributes, the way a connected
+/// server registers its tools: under the session, not globally.
+fn register_session_tool(
+    actor: &SessionPersistenceActor,
+    id: &jinn_core_types::SessionId,
+    name: &str,
+) {
+    let cell = actor
+        .state
+        .read()
+        .tool_registry()
+        .expect("registry cell attached");
+    cell.update(|registry| {
+        registry.session.entry(id.clone()).or_default().insert(
+            name.to_owned(),
+            jinn_core_types::ToolDefinition {
+                name: name.to_owned(),
+                description: String::new(),
+                parameters: serde_json::json!({}),
+                prompt_snippet: None,
+                prompt_guidelines: vec![],
+                server_tool_type: None,
+            },
+        );
+    });
+}
+
+/// Registers one tool that only `openrouter` can run.
+fn register_openrouter_only_tool(actor: &SessionPersistenceActor, name: &str) {
+    let cell = actor
+        .state
+        .read()
+        .tool_registry()
+        .expect("registry cell attached");
+    cell.update(|registry| {
+        registry.global.insert(
+            name.to_owned(),
+            jinn_core_types::ToolDefinition {
+                name: name.to_owned(),
+                description: String::new(),
+                parameters: serde_json::json!({}),
+                prompt_snippet: None,
+                prompt_guidelines: vec![],
+                server_tool_type: Some(jinn_core_types::ServerToolType::OpenrouterWebSearch),
+            },
+        );
+    });
+}
+
+/// The session's model, as `provider/model`: the provider gate reads its prefix.
+fn set_session_model(
+    actor: &SessionPersistenceActor,
+    id: &jinn_core_types::SessionId,
+    model: &str,
+) {
+    actor.state.with_session(|view| {
+        view.session.map().get_or_create(id).set_model(
+            jinn_core_types::ModelSelection::from_single(model.to_owned()),
+        );
+    });
+}
+
+/// Puts a skill's body in history the way a load does: its `skill` call and
+/// the pinned result beside it.
+async fn pin_skill_body(
+    actor: &SessionPersistenceActor,
+    id: &jinn_core_types::SessionId,
+    name: &str,
+) {
+    let skill = actor
+        .state
+        .read()
+        .session
+        .get(id)
+        .expect("session")
+        .discovered_skills()
+        .iter()
+        .find(|skill| skill.name == name)
+        .cloned()
+        .expect("the skill is discovered");
+    let call_id = jinn_core_types::ToolCallId::from(format!("pin_{name}"));
+    let result = jinn_tools::skill::load_skill_result(&call_id, "skill", &skill)
+        .await
+        .expect("the skill loads");
+    let mut result_entry = ChatEntry::tool_result(
+        call_id.clone(),
+        "skill",
+        result.content,
+        jinn_kernel::protocol::ToolResultStatus::Success,
+    );
+    result_entry.pin_position = Some(jinn_core_types::PinPosition::Relative);
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(id);
+        session.push_entry(ChatEntry::tool_call(
+            call_id,
+            "skill",
+            serde_json::json!({ "name": name }).to_string(),
+        ));
+        session.push_entry(result_entry);
+    });
+}
+
+/// How many pinned skill bodies in history carry the given skill's name.
+fn pinned_bodies_of(
+    actor: &SessionPersistenceActor,
+    id: &jinn_core_types::SessionId,
+    name: &str,
+) -> usize {
+    actor
+        .state
+        .read()
+        .session
+        .get(id)
+        .expect("session")
+        .history()
+        .iter()
+        .filter(|entry| {
+            matches!(
+                &entry.kind,
+                ChatEntryKind::ToolResult { name: tool, content, .. }
+                    if tool == "skill" && content.starts_with(&format!("<skill name=\"{name}\""))
+            )
+        })
+        .count()
+}
+
+/// The hook config with one `[mcp.<name>]` table added.
+fn with_mcp_server(hooks: &str, name: &str) -> String {
+    format!("{hooks}\n[mcp.{name}]\ncommand = \"some-server\"\n")
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn a_held_message_is_not_in_history_until_every_hook_replies() {
@@ -806,4 +981,385 @@ fn composer_held(actor: &SessionPersistenceActor, id: &jinn_core_types::SessionI
         .get(id)
         .expect("session")
         .with_input(jinn_chat_input_msg::ChatInputBoxState::is_held, || false)
+}
+
+// ---------------------------------------------------------------------------
+// The session's capabilities in the hook's input
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loaded_skills_names_a_skill_whose_body_is_pinned() {
+    // Given a session with one skill discovered and enabled, and a hook.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    pin_skill_body(&actor, &id, "code-review").await;
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then `loaded_skills` names the pinned skill.
+    assert_eq!(names_of(&stdin, "loaded_skills"), vec!["code-review"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loaded_skills_is_empty_when_nothing_is_pinned() {
+    // Given a session with one skill discovered and enabled, nothing pinned.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then `loaded_skills` is present and empty.
+    assert_eq!(names_of(&stdin, "loaded_skills"), Vec::<String>::new());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn loaded_skills_omits_a_pinned_skill_the_filter_withholds() {
+    // Given a session whose pinned skill the filter has since withheld.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    pin_skill_body(&actor, &id, "code-review").await;
+    actor.state.with_session(|view| {
+        view.session.map().get_or_create(&id).set_skill_filter(Some(
+            jinn_core_types::NameFilter::deny(["code-review".to_owned()]),
+        ));
+    });
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then the skill is in neither list: not loadable, and not reported loaded.
+    assert_eq!(names_of(&stdin, "loaded_skills"), Vec::<String>::new());
+    assert_eq!(names_of(&stdin, "enabled_skills"), Vec::<String>::new());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tools_lists_the_registered_tools_sorted_by_name() {
+    // Given a session whose registry holds three tools, registered out of order.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    register_tools(&actor, &["bash", "decide", "canvas"]);
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then `tools` names all three, sorted case-insensitively.
+    assert_eq!(names_of(&stdin, "tools"), vec!["bash", "canvas", "decide"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tools_omits_a_tool_the_provider_gate_refuses() {
+    // Given a session not on openrouter, and a tool only openrouter runs.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    set_session_model(&actor, &id, "zai/glm-4.6");
+    register_tools(&actor, &["bash"]);
+    register_openrouter_only_tool(&actor, "web-search");
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then the refused tool is not offered.
+    assert_eq!(names_of(&stdin, "tools"), vec!["bash"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tools_includes_a_registered_mcp_tool() {
+    // Given a session whose registry holds a tool an MCP server registered.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    register_tools(&actor, &["bash"]);
+    register_session_tool(&actor, &id, "mcp__github__create_pr");
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then the tool is among `tools`.
+    assert_eq!(
+        names_of(&stdin, "tools"),
+        vec!["bash", "mcp__github__create_pr"]
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn enabled_tools_omits_a_tool_the_filter_withholds() {
+    // Given a session whose tool filter withholds one registered tool.
+    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    register_tools(&actor, &["bash", "decide"]);
+    actor.state.with_session(|view| {
+        view.session.map().get_or_create(&id).set_tool_filter(Some(
+            jinn_core_types::NameFilter::deny(["decide".to_owned()]),
+        ));
+    });
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then the withheld tool is in `tools` and not in `enabled_tools`.
+    assert_eq!(names_of(&stdin, "tools"), vec!["bash", "decide"]);
+    assert_eq!(names_of(&stdin, "enabled_tools"), vec!["bash"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn mcp_servers_lists_every_configured_server_sorted_by_name() {
+    // Given a config with two servers, and a session with neither enabled.
+    let (actor, _audit, runner) =
+        actor_with_hooks(with_mcp_server(&with_mcp_server(ONE_HOOK, "zeta"), "Alpha").as_str())
+            .await;
+    let id = session_id(&actor);
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then `mcp_servers` names both, sorted case-insensitively, and none is enabled.
+    assert_eq!(names_of(&stdin, "mcp_servers"), vec!["Alpha", "zeta"]);
+    assert_eq!(
+        names_of(&stdin, "enabled_mcp_servers"),
+        Vec::<String>::new()
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn enabled_mcp_servers_names_the_servers_the_session_enabled() {
+    // Given a config with two servers, one of them enabled for the session.
+    let (actor, _audit, runner) =
+        actor_with_hooks(with_mcp_server(&with_mcp_server(ONE_HOOK, "zeta"), "alpha").as_str())
+            .await;
+    let id = session_id(&actor);
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&id);
+        session.enable_mcp_server("alpha");
+        session.enable_mcp_server("removed-from-config");
+    });
+
+    // When a human-typed message is held.
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    let stdin = stdin_of_first_run(&runner).await;
+
+    // Then `enabled_mcp_servers` is the enabled set, restricted to configured names.
+    assert_eq!(names_of(&stdin, "enabled_mcp_servers"), vec!["alpha"]);
+}
+
+// ---------------------------------------------------------------------------
+// `load_skills` and a skill already in the session
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn load_skills_naming_a_loaded_skill_pins_nothing_new() {
+    let mut delivered = 0;
+    // Given a session that already holds a skill's body, and a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    pin_skill_body(&actor, &id, "code-review").await;
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook names the loaded skill and proceeds.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                load_skills: vec!["code-review".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the session still holds exactly one body for the skill.
+    assert_eq!(pinned_bodies_of(&actor, &id, "code-review"), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn load_skills_naming_a_loaded_skill_sends_the_message() {
+    let mut delivered = 0;
+    // Given a session that already holds a skill's body, and a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    pin_skill_body(&actor, &id, "code-review").await;
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook names the loaded skill and proceeds.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                load_skills: vec!["code-review".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the message was sent: it is in history, followed by no error, and
+    // a turn was dispatched for it.
+    assert_eq!(
+        history_kinds(&actor, &id),
+        vec!["ToolCall", "ToolResult", "User"]
+    );
+    assert_eq!(audit.of_type::<DispatchTurn>().len(), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_skill_named_by_two_entries_loads_once() {
+    let mut delivered = 0;
+    // Given two hook entries, and a held message.
+    let (actor, audit, runner) = actor_with_hooks(TWO_HOOKS).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+
+    // When both entries name the same skill.
+    runner.request(0).await;
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                load_skills: vec!["code-review".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    runner.request(1).await;
+    runner
+        .answer(
+            1,
+            HookRun::Replied(HookReply {
+                load_skills: vec!["code-review".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the session holds one body for the skill.
+    assert_eq!(pinned_bodies_of(&actor, &id, "code-review"), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_skill_named_twice_in_one_reply_loads_once() {
+    let mut delivered = 0;
+    // Given one hook entry, and a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+
+    // When the reply names the same skill twice.
+    runner.request(0).await;
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                load_skills: vec!["code-review".to_owned(), "code-review".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the session holds one body for the skill.
+    assert_eq!(pinned_bodies_of(&actor, &id, "code-review"), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn load_skills_naming_a_pinned_skill_the_filter_withholds_aborts() {
+    let mut delivered = 0;
+    // Given a session holding a skill's body that its filter has since withheld.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
+    pin_skill_body(&actor, &id, "code-review").await;
+    actor.state.with_session(|view| {
+        view.session.map().get_or_create(&id).set_skill_filter(Some(
+            jinn_core_types::NameFilter::deny(["code-review".to_owned()]),
+        ));
+    });
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook names that skill.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                load_skills: vec!["code-review".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the send stops, and the error names the filter.
+    assert_eq!(
+        history_kinds(&actor, &id),
+        vec!["ToolCall", "ToolResult", "User", "Error"]
+    );
+    let error_text = {
+        let guard = actor.state.read();
+        match &guard.session.get(&id).expect("session").history()[3].kind {
+            ChatEntryKind::Error(text) => text.clone(),
+            other => panic!("expected an error entry, found {other:?}"),
+        }
+    };
+    assert!(error_text.contains("withheld"), "{error_text}");
+    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
 }
