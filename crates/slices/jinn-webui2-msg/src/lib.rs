@@ -23,11 +23,12 @@ pub use payload::{
     LifecycleOptionBody, MarketDetailBody, MarketDirBody, MarketEndpointBody, MarketMixBody,
     MarketRowBody, MarketRowsBody, MarketSortBody, MarketStaleBody, MarketViewBody, McpBadgeBody,
     McpRowBody, McpRowsBody, ModelBody, ModelRowBody, ModelRowsBody, NewSessionOptionsBody,
-    PersonaRowBody, PersonaRowsBody, PhaseBody, PickerRowBody, PickerRowsBody, PromptTemplateBody,
-    PromptTemplatesBody, PushInfoBody, PushKeysBody, PushSubscriptionBody, SessionMetaBody,
-    SessionRowBody, SessionRowOrigin, SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody,
-    TAIL_MAX_BYTES, TAIL_MAX_ENTRIES, TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody,
-    TranscriptTailBody, TreeStatsBody, WireEntry, wire_entry,
+    PersonaRowBody, PersonaRowsBody, PhaseBody, PickerRowBody, PickerRowsBody, ProfileResultBody,
+    ProfileRowBody, ProfileRowsBody, PromptTemplateBody, PromptTemplatesBody, PushInfoBody,
+    PushKeysBody, PushSubscriptionBody, SessionMetaBody, SessionRowBody, SessionRowOrigin,
+    SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody, TAIL_MAX_BYTES, TAIL_MAX_ENTRIES,
+    TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody, TranscriptTailBody,
+    TreeStatsBody, WireEntry, wire_entry,
 };
 pub use server::ServerMsg;
 
@@ -38,4 +39,4 @@ mod wire_tests;
 ///
 /// A page built against a different major version refuses to apply a
 /// snapshot rather than half-render it; the browser checks it on connect.
-pub const WEBUI2_PROTOCOL_VERSION: u16 = 7;
+pub const WEBUI2_PROTOCOL_VERSION: u16 = 8;

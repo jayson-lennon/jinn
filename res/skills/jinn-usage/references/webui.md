@@ -249,6 +249,15 @@ page clickable text is accent-coloured text.
   to open the persona picker, the same modal the menu's **Persona** item
   opens: the shortest way to switch persona is one click on the name and
   one click on a row.
+- **The profile name** — right of the persona, after a `·`, the profile
+  the session was last loaded from. Click it to open the profile picker.
+  It appears once a profile has been loaded onto the session, and stays
+  through a reload and through a hand change to any setting: it names
+  what was loaded, not what the session still matches. A session that
+  names no profile shows the bar with the persona alone. On a narrow
+  screen the persona and the profile name share the width the context
+  figure leaves, each cut with an ellipsis when it does not fit; the bar
+  stays one row and the figure stays whole.
 - **The context usage figure (right)** — `used%/max` when the model's
   context window is known, `used/???` when it is unknown. It is the
   terminal's own figure, so the two surfaces always agree. It follows
@@ -349,8 +358,9 @@ The `☰` at the title bar's left opens a full-height panel over a dimmed
 page. It holds **New session**, **Applets**, **Sessions**, the **Light |
 Dark | System** color mode group, and **Notifications** at every time,
 and **Archive session**, **teardown + archive**, **Reset context**, **Copy
-session id**, **Skills**, **Persona**, **Tools**, **MCP servers**, and
-**Full screen transcript** while a session is active. On a window shorter
+session id**, **Skills**, **Persona**, **Session profile**, **Tools**,
+**MCP servers**, and **Full screen transcript** while a session is
+active. On a window shorter
 than its rows the panel scrolls to the rest.
 **Sessions** opens the session list — on a phone the drawer; at
 wider widths the sidebar is already in place. **Applets** lists the
@@ -363,8 +373,8 @@ turn is refused with the same toast. **Reset context**
 force-excludes every non-pinned entry of the session in view — the
 terminal's `R` — and refuses a running turn the same way. **Copy session
 id** puts the session in view's id on the clipboard — the terminal's `y`
-— and confirms it with a toast. Each of the four pickers opens its
-picker. **Full screen transcript** removes every other control — the
+— and confirms it with a toast. Each of the four pickers, and **Session
+profile**, opens its picker. **Full screen transcript** removes every other control — the
 sidebar, the title bar, the status bar, the composer, the jump buttons —
 so the transcript fills the screen; it is for reading a long reply on a
 phone turned to landscape. The only thing left on screen is a **✕** at
@@ -506,6 +516,26 @@ says **No projects are configured** while the answer is still coming.
   - If the chosen persona carries no `<compaction>` handoff block, an
     error entry is pushed into the transcript — the same warning the
     TUI shows. It appears without a reload.
+- **Session profile** — the menu's **Session profile** item (only while
+  a session is active), or the profile name in the
+  [status bar](#status-bar), opens the profiles saved in `jinn.toml`: a
+  `●` on the profile the session was last loaded from and a `○` on the
+  rest, the name, and a `×` on each row. Last in the list is
+  **+ Save as profile…**. The two surfaces share the one list: a profile
+  saved from the TUI's `<leader>sP` picker is listed here, and one saved
+  here is listed there.
+  - Clicking a row loads the profile onto the session and **closes the
+    modal** — the same load as the TUI's `<enter>`, model, persona,
+    system template, tools, skills and MCP servers alike.
+  - `×` deletes that profile from `jinn.toml` at once, with no
+    confirmation, and the modal **stays open** on the profiles that
+    remain. A profile the session names stays named.
+  - **+ Save as profile…** opens a small prompt over the picker: a name
+    field, **Cancel** and **Save**. `Enter` saves. It saves the session's
+    current settings under that name; a profile of the same name is
+    replaced. **Save** is disabled while the name is blank. A session
+    with no model is refused with the reason in the prompt, which stays
+    open. A save that stands closes the prompt and the picker.
 - **Tools** — the menu's **Tools** item opens one row per tool the
   session's registry offers, sorted case-insensitively by name: a `✓`
   (enabled) or `✗` (disabled) mark, the tool name, and the
@@ -615,9 +645,6 @@ arrives.
 Each feature below lives on the TUI. When a user asks for one on the web
 UI, say it is TUI-only and name the surface that has it.
 
-- **Session profiles.** Saving a session's configuration and loading a
-  saved one onto a session is the TUI's `<leader>sP` picker. The web UI
-  has no profile picker.
 - **Renaming, deleting, or opening an applet in kiosk mode.** The TUI's
   applet picker has them: `<c-r>`, `<c-d>`, `<c-enter>`. The web's
   applets picker opens each one in a new tab.

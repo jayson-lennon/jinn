@@ -259,12 +259,12 @@ fn confirm_save(mut ctx: ActionCtx<'_>, cell: &TypedCell<ProfilePickerState>) ->
     let Some(state) = app(&mut ctx) else {
         return IntentResult::empty();
     };
-    if let Some(reason) = capture::refusal_for(state) {
+    if let Some(reason) = crate::refusal_for(state) {
         cell.update(|picker| picker.refusal = Some(reason.to_owned()));
         return IntentResult::empty();
     }
     let entry = {
-        let source = capture::snapshot_source(state);
+        let source = crate::snapshot_source(state);
         match capture::capture(&source) {
             Ok(entry) => jinn_preferences_config::schemas::ProfileEntryConfig { name, ..entry },
             Err(_) => return refuse(cell, capture::CaptureRefusal::NoModel.message()),

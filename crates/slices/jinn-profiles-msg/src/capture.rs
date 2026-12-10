@@ -18,7 +18,6 @@
 
 use std::collections::BTreeSet;
 
-use jinn_app_state::AppState;
 use jinn_core_types::{FilterMode, NameFilter};
 use jinn_preferences_config::schemas::ProfileEntryConfig;
 use jinn_session_state::ChatSessionState;
@@ -132,51 +131,30 @@ fn enabled_allow_list(catalog: &BTreeSet<String>, is_enabled: impl Fn(&str) -> b
     }
 }
 
-/// Why the active session cannot be saved, when it cannot.
+/// Why a session cannot be saved, when it cannot.
 ///
-/// The check `<c-s>` runs before opening the name popup, so the popup can
-/// show the reason instead of taking a name it will refuse.
+/// The check a surface runs before it opens its name prompt, so the prompt
+/// can show the reason instead of taking a name it will refuse.
 #[must_use]
-pub fn refusal_for(state: &AppState) -> Option<&'static str> {
-    state
-        .active_session()
+pub fn refusal_for(session: &ChatSessionState) -> Option<&'static str> {
+    session
         .profile()
         .model
         .is_no_provider()
         .then_some(CaptureRefusal::NoModel.message())
 }
 
-/// Snapshots everything the capture needs about the active session.
+/// The names of every skill `session` has discovered.
 ///
-/// The one place that knows where the catalogs live. The tool catalog is
-/// the registry's view *for this session* — global tools plus whatever its
-/// enabled MCP servers have registered — so a tool a disabled server
-/// contributes is never offered and never captured.
-///
-/// Returns `None` when the state carries no tool registry (a bare test
-/// state); the capture then sees an empty tool catalog, which is an allow
-/// list naming nothing rather than a guess.
+/// The skill half of a [`CaptureSource`], for a caller that assembles one
+/// from where its own surface keeps the tool catalog.
 #[must_use]
-pub fn snapshot_source(state: &AppState) -> CaptureSource<'_> {
-    let session = state.active_session();
-    let tool_names = state.tool_registry().map_or_default(|registry| {
-        registry
-            .read()
-            .tools_for_session(session.session_id())
-            .into_iter()
-            .map(|def| def.name)
-            .collect::<BTreeSet<_>>()
-    });
-    let skill_names = session
+pub fn skill_names_for(session: &ChatSessionState) -> BTreeSet<String> {
+    session
         .discovered_skills()
         .iter()
         .map(|skill| skill.name.clone())
-        .collect::<BTreeSet<_>>();
-    CaptureSource {
-        session,
-        tool_names,
-        skill_names,
-    }
+        .collect()
 }
 
 #[cfg(test)]

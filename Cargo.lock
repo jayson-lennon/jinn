@@ -5026,14 +5026,23 @@ dependencies = [
 name = "jinn-profiles-msg"
 version = "1.43.0"
 dependencies = [
+ "jinn-config",
  "jinn-core-types",
+ "jinn-mcp-msg",
+ "jinn-persona-msg",
  "jinn-picker",
  "jinn-preferences-config",
+ "jinn-provider-selection-msg",
  "jinn-selection-widget",
+ "jinn-session-msg",
+ "jinn-session-state",
  "jinn-slices",
+ "jinn-system-templates-msg",
  "jinn-theme",
  "ratatui",
  "rstest",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -6361,6 +6370,7 @@ dependencies = [
  "jinn-persona-msg",
  "jinn-picker",
  "jinn-preferences-config",
+ "jinn-profiles-msg",
  "jinn-provider-config",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",

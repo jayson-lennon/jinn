@@ -134,6 +134,11 @@ pub struct SessionSnapshotMetadata {
     /// names none; `None` is the seed. Absent in older blobs.
     #[serde(default)]
     pub decision_model_override: Option<String>,
+    /// The name of the session profile last loaded onto this session;
+    /// `None` until one is. Omitted when absent, so a blob written before
+    /// profiles existed reads back unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
     /// What a run in a bot sees of the conversation.
     #[serde(default)]
     pub behavior: BotBehavior,
@@ -197,6 +202,7 @@ impl From<&SessionCore> for SessionSnapshotMetadata {
             endpoint_override: core.storage.endpoint_override.clone(),
             endpoint_override_model: core.storage.endpoint_override_model.clone(),
             decision_model_override: core.storage.decision_model_override.clone(),
+            profile_name: core.storage.profile_name.clone(),
             behavior: core.bot.behavior,
             prep_mode: core.bot.prep_mode,
             trigger: core.bot.trigger,
@@ -251,6 +257,7 @@ impl From<SessionSnapshotMetadata> for SessionCore {
                 .map(ToOwned::to_owned)
         });
         core.storage.decision_model_override = metadata.decision_model_override;
+        core.storage.profile_name = metadata.profile_name;
         core.bot.behavior = metadata.behavior;
         core.bot.prep_mode = metadata.prep_mode;
         core.bot.trigger = metadata.trigger;

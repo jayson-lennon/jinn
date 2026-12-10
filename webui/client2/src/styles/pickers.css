@@ -37,6 +37,44 @@
   white-space: nowrap;
 }
 .picker-rows .picker-row mark { background: transparent; color: var(--accent); font-weight: 600; }
+
+/* ---- profile picker ---- */
+/* A profile row is a load button beside a delete button, so a click can
+   only ever mean one of the two. The load button is the picker row; the
+   delete button is pinned to the row's end and takes the 40px touch floor
+   on a phone, like the composer's controls. */
+.profile-rows .profile-row { display: flex; align-items: center; }
+.profile-rows .profile-load { flex: 1 1 auto; min-width: 0; }
+.profile-rows .profile-load .picker-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-delete {
+  flex: none;
+  margin-right: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg-faint);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.profile-delete:hover { background: var(--bg-hover); color: var(--danger); }
+.profile-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The save row: the list's last, after every profile. */
+.profile-rows .profile-save { width: 100%; color: var(--fg-dim); }
+.profile-rows .profile-save:hover { color: var(--fg); }
+/* A delete's refusal, under the list: the sentence names the profile. */
+.profile-refusal {
+  padding: 6px 12px 8px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .profile-delete { width: 40px; height: 40px; }
+}
 /* The model and session pickers draw a plain `.modal-list` row; their
    matched runs highlight the same way the picker rows above do. */
 .modal-list mark { background: transparent; color: var(--accent); font-weight: 600; }

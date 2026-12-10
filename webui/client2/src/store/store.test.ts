@@ -52,6 +52,7 @@ function sessionMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
     title: 'Title',
     persona: 'persona',
     context_label: '',
+    profile_name: '',
     revision: 1,
     theme: 'dark',
     prompt_templates: [],
@@ -84,6 +85,7 @@ function snapshotFrames(overrides: {
   title?: string;
   persona?: string;
   context_label?: string;
+  profile_name?: string;
   revision?: number;
   theme?: SessionMeta['theme'];
   prompt_templates?: SessionMeta['prompt_templates'];
@@ -412,6 +414,36 @@ describe('phase', () => {
   });
 });
 
+describe('profile name', () => {
+  it('takes the session header\'s profile name on a session switch', async () => {
+    // Given a page holding s1 on the `review` profile.
+    const store = await viewingS1();
+    apply(store, { type: 'context_usage', session_id: 's1', persona: 'persona', label: '41%', profile_name: 'review' });
+    await settled();
+
+    // When the page switches to s2, whose header names the `bare` profile.
+    applyAll(store, snapshotFrames({ session_id: 's2', profile_name: 'bare' }));
+    await settled();
+
+    // Then the name is s2's, not s1's.
+    expect(store.state.profileName).toBe('bare');
+  });
+
+  it('clears the profile name on a switch to a session that names none', async () => {
+    // Given a page holding s1 on the `review` profile.
+    const store = await viewingS1();
+    apply(store, { type: 'context_usage', session_id: 's1', persona: 'persona', label: '41%', profile_name: 'review' });
+    await settled();
+
+    // When the page switches to s2, which names no profile.
+    applyAll(store, snapshotFrames({ session_id: 's2' }));
+    await settled();
+
+    // Then no name is shown.
+    expect(store.state.profileName).toBe('');
+  });
+});
+
 describe('model', () => {
   it('sets the model label for the viewed session', async () => {
     // Given a page holding s1.
@@ -432,12 +464,51 @@ describe('context_usage', () => {
     const store = await viewingS1();
 
     // When a context frame arrives for s1.
-    apply(store, { type: 'context_usage', session_id: 's1', persona: 'planner', label: '41%' });
+    apply(store, { type: 'context_usage', session_id: 's1', persona: 'planner', label: '41%', profile_name: '' });
     await settled();
 
     // Then both are the store's.
     expect(store.state.persona).toBe('planner');
     expect(store.state.contextLabel).toBe('41%');
+  });
+
+  it('sets the profile name for the viewed session', async () => {
+    // Given a page holding s1, on no profile.
+    const store = await viewingS1();
+    expect(store.state.profileName).toBe('');
+
+    // When a context frame arrives for s1 naming a profile.
+    apply(store, { type: 'context_usage', session_id: 's1', persona: 'persona', label: '41%', profile_name: 'review' });
+    await settled();
+
+    // Then the name is the store's.
+    expect(store.state.profileName).toBe('review');
+  });
+
+  it('clears the profile name when the session names none', async () => {
+    // Given a page holding s1 on the `review` profile.
+    const store = await viewingS1();
+    apply(store, { type: 'context_usage', session_id: 's1', persona: 'persona', label: '41%', profile_name: 'review' });
+    await settled();
+
+    // When a context frame arrives naming no profile.
+    apply(store, { type: 'context_usage', session_id: 's1', persona: 'persona', label: '41%', profile_name: '' });
+    await settled();
+
+    // Then no name is shown.
+    expect(store.state.profileName).toBe('');
+  });
+
+  it('drops a context frame for a session the page has left', async () => {
+    // Given a page holding s1, on no profile.
+    const store = await viewingS1();
+
+    // When a context frame arrives for s2 naming a profile.
+    apply(store, { type: 'context_usage', session_id: 's2', persona: 'persona', label: '41%', profile_name: 'review' });
+    await settled();
+
+    // Then the name is not taken from it.
+    expect(store.state.profileName).toBe('');
   });
 });
 

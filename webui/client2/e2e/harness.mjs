@@ -166,6 +166,13 @@ models = ["second-model"]
  * serve`, network-free), so the MCP modal has a real server whose
  * coordinator can reach `running`.
  *
+ * With `profiles` staged, two `[[profile.entry]]` rows are saved: the
+ * profile specs pivot on them, and a load needs a real one to apply.
+ * Both carry every key a load requires and name built-in resources, so
+ * they load in a scratch boot that stages nothing else. `e2e-review` is
+ * on the second keyless model, not the one the fixture selects at boot,
+ * so loading it is visible in the model chip without a turn.
+ *
  * Three more lifecycle scripts exist for the teardown specs, each with a
  * setup command because a teardown is only due for a session whose setup
  * has run — a lifecycle with a teardown and no setup never reaches that
@@ -178,12 +185,27 @@ models = ["second-model"]
  * - `failing-teardown` exits non-zero, so a spec can assert a failed
  *   teardown leaves the session open.
  */
-function jinnTomlFor(webui2Port, mcp) {
+function jinnTomlFor(webui2Port, mcp, profiles) {
   const mcpEntry = mcp
     ? `
 [mcp.e2e-echo]
 command = "${BIN_PATH}"
 args = ["luau", "serve", "${MCP_ECHO_SCRIPT}"]
+`
+    : "";
+  const profileEntries = profiles
+    ? `
+[[profile.entry]]
+name = "e2e-review"
+model = { single = "second/second-model" }
+persona_name = "coding-assistant"
+system_template = "behavioral"
+
+[[profile.entry]]
+name = "e2e-bare"
+model = { single = "sample/sample" }
+persona_name = "coding-assistant"
+system_template = "behavioral"
 `
     : "";
   return `version = 1
@@ -213,7 +235,7 @@ name = "failing-teardown"
 setup_command = "true"
 teardown_command = "exit 1"
 
-${mcpEntry}`;
+${mcpEntry}${profileEntries}`;
 }
 
 /** Writes the config dir's two files. */
@@ -224,7 +246,10 @@ function writeConfig(root, webui2Port, stage) {
     path.join(configDir, "providers.toml"),
     providersTomlFor(stage.textOnly === true),
   );
-  fs.writeFileSync(path.join(configDir, "jinn.toml"), jinnTomlFor(webui2Port, stage.mcp));
+  fs.writeFileSync(
+    path.join(configDir, "jinn.toml"),
+    jinnTomlFor(webui2Port, stage.mcp, stage.profiles),
+  );
   if (stage.persona) {
     // Personas are discovered from the config dir's `personas/` child —
     // under the paths-root override, the scratch root's own.
@@ -631,9 +656,10 @@ async function killTree(root) {
  * a tty. `setsid` puts the wrapper outside the caller's session, and
  * teardown finds the tree by the scratch root on the command line.
  *
- * @param {{ skill?: boolean, persona?: boolean, mcp?: boolean, textOnly?: boolean, applet?: boolean, prompt?: boolean }} [options]
+ * @param {{ skill?: boolean, persona?: boolean, mcp?: boolean, textOnly?: boolean, applet?: boolean, prompt?: boolean, market?: boolean, profiles?: boolean }} [options]
  *   stage the scratch skill when `skill` is set, the block-less persona
- *   when `persona` is set, the echo MCP server when `mcp` is set, the
+ *   when `persona` is set, the echo MCP server when `mcp` is set, two
+ *   saved session profiles when `profiles` is set, the
  *   scratch applet under the data dir when `applet` is set, and the
  *   scratch prompt template under the project-local prompts dir when
  *   `prompt` is set.
@@ -665,6 +691,7 @@ export async function bootJinn(options = {}) {
     applet: options.applet === true,
     prompt: options.prompt === true,
     market: options.market === true,
+    profiles: options.profiles === true,
   });
   const run = {
     webui2Port,

@@ -37,6 +37,7 @@ export const sel = {
   STATUS_BAR: '[data-testid="status-bar"]',
   /** The persona name in the status bar; a click opens the persona modal. */
   STATUS_PERSONA: '[data-testid="status-persona"]',
+  STATUS_PROFILE: '[data-testid="status-profile"]',
   /** The context usage figure in the status bar, as the server formats it. */
   STATUS_CONTEXT: '[data-testid="status-context"]',
   /** The session dash: the scrim, the card, and its four sections. */
@@ -66,6 +67,7 @@ export const sel = {
   DASH_ROW_VALUE: '[data-testid="dash-stats"] .dash-row-value',
   MODEL_ROW: '[data-testid="model-row"]',
   MODEL_FILTER: '[data-testid="model-filter"]',
+  PROFILE_FILTER: '[data-testid="profile-filter"]',
   MODEL_CHOOSER: '[data-testid="model-chooser"]',
   CHOOSER_MARKET: '[data-testid="chooser-market"]',
   CHOOSER_PROVIDER: '[data-testid="chooser-provider"]',
@@ -280,6 +282,12 @@ export const MARKET_ENDPOINT_TAG = scratchMarket.endpointTag;
 export const MARKET_DEAR_FAST_TAG = scratchMarket.dearFastTag;
 export const MARKET_DEAR_SLOW_TAG = scratchMarket.dearSlowTag;
 
+/** The two profiles the profile specs pivot on, saved by the `profiles`
+ *  stage. Their names share the `e2e-` prefix every staged resource has,
+ *  and `bare` matches a filter that excludes `review`. */
+export const PROFILE_REVIEW = "e2e-review";
+export const PROFILE_BARE = "e2e-bare";
+
 /** The staged prompt template every prompt-popup spec pivots on. */
 export const PROMPT_NAME = scratchPrompt.name;
 /** A filter that matches the staged prompt's name and nothing else about it. */
@@ -379,6 +387,14 @@ export async function enterFullscreen(page) {
 export async function openDash(page) {
   await page.locator(sel.STATUS_CONTEXT).click();
   await expect(page.locator(sel.DASH)).toBeVisible();
+}
+
+/** Opens the profile picker through the hamburger menu's session group
+ *  and waits for its rows. */
+export async function openProfiles(page) {
+  await openMenu(page);
+  await page.locator('[data-testid="menu-item-profile"]').click();
+  await expect(page.locator('[data-testid="profile-rows"]')).toBeVisible();
 }
 
 /** Picks a color mode from the menu's color-mode group. */
@@ -1060,6 +1076,7 @@ const test = base.extend({
       applet: stage.applet === true,
       prompt: stage.prompt === true,
       market: stage.market === true,
+      profiles: stage.profiles === true,
     });
     await use(run);
     await teardownJinn(run);

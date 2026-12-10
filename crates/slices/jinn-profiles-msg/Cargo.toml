@@ -2,12 +2,20 @@
 name = "jinn-profiles-msg"
 version.workspace = true
 edition.workspace = true
-description = "The session-profile picker's contract: its state payload, scope ids, and slot key."
+description = "The session-profile slice's contract: its state payload, scope ids, slot key, and the capture, apply, and store operations every surface shares."
 
 [dependencies]
+jinn-config = { workspace = true }
 jinn-core-types = { workspace = true }
+jinn-mcp-msg = { workspace = true }
+jinn-persona-msg = { workspace = true }
 jinn-preferences-config = { workspace = true }
+jinn-provider-selection-msg = { workspace = true }
+jinn-session-msg = { workspace = true }
+jinn-session-state = { workspace = true }
 jinn-slices = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
+tracing = { workspace = true }
 jinn-picker = { workspace = true }
 jinn-selection-widget = { workspace = true }
 jinn-theme = { workspace = true }
@@ -15,6 +23,7 @@ ratatui = { workspace = true }
 
 [dev-dependencies]
 rstest = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

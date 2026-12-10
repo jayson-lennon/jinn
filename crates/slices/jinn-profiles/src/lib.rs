@@ -11,12 +11,10 @@
 //!
 //! Units, by module:
 //!
-//! - [`capture`] — a live session to its saved entry. Tools and skills are
-//!   captured as allow lists of what the session has enabled.
-//! - [`apply`] — a saved entry onto the active session, through the same
-//!   commands its own pickers publish.
-//! - [`store`] — reading and writing the list in `jinn.toml`, through the
-//!   comment-preserving configuration layer.
+//! - `capture`, `apply`, and `store` — a live session to its saved entry
+//!   and back, and the list in `jinn.toml`. They live in this slice's
+//!   contract crate and are re-exported here, because the web UI performs
+//!   the same three operations and the two surfaces must not drift.
 //! - [`picker_routes`] / [`picker_actions`] / [`picker_render`] — the
 //!   `<leader>sP` picker: `<enter>` loads, `<c-d>` deletes, `<c-s>` saves.
 //! - [`name_popup`] — the input-capturing popup that names a new profile.
@@ -29,16 +27,15 @@
 //! never writes a seed), a seed itself, or a way to capture pins, context
 //! files, or a session's project and working directory.
 
-pub mod apply;
-pub mod capture;
 pub mod name_popup;
 pub mod picker_actions;
 pub mod picker_render;
 pub mod picker_routes;
-pub mod store;
 
-#[cfg(test)]
-mod profile_tests;
+pub use jinn_profiles_msg::{apply, capture, store};
+mod session_adapters;
+
+pub use session_adapters::{apply_to_active, refusal_for, snapshot_source};
 
 pub use jinn_profiles_msg::{profile_name_scope, profile_picker_scope, profile_picker_slot};
 

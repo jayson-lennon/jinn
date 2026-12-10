@@ -1667,3 +1667,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) `load_skills` skips a skill already pinned in the session and sends the message on. BECAUSE: a second pinned body per skill would repeat its call id and its content.
 - (hooks) A hook's `tools` lists the session's registered tools that pass the provider and bot gates. BECAUSE: one list with the prompt keeps a hook from naming a tool the session cannot call.
 - (hooks) A hook's `mcp_servers` names every configured server, `enabled_mcp_servers` the session's enabled subset. BECAUSE: a hook choosing by server needs both the catalog and the session's on set.
+- (profiles) A session records the name of the last profile loaded onto it, persisted with the session, and keeps it until another profile is loaded. BECAUSE: the label is "last profile loaded", so a hand change must not clear it.
+- (webui2) The web UI's profile picker opens from the ☰ menu's session group and from the clickable profile name in the status bar. BECAUSE: the user wanted the name always visible, as the persona is.
+- (webui2) The web UI's status bar shows no profile name while the session has none recorded. BECAUSE: the user chose a bar identical to today's over a greyed "no profile".
+- (webui2) The web UI saves, loads, and deletes profiles through the profiles slice's own apply, capture, and store code. BECAUSE: a second copy of the rules in the web slice would drift from the TUI's.

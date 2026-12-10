@@ -43,6 +43,7 @@ mod listener;
 mod market;
 mod outbound;
 mod page;
+mod profiles;
 mod protocol;
 pub(crate) mod push;
 mod revision;

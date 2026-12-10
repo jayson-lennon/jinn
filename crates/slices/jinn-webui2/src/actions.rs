@@ -983,7 +983,11 @@ enum Load {
 
 /// The upserts for a session's newest `n` entries, read after a write so
 /// each carries the index it now sits at.
-fn last_n_upserts(state: &jinn_kernel::State, session_id: &SessionId, n: usize) -> Vec<ServerMsg> {
+pub(crate) fn last_n_upserts(
+    state: &jinn_kernel::State,
+    session_id: &SessionId,
+    n: usize,
+) -> Vec<ServerMsg> {
     let guard = state.read();
     let Some(session) = guard.session.get(session_id) else {
         return Vec::new();

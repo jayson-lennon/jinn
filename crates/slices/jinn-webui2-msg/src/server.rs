@@ -8,9 +8,9 @@ use crate::payload::{
     AppletRowsBody, ContextUsageBody, CwdBody, CwdCheckBody, DashMcpRowsBody, DashPinRowsBody,
     DashTasksBody, EntriesPageBody, EntryDeltaBody, EntryUpsertBody, ErrorBody, HoldEndedBody,
     MarketDetailBody, MarketRowsBody, MarketStaleBody, McpRowsBody, ModelBody, ModelRowsBody,
-    NewSessionOptionsBody, PersonaRowsBody, PhaseBody, PickerRowsBody, PromptTemplatesBody,
-    PushInfoBody, SessionMetaBody, SessionStatsBody, SessionsBody, SkillRowsBody, ThemeBody,
-    TitleBody, ToolRowsBody, TranscriptTailBody,
+    NewSessionOptionsBody, PersonaRowsBody, PhaseBody, PickerRowsBody, ProfileResultBody,
+    ProfileRowsBody, PromptTemplatesBody, PushInfoBody, SessionMetaBody, SessionStatsBody,
+    SessionsBody, SkillRowsBody, ThemeBody, TitleBody, ToolRowsBody, TranscriptTailBody,
 };
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,12 @@ pub enum ServerMsg {
     McpRows(McpRowsBody),
     /// The persona modal's rows for one session.
     PersonaRows(PersonaRowsBody),
+    /// The profile picker's rows for one filter. Instance-wide — profiles
+    /// are the instance's, not one session's.
+    ProfileRows(ProfileRowsBody),
+    /// The answer to a profile load, save, or delete: a refusal message
+    /// when the request was refused, and the rows that stand after it.
+    ProfileResult(ProfileResultBody),
     /// The applets modal's rows, with the applets server's serving phase.
     AppletRows(AppletRowsBody),
     /// A session's prompt templates, after its scan finished. An open `#`
@@ -155,6 +161,8 @@ pub const fn tag_of(msg: &ServerMsg) -> &'static str {
         ServerMsg::ToolRows(_) => "tool_rows",
         ServerMsg::McpRows(_) => "mcp_rows",
         ServerMsg::PersonaRows(_) => "persona_rows",
+        ServerMsg::ProfileRows(_) => "profile_rows",
+        ServerMsg::ProfileResult(_) => "profile_result",
         ServerMsg::AppletRows(_) => "applet_rows",
         ServerMsg::PromptTemplates(_) => "prompt_templates",
         ServerMsg::NewSessionOptions(_) => "new_session_options",

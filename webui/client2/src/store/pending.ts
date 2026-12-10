@@ -34,6 +34,7 @@ export function pendingKey(msg: ClientMsg): string | null {
     case 'tool_rows':
     case 'mcp_rows':
     case 'persona_rows':
+    case 'profile_rows':
     case 'applet_rows':
       return `rows:${msg.type}`;
     case 'more_entries':
@@ -69,6 +70,7 @@ export function answeredKeys(msg: ServerMsg): string[] {
     case 'tool_rows':
     case 'mcp_rows':
     case 'persona_rows':
+    case 'profile_rows':
     case 'applet_rows':
       return [`rows:${msg.type}`];
     default:

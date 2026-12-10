@@ -30,6 +30,7 @@ import { closeFullscreen, openFullscreen } from './fullscreen';
 import { yankSessionId } from './yank';
 import { SkillsModal } from '../pickers/skills';
 import { AppletsModal } from '../pickers/applets';
+import { ProfilesModal } from '../pickers/profiles';
 import { McpModal, PersonaModal, ToolsModal } from '../pickers/pickers';
 import { Composer } from '../composer/composer';
 import { SessionRail } from '../rail/rail';
@@ -142,6 +143,22 @@ export function App(): JSX.Element {
   };
   const [personaOpen, setPersonaOpen] = createSignal(false);
   const onPersonaFilter = useFilter(store, 'personaFilter', send, (filter) => ({ type: 'persona_rows', filter }));
+  // The profile picker opens from the menu's session group and from the
+  // status bar's profile name. Its rows are asked for fresh on every open,
+  // so the list is the jinn.toml that stands now; a refusal left over from
+  // the last visit goes with them.
+  const [profilesOpen, setProfilesOpen] = createSignal(false);
+  const onProfileFilter = useFilter(store, 'profileFilter', send, (filter) => ({ type: 'profile_rows', filter }));
+  const openProfiles = (): void => {
+    store.set((s) => {
+      s.profileFilter = '';
+      s.profileRows = [];
+      s.profileAnswered = null;
+      s.profileRefusal = '';
+    });
+    send({ type: 'profile_rows', filter: '' });
+    setProfilesOpen(true);
+  };
   const openPersona = (): void => {
     store.set((s) => {
       s.personaFilter = '';
@@ -237,6 +254,7 @@ export function App(): JSX.Element {
           { id: 'copy-session-id', label: 'Copy session id', run: () => void yankSessionId(store, store.state.sessionId) },
           { id: 'skills', label: 'Skills', run: openSkills },
           { id: 'persona', label: 'Persona', run: openPersona },
+          { id: 'profile', label: 'Session profile', run: openProfiles },
           { id: 'tools', label: 'Tools', run: openTools },
           { id: 'mcp', label: 'MCP servers', run: openMcp },
           // A reading posture, not a session fact: the page owns the flag
@@ -444,8 +462,10 @@ export function App(): JSX.Element {
         <Show when={store.state.sessionId !== null}>
           <StatusBar
             persona={store.state.persona}
+            profileName={store.state.profileName}
             contextLabel={store.state.contextLabel}
             onOpenPersona={openPersona}
+            onOpenProfile={openProfiles}
             onOpenDash={() => openDash(store, send)}
           />
         </Show>
@@ -513,6 +533,19 @@ export function App(): JSX.Element {
           onClose={() => {
             setMcpOpen(false);
           }}
+        />
+      </Show>
+      <Show when={profilesOpen()}>
+        <ProfilesModal
+          rows={store.state.profileRows}
+          loading={isPending(store.state.pending, 'rows:profile_rows')}
+          filter={store.state.profileFilter}
+          onFilter={onProfileFilter}
+          answered={store.state.profileAnswered}
+          refusal={store.state.profileRefusal}
+          resultId={store.state.profileResultId}
+          send={send}
+          onClose={() => setProfilesOpen(false)}
         />
       </Show>
       <Show when={personaOpen()}>

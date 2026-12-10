@@ -28,7 +28,7 @@ use jinn_slices::route::{
     ScopeSignal,
 };
 
-use crate::{apply, picker_actions, store};
+use crate::{picker_actions, store};
 
 /// The picker's cell — the single home for everything it shows.
 pub type ProfilePickerCell = TypedCell<ProfilePickerState>;
@@ -267,7 +267,7 @@ fn load_profile(ctx: &mut ActionCtx<'_>, cell: &ProfilePickerCell) -> IntentResu
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
-    match apply::apply_to_active(state, &entry) {
+    match crate::apply_to_active(state, &entry) {
         Ok(result) => result.with_scope_signal(ScopeSignal::PopIf(profile_picker_scope())),
         Err(_) => IntentResult::empty(),
     }
@@ -282,7 +282,7 @@ fn begin_save(ctx: &mut ActionCtx<'_>, cell: &ProfilePickerCell) -> IntentResult
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
-    let refusal = crate::capture::refusal_for(state).map(str::to_owned);
+    let refusal = crate::refusal_for(state).map(str::to_owned);
     cell.update(|picker| {
         picker.name_input = jinn_slices::LineInput::new();
         picker.refusal = refusal;

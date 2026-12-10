@@ -406,6 +406,14 @@ export interface PersonaRow {
   description_runs: TextRun[];
 }
 
+/** One row of the profile picker. */
+export interface ProfileRow {
+  name: string;
+  /** Whether this is the profile the active session was last loaded from. */
+  is_active: boolean;
+  name_runs: TextRun[];
+}
+
 /** One row of the applets modal. */
 export interface AppletRow {
   /** The applet's directory id — its URL path segment. */
@@ -445,6 +453,10 @@ export type ClientMsg =
   | { type: 'toggle_mcp'; server: string }
   | { type: 'persona_rows'; filter: string }
   | { type: 'switch_persona'; persona: string }
+  | { type: 'profile_rows'; filter: string }
+  | { type: 'load_profile'; name: string }
+  | { type: 'save_profile'; name: string }
+  | { type: 'delete_profile'; name: string }
   | { type: 'toggle_pin'; entry_id: string }
   | { type: 'toggle_context'; entry_id: string }
   | { type: 'fork'; entry_id: string }
@@ -500,6 +512,9 @@ export type ServerMsg =
        *  (empty when no session is active). The header carries it so the
        *  status bar is whole on arrival; the tick pushes it only on change. */
       context_label: string;
+      /** The name of the profile the active session was last loaded from.
+       *  Empty when the session names none, and when no session is active. */
+      profile_name: string;
       revision: number;
       theme: Theme;
       /** The active session's prompt templates, in the store's own order:
@@ -539,7 +554,14 @@ export type ServerMsg =
   /** The status bar's two facts, pushed when either changed. The figure is
    *  the server's own formatted string — the terminal's — so the page
    *  renders it and computes nothing. */
-  | { type: 'context_usage'; session_id: string; persona: string; label: string }
+  | {
+      type: 'context_usage';
+      session_id: string;
+      persona: string;
+      label: string;
+      /** The profile the session was last loaded from. Empty when none. */
+      profile_name: string;
+    }
   | ({ type: 'session_stats'; session_id: string } & SessionStats)
   | { type: 'dash_pin_rows'; session_id: string; rows: DashPinRow[] }
   | ({ type: 'dash_tasks'; session_id: string } & DashTasks)
@@ -580,6 +602,18 @@ export type ServerMsg =
   | { type: 'tool_rows'; session_id: string; filter: string; rows: ToolRow[] }
   | { type: 'mcp_rows'; session_id: string; filter: string; rows: McpRow[] }
   | { type: 'persona_rows'; session_id: string; filter: string; rows: PersonaRow[] }
+  | { type: 'profile_rows'; filter: string; rows: ProfileRow[] }
+  | {
+      /** The answer to a profile load, save, or delete. `message` is empty
+       *  when the request stood; otherwise it is the sentence saying why it
+       *  did not, shown inside the surface that asked. */
+      type: 'profile_result';
+      /** Which request this answers: `load`, `save`, or `delete`. */
+      request: 'load' | 'save' | 'delete';
+      message: string;
+      filter: string;
+      rows: ProfileRow[];
+    }
   | { type: 'applet_rows'; filter: string; serving: boolean; bind: string; rows: AppletRow[] }
   | { type: 'prompt_templates'; session_id: string; templates: PromptTemplate[] }
   | { type: 'new_session_options'; projects: string[]; lifecycles: LifecycleOption[] }

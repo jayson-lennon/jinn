@@ -48,6 +48,10 @@ jinn-mcp-msg = { workspace = true }
 # persona msg crate. Contract crate only: never the persona implementation
 # slice.
 jinn-persona-msg = { workspace = true }
+# The profile picker's save, load, and delete are the terminal picker's own
+# capture, apply, and store, so the two surfaces cannot drift. Contract
+# crate only: never the profiles implementation slice.
+jinn-profiles-msg = { workspace = true }
 # The status bar's context figure is the terminal status bar's own, so the two
 # surfaces cannot disagree. Contract crate only: never the status-bar
 # implementation slice.

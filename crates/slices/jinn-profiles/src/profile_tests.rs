@@ -310,6 +310,22 @@ async fn loading_a_profile_applies_its_persona_and_filters_to_the_session() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn loading_a_profile_records_its_name_on_the_session() {
+    // Given an open picker over one profile, on a session naming none.
+    let wired = Wired::new(REVIEW).await;
+    assert_eq!(wired.state.borrow().active_session().profile_name(), None);
+    wired.open();
+
+    // When the profile is loaded.
+    wired.fire_picker("load-highlighted-profile");
+
+    // Then the session names that profile.
+    let state = wired.state.borrow();
+    assert_eq!(state.active_session().profile_name(), Some("review"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn loading_a_profile_closes_the_picker() {
     // Given an open picker over one profile.
     let wired = Wired::new(REVIEW).await;
