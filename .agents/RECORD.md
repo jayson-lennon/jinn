@@ -1651,3 +1651,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) A decision call made from a hook records its node like any other call. BECAUSE: the user requires that calls are logged.
 - (hooks) A `hold_ended` frame carrying a reason drops the page's placeholder and raises the reason. BECAUSE: an abort pushes an `Error` entry, which never supersedes a placeholder.
 - (hooks) A `user_prompt_submit` hook's stdin carries `enabled_skills`, the discovered skills the session's filter permits. BECAUSE: a hook loading a skill needs to know the session may load it, or the send aborts.
+- (profiles) A saved profile always stores a session's model, persona, and system template. BECAUSE: the session always has them, so leaving one out would leak the loading session's own.
+- (profiles) Loading a profile applies an optional setting only when the entry carries it. BECAUSE: a profile must not strand a session by clearing a setting the user configured globally.
+- (profiles) A profile stores tools, skills, and MCP servers as what the session has enabled. BECAUSE: a later tool or skill must not leak into a profile-loaded session.
+- (profiles) Loading a profile switches model and template through their existing commands. BECAUSE: the direct write skips the endpoint re-validation and the self-edit revert those commands own.
+- (profiles) Opening the tool or skill picker and confirming rewrites an allow-mode filter as a deny list. BECAUSE: the pickers are blocklist editors by construction.
+- (pickers) The profile picker opens on `<leader>sP`; `<leader>sp` stays the project picker. BECAUSE: the lowercase key was bound to projects first.

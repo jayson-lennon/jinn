@@ -615,6 +615,9 @@ arrives.
 Each feature below lives on the TUI. When a user asks for one on the web
 UI, say it is TUI-only and name the surface that has it.
 
+- **Session profiles.** Saving a session's configuration and loading a
+  saved one onto a session is the TUI's `<leader>sP` picker. The web UI
+  has no profile picker.
 - **Renaming, deleting, or opening an applet in kiosk mode.** The TUI's
   applet picker has them: `<c-r>`, `<c-d>`, `<c-enter>`. The web's
   applets picker opens each one in a new tab.

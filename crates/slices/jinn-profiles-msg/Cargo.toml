@@ -1,0 +1,20 @@
+[package]
+name = "jinn-profiles-msg"
+version.workspace = true
+edition.workspace = true
+description = "The session-profile picker's contract: its state payload, scope ids, and slot key."
+
+[dependencies]
+jinn-core-types = { workspace = true }
+jinn-preferences-config = { workspace = true }
+jinn-slices = { workspace = true }
+jinn-picker = { workspace = true }
+jinn-selection-widget = { workspace = true }
+jinn-theme = { workspace = true }
+ratatui = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+
+[lints]
+workspace = true
