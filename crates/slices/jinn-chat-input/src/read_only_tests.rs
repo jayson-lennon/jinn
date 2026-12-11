@@ -301,12 +301,10 @@ fn i_on_a_read_only_session_shows_a_hint() {
     // When pressing the key that enters insert mode.
     press_enter_insert(&mut state, &slices);
 
-    // Then the status bar carries a hint naming the session read-only.
-    let hint = status_hint(&slices);
-    assert!(
-        hint.as_deref()
-            .is_some_and(|hint| hint.contains("read-only")),
-        "the hint should name the session read-only, got {hint:?}"
+    // Then the status bar carries the read-only insert hint.
+    assert_eq!(
+        status_hint(&slices).as_deref(),
+        Some(crate::routes::READ_ONLY_INSERT_HINT)
     );
 }
 
