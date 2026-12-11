@@ -3407,3 +3407,620 @@ fn image_slot_tracks_its_entry_when_the_log_scrolls() {
         "the straddling slot paints at 3-5 = -2, not clamped to 0"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Images are decoded off the render thread, only when on screen
+// ---------------------------------------------------------------------------
+
+/// A solid 300x1500 PNG: tall enough to need several rows, and small enough
+/// to encode quickly. At full size it is 1.8 MB of pixels.
+fn tall_png() -> Vec<u8> {
+    png_of(300, 1500)
+}
+
+/// A solid image of `width` by `height`, as PNG.
+fn png_of(width: u32, height: u32) -> Vec<u8> {
+    let img = image::DynamicImage::new_rgb8(width, height);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("a solid RGB image always encodes as PNG");
+    bytes.into_inner()
+}
+
+/// A capable state with one image entry followed by `tail` lines of text,
+/// so the view opens at the bottom and the image sits `tail` lines up.
+fn state_with_image_above_tail(tail: usize) -> AppState {
+    let mut s = normal_state();
+    attach_graphics_cell(&mut s);
+    s.active_session_mut()
+        .push_entry(user_entry_with_image(tall_png()));
+    for i in 0..tail {
+        s.active_session_mut()
+            .push_entry(ChatEntry::assistant(format!("tail {i}")));
+    }
+    s
+}
+
+/// How many decodes the decode thread has completed.
+fn decodes_completed(state: &AppState) -> u64 {
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    cell.read().decodes_completed()
+}
+
+/// Draws frames until the decode thread has finished everything asked of it
+/// and the frame has collected the results, or `limit` frames have gone by.
+///
+/// Waiting on the worker's own count rather than sleeping a guessed time:
+/// a decode is in neither queue while it runs, so only the worker knows
+/// when it is done.
+fn settle_decodes(
+    element: &mut ChatLogElement,
+    state: &AppState,
+    slices: &jinn_slices::Slices,
+    limit: usize,
+) -> usize {
+    let (mut terminal, area) = render_element_with_area(element, state, 60, 30);
+    for drawn in 1..=limit {
+        let idle = {
+            let cell = state.frontend.graphics_cell().expect("the catalog ran");
+            cell.read().decoder_idle()
+        };
+        if idle && drawn > 1 {
+            return drawn;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        redraw_element(element, state, slices, &mut terminal, area);
+    }
+    limit
+}
+
+#[rstest::rstest]
+fn an_image_on_screen_is_decoded_by_a_later_frame() {
+    // Given a capable state whose one entry carries an image.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(red_png()));
+        s
+    };
+
+    // When frames are drawn until the decode lands.
+    settle_decodes(&mut element, &state, &jinn_slices::Slices::new(), 50);
+
+    // Then exactly one decode happened, and a protocol draws its result.
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    let (decoded, protocols) = {
+        let graphics = cell.read();
+        (graphics.decoded_count(), graphics.protocol_count())
+    };
+    assert_eq!((decoded, protocols), (1, 1));
+    assert_eq!(decodes_completed(&state), 1);
+}
+
+#[rstest::rstest]
+fn a_settled_frame_decodes_nothing() {
+    // Given a capable state whose on-screen image has been decoded and drawn.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(tall_png()));
+        s
+    };
+    settle_decodes(&mut element, &state, &jinn_slices::Slices::new(), 50);
+
+    // When ten more frames are drawn.
+    let before = decodes_completed(&state);
+    for _ in 0..10 {
+        let _ = render_element(&mut element, &state, 60, 30);
+    }
+
+    // Then not one of them decoded anything.
+    assert_eq!(decodes_completed(&state), before);
+}
+
+#[rstest::rstest]
+fn a_frame_over_96_off_screen_images_decodes_none() {
+    // Given a capable state holding 96 images, followed by enough text that
+    // the view opens at the bottom, where no image is visible.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        for _ in 0..96 {
+            s.active_session_mut()
+                .push_entry(user_entry_with_image(tall_png()));
+        }
+        for i in 0..40 {
+            s.active_session_mut()
+                .push_entry(ChatEntry::assistant(format!("tail {i}")));
+        }
+        s
+    };
+
+    // When frames are drawn until the worker is idle.
+    settle_decodes(&mut element, &state, &jinn_slices::Slices::new(), 10);
+
+    // Then no image was decoded: none was on screen.
+    assert_eq!(decodes_completed(&state), 0);
+    assert_eq!(element.painted_slots().len(), 0);
+}
+
+#[rstest::rstest]
+fn a_kept_image_is_no_larger_than_the_box_it_is_drawn_in() {
+    // Given a capable state whose on-screen image is 300x1500: 1.8 MB of
+    // pixels at full size.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(tall_png()));
+        s
+    };
+
+    // When frames are drawn until the decode lands.
+    settle_decodes(&mut element, &state, &jinn_slices::Slices::new(), 50);
+
+    // Then what is kept is fitted to the drawing box — 58 cells by 16 rows
+    // at the halfblocks cell size — and is a fraction of the full size.
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    let held = cell.read().decoded_bytes();
+    assert!(
+        held < 300 * 1024,
+        "a fitted copy is small, but {held} bytes are held"
+    );
+}
+
+#[rstest::rstest]
+fn an_image_scrolled_onto_is_decoded_once() {
+    // Given a capable state with one image above forty lines of text, drawn
+    // at the bottom where the last entry is selected and no image is visible.
+    let mut element = ChatLogElement::new();
+    let mut state = state_with_image_above_tail(40);
+    let slices = jinn_slices::Slices::new();
+    let (mut terminal, area) = render_element_with_area(&mut element, &state, 60, 30);
+    assert_eq!(decodes_completed(&state), 0);
+
+    // When the first entry, the image, is selected so the view brings it
+    // into view, and frames keep coming as the terminal's ticks bring them
+    // until the image is drawn.
+    state.active_session_mut().set_selected_entry_index(0);
+    let mut frames = 0;
+    while protocols_drawn(&state) == 0 && frames < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        redraw_element(&mut element, &state, &slices, &mut terminal, area);
+        frames += 1;
+    }
+    assert!(frames < 400, "the image was never drawn");
+
+    // Then it was decoded exactly once, and one protocol draws it.
+    assert_eq!(decodes_completed(&state), 1);
+    assert_eq!(protocols_drawn(&state), 1);
+}
+
+/// How many image protocols the graphics cell holds, one per image drawn.
+fn protocols_drawn(state: &AppState) -> usize {
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    cell.read().protocol_count()
+}
+
+#[rstest::rstest]
+fn images_on_screen_are_not_evicted_and_are_decoded_once() {
+    // Given a capable state with five images on screen, and a byte budget
+    // that holds only two of them.
+    let mut element = ChatLogElement::new();
+    let mut state = normal_state();
+    attach_graphics_cell(&mut state);
+    for _ in 0..5 {
+        state
+            .active_session_mut()
+            .push_entry(user_entry_with_image(red_png()));
+    }
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    cell.update(|graphics| graphics.set_budget_bytes(9_600));
+    let slices = jinn_slices::Slices::new();
+    let (mut terminal, area) = render_element_with_area(&mut element, &state, 60, 30);
+
+    // When frames keep coming long after every image has been drawn.
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        redraw_element(&mut element, &state, &slices, &mut terminal, area);
+    }
+
+    // Then each image was decoded exactly once: an image on screen is never
+    // dropped, so nothing is decoded again to redraw it.
+    assert_eq!(decodes_completed(&state), 5);
+}
+
+/// Draws frames at `width` by `height` until the decode thread has nothing
+/// in hand and a few more frames have gone by, and reports what the
+/// graphics cell then holds for the one image on screen.
+///
+/// Waits on the worker's own count rather than a number of frames: a decode
+/// takes as long as it takes, and reading "not finished yet" as "never" is
+/// how a resize test lies.
+fn settle_at(
+    element: &mut ChatLogElement,
+    state: &AppState,
+    width: u16,
+    height: u16,
+) -> (u64, usize, Option<(u32, u32)>) {
+    let slices = jinn_slices::Slices::new();
+    let (mut terminal, area) = render_element_with_area(element, state, width, height);
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    let mut idle_frames = 0;
+    for _ in 0..5000 {
+        redraw_element(element, state, &slices, &mut terminal, area);
+        if cell.read().decoder_idle() {
+            idle_frames += 1;
+            if idle_frames > 5 {
+                break;
+            }
+        } else {
+            idle_frames = 0;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let (decodes, held, kept) = {
+        let graphics = cell.read();
+        let key = &element.painted_slots()[0].0;
+        let pixel_box = graphics
+            .pixel_box(width.saturating_sub(2), height)
+            .expect("a capable state has a box");
+        (
+            graphics.decodes_completed(),
+            graphics.decoded_bytes(),
+            graphics.kept_size(key, pixel_box),
+        )
+    };
+    (decodes, held, kept)
+}
+
+#[rstest::rstest]
+fn widening_the_terminal_redecodes_the_image_at_the_new_size() {
+    // Given a 3000x600 image drawn in a 40-column terminal, settled.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(3000, 600)));
+        s
+    };
+    let (narrow_decodes, _, narrow_kept) = settle_at(&mut element, &state, 40, 30);
+
+    // When the same view is drawn in a 120-column terminal, settled.
+    let (wide_decodes, _, wide_kept) = settle_at(&mut element, &state, 120, 30);
+
+    // Then exactly one more decode happened, and the copy kept is the new
+    // width's: 1180 pixels where the narrow one was 380.
+    assert_eq!(wide_decodes, narrow_decodes + 1);
+    assert_eq!(
+        (narrow_kept, wide_kept),
+        (Some((380, 76)), Some((1180, 236)))
+    );
+}
+
+#[rstest::rstest]
+fn narrowing_the_terminal_again_restores_the_small_copy() {
+    // Given the image settled at 120 columns, after being settled at 40.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(3000, 600)));
+        s
+    };
+    settle_at(&mut element, &state, 40, 30);
+    let (wide_decodes, wide_held, _) = settle_at(&mut element, &state, 120, 30);
+
+    // When the view is narrowed back to 40 columns, settled.
+    let (narrow_decodes, narrow_held, narrow_kept) = settle_at(&mut element, &state, 40, 30);
+
+    // Then the kept copy is the small one again, and the wide one's bytes
+    // went with it: one image is held, not both.
+    assert_eq!(narrow_decodes, wide_decodes + 1);
+    assert_eq!(narrow_kept, Some((380, 76)));
+    assert!(
+        narrow_held < wide_held,
+        "{narrow_held} held after, {wide_held} before"
+    );
+}
+
+#[rstest::rstest]
+fn an_image_is_never_kept_taller_than_half_the_viewport() {
+    // Given a square image drawn in a terminal only 8 rows tall.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(3000, 3000)));
+        s
+    };
+
+    // When frames are drawn until decoding settles.
+    let (_, _, kept) = settle_at(&mut element, &state, 120, 8);
+
+    // Then the copy kept fits four rows, the floor for a short terminal,
+    // and is 80x80 rather than the 320x320 the configured cap would allow.
+    assert_eq!(kept, Some((80, 80)));
+}
+
+#[rstest::rstest]
+fn a_tall_viewport_keeps_an_image_up_to_the_configured_cap() {
+    // Given a square image drawn in a terminal 60 rows tall, where half
+    // the viewport exceeds the 16-row cap.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(3000, 3000)));
+        s
+    };
+
+    // When frames are drawn until decoding settles.
+    let (_, _, kept) = settle_at(&mut element, &state, 120, 60);
+
+    // Then the copy kept is the cap's size, 16 rows: 320x320.
+    assert_eq!(kept, Some((320, 320)));
+}
+
+#[rstest::rstest]
+fn changing_the_viewport_height_redecodes_the_image_for_it() {
+    // Given a square image settled in a 60-row terminal, where the copy is
+    // the configured cap's 320x320.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(3000, 3000)));
+        s
+    };
+    let (tall_decodes, tall_held, _) = settle_at(&mut element, &state, 120, 60);
+
+    // When the same view is drawn in an 8-row terminal, settled.
+    let (short_decodes, short_held, short_kept) = settle_at(&mut element, &state, 120, 8);
+
+    // Then exactly one more decode happened, and the copy kept is the
+    // smaller one the short viewport allows.
+    assert_eq!(short_decodes, tall_decodes + 1);
+    assert_eq!(short_kept, Some((80, 80)));
+    assert!(
+        short_held < tall_held,
+        "{short_held} held after, {tall_held} before"
+    );
+}
+
+#[rstest::rstest]
+fn a_viewport_height_that_leaves_the_box_unchanged_decodes_nothing() {
+    // Given a square image settled in an 8-row terminal, where the copy is
+    // already at the four-row floor.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        attach_graphics_cell(&mut s);
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(3000, 3000)));
+        s
+    };
+    let (before, _, _) = settle_at(&mut element, &state, 120, 8);
+
+    // When the terminal shrinks to 2 rows, settled.
+    let (after, _, kept) = settle_at(&mut element, &state, 120, 2);
+
+    // Then nothing was decoded again: the floor already held the box.
+    assert_eq!(after, before);
+    assert_eq!(kept, Some((80, 80)));
+}
+
+/// Draws frames under `config` until the decode thread is idle and several
+/// more frames have gone by, and reports how many decodes were performed.
+///
+/// The worker's count is the only honest witness to "nothing was decoded":
+/// what a frame draws says nothing about what it asked for and discarded.
+fn decodes_after_settling_under(
+    element: &mut ChatLogElement,
+    state: &AppState,
+    config: &jinn_config::ConfigLayer,
+    width: u16,
+    height: u16,
+) -> u64 {
+    let slices = jinn_slices::Slices::new();
+    let (mut terminal, area) =
+        render_element_with_config_and_area(element, state, &slices, config, width, height);
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    let mut idle_frames = 0;
+    for _ in 0..500 {
+        redraw_element_with_config(element, state, &slices, config, &mut terminal, area);
+        if cell.read().decoder_idle() {
+            idle_frames += 1;
+            if idle_frames > 20 {
+                break;
+            }
+        } else {
+            idle_frames = 0;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    cell.read().decodes_completed()
+}
+
+/// A capable state whose one on-screen entry carries an image, never drawn.
+fn state_with_an_undrawn_image() -> AppState {
+    let mut s = normal_state();
+    attach_graphics_cell(&mut s);
+    s.active_session_mut()
+        .push_entry(user_entry_with_image(tall_png()));
+    s
+}
+
+#[rstest::rstest]
+fn graphics_enabled_decodes_the_image_on_screen() {
+    // Given a capable state with an image on screen, graphics on.
+    let mut element = ChatLogElement::new();
+    let state = state_with_an_undrawn_image();
+    let config = graphics_layer("[graphics]\n");
+
+    // When frames are drawn until decoding settles.
+    let decodes = decodes_after_settling_under(&mut element, &state, &config, 60, 30);
+
+    // Then the image was decoded and drawn. This is the witness for the
+    // tests that follow: the same fixture does decode when graphics are on,
+    // so their zero is graphics being off, not a fixture with no image.
+    assert_eq!(decodes, 1);
+    let cell = state.frontend.graphics_cell().expect("the catalog ran");
+    assert_eq!(cell.read().protocol_count(), 1);
+}
+
+#[rstest::rstest]
+fn graphics_disabled_decodes_no_image() {
+    // Given a capable state with an image on screen.
+    let mut element = ChatLogElement::new();
+    let state = state_with_an_undrawn_image();
+    let config = graphics_layer("[graphics]\nenabled = false\n");
+
+    // When many frames are drawn under the disabled section.
+    let decodes = decodes_after_settling_under(&mut element, &state, &config, 60, 30);
+
+    // Then not one image was decoded.
+    assert_eq!(decodes, 0);
+}
+
+#[rstest::rstest]
+fn a_protocol_the_terminal_cannot_speak_decodes_no_image() {
+    // Given a capable state with an image on screen, forced onto a protocol
+    // the test terminal does not speak.
+    let mut element = ChatLogElement::new();
+    let state = state_with_an_undrawn_image();
+    let config = graphics_layer("[graphics]\nprotocol = \"kitty\"\n");
+
+    // When many frames are drawn under the forced protocol.
+    let decodes = decodes_after_settling_under(&mut element, &state, &config, 60, 30);
+
+    // Then not one image was decoded: the slots stay on their placeholders.
+    assert_eq!(decodes, 0);
+}
+
+#[rstest::rstest]
+fn without_a_graphics_capability_no_image_is_decoded() {
+    // Given a state that never had a graphics capability attached, with an
+    // image on screen.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(tall_png()));
+        s
+    };
+    let config = graphics_layer("[graphics]\n");
+
+    // When many frames are drawn.
+    let decodes = {
+        let slices = jinn_slices::Slices::new();
+        let (mut terminal, area) =
+            render_element_with_config_and_area(&mut element, &state, &slices, &config, 60, 30);
+        for _ in 0..200 {
+            redraw_element_with_config(&mut element, &state, &slices, &config, &mut terminal, area);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        state
+            .frontend
+            .graphics_cell()
+            .map_or(0, |cell| cell.read().decodes_completed())
+    };
+
+    // Then there was no capability to decode for, and nothing was decoded.
+    assert_eq!(decodes, 0);
+}
+
+/// A capable state shaped like the real 96-image session: 96 image
+/// entries, then enough text that the view opens at the bottom where no
+/// image is visible.
+fn state_shaped_like_the_96_image_session() -> AppState {
+    let mut s = normal_state();
+    attach_graphics_cell(&mut s);
+    for _ in 0..96 {
+        s.active_session_mut()
+            .push_entry(user_entry_with_image(png_of(600, 3000)));
+    }
+    for i in 0..40 {
+        s.active_session_mut()
+            .push_entry(ChatEntry::assistant(format!("tail {i}")));
+    }
+    s
+}
+
+#[rstest::rstest]
+fn a_frame_over_96_images_takes_under_16_ms() {
+    // Given the 96-image session, drawn at a 120x40 terminal.
+    let mut element = ChatLogElement::new();
+    let state = state_shaped_like_the_96_image_session();
+    let slices = jinn_slices::Slices::new();
+    let (mut terminal, area) = render_element_with_area(&mut element, &state, 120, 40);
+
+    // When twenty further frames are drawn, as keystrokes would draw them.
+    let mut slowest = std::time::Duration::ZERO;
+    for _ in 0..20 {
+        let started = std::time::Instant::now();
+        redraw_element(&mut element, &state, &slices, &mut terminal, area);
+        slowest = slowest.max(started.elapsed());
+    }
+
+    // Then the slowest is inside one 60 Hz frame's budget. Before images
+    // were kept off the frame this took about four seconds per frame, so
+    // the bound fails loudly on any return to decoding in a frame.
+    assert!(
+        slowest < std::time::Duration::from_millis(16),
+        "the slowest frame took {slowest:?}"
+    );
+}
+
+#[rstest::rstest]
+fn loading_a_session_of_96_images_decodes_none() {
+    // Given the 96-image session, loaded into the state the layout worker
+    // reads.
+    let state = jinn_kernel::common::state::State::new(state_shaped_like_the_96_image_session());
+    let session_id = state.read().active_session().session_id().clone();
+    let cell = state
+        .read()
+        .frontend
+        .graphics_cell()
+        .expect("the catalog ran");
+
+    // When the layout worker's inputs are taken, which is what loading a
+    // session does.
+    let inputs = super::history::LayoutInputs::snapshot(&state.read(), &session_id);
+
+    // Then no image was decoded: every image's rows came from its header.
+    assert_eq!(cell.read().decodes_completed(), 0);
+    // And the snapshot did name the images, so the zero is not an empty
+    // session: one entry in it carries image rows.
+    assert!(inputs.names_an_image());
+}
+
+#[rstest::rstest]
+fn loading_a_session_of_96_images_is_not_slow() {
+    // Given the 96-image session.
+    let state = jinn_kernel::common::state::State::new(state_shaped_like_the_96_image_session());
+    let session_id = state.read().active_session().session_id().clone();
+
+    // When the layout worker's inputs are taken.
+    let started = std::time::Instant::now();
+    let _inputs = super::history::LayoutInputs::snapshot(&state.read(), &session_id);
+
+    // Then it took well under a frame's budget. Reading 96 headers costs
+    // microseconds; decoding 96 images cost about twenty seconds.
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(16),
+        "the snapshot took {:?}",
+        started.elapsed()
+    );
+}

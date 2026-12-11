@@ -1663,3 +1663,15 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) An image's bytes are held once in memory and shared; cloning a history, snapshot, or entry copies no image bytes. BECAUSE: about a dozen per-turn paths clone the whole history, and each copy was a full image set.
 - (session) A session leaving memory frees its images' bytes unless another loaded session shows the same entry.
 - (webui2) A session leaving memory drops the web UI's signatures, held ids, streaming lengths, and watermark for it.
+- (ui) A frame never decodes an image. BECAUSE: decoding 96 images per frame cost about 20 seconds per keystroke.
+- (ui) An image's layout height comes from its file header. BECAUSE: pixels are needed to draw, not to lay out.
+- (ui) Only an image on screen is decoded. BECAUSE: a session opens at its end, where the newest entries carry no image.
+- (ui) Image decoding runs off the main thread. BECAUSE: the main thread must never wait on a decode.
+- (ui) An image is decoded the first time it comes into view. BECAUSE: decoding on load spent the whole session's decode work before the first frame.
+- (ui) A decoded image is kept at no larger than the terminal's drawing box. BECAUSE: an image is never drawn larger than its box.
+- (ui) A 1.7 MB file decodes to 147 MB. BECAUSE: the attachment cap limits file bytes, not pixels.
+- (ui) The full-size pixels of a decoded image do not outlive the shrink. BECAUSE: only the shrunk copy is ever drawn.
+- (ui) A terminal resize or row-limit change re-decodes on-screen images at the new box. BECAUSE: a copy shrunk for a small box stretches soft in a larger one.
+- (ui) Image memory is bounded by a byte budget. BECAUSE: a count limit says nothing about bytes.
+- (ui) Images on screen are never evicted. BECAUSE: evicting a visible image re-decodes it on every frame.
+- (ui) With graphics off or unavailable, no image is decoded. BECAUSE: the placeholder needs no pixels.
