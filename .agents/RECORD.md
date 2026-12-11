@@ -1673,5 +1673,4 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The full-size pixels of a decoded image do not outlive the shrink. BECAUSE: only the shrunk copy is ever drawn.
 - (ui) A terminal resize or row-limit change re-decodes on-screen images at the new box. BECAUSE: a copy shrunk for a small box stretches soft in a larger one.
 - (ui) Image memory is bounded by a byte budget. BECAUSE: a count limit says nothing about bytes.
-- (ui) Images on screen are never evicted. BECAUSE: evicting a visible image re-decodes it on every frame.
 - (ui) With graphics off or unavailable, no image is decoded. BECAUSE: the placeholder needs no pixels.
