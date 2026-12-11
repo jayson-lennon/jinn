@@ -2259,6 +2259,172 @@ async fn tool_result_image_attachment_roundtrips_through_sqlite() {
     assert_eq!(attachments[0].data(), TINY_PNG);
 }
 
+/// A session carrying one user entry with one image.
+fn image_session(id: &SessionId) -> ChatSessionState {
+    let mut session = ChatSessionState::new();
+    session.set_session_id(id.clone());
+    session.set_title("Image Session".to_owned());
+    session.push_entry(ChatEntry::user_with_attachments(
+        "describe this",
+        vec![jinn_provider::Attachment::image(
+            "image/png".to_owned(),
+            TINY_PNG.to_vec(),
+        )],
+    ));
+    session
+}
+
+/// Reads one scalar out of the store with raw SQL.
+async fn scalar(store: &SqliteSessionStore, sql: &'static str) -> String {
+    store
+        .pool()
+        .with_conn(move |conn| {
+            // Cast in SQL: a count comes back an integer and a media type as
+            // text, and one text read answers both.
+            let value: String =
+                conn.query_row(&format!("SELECT CAST(({sql}) AS TEXT)"), [], |row| {
+                    row.get(0)
+                })?;
+            Ok(value)
+        })
+        .await
+        .expect("scalar query")
+}
+
+/// How many image rows the store holds, in total.
+async fn image_row_count(store: &SqliteSessionStore) -> i64 {
+    scalar(store, "SELECT count(*) FROM entry_blobs")
+        .await
+        .parse()
+        .expect("count parses")
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn saving_a_session_twice_writes_its_image_once() {
+    // Given a store holding a session whose one entry carries one image.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let session = image_session(&session_id);
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("first save");
+
+    // When the same session is saved again.
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("second save");
+
+    // Then the store still holds exactly one image row.
+    assert_eq!(image_row_count(&store).await, 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_second_save_leaves_the_stored_image_untouched() {
+    // Given a store holding a saved image, marked in place so a rewrite
+    // would be visible.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let session = image_session(&session_id);
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("first save");
+    store
+        .pool()
+        .execute("UPDATE entry_blobs SET media_type = 'image/marker'", vec![])
+        .await
+        .expect("mark the stored row");
+
+    // When the same session is saved again, carrying its original media type.
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("second save");
+
+    // Then the stored row was not rewritten: the marker is still there.
+    let media_type = scalar(&store, "SELECT media_type FROM entry_blobs").await;
+    assert_eq!(media_type, "image/marker");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_fork_adds_no_image_rows() {
+    // Given a store holding a saved session with one image.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let session = image_session(&session_id);
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When forking that session.
+    let fork_id = store.fork(&session_id, 0).await.expect("fork");
+
+    // Then no image row was added: the fork shows the source's entry.
+    assert_eq!(image_row_count(&store).await, 1);
+    // And the fork's loaded entry still carries the image.
+    let fork = store
+        .load_session(&fork_id)
+        .await
+        .expect("load fork")
+        .expect("fork exists");
+    assert_eq!(extract_attachments(&fork.history()[0].kind).len(), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_session_saved_before_an_image_completed_loads_it_after() {
+    // Given a tool result saved while still pending, with no image — the
+    // save that lands while the tool runs.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let pending = ChatEntry::tool_result(
+        jinn_core_types::ToolCallId::from("call_img"),
+        "read_image",
+        "pending",
+        ToolResultStatus::Pending,
+    );
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.push_entry(pending);
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("save pending");
+    assert_eq!(image_row_count(&store).await, 0);
+
+    // When the tool completes on that same live session — the entry gains
+    // its image in place — and it is saved again.
+    session.finalize_tool_result_with_attachments(
+        &jinn_core_types::ToolCallId::from("call_img"),
+        "read_image",
+        "shot.png (image/png, 33 B)",
+        true,
+        None,
+        None,
+        None,
+        vec![jinn_provider::Attachment::image(
+            "image/png".to_owned(),
+            TINY_PNG.to_vec(),
+        )],
+        None,
+    );
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("save completed");
+
+    // Then the image was written by that later save, and loads with the entry.
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session exists");
+    assert_eq!(extract_attachments(&loaded.history()[0].kind).len(), 1);
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn tool_result_kind_json_stays_lean_of_attachment_bytes() {

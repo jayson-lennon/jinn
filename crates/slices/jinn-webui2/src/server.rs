@@ -387,6 +387,18 @@ fn full_output_at(entry: &ChatEntry, entry_id: &ChatEntryId) -> Option<String> {
     full_content.clone()
 }
 
+/// One attachment, as the route hands it out of the state read: its media
+/// type and its bytes on a shared handle.
+///
+/// The handle is what keeps this lookup cheap. It copies a pointer under
+/// the state's read guard and the image's bytes exactly once, when the
+/// response body is built — the one copy a response cannot do without.
+#[derive(Debug, Clone)]
+struct ServedAttachment {
+    media_type: String,
+    bytes: jinn_core_types::attachment::ImageBytes,
+}
+
 /// The `ordinal`-th attachment of a user entry or a tool result, when the
 /// entry carries one.
 ///
@@ -397,7 +409,7 @@ fn attachment_at(
     entry: &ChatEntry,
     entry_id: &ChatEntryId,
     ordinal: usize,
-) -> Option<jinn_core_types::attachment::Attachment> {
+) -> Option<ServedAttachment> {
     if entry.id != *entry_id {
         return None;
     }
@@ -406,17 +418,20 @@ fn attachment_at(
     else {
         return None;
     };
-    attachments.get(ordinal).cloned()
+    attachments.get(ordinal).map(|attachment| ServedAttachment {
+        media_type: attachment.media_type().to_owned(),
+        bytes: attachment.image_bytes().clone(),
+    })
 }
 
 /// An attachment's bytes as an immutable, cacheable image response.
-fn image_response(attachment: &jinn_core_types::attachment::Attachment) -> Response {
+fn image_response(attachment: &ServedAttachment) -> Response {
     (
         [
-            (header::CONTENT_TYPE, attachment.media_type().to_owned()),
+            (header::CONTENT_TYPE, attachment.media_type.clone()),
             (header::CACHE_CONTROL, IMMUTABLE_CACHE.to_owned()),
         ],
-        attachment.data().to_vec(),
+        attachment.bytes.as_slice().to_vec(),
     )
         .into_response()
 }

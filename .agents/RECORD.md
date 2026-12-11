@@ -1026,7 +1026,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) `read_image` attaches a local image file to its own tool result, so models see it mid-tool-loop without a user send.
 - (tools) A `read_image` call for a model not confirmed vision-capable succeeds with text-only guidance, not attaching.
 - (tools) Anthropic nests tool-result images in `tool_result`, and other backends get synthesized image messages at request time from stored provider-neutral data.
-- (storage) Tool-result attachments persist in `entry_blobs` like user attachments and are rehydrated on load.
+- (storage) Tool-result attachments persist in `entry_blobs` like user attachments, are written once when their entry first reaches the store, and are rehydrated on load. BECAUSE: an image's bytes never change, so rewriting them on every save only moves data.
 - (arch) AppPaths carries no system-wide data dir.
 - (arch) Themes, prompts, skills, personas, and the models.dev cache are read from user directories alone.
 - (testing) An absolute test fixture path is bare names joined onto jinn-testutil's volume root, never from path literals or platform separators.
@@ -1401,6 +1401,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The unread mark is one shade lighter than one-light's hue. BECAUSE: Pure values suit syntax on mid-grey editors, but near-white body text has a stricter floor.
 - (webui2) Model picker's Refresh models button publishes `RefreshModels` and waits until `ModelCacheStored` delivers fresh rows to the open picker's last-asked filter. BECAUSE: `ModelCacheStored` already announces discovery completion, so the picker needs no private completion path.
 - (webui2) Entry renders image attachments via web UI listener route which resolves live state under bounded wait and 404s when absent. BECAUSE: Session is in memory and listener has no session store, so wait tolerates just-sent entries.
+- (webui2) The web UI's change-detection signature and every socket frame are built without image bytes. BECAUSE: a JSON number array is 3.6 times the image and was re-serialized on every committed entry.
 - (webui2) The web UI sidebar shows one session list selected by a Sessions|Library segmented control.
 - (webui2) The row's `⋮` menu toggles library membership by publishing the store's `SetSessionLibrary`. BECAUSE: the store actor is the only writer of the membership flag.
 - (webui2) The row's `⋮` menu archives a session.
@@ -1669,6 +1670,20 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) `load_skills` skips a skill already pinned in the session and sends the message on. BECAUSE: a second pinned body per skill would repeat its call id and its content.
 - (hooks) A hook's `tools` lists the session's registered tools that pass the provider and bot gates. BECAUSE: one list with the prompt keeps a hook from naming a tool the session cannot call.
 - (hooks) A hook's `mcp_servers` names every configured server, `enabled_mcp_servers` the session's enabled subset. BECAUSE: a hook choosing by server needs both the catalog and the session's on set.
+- (session) An image's bytes are held once in memory and shared; cloning a history, snapshot, or entry copies no image bytes. BECAUSE: about a dozen per-turn paths clone the whole history, and each copy was a full image set.
+- (session) A session leaving memory frees its images' bytes unless another loaded session shows the same entry.
+- (webui2) A session leaving memory drops the web UI's signatures, held ids, streaming lengths, and watermark for it.
+- (ui) A frame never decodes an image. BECAUSE: decoding 96 images per frame cost about 20 seconds per keystroke.
+- (ui) An image's layout height comes from its file header. BECAUSE: pixels are needed to draw, not to lay out.
+- (ui) Only an image on screen is decoded. BECAUSE: a session opens at its end, where the newest entries carry no image.
+- (ui) Image decoding runs off the main thread. BECAUSE: the main thread must never wait on a decode.
+- (ui) An image is decoded the first time it comes into view. BECAUSE: decoding on load spent the whole session's decode work before the first frame.
+- (ui) A decoded image is kept at no larger than the terminal's drawing box. BECAUSE: an image is never drawn larger than its box.
+- (ui) A 1.7 MB file decodes to 147 MB. BECAUSE: the attachment cap limits file bytes, not pixels.
+- (ui) The full-size pixels of a decoded image do not outlive the shrink. BECAUSE: only the shrunk copy is ever drawn.
+- (ui) A terminal resize or row-limit change re-decodes on-screen images at the new box. BECAUSE: a copy shrunk for a small box stretches soft in a larger one.
+- (ui) Image memory is bounded by a byte budget. BECAUSE: a count limit says nothing about bytes.
+- (ui) With graphics off or unavailable, no image is decoded. BECAUSE: the placeholder needs no pixels.
 - (profiles) A session records the name of the last profile loaded onto it, persisted with the session, and keeps it until another profile is loaded. BECAUSE: the label is "last profile loaded", so a hand change must not clear it.
 - (webui2) The web UI's profile picker opens from the ☰ menu's session group and from the clickable profile name in the status bar. BECAUSE: the user wanted the name always visible, as the persona is.
 - (webui2) The web UI's status bar shows no profile name while the session has none recorded. BECAUSE: the user chose a bar identical to today's over a greyed "no profile".

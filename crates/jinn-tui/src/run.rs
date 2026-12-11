@@ -847,7 +847,9 @@ mod tests {
         // about the KEY, not the payload's decodability.
         graphics.insert_decoded(key.clone(), None);
         assert!(
-            graphics.peek_decoded(&key).is_some(),
+            graphics
+                .peek_decoded(&key, jinn_chat_log_view_msg::PixelBox::new(80, 80))
+                .is_some(),
             "warm-up caches the key"
         );
 
@@ -857,7 +859,9 @@ mod tests {
 
         // Then the switched-away session's decode is gone.
         assert!(
-            graphics.peek_decoded(&key).is_none(),
+            graphics
+                .peek_decoded(&key, jinn_chat_log_view_msg::PixelBox::new(80, 80))
+                .is_none(),
             "the switched-away session's decode must be evicted"
         );
     }

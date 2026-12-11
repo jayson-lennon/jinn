@@ -133,6 +133,14 @@ struct EntryRenderInputs {
 }
 
 impl LayoutInputs {
+    /// Whether these inputs carry image rows for any entry: the witness
+    /// that a snapshot which decoded nothing still saw the images.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn names_an_image(&self) -> bool {
+        self.graphics_rows.values().any(|rows| !rows.is_empty())
+    }
+
     /// Snapshots the layout inputs for one session.
     pub(crate) fn snapshot(state: &AppState, session_id: &SessionId) -> Self {
         use jinn_slices::PhaseView;
@@ -603,11 +611,17 @@ fn graphics_snapshot(
         // from the render pass's own apply forces this snapshot to re-run.
         let applied = graphics.applied_config().clone();
         let _changed = graphics.apply_config(&applied);
-        let Some(geometry) = graphics.geometry().filter(|_| applied.enabled) else {
-            return (graphics.epoch(), HashMap::new());
-        };
         let mut rows = HashMap::new();
         let Some(session) = state.session.get(session_id) else {
+            return (graphics.epoch(), rows);
+        };
+        // The viewport the render pass last published for this session, so
+        // the worker's rows are the frame's rows.
+        let viewport_height = session.viewport_height_value();
+        let Some(geometry) = graphics
+            .geometry(viewport_height)
+            .filter(|_| applied.enabled)
+        else {
             return (graphics.epoch(), rows);
         };
         for entry in session.history() {
@@ -626,9 +640,7 @@ fn graphics_snapshot(
             let mut entry_rows = Vec::with_capacity(images.len());
             for (i, attachment) in images {
                 let key = ImageKey::new(session_id, &entry.id, i);
-                let dims = graphics
-                    .decode_once(&key, || decode_attachment(attachment))
-                    .map(|img| (img.width(), img.height()));
+                let dims = graphics.dimensions_of(&key, || attachment_dimensions(attachment));
                 entry_rows.push(dims.map_or(0, |(w, h)| geometry.rows_for_image(w, h)));
             }
             rows.insert(entry.id.clone(), entry_rows);
@@ -637,17 +649,19 @@ fn graphics_snapshot(
     })
 }
 
-/// Decodes one attachment's bytes for display. `None` when the bytes are
-/// undecodable — the attachment layer only stores actual image payloads, so
-/// a failure here is a corrupt/truncated attachment, and the slot degrades
-/// to its text fallback.
-fn decode_attachment(
+/// An attachment's pixel dimensions, read from its file header alone.
+///
+/// Layout needs a height to reserve rows, and every decoder the `image`
+/// crate speaks names its dimensions in a header it can read without
+/// producing a pixel. `None` when the bytes carry no readable header: the
+/// verdict a decode would reach for a corrupt or non-image attachment.
+fn attachment_dimensions(
     attachment: &jinn_core_types::attachment::Attachment,
-) -> Option<image::DynamicImage> {
+) -> Option<(u32, u32)> {
     image::ImageReader::new(std::io::Cursor::new(attachment.data()))
         .with_guessed_format()
         .ok()?
-        .decode()
+        .into_dimensions()
         .ok()
 }
 
@@ -914,7 +928,7 @@ impl<'a> HistoryRender<'a> {
             graphics.evict_other_sessions(&session_id);
             let _changed = graphics.apply_config(&config);
             let unavailable = graphics.forced_protocol_unavailable();
-            let geometry = graphics.geometry();
+            let geometry = graphics.geometry(self.area.height);
             (graphics.epoch(), geometry, unavailable)
         });
         self.forced_protocol_unavailable = snapshot.2;
@@ -926,10 +940,9 @@ impl<'a> HistoryRender<'a> {
             self.frame_graphics = None;
             return;
         };
-        // Resolve rows per entry off the session's history. A decode not yet
-        // in the cache is resolved through `decode_once` here — bounded by
-        // the 5 MB attachment cap and cached afterwards, so steady-state
-        // frames cost a hash peek per image.
+        // Resolve rows per entry off the session's history, from each
+        // image's header: a frame never decodes for layout, so its cost
+        // does not grow with the pixel size of anything in the session.
         let mut rows_by_entry: HashMap<ChatEntryId, Vec<u16>> = HashMap::new();
         for entry in state.active_session().history() {
             let image_attachments = match &entry.kind {
@@ -948,9 +961,7 @@ impl<'a> HistoryRender<'a> {
             for (i, attachment) in image_attachments {
                 let key = ImageKey::new(&session_id, &entry.id, i);
                 let dims = cell.update(|graphics| {
-                    graphics
-                        .decode_once(&key, || decode_attachment(attachment))
-                        .map(|img| (img.width(), img.height()))
+                    graphics.dimensions_of(&key, || attachment_dimensions(attachment))
                 });
                 rows.push(dims.map_or(0, |(w, h)| geometry.rows_for_image(w, h)));
             }
@@ -1137,9 +1148,6 @@ impl<'a> HistoryRender<'a> {
         throttled: Option<&(u32, Arc<Vec<Line<'static>>>)>,
     ) {
         let mut wrapped_cursor: u32 = 0;
-        // Slots accumulate here so the loop can keep borrowing self
-        // immutably; they merge into self.image_slots after the walk.
-        let mut new_slots: HashMap<usize, Vec<ImageSlot>> = HashMap::new();
         self.miss_slots = HashMap::new();
 
         for vi_idx in 0..self.visual_items.len() {
@@ -1180,9 +1188,6 @@ impl<'a> HistoryRender<'a> {
                         self.entry_line_ranges.push((start, end));
                         wrapped_cursor = end;
                         if let Some(lines) = hit.lines {
-                            if let Some(slots) = self.tail_slots_for(&entry_id, hit.wrapped_count) {
-                                new_slots.insert(vi_idx, slots);
-                            }
                             self.cached_lines.insert(vi_idx, lines);
                         }
                     } else {
@@ -1198,7 +1203,6 @@ impl<'a> HistoryRender<'a> {
                         if streaming_id.is_some_and(|id| *id == entry_id) {
                             self.stream_rendered = Some((wrapped_count, Arc::clone(&lines)));
                         }
-                        new_slots.extend(self.miss_slots.drain());
 
                         let start = wrapped_cursor;
                         let end = wrapped_cursor + wrapped_count;
@@ -1219,7 +1223,6 @@ impl<'a> HistoryRender<'a> {
             }
         }
 
-        self.image_slots.extend(new_slots);
         self.total_wrapped = wrapped_cursor;
         cache.evict_if_needed();
     }
@@ -1364,13 +1367,17 @@ impl<'a> HistoryRender<'a> {
         new_slots: &mut HashMap<usize, Vec<ImageSlot>>,
     ) -> Vec<Line<'static>> {
         if let Some(lines) = self.cached_lines.remove(&vi_idx) {
-            // Painted from the cache, so this entry counts as used.
+            // Painted from the cache, so this entry counts as used. Its
+            // slots come from the frame's graphics rows: the lines already
+            // reserve them, so no re-render is needed to draw the image.
             cache.touch(&entry.id);
+            new_slots.extend(self.tail_slots(vi_idx, entry, lines.len() as u32));
             Arc::unwrap_or_clone(lines)
         } else if let Some(lines) = self.miss_lines.remove(&vi_idx) {
             // Freshly rendered during layout this frame; store it so a
             // scroll away and back can reuse it.
             self.cache_lines(cache, entry, vi_idx, is_expanded, variant, lines.clone());
+            new_slots.extend(self.tail_slots(vi_idx, entry, lines.len() as u32));
             lines
         } else {
             // Nothing available: render, then cache for the next frame.
@@ -1462,7 +1469,13 @@ impl<'a> HistoryRender<'a> {
         self.gutter_lines.extend(entry_gutter_lines);
     }
 
-    /// Build content and gutter lines for all visible entries.
+    /// Build content and gutter lines for all visible entries, and collect
+    /// the image slots among them.
+    ///
+    /// This walk is the only place slots are collected, and it visits only
+    /// the entries on screen — so the paint pass below works on the images a
+    /// frame can actually draw, never on every image in the session. A slot
+    /// for an entry scrolled off is dropped with this frame's set.
     #[expect(clippy::expect_used, reason = "infallible")]
     fn render_visible_entries(&mut self, cache: &mut EntryLineCache) {
         let viewport_top = self.scroll.clamped;
@@ -1470,7 +1483,7 @@ impl<'a> HistoryRender<'a> {
             matches!(self.state.frontend.scope(), jinn_slices::FocusScope::Normal);
         let cursor_color = self.theme.focus_accent;
         // Slots accumulate here so the loop can borrow self immutably; they
-        // merge into self.image_slots after the walk.
+        // replace self.image_slots after the walk.
         let mut new_slots: HashMap<usize, Vec<ImageSlot>> = HashMap::new();
 
         for vi_idx in 0..self.visible_indices.len() {
@@ -1553,7 +1566,88 @@ impl<'a> HistoryRender<'a> {
             }
         }
 
-        self.image_slots.extend(new_slots);
+        // An entry whose text has scrolled past the viewport top can leave
+        // its image slot straddling it: the entry is not visible, but part
+        // of the slot still is, and the paint slices what shows. A slot is
+        // at most the row cap tall, so the walk back from the first visible
+        // entry stops once more rows than that lie above the viewport.
+        for vi_idx in self.first_straddling_index()..self.visible_first() {
+            new_slots.extend(self.tail_slots_of(vi_idx));
+        }
+
+        self.image_slots = new_slots;
+    }
+
+    /// The lowest visual index that could still hold a slot reaching the
+    /// viewport: walking up from the first visible entry, entries are
+    /// skipped until the rows above the viewport exceed the tallest slot.
+    ///
+    /// Counted in rows rather than entries, because an entry is as tall as
+    /// its content: one long tool result above the viewport spans more rows
+    /// than any image, and three empty ones span fewer than the smallest.
+    fn first_straddling_index(&self) -> usize {
+        let max_rows = self.max_slot_rows();
+        let mut vi_idx = self.visible_first();
+        let mut rows_above = 0u32;
+        while vi_idx > 0 && rows_above <= max_rows {
+            vi_idx -= 1;
+            rows_above = rows_above.saturating_add(self.wrapped_count_of(vi_idx).unwrap_or(0));
+        }
+        vi_idx
+    }
+
+    /// The most rows any slot can reserve this frame, across every entry the
+    /// graphics rows name.
+    fn max_slot_rows(&self) -> u32 {
+        self.frame_graphics.as_ref().map_or(0, |(_, rows)| {
+            rows.values()
+                .flat_map(|entry_rows| entry_rows.iter())
+                .copied()
+                .max()
+                .map_or(0, u32::from)
+        })
+    }
+
+    /// The first visible entry's visual index, or the end of the list when
+    /// nothing is visible.
+    fn visible_first(&self) -> usize {
+        self.visible_indices
+            .first()
+            .copied()
+            .unwrap_or(self.visual_items.len())
+    }
+
+    /// One not-visible entry's slots, when its reserved rows intersect the
+    /// viewport. Built from the frame's graphics rows and the wrapped count
+    /// the line pass recorded, so a cached entry is not re-rendered for it.
+    fn tail_slots_of(&self, vi_idx: usize) -> Option<(usize, Vec<ImageSlot>)> {
+        let VisualItem::Entry(hist_idx) = self.visual_items.get(vi_idx)? else {
+            return None;
+        };
+        let entry = self.history.get(*hist_idx)?;
+        let (_, end) = self.entry_line_ranges.get(vi_idx).copied()?;
+        let wrapped_count = self.wrapped_count_of(vi_idx)?;
+        let slots = self.tail_slots(vi_idx, entry, wrapped_count)?.1;
+        let touches_viewport = slots.iter().any(|slot| {
+            let slot_top = i64::from(self.blank_pad)
+                + i64::from(end - wrapped_count)
+                + i64::from(slot.line_index)
+                - i64::from(self.scroll.clamped);
+            let slot_bottom = slot_top + i64::from(slot.rows);
+            // Inclusive at both edges: a slot ending exactly on the viewport
+            // top, or beginning exactly on its bottom, still reaches the
+            // paint pass — the widget slices what is off-screen, and leaving
+            // it out would abandon whatever it drew there last frame.
+            slot_top <= i64::from(self.area.height) && slot_bottom >= 0
+        });
+        (touches_viewport && !slots.is_empty()).then_some((vi_idx, slots))
+    }
+
+    /// An entry's wrapped line count, as the line pass recorded it.
+    fn wrapped_count_of(&self, vi_idx: usize) -> Option<u32> {
+        self.entry_line_ranges
+            .get(vi_idx)
+            .map(|(start, end)| end.saturating_sub(*start))
     }
 
     /// Draws each recorded image slot over its reserved terminal rows.
@@ -1568,36 +1662,24 @@ impl<'a> HistoryRender<'a> {
         let Some(cell) = self.state.frontend.graphics_cell() else {
             return;
         };
-        let scroll = self.scroll.clamped;
-        // The blank pad `build_blank_lines` prepended to the paragraph: the
-        // reserved slot rows sit below it, so the paint must count it or
-        // images draw too high in a bottom-anchored log (the mid-chat
-        // misplacement until content scrolls the pad away).
-        let blank_pad = self.blank_pad;
-        let area = self.content_area;
-        let forced_unavailable = self.forced_protocol_unavailable;
-        // Attachment bytes by slot key, resolved once for this pass.
-        // prepare_graphics decoded each image into the cell's cache, so the
-        // closure below is a cold-path fallback only (an image attached
-        // between the line pass and the paint pass).
-        let session_id = self.session_id_of();
-        let attachments: HashMap<ImageKey, jinn_core_types::attachment::Attachment> = self
-            .state
-            .active_session()
-            .history()
-            .iter()
-            .flat_map(|entry| match &entry.kind {
-                ChatEntryKind::User { attachments, .. }
-                | ChatEntryKind::ToolResult { attachments, .. } => attachments
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, a)| a.is_image())
-                    .map(|(i, a)| (ImageKey::new(&session_id, &entry.id, i), a.clone()))
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            })
-            .collect();
+        // Finished decodes are stored before any slot asks, so an image that
+        // landed since the last frame is drawn on this one. `false` means the
+        // decode thread is gone: nothing will ever be decoded again, and the
+        // slots stay on their text placeholders.
+        let worker_alive = cell.update(|graphics| {
+            graphics.begin_frame();
+            graphics.collect_decodes()
+        });
+
+        // One box for every slot this frame. An image kept for another box
+        // is not drawn: it was fitted to a size this frame no longer has.
+        let pixel_box = cell
+            .read()
+            .pixel_box(self.content_area.width, self.area.height);
+
+        // Taken out so `self` is free while the cell is updated.
         let slots = std::mem::take(&mut self.image_slots);
+        let mut to_draw = Vec::new();
         for (vi_idx, entry_slots) in slots {
             let Some(&(start, _)) = self.entry_line_ranges.get(vi_idx) else {
                 continue;
@@ -1610,39 +1692,82 @@ impl<'a> HistoryRender<'a> {
                 // image's own rows, so the sign must survive the i16
                 // boundary (`unwrap_or(0)` would pin a half-scrolled image
                 // to the viewport top).
-                let slot_top = i64::from(blank_pad) + i64::from(start) + i64::from(slot.line_index)
-                    - i64::from(scroll);
+                let slot_top =
+                    i64::from(self.blank_pad) + i64::from(start) + i64::from(slot.line_index)
+                        - i64::from(self.scroll.clamped);
                 let position = i16::try_from(slot_top).unwrap_or(i16::MIN);
                 self.painted_slots
                     .borrow_mut()
                     .push((slot.key.clone(), position));
-                let bytes = attachments.get(&slot.key).cloned();
-                let holder = cell.update(|graphics| {
-                    graphics
-                        .ensure_protocol(&slot.key, slot.rows, || {
-                            bytes.as_ref().and_then(decode_attachment)
-                        })
-                        .filter(|_| !forced_unavailable)
-                });
-                let Some(holder) = holder else { continue };
-                frame.render_widget(
-                    ratatui_image::sliced::SlicedImage::new(
-                        &holder.protocol,
-                        ratatui_image::sliced::SignedPosition::from((0, position)),
-                    ),
-                    area,
-                );
+                to_draw.push((slot, position));
             }
+        }
+
+        // Ask for each slot's image and keep the ones that are ready. The
+        // rest are recorded as wanted and painted blank until they land.
+        let mut ready = Vec::new();
+        if let Some(pixel_box) = pixel_box.filter(|_| worker_alive) {
+            for (slot, position) in to_draw {
+                let kept = cell.update(|graphics| graphics.request_decode(&slot.key, pixel_box));
+                if let Some(kept) = kept {
+                    ready.push((slot, position, kept));
+                }
+            }
+            self.dispatch_decodes(&cell);
+        }
+        // The asks are done: what this frame asked for is the screen. Past
+        // this point an image it stopped showing can be evicted. Runs even
+        // when nothing could be asked for, so a frame that draws no images
+        // unpins them all.
+        cell.update(jinn_chat_log_view_msg::GraphicsState::end_frame);
+
+        // Draw what is ready. A slot whose bytes would not decode has no
+        // kept image and never reaches this loop: its reserved rows keep the
+        // text placeholder the line pass drew.
+        for (slot, position, kept) in ready {
+            let holder = cell
+                .update(|graphics| graphics.protocol_for(&slot.key, slot.rows, &kept.image))
+                .filter(|_| !self.forced_protocol_unavailable);
+            let Some(holder) = holder else {
+                continue;
+            };
+            frame.render_widget(
+                ratatui_image::sliced::SlicedImage::new(
+                    &holder.protocol,
+                    ratatui_image::sliced::SignedPosition::from((0, position)),
+                ),
+                self.content_area,
+            );
         }
     }
 
-    /// The active session's id, for image slot keys.
-    fn session_id_of(&self) -> jinn_core_types::SessionId {
-        self.state.active_session().session_id().clone()
+    /// Hands the frame's recorded asks to the decode thread, looking each
+    /// image's stored bytes up by the entry and index its key names.
+    fn dispatch_decodes(
+        &self,
+        cell: &jinn_slices::TypedCell<jinn_chat_log_view_msg::GraphicsState>,
+    ) {
+        cell.update(|graphics| {
+            graphics.dispatch_decodes(|key| {
+                self.history
+                    .iter()
+                    .find(|entry| entry.id == key.entry)
+                    .and_then(|entry| match &entry.kind {
+                        ChatEntryKind::User { attachments, .. }
+                        | ChatEntryKind::ToolResult { attachments, .. } => {
+                            attachments.get(key.attachment_index)
+                        }
+                        _ => None,
+                    })
+                    .filter(|attachment| attachment.is_image())
+                    .map(|attachment| attachment.image_bytes().clone())
+            });
+        });
     }
 
-    /// Rebuilds a cache-hit entry's slot records from the frame's graphics
-    /// rows and the entry's wrapped count.
+    /// Rebuilds a visible entry's slot records from the frame's graphics
+    /// rows and the entry's wrapped count, for an entry whose lines were
+    /// reused rather than rendered this frame.
     ///
     /// Slot rows always land at the tail of an entry's rendered lines (the
     /// user block's images follow the message text; the tool result's slots
@@ -1650,14 +1775,20 @@ impl<'a> HistoryRender<'a> {
     /// the first slot's wrapped offset is `wrapped_count − rows_total` and
     /// each later slot follows the previous by its own rows. No re-render,
     /// no second count pass.
-    fn tail_slots_for(&self, entry_id: &ChatEntryId, wrapped_count: u32) -> Option<Vec<ImageSlot>> {
+    fn tail_slots(
+        &self,
+        vi_idx: usize,
+        entry: &ChatEntry,
+        wrapped_count: u32,
+    ) -> Option<(usize, Vec<ImageSlot>)> {
         let (_, rows) = self.frame_graphics.as_ref()?;
-        let entry_rows = rows.get(entry_id)?;
+        let entry_rows = rows.get(&entry.id)?;
         let rows_total = u32::from(entry_rows.iter().copied().sum::<u16>());
         if rows_total == 0 || rows_total > wrapped_count {
             return None;
         }
         let session_id = self.state.active_session().session_id().clone();
+        let entry_id = &entry.id;
         let mut slots = Vec::with_capacity(entry_rows.len());
         let mut cursor = wrapped_count - rows_total;
         for (i, &row_count) in entry_rows.iter().enumerate() {
@@ -1673,7 +1804,7 @@ impl<'a> HistoryRender<'a> {
             });
             cursor += u32::from(row_count);
         }
-        (!slots.is_empty()).then_some(slots)
+        (!slots.is_empty()).then_some((vi_idx, slots))
     }
 
     // -----------------------------------------------------------------------

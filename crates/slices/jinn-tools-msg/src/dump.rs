@@ -409,7 +409,7 @@ mod tests {
         let mut result = text_result("see attached");
         result.attachments = vec![jinn_core_types::attachment::Attachment::Image {
             media_type: "image/png".to_owned(),
-            data: b"png-bytes".to_vec(),
+            data: jinn_core_types::attachment::ImageBytes::new(b"png-bytes".to_vec()),
         }];
 
         // When applying the dump.

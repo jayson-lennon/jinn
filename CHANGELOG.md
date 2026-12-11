@@ -8,6 +8,7 @@
 - Endpoint configuration is now keyed by model (switching endpoints on one model no longer impacts other models that hapen to have the same endpoint).
 - The shipped `load-jinn-usage.luau` hook only loads `jinn-usage` once.
 - Read-only sessions now always land in normal mode and no longer allow entering insert mode.
+- Images in sessions are now loaded on-demand. Fixes lag in image heavy sessions and reduced memory usage.
 
 ## 2026-12-08 v1.43.0
 
