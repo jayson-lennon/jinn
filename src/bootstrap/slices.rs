@@ -146,6 +146,11 @@ async fn activate_independent_slices(ctx: &mut Ctx<'_>) -> Result<(), ActivateEr
     jinn_citations::activate(&mut ctx.host(), services_snapshot.clone());
     jinn_skills::activate(&mut ctx.host());
     jinn_project::activate(&mut ctx.host());
+    // The profile picker reads `jinn.toml` and the active session at open
+    // and at each keypress; it owns no actor and subscribes to nothing, so
+    // its position carries no ordering constraint. It publishes the model,
+    // template, and MCP commands the slices below already handle.
+    jinn_profiles::activate(&mut ctx.host());
     // The model-market popup resolves both of its cells from the catalog
     // (registered in Block 0), so nothing here reads what it provides —
     // an independent. Its two actors spawn here too (they read nothing

@@ -159,9 +159,9 @@ sidebar's task-list section), which replaces the main column content.
 ## Pickers
 
 The `<leader>s` family opens centered filtered lists: models, sessions,
-personas, tools, skills, MCP servers, themes, reasoning effort, decision
-models, endpoints, projects, lifecycles, bots, workflows, applets, the
-OpenRouter model market, stream rules. One popup each; keys and the full table live in
+personas, session profiles, tools, skills, MCP servers, themes, reasoning
+effort, decision models, endpoints, projects, lifecycles, bots, workflows,
+applets, the OpenRouter model market, stream rules. One popup each; keys and the full table live in
 `pickers-and-search.md`. Picker footers show a context-cost figure where it
 applies.
 
@@ -185,7 +185,7 @@ fixed column drawn here, and the `#` button goes away.
 ┌──────────────┬──────────────────────────────────────────────┐
 │Sessions│Libra│ ☰ Session title        [provider/model]      │ ← title bar
 │ ▎Session A   ├──────────────────────────────────────────────┤
-│  Session B ● │ coding-assistant                   12.3k/??? │ ← status bar
+│  Session B ● │ coding-assistant · review   12.3k/???        │ ← status bar
 │        ⋮     ├──────────────────────────────────────────────┤
 │              │  Transcript                                  │
 │        ⋮     │  (scrolling conversation)              [⇱]   │ ← jump to start (top-right, when off the top)
@@ -216,7 +216,7 @@ fixed column drawn here, and the `#` button goes away.
 | `●` after a session title | That session's turn is running. | `webui.md` |
 | The session title | Click to rename in place: `Enter` commits, `Esc` cancels. | `webui.md` |
 | `[provider/model]` | The model chip. Opens a two-row chooser: **OpenRouter Model Market** (the catalog's prices and scores as a phone-first table) or **Provider Model Picker** (whose **Refresh models** button asks the registry to rediscover). | `webui.md` |
-| The persona name / `12.3k/???` | The status bar, under the title bar. Left: the session's persona — click it to open the persona picker. Right: the context usage figure, the same one the TUI status bar shows (`used%/max` or `used/???` when the model's window is unknown) — click it to open the session dash. | `webui.md` |
+| The persona name / `· review` / `12.3k/???` | The status bar, under the title bar. Left: the session's persona — click it to open the persona picker — and, right of a `·`, the profile the session was last loaded from, shown only once one has — click it to open the profile picker. Right: the context usage figure, the same one the TUI status bar shows (`used%/max` or `used/???` when the model's window is unknown) — click it to open the session dash. | `webui.md` |
 | The card under `12.3k/???` | The **session dash**: the session's statistics (model, context, tokens, cost, turns, working time, cache, directory), its enabled MCP servers, its task list, and its pinned entries — every figure the TUI's own. Click the MCP section to open the picker; click a pin to jump the transcript to it. `Esc` or a click outside closes it. | `webui.md` |
 | `[chip: … ✕]` | A pending image, one per chip, above the composer. Arrives from a paste, the `+`, or an `https://` image URL already sent. `✕` removes it. | `webui.md` |
 | `[img]` on a user message | An image the message carried. | `webui.md` |
@@ -233,7 +233,7 @@ fixed column drawn here, and the `#` button goes away.
 | `[+]` | Attach an image. Opens the file picker. | `webui.md` |
 | `[Q]` / `[Cancel]` (while busy) | Queue the message until the turn settles / stop the turn. | `webui.md` |
 | `[Send]` (while idle) | Send the message. | `webui.md` |
-| `☰` | The menu button. Opens a full-height slide-in panel over a scrim. It holds **New session**, **Applets**, **Sessions**, the **Light | Dark | System** color mode group, and **Notifications**, and **Archive session**, **teardown + archive**, **Reset context**, **Copy session id**, **Skills**, **Persona**, **Tools**, **MCP servers**, and **Full screen transcript** while a session is active — **Archive session** archives the session in view, **teardown + archive** runs its teardown then archives it, **Reset context** force-excludes every non-pinned entry of it, and each picker opens its modal. A scrim click, `Esc`, or picking an item closes it. | `webui.md` |
+| `☰` | The menu button. Opens a full-height slide-in panel over a scrim. It holds **New session**, **Applets**, **Sessions**, the **Light | Dark | System** color mode group, and **Notifications**, and **Archive session**, **teardown + archive**, **Reset context**, **Copy session id**, **Skills**, **Persona**, **Session profile**, **Tools**, **MCP servers**, and **Full screen transcript** while a session is active — **Archive session** archives the session in view, **teardown + archive** runs its teardown then archives it, **Reset context** force-excludes every non-pinned entry of it, and each picker opens its modal. A scrim click, `Esc`, or picking an item closes it. | `webui.md` |
 | **Notifications** (menu) | Asks notification permission on click, and its label names the state: **Enable notifications**, **Notifications: on**, **blocked by the browser**, **unavailable on http** (a non-loopback `http://` page), **unavailable on this server**, or **install the app to enable** (iOS in a Safari tab). Once on, a turn that ends while no page is visible raises a banner naming the session; tapping it activates that session. | `webui.md` |
 | **Archive session** (menu) | Archives the session in view. Its row leaves the rail and the page moves to another session; a session running a turn is refused with a toast. | `webui.md` |
 | **teardown + archive** (menu, or a row's `⋮`) | Runs the session's teardown lifecycle and then archives it — the terminal's `x`; a session with nothing to tear down is archived at once. Not confirmed on either door. The row leaves the rail and the page moves as for **Archive session**; a session running a turn is refused with the same toast. | `webui.md` |
@@ -280,9 +280,11 @@ fixed column drawn here, and the `#` button goes away.
 | The web UI's model market (PROJ · IN/M · OUT/M · CACH/M · ECI · VALS table, mix/⟳, detail page with endpoints and ⧉ popout) | Behind the model chip's chooser — [Web UI layout](#web-ui-layout) |
 | Three breathing dots on the web UI | Its busy mark — a session row's turn or teardown running, a page loading, older entries loading, a full output loading, the reconnect overlay |
 | The `Notifications` menu item, a **jinn** banner, or a phone that misses a banner | Web UI `☰` menu → **Notifications** |
+| Saving, loading, or deleting a session profile | TUI: the session-profile picker, `<leader>sP`. Web UI: the `☰` menu's **Session profile** item, or the profile name in the status bar |
 | Using jinn on a phone, or away from the terminal | The web UI page — open it at an address the device can reach, reply in its composer, install it with **Add to Home Screen**. `webui.md` → Open it |
 | The web UI page's title (click to rename) | Web UI title bar |
 | The web UI page's persona name | Web UI status bar, under the title bar — click it for the persona picker |
+| The web UI page's profile name (`· review`) | Web UI status bar, right of the persona, once a profile has been loaded — click it for the profile picker |
 | The web UI page's context usage figure (`12.3k/???`) | Web UI status bar, under the title bar — click it for the session dash |
 | The web UI page's session dash (statistics, MCP servers, pins, tasks) | Web UI, the card under the status bar's context figure |
 | The web UI page's task list, pinned entries, or MCP server status | Web UI session dash (the TUI keeps them in its sidebar) |

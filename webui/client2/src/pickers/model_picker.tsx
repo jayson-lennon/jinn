@@ -28,7 +28,15 @@ export const FILTER_DEBOUNCE_MS = 150;
  *  answer (to text the user has typed past) can be recognised and dropped. */
 export function useFilter(
   store: ClientStore,
-  key: 'pickerFilter' | 'modelFilter' | 'skillFilter' | 'toolFilter' | 'mcpFilter' | 'personaFilter' | 'appletFilter',
+  key:
+    | 'pickerFilter'
+    | 'modelFilter'
+    | 'skillFilter'
+    | 'toolFilter'
+    | 'mcpFilter'
+    | 'personaFilter'
+    | 'profileFilter'
+    | 'appletFilter',
   send: Send,
   request: (filter: string) => ClientMsg,
 ): (value: string) => void {

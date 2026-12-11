@@ -1,0 +1,43 @@
+[package]
+name = "jinn-profiles"
+version.workspace = true
+edition.workspace = true
+description = "The session-profiles slice: saves a session's configuration to jinn.toml and loads a saved profile onto the active session, from the <leader>sP picker."
+
+[dependencies]
+# The slice is kernel-free in production: it reaches the state through
+# jinn-app-state and never through the kernel (the persona-slice precedent).
+jinn-app-state = { workspace = true }
+jinn-config = { workspace = true }
+jinn-core-types = { workspace = true }
+jinn-mcp-msg = { workspace = true }
+jinn-persona-msg = { workspace = true }
+jinn-preferences-config = { workspace = true }
+jinn-profiles-msg = { workspace = true }
+jinn-provider-selection-msg = { workspace = true }
+jinn-session-msg = { workspace = true }
+jinn-session-state = { workspace = true }
+jinn-session-store-msg = { workspace = true }
+jinn-slices = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
+jinn-theme = { workspace = true }
+jinn-tools-msg = { workspace = true }
+jinn-picker = { workspace = true }
+jinn-selection-widget = { workspace = true }
+ratatui = { workspace = true }
+serde_json = { workspace = true }
+toml_edit = { workspace = true }
+tracing = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+jinn-cell-catalog = { workspace = true }
+jinn-kernel = { workspace = true }
+jinn-skills-msg = { workspace = true }
+jinn-testutil = { workspace = true }
+tokio = { workspace = true }
+trouper = { workspace = true }
+
+[lints]
+workspace = true

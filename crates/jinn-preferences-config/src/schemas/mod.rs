@@ -62,6 +62,7 @@ pub mod legacy_command_policy;
 pub mod maintenance;
 pub mod mcp;
 pub mod minimap;
+pub mod profile;
 pub mod project;
 pub mod provider;
 pub mod provider_error_watchdog;
@@ -105,6 +106,7 @@ pub use mcp::{
     expand_mcp_headers, referenced_header_variables,
 };
 pub use minimap::MinimapConfig;
+pub use profile::ProfileEntryConfig;
 pub use project::ProjectConfig;
 pub use provider::WebSearchConfig;
 pub use provider_error_watchdog::ProviderErrorWatchdogConfig;

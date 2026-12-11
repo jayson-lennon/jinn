@@ -105,6 +105,7 @@ Misc:
 | `<leader>sd` | Decision-model picker (`<enter>` session, `<c-enter>` seed+session; `<c-r>` refreshes in place) |
 | `<leader>sE` | OpenRouter endpoint picker (`<enter>` session, `<c-enter>` seed+session) |
 | `<leader>sp` | Project picker                   |
+| `<leader>sP` | Session-profile picker (`<enter>` loads, `<c-s>` saves this session, `<c-d>` deletes) |
 | `<leader>sl` | Session lifecycle recipe picker  |
 | `<leader>sb` | Saved-bots picker                |
 | `<leader>sw` | Workflow picker                  |

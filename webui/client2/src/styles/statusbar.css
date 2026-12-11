@@ -1,5 +1,5 @@
-/* ---- status bar: the persona, the context figure ---- */
-/* Both are clickable text, and clickable text on this page is accent-
+/* ---- status bar: the persona, the profile, the context figure ---- */
+/* The names are clickable text, and clickable text on this page is accent-
    coloured — the transcript's links already say so. The pointer cursor
    and the hover fill below are the only other signals, and neither
    exists on a phone, where the web UI is mostly used. */
@@ -12,8 +12,33 @@
   border-bottom: 1px solid var(--border);
   color: var(--fg-dim);
   font-size: 13px;
+  /* One row, always: the names are cut to fit rather than wrapped, and
+     nothing in the bar may grow the row. */
+  min-width: 0;
+  white-space: nowrap;
+}
+/* The two names, sharing the left side. It takes what the figure leaves
+   and no more, so a long name is cut here instead of pushing the figure
+   off-screen; inside it, each name takes a fair share of what there is. */
+.status-names {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.status-sep {
+  flex: none;
+  color: var(--fg-faint);
 }
 .status-persona {
+  /* Shrinks and is cut like the profile name, so the two share the row's
+     shortfall between them rather than one giving all of it. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   background: transparent;
   color: var(--accent);
   border: 0;
@@ -33,8 +58,34 @@
 .status-persona:focus-visible {
   outline: 1px solid var(--accent);
 }
-/* The figure opens the dash, so it takes the persona button's treatment. */
+/* The profile name takes the persona button's treatment, and gives way
+   first when the row is short: both names shrink, and the figure keeps
+   its whole width. */
+.status-profile {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  padding: 10px 6px;
+  margin: -8px -6px -8px 0;
+  border-radius: var(--radius);
+  font: inherit;
+  cursor: pointer;
+}
+.status-profile:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.status-profile:focus-visible {
+  outline: 1px solid var(--accent);
+}
+/* The figure opens the dash, so it takes the persona button's treatment.
+   It never shrinks: it is the one thing in the bar that is always whole. */
 .status-context {
+  flex: none;
   white-space: nowrap;
   background: transparent;
   color: var(--accent);

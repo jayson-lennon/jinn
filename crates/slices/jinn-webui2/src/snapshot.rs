@@ -96,6 +96,7 @@ pub fn snapshot(
                 title: String::new(),
                 persona: String::new(),
                 context_label: String::new(),
+                profile_name: String::new(),
                 revision,
                 theme,
                 prompt_templates: Vec::new(),
@@ -126,6 +127,8 @@ pub fn snapshot(
         model_label: active.model_display().unwrap_or_default().to_owned(),
         title: active.title().unwrap_or(UNTITLED).to_owned(),
         persona: active.persona_name().to_owned(),
+        // The profile the session was last loaded from, empty when none.
+        profile_name: active.profile_name().unwrap_or_default().to_owned(),
         // Filled by the handle when the frame is sent: the figure needs the
         // model cache, which this read of the state does not hold.
         context_label: String::new(),

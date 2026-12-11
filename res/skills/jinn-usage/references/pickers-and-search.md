@@ -19,6 +19,7 @@ also listed under the `<leader>s` group in the which-key popup (`?`).
 | `<leader>sd` | Decision model   | The decision model `jinn.llm.decide` uses when a call names none |
 | `<leader>sE` | Endpoint         | OpenRouter routing: the session's route and the model's seed |
 | `<leader>sp` | Project          | Curated project dirs for quick session creation       |
+| `<leader>sP` | Session profile  | Saved session configurations, loadable onto this session |
 | `<leader>sl` | Lifecycle        | Lifecycle recipes for new sessions                    |
 | `<leader>sb` | Bot              | Saved bots from `jinn.toml` (`[[bot.entry]]`)         |
 | `<leader>sw` | Workflow         | Discovered workflows; enter loads one into the current session, ctrl+enter starts a new session |
@@ -39,7 +40,7 @@ Shared controls:
 | `<enter>`                            | Confirm                                                      |
 | `<esc>`                              | Close                                                        |
 | `<c-c>`                              | Clear the filter, or close when it is empty                  |
-| `<c-n>`                              | New session from here (Session, Persona, Tool, Skill, Endpoint, Theme, Reasoning, Lifecycle, Project, and Task-list pickers)   |
+| `<c-n>`                              | New session from here (Session, Persona, Tool, Skill, Endpoint, Theme, Reasoning, Lifecycle, Project, Session-profile, and Task-list pickers)   |
 
 Each picker shows its extra keys in its own which-key overlay. The
 highlights:
@@ -49,6 +50,20 @@ highlights:
   switches this session; `<c-enter>` also seeds the model for new sessions.
 - **Persona**: `<enter>` sets this session's persona; `<c-enter>` also seeds
   it for new sessions.
+- **Session profile** (`<leader>sP`): lists the profiles saved in `jinn.toml`
+  under `[[profile.entry]]`. `<enter>` loads the highlighted one onto this
+  session and closes the picker; `<c-s>` opens a one-line popup where you
+  name the profile, and `<enter>` saves this session's current model, endpoint
+  route, persona, system template, reasoning effort, and enabled tools,
+  skills, and MCP servers under that name. `<c-d>` deletes the highlighted
+  profile with no confirmation, and saving over an existing name replaces
+  it. A profile carries its model, persona, system template, tools, skills,
+  and MCP servers, and a load applies each exactly as saved, so one saved
+  with no MCP servers turns the session's servers off. Tools and skills
+  are saved as allow lists of exactly what the session had enabled, so a
+  tool or skill you add later stays out of a profile-loaded session until
+  you re-save. A hand-written profile with no endpoint or reasoning effort
+  leaves the session's own in place.
 - **Reasoning effort**: `<enter>` sets this session's effort; `<c-enter>`
   also seeds it for new sessions.
 - **Decision model**: lists every decision model the cache knows, filtered
@@ -99,6 +114,11 @@ highlights:
   at once. Its **Applets** item opens the saved
   applets. The persona list is also reached by clicking the persona name in
   the status bar, and the MCP list by clicking the dash's MCP section.
+  Its **Session profile** item opens the same saved profiles as the TUI's
+  `<leader>sP`: a row click loads, the `×` at a row's end deletes, and
+  the `+` beside the filter box saves this session under a name. The profile list is also
+  reached by clicking the profile name the status bar shows once a
+  profile has been loaded.
   The markdown preview, the inspector panes, and the context-cost footer
   are the TUI's. Each modal: `webui.md` → [Pickers](webui.md#pickers).
 

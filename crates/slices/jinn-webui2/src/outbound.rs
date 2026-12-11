@@ -144,9 +144,10 @@ pub struct OutboundHandle {
     /// The queue depth each session's pages were last told, so the tick
     /// pushes a frame only when the depth has actually changed.
     told_queue_lens: Arc<Mutex<std::collections::HashMap<SessionId, usize>>>,
-    /// The persona and context figure each session's pages were last told,
-    /// so the tick pushes a frame only when either has actually changed.
-    told_status: Arc<Mutex<HashMap<SessionId, (String, String)>>>,
+    /// The persona, context figure, and profile name each session's pages
+    /// were last told, so the tick pushes a frame only when one has
+    /// actually changed.
+    told_status: Arc<Mutex<HashMap<SessionId, handlers::StatusFacts>>>,
     /// The title each session's pages were last told, so the tick pushes a
     /// `Title` frame only when a loaded session's title has actually changed.
     told_titles: Arc<Mutex<HashMap<SessionId, String>>>,

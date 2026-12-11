@@ -34,15 +34,15 @@ An entry states how the application works _now_, as it reads right after the imp
 
 If one grep or one file read gets the fact, it does not belong here. An entry earns its line when the behavior takes three hops to find: sent in one module, received in a second, side effect in a third.
 
-- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Luau `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
-- ❌ `- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: …` — `grep endpoint` in the remote slice finds it in one read.
+- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID`to the subprocess, and Luau`http`stamps`X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
+- ❌ `- (remote) `POST /run`returns 400 for unknown model`endpoint`, naming the tag and known model endpoints. BECAUSE: …` — `grep endpoint` in the remote slice finds it in one read.
 - ❌ `- (dictation) The volume meter owns the minimap column from the streaming-indicator row to the terminal bottom: idle it paints dotted cells in the inactive border color with a constant hotkey-accent… BECAUSE: …` — the paint loop in prose; one read of the widget.
 
 ### One line, one fact — **THE FACT IS AT MOST 20 WORDS AND THE BECAUSE IS AT MOST 20 WORDS**
 
 A word is a whitespace-separated token. A line that needs "and", "while", or "which" to carry a second fact is two entries: write both. A fact that does not fit in 20 words is more than one fact.
 
-- ✅ `- (remote) A `POST /run` request requires `prompt` and `model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.`
+- ✅ `- (remote) A `POST /run`request requires`prompt`and`model` and inherits nothing else. BECAUSE: a caller-built provider call omits unrequested instance defaults, session settings, and harness chrome.`
 - ❌ `- (session) Archiving the last active session creates a new one; archiving an empty session removes and archives it; archiving the active session makes the row the sidebar cursor lands on the active session. BECAUSE: …` — three rules in one line.
 
 ### No packing tricks
@@ -50,7 +50,7 @@ A word is a whitespace-separated token. A line that needs "and", "while", or "wh
 A semicolon, an em dash, a parenthetical, or a comma-separated list inside a fact is a second fact in disguise. Each becomes its own line.
 
 - ✅ `- (compaction) The system prompt carries no compaction instructions. BECAUSE: The fold-kept message's persona `<compaction>` block carries per-fold, persona-neutral guidance as the only recap source.`
-- ❌ `- (context) jinn has no memory subsystem by decision: durable cross-session facts are carried by AGENTS.md/CLAUDE.md files, personas, and skills; cross-session recall is via `session_search` and `session_fetch`. BECAUSE: …` — a list and a semicolon carrying four facts.
+- ❌ `- (context) jinn has no memory subsystem by decision: durable cross-session facts are carried by AGENTS.md/CLAUDE.md files, personas, and skills; cross-session recall is via `session_search`and`session_fetch`. BECAUSE: …` — a list and a semicolon carrying four facts.
 
 ### One tag
 
@@ -63,7 +63,7 @@ Each line begins with exactly one lowercase subsystem tag, and the tag is the li
 
 The entry is `<fact>. BECAUSE: <why>.` The because is the reason the fact holds, from the dialogue that settled it. It is never history and never a restatement of the fact. A line written before this rule has no because and keeps none; never invent one for it.
 
-- ✅ `- (remote) The remote slice's `/send` is strictly delivery into a live session and refuses bot targets. BECAUSE: `/send` must not bypass tell_session's bot composition.`
+- ✅ `- (remote) The remote slice's `/send`is strictly delivery into a live session and refuses bot targets. BECAUSE:`/send` must not bypass tell_session's bot composition.`
 - ❌ `… BECAUSE: we originally used `/send` for bots and it caused composition bugs.` — history.
 - ❌ `- (webui2) Only the TUI sets a session's endpoint route, while the web pins the model's default.` — a line written today with no because.
 
@@ -78,6 +78,7 @@ A missing record, or an area with no line, means the list has nothing there yet.
 Entries are added or amended **only with human approval**, and a plan or contract that a human approved, and that lists them, is that approval. Write them when the work is done.
 
 ---
+
 - (context) Context assembly converts entries to messages, then a tripwire validator drops invalid tool loops with a warning.
 - (arch) All actors run on the trouper runtime.
 - (arch) Schema-id-tagged messages route through BusService on trouper topics without bridge relays.
@@ -962,8 +963,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (lifecycle) The lifecycle actor announces `SessionTeardownStarted` whenever a teardown-only, close, or tree command is spawned. BECAUSE: only the finish event is announced, so no observer can show teardown in progress.
 - (sidebar) A per-section navigate fn reports `SectionNavResult::Exhausted` at list edges without mutating its cursor.
 - (sidebar) `navigate_sidebar` in `sections/sidebar.rs` owns all section-crossing, walking `prev_section`/`next_section` past empty sections via `section_has_content`.
-- (arch) All application filesystem paths derive from AppPaths, whose default constructor alone reads dirs::* config and JINN_PATHS_ROOT env override at startup.
-- (arch) Non-configuration dirs::* readers are display-layer home lookups for path tilde compression, taking an injected home.
+- (arch) All application filesystem paths derive from AppPaths, whose default constructor alone reads dirs::\* config and JINN_PATHS_ROOT env override at startup.
+- (arch) Non-configuration dirs::\* readers are display-layer home lookups for path tilde compression, taking an injected home.
 - (windows) Shared helper strips Windows verbatim \?\ prefixes from canonicalized paths before storage, comparison, or display.
 - (windows) Shell resolution on Windows prefers Git Bash, never falls back to WSL `bash.exe` launcher, so jinn commands stay platform-native.
 - (shell) The `[shell]` section in `jinn.toml` configures the POSIX shell and PowerShell executable as absolute paths.
@@ -1656,6 +1657,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) A decision call made from a hook records its node like any other call. BECAUSE: the user requires that calls are logged.
 - (hooks) A `hold_ended` frame carrying a reason drops the page's placeholder and raises the reason. BECAUSE: an abort pushes an `Error` entry, which never supersedes a placeholder.
 - (hooks) A `user_prompt_submit` hook's stdin carries `enabled_skills`, the discovered skills the session's filter permits. BECAUSE: a hook loading a skill needs to know the session may load it, or the send aborts.
+- (profiles) A saved profile always stores a session's model, persona, system template, tool list, skill list, and MCP server list, each as an exact list including when empty. BECAUSE: the session always has them, so leaving one out would leak the loading session's own.
+- (profiles) Loading a profile applies a carried setting exactly as carried; an empty list leaves the session with none, and a setting a hand-written entry omits is left alone. BECAUSE: a profile is the session's whole configuration for the lists it stores, and clearing an omitted scalar could strand a session.
+- (profiles) A profile stores tools, skills, and MCP servers as what the session has enabled, whatever filter the session has, and names a server whether or not it started. BECAUSE: a later tool or skill must not leak into a profile-loaded session.
+- (profiles) Saving a profile takes the session's settings from memory and writes the entry beside the profiles the picker already loaded; `jinn.toml` is read to load, not to save. BECAUSE: the only list write replaces the whole list, so the picker's loaded list is what carries the other profiles through.
+- (profiles) Loading a profile switches model and template through their existing commands. BECAUSE: the direct write skips the endpoint re-validation and the self-edit revert those commands own.
+- (profiles) Opening the tool or skill picker and confirming rewrites an allow-mode filter as a deny list. BECAUSE: the pickers are blocklist editors by construction.
+- (pickers) The profile picker opens on `<leader>sP`; `<leader>sp` stays the project picker. BECAUSE: the lowercase key was bound to projects first.
 - (hooks) A `user_prompt_submit` hook's stdin carries `loaded_skills`, the pinned skills the session's filter still permits. BECAUSE: a hook cannot otherwise tell a loaded skill from one it should load again.
 - (hooks) `load_skills` skips a skill already pinned in the session and sends the message on. BECAUSE: a second pinned body per skill would repeat its call id and its content.
 - (hooks) A hook's `tools` lists the session's registered tools that pass the provider and bot gates. BECAUSE: one list with the prompt keeps a hook from naming a tool the session cannot call.
@@ -1674,3 +1682,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) A terminal resize or row-limit change re-decodes on-screen images at the new box. BECAUSE: a copy shrunk for a small box stretches soft in a larger one.
 - (ui) Image memory is bounded by a byte budget. BECAUSE: a count limit says nothing about bytes.
 - (ui) With graphics off or unavailable, no image is decoded. BECAUSE: the placeholder needs no pixels.
+- (profiles) A session records the name of the last profile loaded onto it, persisted with the session, and keeps it until another profile is loaded. BECAUSE: the label is "last profile loaded", so a hand change must not clear it.
+- (webui2) The web UI's profile picker opens from the ☰ menu's session group and from the clickable profile name in the status bar. BECAUSE: the user wanted the name always visible, as the persona is.
+- (webui2) The web UI's status bar shows no profile name while the session has none recorded. BECAUSE: the user chose a bar identical to today's over a greyed "no profile".
+- (webui2) The web UI saves, loads, and deletes profiles through the profiles slice's own apply, capture, and store code. BECAUSE: a second copy of the rules in the web slice would drift from the TUI's.

@@ -35,6 +35,9 @@ mod workflow_source_persistence_tests;
 #[path = "lifecycle_source_persistence_tests.rs"]
 mod lifecycle_source_persistence_tests;
 #[cfg(test)]
+#[path = "profile_name_persistence_tests.rs"]
+mod profile_name_persistence_tests;
+#[cfg(test)]
 mod working_time_persistence_tests;
 
 pub use assembly_projection::AssemblySessionProjection;

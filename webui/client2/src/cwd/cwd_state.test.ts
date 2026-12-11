@@ -31,6 +31,7 @@ function sessionMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
     title: 'Title',
     persona: 'persona',
     context_label: '',
+    profile_name: '',
     revision: 1,
     theme: 'dark',
     prompt_templates: [],

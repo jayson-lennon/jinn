@@ -3489,6 +3489,7 @@ dependencies = [
  "jinn-picker",
  "jinn-preferences",
  "jinn-preferences-config",
+ "jinn-profiles",
  "jinn-project",
  "jinn-project-msg",
  "jinn-provider",
@@ -3837,6 +3838,7 @@ dependencies = [
  "jinn-model-market-msg",
  "jinn-persona-msg",
  "jinn-preferences-msg",
+ "jinn-profiles-msg",
  "jinn-project-msg",
  "jinn-provider-selection-msg",
  "jinn-quake-bar-msg",
@@ -4985,6 +4987,64 @@ name = "jinn-preferences-msg"
 version = "1.43.0"
 dependencies = [
  "jinn-slices",
+]
+
+[[package]]
+name = "jinn-profiles"
+version = "1.43.0"
+dependencies = [
+ "jinn-app-state",
+ "jinn-cell-catalog",
+ "jinn-config",
+ "jinn-core-types",
+ "jinn-kernel",
+ "jinn-mcp-msg",
+ "jinn-persona-msg",
+ "jinn-picker",
+ "jinn-preferences-config",
+ "jinn-profiles-msg",
+ "jinn-provider-selection-msg",
+ "jinn-selection-widget",
+ "jinn-session-msg",
+ "jinn-session-state",
+ "jinn-session-store-msg",
+ "jinn-skills-msg",
+ "jinn-slices",
+ "jinn-system-templates-msg",
+ "jinn-testutil",
+ "jinn-theme",
+ "jinn-tools-msg",
+ "ratatui",
+ "rstest",
+ "serde_json",
+ "tokio",
+ "toml_edit 0.22.27",
+ "tracing",
+ "trouper",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "jinn-profiles-msg"
+version = "1.43.0"
+dependencies = [
+ "jinn-config",
+ "jinn-core-types",
+ "jinn-mcp-msg",
+ "jinn-persona-msg",
+ "jinn-picker",
+ "jinn-preferences-config",
+ "jinn-provider-selection-msg",
+ "jinn-selection-widget",
+ "jinn-session-msg",
+ "jinn-session-state",
+ "jinn-slices",
+ "jinn-system-templates-msg",
+ "jinn-theme",
+ "ratatui",
+ "rstest",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -6312,6 +6372,7 @@ dependencies = [
  "jinn-persona-msg",
  "jinn-picker",
  "jinn-preferences-config",
+ "jinn-profiles-msg",
  "jinn-provider-config",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",

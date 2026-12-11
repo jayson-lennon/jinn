@@ -1222,9 +1222,24 @@ fn serving_from_cell(handle: &super::OutboundHandle) -> (bool, String) {
         })
 }
 
-/// The status-bar facts for the active session: its persona and the context
-/// figure, as the terminal's own shared function formats it.
-pub(crate) fn status_facts(handle: &super::OutboundHandle) -> Option<(SessionId, String, String)> {
+/// What the status bar shows for one session: the persona, the context
+/// figure, and the profile name.
+///
+/// Compared whole, so a change to any one of the three is one push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatusFacts {
+    /// The persona the session is running.
+    pub persona: String,
+    /// The context usage figure, as the terminal's own shared function
+    /// formats it.
+    pub label: String,
+    /// The name of the profile the session was last loaded from. Empty
+    /// when the session names none.
+    pub profile_name: String,
+}
+
+/// The status-bar facts for the active session.
+pub(crate) fn status_facts(handle: &super::OutboundHandle) -> Option<(SessionId, StatusFacts)> {
     // State guard first, then the provider cell — the order every other
     // path takes them in. Both drop before this returns.
     let guard = handle.state().read();
@@ -1234,8 +1249,11 @@ pub(crate) fn status_facts(handle: &super::OutboundHandle) -> Option<(SessionId,
     let figure = jinn_status_bar_msg::context_figure(session, model_cache.as_ref());
     Some((
         session_id,
-        session.persona_name().to_owned(),
-        jinn_status_bar_msg::format_context_figure(&figure),
+        StatusFacts {
+            persona: session.persona_name().to_owned(),
+            label: jinn_status_bar_msg::format_context_figure(&figure),
+            profile_name: session.profile_name().unwrap_or_default().to_owned(),
+        },
     ))
 }
 
@@ -1253,18 +1271,23 @@ pub(crate) fn with_status_figure(
     handle: &super::OutboundHandle,
     body: &mut jinn_webui2_msg::SessionMetaBody,
 ) {
-    let Some((session_id, _persona, label)) = status_facts(handle) else {
+    let Some((session_id, facts)) = status_facts(handle) else {
         return;
     };
+    let label = facts.label.clone();
     // Only the snapshot's own session: a switch may have moved the active
     // session on between the body's build and this read.
     if body.session_id.as_ref() != Some(&session_id) {
         return;
     }
-    handle
-        .told_status
-        .lock()
-        .insert(session_id.clone(), (body.persona.clone(), label.clone()));
+    handle.told_status.lock().insert(
+        session_id.clone(),
+        StatusFacts {
+            persona: body.persona.clone(),
+            label: label.clone(),
+            profile_name: body.profile_name.clone(),
+        },
+    );
     // The header carries the title too, so the page is told it here: seed
     // the tick's baseline with it, and a title that changes between this
     // snapshot and the first tick is pushed rather than swallowed.
@@ -1280,10 +1303,9 @@ pub(crate) fn with_status_figure(
 /// way the queue depth does: the tick is silent until something has actually
 /// changed. An idle connection therefore never receives this frame.
 pub(crate) fn push_status(handle: &super::OutboundHandle) {
-    let Some((session_id, persona, label)) = status_facts(handle) else {
+    let Some((session_id, status)) = status_facts(handle) else {
         return;
     };
-    let status = (persona, label);
     let mut told = handle.told_status.lock();
     match told.get(&session_id) {
         Some(known) if *known == status => return,
@@ -1298,8 +1320,9 @@ pub(crate) fn push_status(handle: &super::OutboundHandle) {
     handle.broadcast(&jinn_webui2_msg::ServerMsg::ContextUsage(
         jinn_webui2_msg::ContextUsageBody {
             session_id,
-            persona: status.0,
-            label: status.1,
+            persona: status.persona.clone(),
+            label: status.label.clone(),
+            profile_name: status.profile_name.clone(),
         },
     ));
 }

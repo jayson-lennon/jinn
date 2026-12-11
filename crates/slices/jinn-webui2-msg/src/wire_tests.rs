@@ -30,7 +30,9 @@ use crate::payload::{
     TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody, TranscriptTailBody,
     TreeStatsBody,
 };
-use crate::{ClientMsg, ServerMsg, WEBUI2_PROTOCOL_VERSION, wire_entry};
+use crate::{
+    ClientMsg, ProfileRowBody, ProfileRowsBody, ServerMsg, WEBUI2_PROTOCOL_VERSION, wire_entry,
+};
 use jinn_tools_msg::TaskStatus;
 
 fn roundtrip(msg: &ClientMsg) -> ClientMsg {
@@ -162,6 +164,15 @@ fn persona_row(name: &str) -> PersonaRowBody {
         is_active: true,
         name_runs: matched_name_runs(name),
         description_runs: plain_runs("does a thing"),
+    }
+}
+
+/// Builds one profile row: the name split into matched and plain runs.
+fn profile_row(name: &str, is_active: bool) -> ProfileRowBody {
+    ProfileRowBody {
+        name: name.to_owned(),
+        is_active,
+        name_runs: matched_name_runs(name),
     }
 }
 
@@ -598,6 +609,7 @@ fn server_session_meta_round_trips() {
         title: "title".to_owned(),
         persona: "coding-assistant".to_owned(),
         context_label: "12.0%/200k".to_owned(),
+        profile_name: "review".to_owned(),
         revision: 7,
         theme: "dark".to_owned(),
         prompt_templates: Vec::new(),
@@ -648,6 +660,7 @@ fn server_session_meta_without_active_session_round_trips() {
         title: String::new(),
         persona: String::new(),
         context_label: String::new(),
+        profile_name: "review".to_owned(),
         revision: 0,
         theme: String::new(),
         prompt_templates: Vec::new(),
@@ -926,13 +939,14 @@ fn server_context_usage_round_trips_with_its_fields_flattened() {
         session_id: SessionId::new(),
         persona: "reviewer".to_owned(),
         label: "50.0%/200k".to_owned(),
+        profile_name: "review".to_owned(),
     });
 
     // When it is serialized and read back.
     let json = serde_json::to_value(&msg).expect("context usage serializes");
     let back = roundtrip_server(&msg);
 
-    // Then the frame is the tag with its three fields beside it, and the
+    // Then the frame is the tag with its four fields beside it, and the
     // figure is the server's own string — nothing for the page to derive.
     assert_eq!(
         json,
@@ -941,6 +955,7 @@ fn server_context_usage_round_trips_with_its_fields_flattened() {
             "session_id": json_of(&back)["session_id"],
             "persona": "reviewer",
             "label": "50.0%/200k",
+            "profile_name": "review",
         })
     );
     assert_eq!(json_of(&back), json_of(&msg));
@@ -1111,6 +1126,7 @@ fn session_meta_carries_prompt_templates() {
         theme: String::new(),
         persona: String::new(),
         context_label: String::new(),
+        profile_name: "review".to_owned(),
         prompt_templates: vec![PromptTemplateBody {
             name: "plan".to_owned(),
             description: "Discuss and plan software implementation.".to_owned(),
@@ -1274,6 +1290,72 @@ fn server_persona_rows_round_trips() {
 
 #[rstest]
 #[test]
+fn server_profile_rows_round_trips() {
+    // Given the profile picker's rows answering a filter: one active, one not.
+    let msg = ServerMsg::ProfileRows(ProfileRowsBody {
+        filter: "re".to_owned(),
+        rows: vec![profile_row("review", true), profile_row("refactor", false)],
+    });
+
+    // When it round-trips.
+    let back = roundtrip_server(&msg);
+
+    // Then it is unchanged.
+    assert_eq!(json_of(&back), json_of(&msg));
+}
+
+#[rstest]
+#[test]
+fn server_profile_rows_carry_no_session() {
+    // Given the profile picker's rows.
+    let msg = ServerMsg::ProfileRows(ProfileRowsBody {
+        filter: String::new(),
+        rows: vec![profile_row("review", false)],
+    });
+
+    // When serialized.
+    let json = json_of(&msg);
+
+    // Then the frame names no session: saved profiles are the instance's,
+    // not one session's.
+    assert_eq!(json.get("session_id"), None);
+}
+
+#[rstest]
+#[test]
+fn client_profile_messages_round_trip() {
+    // Given each of the picker's four requests.
+    let messages = [
+        ClientMsg::ProfileRows {
+            filter: "re".to_owned(),
+        },
+        ClientMsg::LoadProfile {
+            name: "review".to_owned(),
+        },
+        ClientMsg::SaveProfile {
+            name: "review".to_owned(),
+        },
+        ClientMsg::DeleteProfile {
+            name: "review".to_owned(),
+        },
+    ];
+
+    // When each round-trips.
+    // Then each is unchanged, under its own wire name.
+    let names = [
+        "profile_rows",
+        "load_profile",
+        "save_profile",
+        "delete_profile",
+    ];
+    for (message, name) in messages.iter().zip(names) {
+        assert_eq!(crate::client::tag_of(message), name);
+        assert_eq!(json_of_client(&roundtrip(message)), json_of_client(message));
+    }
+}
+
+#[rstest]
+#[test]
 fn client_applet_rows_round_trips() {
     // Given a rows ask under a filter.
     let msg = ClientMsg::AppletRows {
@@ -1403,6 +1485,7 @@ fn server_variant_carries_its_snake_case_tag() {
                 title: String::new(),
                 persona: String::new(),
                 context_label: String::new(),
+                profile_name: "review".to_owned(),
                 revision: 0,
                 theme: String::new(),
                 prompt_templates: Vec::new(),
@@ -1539,6 +1622,7 @@ fn server_variant_carries_its_snake_case_tag() {
                 session_id: session.clone(),
                 persona: String::new(),
                 label: String::new(),
+                profile_name: String::new(),
             }),
             "context_usage",
         ),
@@ -2469,6 +2553,7 @@ fn session_meta_carries_the_theme() {
         title: String::new(),
         persona: String::new(),
         context_label: String::new(),
+        profile_name: "review".to_owned(),
         revision: 0,
         theme: "dark".to_owned(),
         prompt_templates: Vec::new(),

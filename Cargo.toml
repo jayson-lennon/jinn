@@ -122,6 +122,7 @@ jinn-preferences-config = { workspace = true }
 jinn-config = { workspace = true }
 jinn-preferences = { workspace = true }
 jinn-project = { workspace = true }
+jinn-profiles = { workspace = true }
 jinn-model-market = { workspace = true }
 jinn-dashboard = { workspace = true }
 jinn-discord = { workspace = true }
@@ -265,6 +266,8 @@ jinn-provider-config = { path = "crates/jinn-provider-config" }
 jinn-preferences-config = { path = "crates/jinn-preferences-config" }
 jinn-preferences-msg = { path = "crates/slices/jinn-preferences-msg" }
 jinn-preferences = { path = "crates/slices/jinn-preferences" }
+jinn-profiles-msg = { path = "crates/slices/jinn-profiles-msg" }
+jinn-profiles = { path = "crates/slices/jinn-profiles" }
 jinn-project = { path = "crates/slices/jinn-project" }
 jinn-project-msg = { path = "crates/slices/jinn-project-msg" }
 jinn-model-market = { path = "crates/slices/jinn-model-market" }
