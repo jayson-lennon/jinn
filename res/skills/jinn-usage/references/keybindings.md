@@ -28,7 +28,7 @@ General / app:
 | ------------ | ------------------------------------ |
 | `q`, `<c-c>` | Quit jinn                            |
 | `?`          | Toggle the which-key popup           |
-| `i`, `<c-j>` | Enter input mode (compose a message) |
+| `i`, `<c-j>` | Enter input mode (compose a message); refused with a status-bar hint on a read-only session |
 | `<esc>`      | Cancel selection / dismiss prompts   |
 | `n`          | New session                          |
 | `<Tab>`      | Cycle tabs (Dashboard ↔ Normal)      |
@@ -180,7 +180,7 @@ Sessions. Common to every section:
 | Key       | Action                                                                   |
 | --------- | ------------------------------------------------------------------------ |
 | `<enter>` | Switch to the selected session                                           |
-| `i`       | Switch and enter input mode                                              |
+| `i`       | Switch and enter input mode; a read-only session opens in normal mode     |
 | `y`       | Yank (copy) the session's ID to the clipboard                            |
 | `r`       | Rename the session                                                       |
 | `a`       | Archive the session (press again to confirm)                             |
@@ -216,7 +216,7 @@ properties popup's and the pickers' own keys.
 | Key       | Action                                             |
 | --------- | --------------------------------------------------- |
 | `<enter>` | Switch to the highlighted bot                       |
-| `i`       | Switch to it and enter input mode                   |
+| `i`       | Switch to it and enter input mode; a read-only one opens in normal mode |
 | `y`       | Yank (copy) the bot's session ID to the clipboard   |
 | `G`       | Re-run the highlighted bot (cancels a busy turn)    |
 | `R`       | Reset the bot's context in place (any session)      |
@@ -237,7 +237,7 @@ in the main tree.
 | Key       | Action                                             |
 | --------- | --------------------------------------------------- |
 | `<enter>` | Load and switch to the member (unarchives it)       |
-| `i`       | Switch to the member and enter input mode           |
+| `i`       | Switch to the member and enter input mode; a read-only one opens in normal mode |
 | `y`       | Yank (copy) the member's session ID to the clipboard |
 | `G`       | Re-run the member bot (cancels a busy turn)         |
 | `R`       | Reset the member's context in place (any session)   |

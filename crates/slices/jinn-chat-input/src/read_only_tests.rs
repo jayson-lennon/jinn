@@ -1,6 +1,7 @@
 //! A read-only session — a decision record or a transcript snapshot — refuses
-//! a submit with a transient line, and the input draws as a record rather
-//! than a prompt.
+//! a submit with a transient line, refuses to enter insert mode with a status
+//! hint, takes nothing into its draft, and draws as a record rather than a
+//! prompt.
 
 #![allow(
     clippy::expect_used,
@@ -13,11 +14,14 @@ use jinn_core_types::chat_entry::ChatEntry;
 use jinn_kernel::AppState;
 use jinn_kernel::protocol::ChatEntryKind;
 use jinn_session_msg::SessionOrigin;
+use jinn_slices::FocusScope;
+use jinn_slices::route::ActionCtx;
+use jinn_status_bar_msg::{StatusBarState, status_bar_slot};
 
 /// The active session as a decision record: automated, its first entry a
 /// `decide` tool call.
 fn decision_record_state() -> AppState {
-    let mut state = AppState::default();
+    let mut state = AppState::default_with_scope_focus();
     state
         .active_session_mut()
         .set_origin(SessionOrigin::Automated);
@@ -30,7 +34,7 @@ fn decision_record_state() -> AppState {
 /// The active session as a transcript snapshot: a `SelfEdit` child of some
 /// live session, holding that session's history as it stood before a rewrite.
 fn snapshot_state() -> AppState {
-    let mut state = AppState::default();
+    let mut state = AppState::default_with_scope_focus();
     state
         .active_session_mut()
         .set_origin(SessionOrigin::SelfEdit);
@@ -214,4 +218,167 @@ fn the_input_of_a_snapshot_draws_read_only() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("read-only"), "buffer: {text}");
+}
+
+/// The active session as a `/run` node: automated, like a decision record,
+/// but its first tool call is something else, so it stays typeable.
+fn run_node_state() -> AppState {
+    let mut state = AppState::default_with_scope_focus();
+    state
+        .active_session_mut()
+        .set_origin(SessionOrigin::Automated);
+    state
+        .active_session_mut()
+        .push_entry(ChatEntry::tool_call("tc_1", "bash", "{}"));
+    state
+}
+
+/// A registry carrying the status-bar cell, which a route row resolves
+/// through the `ActionCtx` it is handed.
+type Registry = jinn_slices::Slices;
+
+/// Registers a status-bar cell on a fresh registry.
+fn registry_with_status_bar() -> Registry {
+    let slices = jinn_slices::Slices::new();
+    let _cell = slices.register(status_bar_slot(), StatusBarState::default());
+    slices
+}
+
+/// Dispatches the box's `enter-insert-mode` row — the one row `i` and
+/// `<c-j>` both bind — the way the kernel dispatches any route row.
+fn press_enter_insert(state: &mut AppState, slices: &Registry) -> jinn_slices::RouteResult {
+    let routes = jinn_slices::KeyRoutes::new();
+    crate::routes::attach_enter_insert_row(&routes);
+    routes
+        .action_for(
+            &jinn_slices::DynamicIntent::new(
+                jinn_chat_input_msg::chat_input_scope(),
+                "enter-insert-mode",
+                "type a message",
+            ),
+            ActionCtx {
+                state,
+                slices,
+                config: jinn_config::empty_config_layer(),
+                key_bytes: Vec::new(),
+            },
+        )
+        .unwrap_or_else(|| panic!("the box binds an enter-insert-mode row"))
+}
+
+/// The hint the status bar on `slices` is showing, if any.
+fn status_hint(slices: &Registry) -> Option<String> {
+    slices
+        .reader::<StatusBarState>(&status_bar_slot())?
+        .read()
+        .hint
+        .clone()
+}
+
+#[rstest::rstest]
+#[test]
+fn i_on_a_read_only_session_stays_in_normal_mode() {
+    // Given a decision record, viewed in normal mode.
+    let mut state = decision_record_state();
+    state.frontend.scope_swap_base(FocusScope::Normal);
+    let slices = registry_with_status_bar();
+
+    // When pressing the key that enters insert mode.
+    press_enter_insert(&mut state, &slices);
+
+    // Then the terminal is still in normal mode.
+    assert_eq!(state.frontend.scope(), FocusScope::Normal);
+}
+
+#[rstest::rstest]
+#[test]
+fn i_on_a_read_only_session_shows_a_hint() {
+    // Given a decision record, viewed in normal mode.
+    let mut state = decision_record_state();
+    state.frontend.scope_swap_base(FocusScope::Normal);
+    let slices = registry_with_status_bar();
+
+    // When pressing the key that enters insert mode.
+    press_enter_insert(&mut state, &slices);
+
+    // Then the status bar carries a hint naming the session read-only.
+    let hint = status_hint(&slices);
+    assert!(
+        hint.as_deref()
+            .is_some_and(|hint| hint.contains("read-only")),
+        "the hint should name the session read-only, got {hint:?}"
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn i_on_a_read_only_session_publishes_nothing() {
+    // Given a decision record, viewed in normal mode.
+    let mut state = decision_record_state();
+    state.frontend.scope_swap_base(FocusScope::Normal);
+    let slices = registry_with_status_bar();
+
+    // When pressing the key that enters insert mode.
+    let result = press_enter_insert(&mut state, &slices);
+
+    // Then no message rides the result: nothing is dispatched.
+    assert!(result.messages.is_empty());
+}
+
+#[rstest::rstest]
+#[test]
+fn i_on_a_typeable_session_still_enters_insert_mode() {
+    // Given a `/run` node — automated, but not a record — in normal mode.
+    let mut state = run_node_state();
+    state.frontend.scope_swap_base(FocusScope::Normal);
+    let slices = registry_with_status_bar();
+
+    // When pressing the key that enters insert mode.
+    press_enter_insert(&mut state, &slices);
+
+    // Then insert mode is entered, exactly as on any other session.
+    assert_eq!(state.frontend.scope(), FocusScope::Input);
+}
+
+#[rstest::rstest]
+#[test]
+fn i_on_a_typeable_session_shows_no_hint() {
+    // Given a `/run` node in normal mode.
+    let mut state = run_node_state();
+    state.frontend.scope_swap_base(FocusScope::Normal);
+    let slices = registry_with_status_bar();
+
+    // When pressing the key that enters insert mode.
+    press_enter_insert(&mut state, &slices);
+
+    // Then no hint was raised: the press succeeded.
+    assert_eq!(status_hint(&slices), None);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_paste_leaves_a_read_only_sessions_draft_empty() {
+    // Given a decision record with an empty draft.
+    let mut state = decision_record_state();
+
+    // When pasting text into the box.
+    let _ = crate::intent::handle_paste_text("pasted text", &mut state);
+
+    // Then the draft is still empty.
+    let draft = state.with_active_input(|input| input.text().to_owned(), String::new);
+    assert_eq!(draft, "");
+}
+
+#[rstest::rstest]
+#[test]
+fn a_typed_character_leaves_a_read_only_sessions_draft_empty() {
+    // Given a decision record with an empty draft.
+    let mut state = decision_record_state();
+
+    // When a character reaches the box's insert handler.
+    let _ = crate::intent::handle_insert_char('x', &mut state);
+
+    // Then the draft is still empty.
+    let draft = state.with_active_input(|input| input.text().to_owned(), String::new);
+    assert_eq!(draft, "");
 }

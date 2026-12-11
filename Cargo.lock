@@ -3877,6 +3877,7 @@ dependencies = [
  "jinn-session-msg",
  "jinn-session-store-msg",
  "jinn-slices",
+ "jinn-status-bar-msg",
  "marked-path",
  "ratatui",
  "rstest",

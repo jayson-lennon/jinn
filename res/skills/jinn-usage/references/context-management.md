@@ -212,8 +212,11 @@ On `freehand`, jinn:
 - lets you review the trail: press `<leader>sS` to list this
   session's snapshots newest-first, and `<enter>` opens one read-only. A
   snapshot is a child session of origin `SelfEdit` — it never appears in
-  the sidebar or session search, only in this picker. In the sidebar, a
-  session that has snapshots carries a cyan `☐` before its title;
+  the sidebar or session search, only in this picker. A read-only session
+  (a snapshot, or a `/decide` record) always opens in normal mode, and
+  `i` does nothing but show a hint in the status bar: there is no draft
+  to type into. In the sidebar, a session that has snapshots carries a
+  cyan `☐` before its title;
 - writes a one-line status footer — turn, context size, minutes elapsed —
   inside the last tool result of every follow-up request, in a `<harness>`
   block after the command's output, in place of the pruning and compaction

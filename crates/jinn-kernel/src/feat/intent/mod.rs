@@ -15,7 +15,9 @@ pub mod cancel;
 pub mod handler;
 pub(crate) mod paste;
 pub mod prompt_dismissal;
+mod read_only_mode;
 
 pub use crate::IntentResult;
 pub use crate::protocol::KernelIntent;
 pub use handler::IntentHandler;
+pub use read_only_mode::leave_insert_for_read_only;

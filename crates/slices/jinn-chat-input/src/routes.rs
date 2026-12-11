@@ -20,6 +20,7 @@ use jinn_slices::KeyRoutes;
 use jinn_slices::RouteId;
 use jinn_slices::RouteResult;
 use jinn_slices::route::{ActionCtx, ActionFn, BindSite, RouteOutcome, RouteRow};
+use jinn_status_bar_msg::{StatusBarState, status_bar_slot};
 
 use crate::ChatInputBoxState;
 use crate::intent;
@@ -222,10 +223,30 @@ pub fn attach_enter_insert_row(routes: &KeyRoutes) {
                     let Some(state) = app(&mut ctx) else {
                         return RouteResult::empty();
                     };
+                    // A read-only session has no box to type into. The
+                    // press answers with a hint instead of a mode change,
+                    // and does nothing else: the saved history position
+                    // below stays pending for the press that does enter.
+                    if state.active_session().is_read_only() {
+                        push_hint(ctx.slices, READ_ONLY_INSERT_HINT);
+                        return RouteResult::empty();
+                    }
                     into_route_result(intent::handle_enter_insert_mode(state))
                 }),
             },
         });
+    }
+}
+
+/// The hint a read-only session answers to `i` and `<c-j>`.
+const READ_ONLY_INSERT_HINT: &str =
+    "this session is read-only \u{2014} fork from a message to continue it";
+
+/// Writes `hint` to the status bar, replacing the model it shows until
+/// the next intent clears it.
+fn push_hint(slices: &jinn_slices::Slices, hint: &str) {
+    if let Some(status) = slices.reader::<StatusBarState>(&status_bar_slot()) {
+        status.update(|state| state.hint = Some(hint.to_owned()));
     }
 }
 
