@@ -239,8 +239,7 @@ pub fn attach_enter_insert_row(routes: &KeyRoutes) {
 }
 
 /// The hint a read-only session answers to `i` and `<c-j>`.
-const READ_ONLY_INSERT_HINT: &str =
-    "this session is read-only \u{2014} fork from a message to continue it";
+const READ_ONLY_INSERT_HINT: &str = "Read-only session: fork from a message to continue it.";
 
 /// Writes `hint` to the status bar, replacing the model it shows until
 /// the next intent clears it.
