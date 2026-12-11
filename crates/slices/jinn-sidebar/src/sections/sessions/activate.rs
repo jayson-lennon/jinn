@@ -3,6 +3,7 @@
 use jinn_kernel::common::app_state::AppState;
 
 use jinn_chat_log_view::kernel_element::activate_session;
+use jinn_kernel::ChatSessionState;
 use jinn_kernel::protocol::IntentResult;
 use jinn_sidebar_msg::SidebarSectionId;
 
@@ -31,8 +32,18 @@ pub fn handle_session_activate(state: &mut AppState) -> IntentResult {
 /// correctly returns to Normal, with Input on top as the active mode.
 /// - For session entries: activates the session, swaps to Normal as the
 ///   base, then pushes Input.
+///
+/// A read-only row — a decision record — is the one exception: it opens
+/// in Normal, exactly as `<enter>` opens it, because there is nothing to
+/// type into it. The row's own session answers the question, not the one
+/// on screen: the activation has not happened yet when this runs.
 pub fn handle_session_activate_insert(state: &mut AppState) -> IntentResult {
-    activate_selected(state, true)
+    let read_only = highlighted_session_id(state).is_some_and(|id| {
+        state
+            .try_session(&id)
+            .is_some_and(ChatSessionState::is_read_only)
+    });
+    activate_selected(state, !read_only)
 }
 
 /// Switches to the session under the cursor, measuring it if it needs it.
@@ -374,6 +385,50 @@ mod tests {
 
         // Then the scope is unchanged.
         assert_eq!(state.frontend.scope(), initial_scope);
+    }
+
+    /// A state whose sessions-section cursor sits on a session that is a
+    /// decision record — automated, its first entry a `decide` call.
+    fn state_with_cursor_on_a_decision_record() -> (AppState, SessionId) {
+        let mut state = AppState::default_with_scope_focus();
+        let mut record = jinn_session_state::ChatSessionState::default();
+        record.set_origin(jinn_session_msg::SessionOrigin::Automated);
+        record.push_entry(jinn_core_types::ChatEntry::tool_call(
+            "tc_1", "decide", "{}",
+        ));
+        let id = record.session_id().clone();
+        state.session.insert(record);
+        state
+            .frontend
+            .update_sections(|s| s.sessions.selected_id = Some(id.clone()));
+        state
+            .frontend
+            .scope_push(jinn_sidebar_msg::SidebarSectionId::Sessions.focus_scope());
+        (state, id)
+    }
+
+    #[rstest::rstest]
+    fn activate_insert_on_a_read_only_row_opens_the_session() {
+        // Given the sessions section with the cursor on a decision record.
+        let (mut state, expected_id) = state_with_cursor_on_a_decision_record();
+
+        // When activating into insert mode.
+        handle_session_activate_insert(&mut state);
+
+        // Then the decision record is the session on screen.
+        assert_eq!(state.session.active_session_id(), &expected_id);
+    }
+
+    #[rstest::rstest]
+    fn activate_insert_on_a_read_only_row_lands_in_normal_mode() {
+        // Given the sessions section with the cursor on a decision record.
+        let (mut state, _expected_id) = state_with_cursor_on_a_decision_record();
+
+        // When activating into insert mode.
+        handle_session_activate_insert(&mut state);
+
+        // Then the terminal is in normal mode, as a plain `<enter>` leaves it.
+        assert_eq!(state.frontend.scope(), FocusScope::Normal);
     }
 
     use jinn_slices::route_publish::PublishSink;

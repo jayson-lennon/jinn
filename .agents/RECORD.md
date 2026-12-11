@@ -101,6 +101,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) The sidebar's snapshot marker is read from the store, never cached on the session. BECAUSE: a cached count goes stale on prune and misses pre-existing sessions.
 - (freehand) A failed snapshot save refuses the edit. BECAUSE: an edit without its snapshot leaves a hole in the trail.
 - (session) A fork taken from a transcript snapshot is parented to the snapshot's own parent. BECAUSE: the snapshot is unlisted, so a fork parented to it would surface as a root.
+- (session) A read-only session on screen always finds the terminal in Normal mode. BECAUSE: insert mode would offer a draft that can never be drawn or sent.
+- (session) Nothing writes a read-only session's input draft. BECAUSE: the draft is never drawn, so text landing there silently vanishes.
 - (search) `session_search` resolves a transcript snapshot by id or as the current session, and only enumerated scopes leave it out. BECAUSE: a snapshot's contents can differ from its parent's, so the model must be able to read it.
 - (freehand) A Freehand continuation adopts an edited transcript through `restore_history`, then decorates the last tool result with the change notice and status footer. BECAUSE: the model must learn its own edit landed, or it misreads the edit as unasked.
 - (freehand) The change notice and status footer are projection-time decorations, never chat entries. BECAUSE: a persisted entry survives into later requests and inflates the turn count.
@@ -1079,7 +1081,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (sidebar) Library member's session id is yanked from its cursor alone, so an archived member yanks without being loaded or unarchived.
 - (sidebar) A session-ID yank shows only a status-bar hint, with no sidebar yank banner.
 - (sidebar) The close-session and archive-tree prompts render only for the sessions section and anchor to the sessions cursor row.
-- (sidebar) The library section binds `i` to shared activate-and-insert handler, landing in Input over Normal base like sessions and bots sections.
+- (sidebar) The library section binds `i` to shared activate-and-insert handler, landing in Input over Normal base like sessions and bots sections, except on a read-only row, which opens in Normal.
 - (canvas) The canvas HTTP server runs inside the running jinn instance on the canvas actor.
 - (canvas) The canvas HTTP server is bound lazily on the first `canvas` tool call.
 - (canvas) No detached canvas process exists.

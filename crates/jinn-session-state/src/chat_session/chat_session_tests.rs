@@ -21,6 +21,7 @@ use jinn_core_types::{
 use marked_path::MarkedPathAccess as _;
 
 use super::*;
+use jinn_chat_input_msg::ChatInputBoxState;
 use jinn_core_types::model_selection::ModelSelection;
 
 #[rstest::rstest]
@@ -6155,6 +6156,74 @@ fn attached_session() -> ChatSessionState {
     jinn_cell_catalog::register_all_cells(&slices);
     session.attach_slices(slices);
     session
+}
+
+/// An attached session that is a decision record: automated, its first
+/// entry a `decide` tool call.
+fn attached_decision_record() -> ChatSessionState {
+    let mut session = attached_session();
+    session.set_origin(SessionOrigin::Automated);
+    session.push_entry(ChatEntry::tool_call("tc_1", "decide", "{}"));
+    session
+}
+
+#[rstest::rstest]
+fn a_decision_record_takes_no_text_into_its_draft() {
+    // Given a decision record with an empty draft.
+    let session = attached_decision_record();
+
+    // When text is inserted through the draft's write path.
+    session.update_input(|input| input.insert_text("typed"));
+
+    // Then the draft is still empty.
+    assert!(session.with_input(ChatInputBoxState::is_empty, || true));
+}
+
+#[rstest::rstest]
+fn a_snapshot_takes_no_text_into_its_draft() {
+    // Given a transcript snapshot with an empty draft.
+    let mut session = attached_session();
+    session.set_origin(SessionOrigin::SelfEdit);
+
+    // When text is inserted through the draft's write path.
+    session.update_input(|input| input.insert_text("typed"));
+
+    // Then the draft is still empty.
+    assert!(session.with_input(ChatInputBoxState::is_empty, || true));
+}
+
+#[rstest::rstest]
+fn a_run_node_takes_text_into_its_draft() {
+    // Given a `/run` node — automated, like a decision record, but its
+    // first tool call is something else.
+    let mut session = attached_session();
+    session.set_origin(SessionOrigin::Automated);
+    session.push_entry(ChatEntry::tool_call("tc_1", "bash", "{}"));
+
+    // When text is inserted through the draft's write path.
+    session.update_input(|input| input.insert_text("typed"));
+
+    // Then the draft holds it.
+    assert_eq!(
+        session.with_input(|input| input.text().to_owned(), String::new),
+        "typed"
+    );
+}
+
+#[rstest::rstest]
+fn a_read_only_sessions_stale_draft_is_still_cleared() {
+    // Given a session that held a draft while it was typeable, and then
+    // became a decision record.
+    let mut session = attached_session();
+    session.update_input(|input| input.insert_text("stale"));
+    session.set_origin(SessionOrigin::Automated);
+    session.push_entry(ChatEntry::tool_call("tc_1", "decide", "{}"));
+
+    // When the draft is reset through the draft's write path.
+    session.update_input(ChatInputBoxState::reset);
+
+    // Then the stale draft is gone.
+    assert!(session.with_input(ChatInputBoxState::is_empty, || true));
 }
 
 fn session_with_excluded_entry(

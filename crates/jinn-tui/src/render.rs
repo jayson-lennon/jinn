@@ -128,6 +128,13 @@ fn apply_pre_render_mutation(app: &mut TuiApp, area: Rect) {
         let _ = app.core.bridge.send(closure);
     }
 
+    // A read-only session is never viewed in insert mode. A switch that no
+    // keypress made — a fork landing, a session archived out from under the
+    // reader, a click in the web UI — moves the active session without
+    // passing through the intent handler, so the frame is where that switch
+    // is first seen from the terminal's side.
+    jinn_kernel::feat::intent::leave_insert_for_read_only(&mut wstate);
+
     match &pre_layout {
         // The dashboard slice lives outside AppState; its scroll clamp is
         // the actor's concern (ratatui re-derives visibility per frame).

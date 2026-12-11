@@ -381,6 +381,52 @@ async fn await_phase(cell: &TypedCell<DictationState>, expected: DictationPhase)
     }
 }
 
+/// The active session as a decision record — automated, its first entry a
+/// `decide` tool call — which is read-only: a session opened to read.
+fn make_active_a_decision_record(state: &State) {
+    let mut guard = state.write();
+    let session = guard.active_session_mut();
+    session.set_origin(jinn_kernel::SessionOrigin::Automated);
+    session.push_entry(jinn_kernel::protocol::ChatEntry::tool_call(
+        "tc_1", "decide", "{}",
+    ));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_disarm_commit_leaves_a_read_only_sessions_draft_empty() {
+    // Given a spawned actor over a decision record, whose stub backend
+    // scripts one trailing utterance out of the disarm flush.
+    let (fixture, _shared) = KickoffFixture::spawn_with_live_arm(StubBackend {
+        cached: true,
+        flushed: Some(Utterance::new("trailing".to_owned())),
+        ..StubBackend::default()
+    })
+    .await;
+    let seen = fixture
+        .harness
+        .spawn_recorder::<ServiceStatusUpdate>()
+        .await;
+    await_recorded::<ServiceStatusUpdate>(&seen, 2, WAIT).await;
+    make_active_a_decision_record(&fixture.state);
+
+    // When a press arms and a second press disarms.
+    fixture.harness.publish(DictationToggle).await;
+    await_phase(&fixture.state_cell, DictationPhase::Recording).await;
+    fixture.harness.publish(DictationToggle).await;
+    await_phase(&fixture.state_cell, DictationPhase::Ready).await;
+
+    // Then the record's draft is still empty.
+    let buffer = fixture
+        .state
+        .read()
+        .with_active_input(|input| input.text().to_owned(), String::new);
+    assert!(
+        buffer.is_empty(),
+        "a decision record keeps no draft (got {buffer:?})"
+    );
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn capture_lost_tick_commits_queued_utterances_and_returns_to_ready() {

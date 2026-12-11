@@ -192,6 +192,7 @@ impl IntentHandler {
             if terminal_overlay_open {
                 close_terminal_overlay_on_switch(state, slices, &prev_active);
             }
+            super::leave_insert_for_read_only(state);
             result = result.with_message(crate::protocol::system::ActiveSessionChanged {
                 session_id: state.session.active_session_id().clone(),
             });
@@ -404,6 +405,7 @@ mod tests {
     use crate::common::render_test::seed_cell;
     use jinn_testutil::{empty_routes, empty_slices};
 
+    use jinn_session_state::ChatSessionState;
     use jinn_status_bar_msg::{StatusBarState, status_bar_slot};
 
     fn activate_child_route(child_id: jinn_core_types::SessionId) -> jinn_slices::route::KeyRoutes {
@@ -681,6 +683,96 @@ mod tests {
             !has_event,
             "should not emit ActiveSessionChanged when session unchanged"
         );
+    }
+
+    /// A dynamic intent plus the route table whose row switches the active
+    /// session to `target` — the shape every sidebar `<enter>` has.
+    fn switch_route(target: jinn_core_types::SessionId) -> jinn_slices::route::KeyRoutes {
+        use jinn_slices::route::{ActionFn, BindSite, RouteId, RouteOutcome, RouteRow};
+        let routes = empty_routes();
+        routes.attach(RouteRow {
+            route_id: RouteId::new("test:switch"),
+            scope: jinn_slices::SliceScopeId::navigation("test", "switch"),
+            key: "<enter>",
+            category: "general",
+            site: BindSite::StaticScopes(&["Normal"]),
+            feature: "test",
+            outcome: RouteOutcome::Action {
+                action: "switch",
+                display: "switch",
+                run: ActionFn::new(move |ctx| {
+                    ctx.state
+                        .as_any_mut()
+                        .and_then(|state| state.downcast_mut::<AppState>())
+                        .expect("test route runs against AppState")
+                        .session
+                        .set_active(target.clone());
+                    IntentResult::empty()
+                }),
+            },
+        });
+        routes
+    }
+
+    #[rstest::rstest]
+    fn a_switch_to_a_read_only_session_ends_insert_mode() {
+        // Given insert mode over a typeable session, and a route row that
+        // switches to a decision record.
+        let mut state = AppState::default_with_scope_focus();
+        let mut record = ChatSessionState::new();
+        record.set_origin(jinn_session_msg::SessionOrigin::Automated);
+        record.push_entry(ChatEntry::tool_call("tc_1", "decide", "{}"));
+        let record_id = record.session_id().clone();
+        state.session.insert(record);
+        state.frontend.scope_clear_overlays();
+        state.frontend.scope_push(FocusScope::Input);
+        let routes = switch_route(record_id);
+
+        // When that row's intent is handled.
+        let _ = IntentHandler::handle(
+            &KernelIntent::Dynamic(jinn_slices::DynamicIntent::new(
+                jinn_slices::SliceScopeId::navigation("test", "switch"),
+                "switch",
+                "switch",
+            )),
+            &mut state,
+            &empty_slices(),
+            &routes,
+            jinn_slices::empty_config_layer(),
+        );
+
+        // Then the terminal has left insert mode for normal mode.
+        assert_eq!(state.frontend.scope(), FocusScope::Normal);
+    }
+
+    #[rstest::rstest]
+    fn a_switch_to_a_typeable_session_keeps_the_mode_it_had() {
+        // Given insert mode over one typeable session, and a route row that
+        // switches to another.
+        let mut state = AppState::default_with_scope_focus();
+        let mut second = ChatSessionState::new();
+        second.push_entry(ChatEntry::user("second session"));
+        let second_id = second.session_id().clone();
+        state.session.insert(second);
+        state.frontend.scope_clear_overlays();
+        state.frontend.scope_push(FocusScope::Input);
+        let routes = switch_route(second_id);
+
+        // When that row's intent is handled.
+        let _ = IntentHandler::handle(
+            &KernelIntent::Dynamic(jinn_slices::DynamicIntent::new(
+                jinn_slices::SliceScopeId::navigation("test", "switch"),
+                "switch",
+                "switch",
+            )),
+            &mut state,
+            &empty_slices(),
+            &routes,
+            jinn_slices::empty_config_layer(),
+        );
+
+        // Then the terminal is still in insert mode.
+        assert_eq!(state.frontend.scope(), FocusScope::Input);
     }
 
     #[rstest::rstest]

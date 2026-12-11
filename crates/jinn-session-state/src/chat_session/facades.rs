@@ -35,14 +35,35 @@ impl ChatSessionState {
     /// never ran). The draft the cell holds for this session is the only
     /// copy — there is no second one on the session struct to fall back to,
     /// so a missing cell means there is no draft to write.
+    ///
+    /// A read-only session ([`Self::is_read_only`]) keeps no draft: its
+    /// box draws a `read-only` line, so text landing there would never be
+    /// seen or sent. Every write through this facade is dropped for one —
+    /// a typed key, a paste, a dictation commit, an editor's result, a
+    /// drained queue — whichever caller made it. The one write still
+    /// honoured is one that empties the draft, so nothing the session
+    /// accumulated before it became a record can surface later.
     pub fn update_input<F>(&self, f: F)
     where
         F: FnOnce(&mut jinn_chat_input_msg::ChatInputBoxState),
     {
-        if let Some(cell) = self.input_cell() {
-            let id = self.session_id().clone();
-            cell.update(|inputs| f(inputs.entry(id).or_default()));
+        let Some(cell) = self.input_cell() else {
+            return;
+        };
+        let id = self.session_id().clone();
+        if self.is_read_only() {
+            // The closure runs against a throwaway copy of the draft, and
+            // that copy replaces the real one only if it ended up empty.
+            let mut probe = cell.read().get(&id).cloned().unwrap_or_default();
+            f(&mut probe);
+            if probe.is_empty() {
+                cell.update(|inputs| {
+                    inputs.insert(id, probe);
+                });
+            }
+            return;
         }
+        cell.update(|inputs| f(inputs.entry(id).or_default()));
     }
 
     /// Reads this session's input draft through `f`, falling back to
