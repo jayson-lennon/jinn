@@ -2704,17 +2704,145 @@ fn a_tool_results_attachment_bytes_do_not_cross_the_wire() {
 
 #[rstest]
 #[test]
-fn a_projected_entry_reads_back_as_the_core_entry_sans_the_stripped_fields() {
-    // Given a user entry with no heavy fields.
-    let entry = ChatEntry::user("plain");
+fn a_user_entries_attachment_carries_its_kind_on_the_wire() {
+    // Given a user entry carrying one image.
+    let entry = ChatEntry::user_with_attachments(
+        "look",
+        vec![jinn_core_types::attachment::Attachment::image(
+            "image/jpeg".to_owned(),
+            vec![1, 2, 3],
+        )],
+    );
 
-    // When the projection is read back into the core type.
-    let back: ChatEntry = serde_json::from_value(wire_entry(&entry)).expect("deserializes");
+    // When it is projected for the wire.
+    let attachment = wire_entry(&entry)["kind"]["User"]["attachments"][0].clone();
 
-    // Then it is the same entry: same id, same kind text.
-    assert_eq!(back.id, entry.id);
-    assert_eq!(back.kind_str(), entry.kind_str());
-    assert_eq!(back.prompt_text(), entry.prompt_text());
+    // Then the attachment is the media type alone, spelled as the page reads it.
+    assert_eq!(attachment["kind"], "image");
+    assert_eq!(attachment["media_type"], "image/jpeg");
+    assert_eq!(attachment.as_object().map(serde_json::Map::len), Some(2));
+}
+
+#[rstest]
+#[test]
+fn the_wire_form_of_every_entry_kind_is_the_persisted_form_minus_the_stripped_fields() {
+    // Given one entry of every kind, including a user entry with an image
+    // and a tool result with both an image and a full output — the entries
+    // that carry a heavy field.
+    for entry in every_kind_as_entries_with_heavy_fields() {
+        // When the entry is projected for the wire.
+        let projected = wire_entry(&entry);
+
+        // Then it equals the entry's own persisted serialization with the
+        // heavy fields removed: nothing else about the page's entry changed.
+        assert_eq!(projected, persisted_minus_heavy_fields(&entry), "{entry:?}");
+    }
+}
+
+/// The entry's persisted serialization with exactly the heavy fields the
+/// wire leaves out removed: a tool result's full output, and every
+/// attachment's bytes.
+fn persisted_minus_heavy_fields(entry: &ChatEntry) -> serde_json::Value {
+    let mut persisted = serde_json::to_value(entry).expect("persists");
+    for body in persisted["kind"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|kind| kind.values_mut())
+    {
+        let Some(body) = body.as_object_mut() else {
+            continue;
+        };
+        body.remove("full_content");
+        for attachment in body
+            .get_mut("attachments")
+            .and_then(serde_json::Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let Some(attachment) = attachment.as_object_mut() else {
+                continue;
+            };
+            attachment.remove("data");
+        }
+    }
+    persisted
+}
+
+/// Every kind as core entries, with the heavy-carrying ones carrying their
+/// heavy field.
+fn every_kind_as_entries_with_heavy_fields() -> Vec<ChatEntry> {
+    [
+        ChatEntry::user_with_attachments(
+            "look",
+            vec![jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                vec![1, 2, 3],
+            )],
+        ),
+        truncated_result(),
+        truncated_result_with_an_image(),
+    ]
+    .to_vec()
+}
+
+/// A tool result carrying both a full output and an image.
+fn truncated_result_with_an_image() -> ChatEntry {
+    let mut entry = truncated_result();
+    let ChatEntryKind::ToolResult { attachments, .. } = &mut entry.kind else {
+        unreachable!("a truncated result is a tool result");
+    };
+    attachments.push(jinn_core_types::attachment::Attachment::image(
+        "image/png".to_owned(),
+        vec![4, 5, 6],
+    ));
+    entry
+}
+
+#[rstest]
+#[test]
+fn every_outer_field_reaches_the_wire_with_its_value() {
+    // Given an entry whose every outer field holds a non-default value, so a
+    // dropped or renamed field would show.
+    let entry = ChatEntry {
+        id: ChatEntryId::new(),
+        timing: jinn_core_types::entry_timing::EntryTiming::Instant {
+            at: jiff::Timestamp::from_second(1_700_000_000).expect("valid time"),
+        },
+        kind: ChatEntryKind::Assistant("answer".to_owned()),
+        pin_position: Some(PinPosition::Top),
+        context_override: ContextOverride::ForcedExclude,
+        context_history: Vec::new(),
+        token_count: Some(4321),
+        model_used: Some("the-used-model".to_owned()),
+        model_requested: Some("the-requested-model".to_owned()),
+    };
+
+    // When it is projected for the wire.
+    let projected = wire_entry(&entry);
+
+    // Then it is exactly the entry's own persisted serialization.
+    assert_eq!(projected, serde_json::to_value(&entry).expect("persists"));
+}
+
+#[rstest]
+#[test]
+fn a_large_image_is_never_visited_on_the_way_to_the_wire() {
+    // Given a user entry carrying one image of 4 MiB, every byte the same
+    // value — any leak of the bytes into the projection would be unmissable.
+    let entry = ChatEntry::user_with_attachments(
+        "look",
+        vec![jinn_core_types::attachment::Attachment::image(
+            "image/png".to_owned(),
+            vec![0x7f; 4 * 1024 * 1024],
+        )],
+    );
+
+    // When it is projected for the wire.
+    let projected = wire_entry(&entry);
+
+    // Then the whole entry on the wire is a few hundred bytes, not megabytes.
+    let wire_bytes = serde_json::to_string(&projected).expect("serializes").len();
+    assert!(wire_bytes < 2_048, "wire form is {wire_bytes} bytes");
 }
 
 #[rstest]

@@ -2694,6 +2694,178 @@ fn an_entry_that_changed_while_settling_is_sent_again() {
     ));
 }
 
+/// The signatures the outbound actor holds, as (entry id, bytes per).
+fn signature_sizes(h: &Harness) -> Vec<(jinn_core_types::ChatEntryId, usize)> {
+    h.handle.signature_sizes()
+}
+
+#[rstest::rstest]
+#[test]
+fn an_image_entries_signature_carries_no_image_bytes() {
+    // Given a page, and a session whose one entry carries a 1 MiB image.
+    let h = harness();
+    let (_id, _inbox, _connection) = h.handle.register();
+    push(
+        &h.state,
+        ChatEntry::user_with_attachments(
+            "look at this",
+            vec![jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                vec![0x5a; 1024 * 1024],
+            )],
+        ),
+    );
+
+    // When a reconcile signs the entry.
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+
+    // Then the entry's signature is a fraction of the image it describes.
+    let sizes = signature_sizes(&h);
+    assert_eq!(sizes.len(), 1, "one entry, one signature");
+    assert!(
+        sizes[0].1 < 1024,
+        "a 1 MiB image must not reach the signature; it is {} bytes",
+        sizes[0].1
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn an_unchanged_image_entry_is_not_sent_again() {
+    // Given a page that holds the session's one entry, an image entry.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    push(
+        &h.state,
+        ChatEntry::user_with_attachments(
+            "look at this",
+            vec![jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                vec![0x5a; 64 * 1024],
+            )],
+        ),
+    );
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+    let _ = drain(&mut inbox);
+
+    // When the history is reconciled again, the entry unchanged.
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+
+    // Then the page receives nothing: the signature still told the difference.
+    assert_eq!(drain(&mut inbox).len(), 0);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_changed_image_entry_is_sent_again() {
+    // Given a page that holds the session's one entry, an image entry.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    push(
+        &h.state,
+        ChatEntry::user_with_attachments(
+            "look at this",
+            vec![jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                vec![0x5a; 64 * 1024],
+            )],
+        ),
+    );
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+    let _ = drain(&mut inbox);
+    let entry_id = h.state.read().session.active_session().history()[0]
+        .id
+        .clone();
+
+    // When the entry is rewritten in place — a pin does that — and a
+    // reconcile runs.
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .pin_entry(&entry_id, jinn_core_types::PinPosition::Top);
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+
+    // Then the rewritten entry is the one frame the page receives.
+    assert!(matches!(
+        drain(&mut inbox).as_slice(),
+        [ServerMsg::EntryUpsert(_)]
+    ));
+}
+
+#[rstest::rstest]
+#[test]
+fn a_removed_sessions_bookkeeping_is_dropped() {
+    // Given a page that holds two sessions' entries, so two sets of
+    // signatures exist.
+    let h = harness();
+    let (_id, _inbox, _connection) = h.handle.register();
+    push(&h.state, ChatEntry::user("in the first"));
+    let first_id = active_id(&h.state);
+    crate::outbound::reconcile(&h.handle, &first_id);
+    let second_id = {
+        let mut guard = h.state.write();
+        let mut second = jinn_session_state::ChatSessionState::new();
+        second.set_session_id(jinn_core_types::SessionId::new());
+        second.push_entry(ChatEntry::user("in the second"));
+        let id = second.session_id().clone();
+        guard.session.insert(second);
+        id
+    };
+    crate::outbound::reconcile(&h.handle, &second_id);
+    assert_eq!(signature_sizes(&h).len(), 2);
+
+    // When the second session leaves memory and its removal is announced.
+    assert!(h.state.write().session.remove(&second_id));
+    crate::outbound::session_removed(
+        &h.handle,
+        &jinn_session_msg::SessionRemoved {
+            session_id: second_id.clone(),
+            removed_parent: None,
+            was_active: false,
+        },
+    );
+
+    // Then only the first session's entry is still held.
+    let held = signature_sizes(&h);
+    assert_eq!(held.len(), 1, "one session's entry remains, got {held:?}");
+    assert_eq!(held[0].0, first_session_entry_id(&h));
+}
+
+#[rstest::rstest]
+#[test]
+fn a_session_that_left_without_an_announcement_is_still_forgotten() {
+    // Given a page that holds one session's entry.
+    let h = harness();
+    let (_id, _inbox, _connection) = h.handle.register();
+    push(&h.state, ChatEntry::user("held"));
+    crate::outbound::reconcile(&h.handle, &active_id(&h.state));
+    let gone = active_id(&h.state);
+    assert_eq!(signature_sizes(&h).len(), 1);
+
+    // When that session is removed with no event, and any later removal
+    // announcement arrives for a different session.
+    assert!(h.state.write().session.remove(&gone));
+    crate::outbound::session_removed(
+        &h.handle,
+        &jinn_session_msg::SessionRemoved {
+            session_id: jinn_core_types::SessionId::new(),
+            removed_parent: None,
+            was_active: false,
+        },
+    );
+
+    // Then the unreachable entry is no longer held.
+    assert_eq!(signature_sizes(&h).len(), 0);
+}
+
+/// The id of the active session's first entry.
+fn first_session_entry_id(h: &Harness) -> jinn_core_types::ChatEntryId {
+    h.state.read().session.active_session().history()[0]
+        .id
+        .clone()
+}
+
 #[rstest::rstest]
 #[test]
 fn an_entry_the_snapshot_delivered_is_not_sent_again() {

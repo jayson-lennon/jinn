@@ -26,9 +26,11 @@
 //! index — never by content fingerprint: the fingerprint hashes the
 //! attachment list's length, not its bytes, so it cannot identify bytes.
 
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use jinn_core_types::attachment::ImageBytes;
 use jinn_core_types::{ChatEntryId, SessionId};
 use jinn_preferences_config::schemas::{GraphicsConfig, GraphicsProtocol};
 use jinn_slices::SlotKey;
@@ -37,11 +39,16 @@ use parking_lot::Mutex;
 use ratatui_image::picker::Picker;
 use ratatui_image::sliced::SlicedProtocol;
 
-/// How many decoded images the cache holds. Each is at most the attachment
-/// cap (5 MB) of RGBA pixels, so the bound keeps worst-case memory at a few
-/// hundred MB across a very image-heavy session while covering the visible
-/// scrollback with room to scroll.
-const DECODE_CACHE_SIZE: usize = 32;
+use crate::decode_worker::{DecodeRequest, DecodeWorker, DecodedImage, PixelBox, TakeResult};
+
+/// The most bytes the kept image copies may hold at once.
+///
+/// A count says nothing about memory: one image is a 40x40 thumbnail and the
+/// next a 3000-pixel screenshot. Every kept copy is already fitted to the
+/// box the terminal can draw, so this bounds what a session costs however
+/// many images it holds — the least recently drawn copies are dropped first,
+/// and a dropped image that comes back on screen is decoded again.
+const DECODE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 
 /// How many per-image protocol states are kept. A protocol holds the
 /// transmit payload for kitty until it is sent and the rendered glyph data
@@ -137,6 +144,42 @@ impl SlotGeometry {
     }
 }
 
+/// The fewest rows an image may be limited to, however short the viewport.
+const MIN_IMAGE_ROWS: u16 = 4;
+
+/// The rows one image may take in a viewport `viewport_height` rows tall:
+/// the configured `cap`, or half the viewport, whichever is smaller, and
+/// never fewer than [`MIN_IMAGE_ROWS`].
+///
+/// A zero viewport is an unknown one, and leaves the cap as configured.
+#[must_use]
+fn viewport_max_rows(cap: u16, viewport_height: u16) -> u16 {
+    if viewport_height == 0 {
+        return cap;
+    }
+    let half = (viewport_height / 2).max(MIN_IMAGE_ROWS);
+    cap.min(half)
+}
+
+/// One kept image: the pixels, and the box they were fitted to.
+///
+/// The box travels with the pixels because it is what makes a copy usable.
+/// A copy shrunk for a narrow terminal must not be drawn in a wide one, so a
+/// frame compares the box before it draws, and asks for a fresh decode when
+/// they differ.
+#[derive(Debug, Clone)]
+pub struct KeptImage {
+    /// The image, already no larger than its box.
+    pub image: Arc<image::DynamicImage>,
+    /// The box `image` was fitted to.
+    pub pixel_box: PixelBox,
+}
+
+/// The bytes an image's pixels occupy.
+fn image_bytes(image: &image::DynamicImage) -> usize {
+    image.as_bytes().len()
+}
+
 /// The per-image protocol state: a sliced protocol plus the row count it
 /// was built for. The row count is the recreate trigger — a width, font,
 /// or cap change lands as a different row count, and the next paint
@@ -190,10 +233,44 @@ pub struct GraphicsState {
     /// inside each protocol. `Arc` because the paint pass borrows a
     /// protocol out of the locked map and holds it past the lock guard.
     protocols: Mutex<LruCache<ImageKey, Arc<SlicedProtocolHolder>>>,
-    /// Decoded attachments, keyed by image. `None` is a tombstone for
-    /// bytes that failed to decode, so a corrupt image is not re-decoded
-    /// every frame.
-    decoded: Mutex<LruCache<ImageKey, Option<Arc<image::DynamicImage>>>>,
+    /// The images that can be drawn, keyed by image, each fitted to the box
+    /// it was decoded for. `None` is a tombstone for bytes that failed to
+    /// decode, so a corrupt image is not asked for again. Bounded by
+    /// [`Self::decoded_bytes`] against [`DECODE_BUDGET_BYTES`], never by count.
+    decoded: Mutex<LruCache<ImageKey, Option<KeptImage>>>,
+    /// The bytes the entries of `decoded` hold, maintained alongside it so
+    /// a frame never walks the cache to learn its size.
+    decoded_bytes: Mutex<usize>,
+    /// The most bytes `decoded` may hold, [`DECODE_BUDGET_BYTES`] unless a
+    /// test sets it smaller.
+    budget_bytes: usize,
+    /// Each image's pixel dimensions, read from its file header, keyed by
+    /// image. Layout needs only these, and reading them costs microseconds
+    /// where a decode costs seconds — so no layout path ever decodes.
+    /// `None` is a tombstone for bytes whose header names no image.
+    dimensions: Mutex<HashMap<ImageKey, Option<(u32, u32)>>>,
+    /// The images a frame has asked the worker for and not yet had back,
+    /// with the box each was asked for. Keyed, so ten frames over the same
+    /// half-decoded image ask once rather than ten times. A frame re-asks
+    /// for a different box by overwriting the entry, which is how a resize
+    /// supersedes an older request instead of queueing behind it.
+    pending: Mutex<HashMap<ImageKey, PixelBox>>,
+    /// Every key handed to the decode thread whose result has not landed.
+    /// A frame that sees such a slot does not ask again.
+    in_flight: Mutex<HashSet<ImageKey>>,
+    /// Every image the last completed frame drew a slot for. An image on
+    /// screen is never evicted: dropping it would only have the next frame
+    /// decode it again, and a screen of images larger than the budget would
+    /// thrash forever. The budget evicts what has scrolled off.
+    ///
+    /// Eviction reads this and never the frame in progress, so it always
+    /// sees a whole screen rather than a half-visited one.
+    on_screen: Mutex<HashSet<ImageKey>>,
+    /// The images the frame in progress has asked for so far. Swapped into
+    /// `on_screen` when the frame's asks are done.
+    asking: Mutex<HashSet<ImageKey>>,
+    /// The decode thread. Every frame reaches the one worker through this.
+    worker: DecodeWorker,
     /// The last `[graphics]` config this state applied. A difference on
     /// the next comparison clears the protocol state and bumps the epoch.
     last_applied: GraphicsConfig,
@@ -241,9 +318,15 @@ impl GraphicsState {
             protocols: Mutex::new(LruCache::new(
                 NonZeroUsize::new(PROTOCOL_CACHE_SIZE).unwrap_or(NonZeroUsize::MIN),
             )),
-            decoded: Mutex::new(LruCache::new(
-                NonZeroUsize::new(DECODE_CACHE_SIZE).unwrap_or(NonZeroUsize::MIN),
-            )),
+            decoded: Mutex::new(LruCache::unbounded()),
+            decoded_bytes: Mutex::new(0),
+            budget_bytes: DECODE_BUDGET_BYTES,
+            dimensions: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(HashSet::new()),
+            on_screen: Mutex::new(HashSet::new()),
+            asking: Mutex::new(HashSet::new()),
+            worker: DecodeWorker::start(),
             last_applied: GraphicsConfig::default(),
             forced_unavailable: false,
             detected_protocol: None,
@@ -298,12 +381,22 @@ impl GraphicsState {
 
     /// The geometry inputs for slot rows, read off this state. `None`
     /// without a capability.
+    ///
+    /// `viewport_height` is the chat log's height in rows this frame. An
+    /// image never reserves more than half of it, so it leaves room to see
+    /// where it sits in the session, and never below four rows so a short
+    /// terminal still shows a picture. A viewport of unknown height (zero,
+    /// before a first frame) applies the configured cap alone.
+    ///
+    /// Both the render pass and the layout worker's snapshot pass their
+    /// viewport here, so an entry's line count is the same in the line
+    /// cache and on the frame.
     #[must_use]
-    pub fn geometry(&self) -> Option<SlotGeometry> {
+    pub fn geometry(&self, viewport_height: u16) -> Option<SlotGeometry> {
         let picker = self.picker.as_ref()?;
         Some(SlotGeometry {
             font_size: (picker.font_size().width, picker.font_size().height),
-            max_rows: self.configured_max_rows(),
+            max_rows: viewport_max_rows(self.configured_max_rows(), viewport_height),
         })
     }
 
@@ -359,71 +452,313 @@ impl GraphicsState {
         self.dirty = true;
     }
 
-    /// Returns the cached decode result for `key`, if any. `Some(None)`
-    /// means the bytes are known undecodable — callers fall back to the
-    /// placeholder without trying again.
-    #[must_use]
-    pub fn peek_decoded(&self, key: &ImageKey) -> Option<Option<Arc<image::DynamicImage>>> {
-        self.decoded.lock().get(key).cloned()
-    }
-
-    /// Inserts a decode result. `None` inserts the tombstone.
-    pub fn insert_decoded(&mut self, key: ImageKey, decoded: Option<image::DynamicImage>) {
-        self.decoded.lock().put(key, decoded.map(Arc::new));
-    }
-
-    /// Decodes the bytes once, caching the result (a tombstone on
-    /// failure). Returns the decoded image, or `None` when the bytes are
-    /// undecodable.
-    /// # Panics
+    /// The image that can be drawn for `key`, if one fitted to `pixel_box`
+    /// is held.
     ///
-    /// Panics if the LRU loses the entry `insert_decoded` just wrote — a
-    /// broken cache invariant, not a reachable state.
-    pub fn decode_once<D>(&mut self, key: &ImageKey, decode: D) -> Option<Arc<image::DynamicImage>>
+    /// `Some(None)` means the bytes are known undecodable — callers fall
+    /// back to the placeholder without asking again. A copy held for another
+    /// box reads as a miss: it was shrunk for a box this frame no longer has,
+    /// so drawing it would stretch it.
+    #[must_use]
+    pub fn peek_decoded(&self, key: &ImageKey, pixel_box: PixelBox) -> Option<Option<KeptImage>> {
+        self.decoded
+            .lock()
+            .get(key)
+            .filter(|entry| match entry {
+                Some(kept) => kept.pixel_box == pixel_box,
+                None => true,
+            })
+            .cloned()
+    }
+
+    /// The box an image is decoded to fit: `content_width` cells across,
+    /// and the image row cap down, each in pixels.
+    ///
+    /// The cap is the one [`Self::geometry`] lays images out under, for the
+    /// same `viewport_height`: a copy is never kept larger than the rows it
+    /// is given. `None` without a capability, when no image is drawn at all.
+    #[must_use]
+    pub fn pixel_box(&self, content_width: u16, viewport_height: u16) -> Option<PixelBox> {
+        let picker = self.picker.as_ref()?;
+        let font = picker.font_size();
+        let width = u32::from(content_width) * u32::from(font.width);
+        let max_rows = viewport_max_rows(self.configured_max_rows(), viewport_height);
+        let height = u32::from(max_rows) * u32::from(font.height);
+        Some(PixelBox::new(width, height))
+    }
+
+    /// An image's pixel width and height, read from its file header and
+    /// never by decoding it.
+    ///
+    /// `None` when the bytes carry no readable image header, which is the
+    /// same verdict a decode would reach for a corrupt or non-image
+    /// attachment. The result is cached by key, so a frame pays for the
+    /// header read once per image and a map lookup afterwards.
+    pub fn dimensions_of<F>(&mut self, key: &ImageKey, read: F) -> Option<(u32, u32)>
     where
-        D: FnOnce() -> Option<image::DynamicImage>,
+        F: FnOnce() -> Option<(u32, u32)>,
     {
-        if let Some(cached) = self.peek_decoded(key) {
+        if let Some(cached) = self.dimensions.lock().get(key).copied() {
             return cached;
         }
-        let decoded = decode();
-        self.insert_decoded(key.clone(), decoded);
-        // `insert_decoded` put an entry (a value or an undecodable
-        // tombstone) under `key`; a miss here is a broken LRU invariant.
-        self.peek_decoded(key).flatten()
+        let dims = read();
+        self.dimensions.lock().insert(key.clone(), dims);
+        dims
     }
 
-    /// Returns the protocol for `key`, creating it on first sight and
-    /// recreating it when `rows` changed (a width, font, or cap change).
+    /// Forgets every kept image and protocol, for when the box they were
+    /// decoded for has changed: a copy fitted to the old box is wrong for
+    /// the new one, and so is every protocol built from it. Dimensions are
+    /// kept — an image's size does not depend on the terminal's.
+    pub fn clear_kept_images(&mut self) {
+        self.decoded.lock().clear();
+        *self.decoded_bytes.lock() = 0;
+        self.protocols.lock().clear();
+    }
+
+    /// Asks for `key`'s image fitted to `pixel_box`.
     ///
-    /// `decode` supplies the decoded image on a protocol miss; `None`
-    /// (undecodable or absent) leaves no protocol and the slot's reserved
-    /// rows stay blank.
-    pub fn ensure_protocol<D>(
+    /// Returns the image when it is already drawable. Returns `None` when
+    /// it is not — because its bytes would not decode, because the decode
+    /// thread is gone, or, the ordinary case, because it is still being
+    /// decoded — and the frame paints the slot blank. In the last case the
+    /// ask is recorded here and [`Self::dispatch_decodes`] hands it over.
+    pub fn request_decode(&mut self, key: &ImageKey, pixel_box: PixelBox) -> Option<KeptImage> {
+        // A slot asked for this frame is on screen this frame. Collected
+        // here rather than by a second walk of the slots.
+        self.asking.lock().insert(key.clone());
+        if let Some(kept) = self.peek_decoded(key, pixel_box) {
+            return kept;
+        }
+        // An image already with the decode thread is not asked for again:
+        // its result lands through `collect_decodes`. A slot seen every
+        // frame while its decode runs would otherwise start one per frame.
+        if self.in_flight.lock().contains(key) {
+            return None;
+        }
+        self.pending.lock().insert(key.clone(), pixel_box);
+        None
+    }
+
+    /// Hands every recorded ask to the decode thread.
+    ///
+    /// `bytes_of` finds an image's stored bytes by key; an image it cannot
+    /// find is dropped from the asks rather than retried every frame. A full
+    /// queue leaves the rest recorded for a later frame, so nothing is lost
+    /// and nothing waits beyond the queue's bound.
+    pub fn dispatch_decodes<F>(&mut self, bytes_of: F)
+    where
+        F: Fn(&ImageKey) -> Option<ImageBytes>,
+    {
+        let asks: Vec<(ImageKey, PixelBox)> = self.pending.lock().drain().collect();
+        for (key, pixel_box) in asks {
+            let Some(bytes) = bytes_of(&key) else {
+                continue;
+            };
+            let accepted = self.worker.request(DecodeRequest {
+                key: key.clone(),
+                bytes,
+                pixel_box,
+            });
+            if !accepted {
+                self.pending.lock().insert(key, pixel_box);
+                return;
+            }
+            self.in_flight.lock().insert(key);
+        }
+    }
+
+    /// The number of images with the decode thread whose result has not landed.
+    #[must_use]
+    pub fn in_flight_count(&self) -> usize {
+        self.in_flight.lock().len()
+    }
+
+    /// The number of asks recorded and not yet handed to the decode thread.
+    ///
+    /// A frame's observable behaviour: a slot that is wanted but not yet
+    /// asked for is counted here, and a frame that asks for the same image
+    /// ten times leaves it at one.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.pending.lock().len()
+    }
+
+    /// Stores a finished decode: the fitted image, or `None` for bytes that
+    /// would not decode.
+    ///
+    /// Drops the least recently drawn copies that are off screen until the
+    /// held bytes fit the budget. An image on screen is kept whatever its
+    /// size: refusing it would only have the next frame decode it again,
+    /// and it would never be drawn.
+    pub fn insert_decoded(&mut self, key: ImageKey, decoded: Option<KeptImage>) {
+        let bytes = decoded.as_ref().map_or(0, |kept| image_bytes(&kept.image));
+        let mut cache = self.decoded.lock();
+        if let Some(previous) = cache.put(key, decoded) {
+            *self.decoded_bytes.lock() -=
+                previous.as_ref().map_or(0, |kept| image_bytes(&kept.image));
+        }
+        if bytes == 0 {
+            return;
+        }
+        let mut held = self.decoded_bytes.lock();
+        *held += bytes;
+        self.evict_to_budget(&mut cache, &mut held);
+    }
+
+    /// Drops the least recently drawn copies that are off screen until the
+    /// held bytes fit the budget. Copies on screen are left alone, so a
+    /// screen of images too heavy for the budget holds them all rather than
+    /// decoding them in a circle.
+    fn evict_to_budget(&self, cache: &mut LruCache<ImageKey, Option<KeptImage>>, held: &mut usize) {
+        loop {
+            if *held <= self.budget_bytes {
+                return;
+            }
+            let Some((lru, _)) = cache.peek_lru() else {
+                return;
+            };
+            let lru = lru.clone();
+            if self.on_screen.lock().contains(&lru) {
+                // The least recently used entry is on screen. It stays, and
+                // so does everything more recent: order is all the cache
+                // knows, and dropping a newer one to spare an older one is
+                // not least-recently-used.
+                return;
+            }
+            let Some(evicted) = cache.pop(&lru) else {
+                return;
+            };
+            *held -= evicted.as_ref().map_or(0, |kept| image_bytes(&kept.image));
+        }
+    }
+
+    /// Starts a frame's image pass. Nothing has been asked for yet; the
+    /// last completed frame's screen is what eviction still goes by.
+    pub fn begin_frame(&mut self) {
+        self.asking.lock().clear();
+    }
+
+    /// Ends a frame's image pass: the images it asked for are the screen.
+    ///
+    /// From here an image the frame no longer shows is evictable, and is
+    /// dropped here when the held bytes are over budget: a frame is the only
+    /// thing that learns an image scrolled away, so this is where its copy
+    /// is released. Called once after the last `request_decode`, so
+    /// eviction never runs on a half-visited screen.
+    pub fn end_frame(&mut self) {
+        let asking = std::mem::take(&mut *self.asking.lock());
+        *self.on_screen.lock() = asking;
+        let mut cache = self.decoded.lock();
+        let mut held = self.decoded_bytes.lock();
+        self.evict_to_budget(&mut cache, &mut held);
+    }
+
+    /// Takes every finished decode the worker has produced and stores it.
+    ///
+    /// Returns `false` once the worker is gone, so the caller stops asking
+    /// it for images. Results for a box the frame no longer uses are stored
+    /// for what they are: [`Self::peek_decoded`] reports the box, and a
+    /// frame asks again for a copy fitted to its own.
+    pub fn collect_decodes(&mut self) -> bool {
+        loop {
+            match self.worker.take() {
+                TakeResult::Done(decoded) => {
+                    let DecodedImage {
+                        key,
+                        image,
+                        pixel_box,
+                    } = *decoded;
+                    let kept = image.map(|image| KeptImage { image, pixel_box });
+                    self.pending.lock().remove(&key);
+                    self.in_flight.lock().remove(&key);
+                    self.insert_decoded(key, kept);
+                }
+                TakeResult::Empty => return true,
+                TakeResult::Closed => return false,
+            }
+        }
+    }
+
+    /// How many image decodes the decode thread has completed.
+    #[must_use]
+    pub fn decodes_completed(&self) -> u64 {
+        self.worker.completed()
+    }
+
+    /// How many image decodes frames have asked the decode thread for.
+    ///
+    /// Against [`Self::decodes_completed`] this shows work in hand. A gap
+    /// that never closes means a decode never returned, and every slot
+    /// waiting on it stays blank.
+    #[must_use]
+    pub fn decodes_requested(&self) -> u64 {
+        self.worker.requested()
+    }
+
+    /// Whether the decode thread has nothing in progress or waiting. A frame
+    /// that finds the worker idle and an image still unasked-for has a
+    /// settled answer.
+    #[must_use]
+    pub fn decoder_idle(&self) -> bool {
+        self.pending.lock().is_empty() && self.worker.is_idle()
+    }
+
+    /// Lowers the byte budget the kept copies are held under.
+    ///
+    /// A test sets it small so that a handful of real decodes overflow it,
+    /// where overflowing the default would take about a hundred. Only ever
+    /// lowers: the default is the ceiling. Copies off screen that no longer
+    /// fit are dropped here rather than at the next insert.
+    pub fn set_budget_bytes(&mut self, budget_bytes: usize) {
+        self.budget_bytes = budget_bytes.min(DECODE_BUDGET_BYTES);
+        let mut cache = self.decoded.lock();
+        let mut held = self.decoded_bytes.lock();
+        self.evict_to_budget(&mut cache, &mut held);
+    }
+
+    /// The byte budget the kept copies are held under.
+    #[must_use]
+    pub fn budget_bytes(&self) -> usize {
+        self.budget_bytes
+    }
+
+    /// The pixel size of the copy that would be drawn for `key` in
+    /// `pixel_box`: `None` when no copy is held for that box.
+    ///
+    /// This is the fact that separates "re-decoded for the new box" from
+    /// "stretched": after a resize a kept copy must have the size the new
+    /// box implies, not the old box's.
+    #[must_use]
+    pub fn kept_size(&self, key: &ImageKey, pixel_box: PixelBox) -> Option<(u32, u32)> {
+        self.peek_decoded(key, pixel_box)?
+            .as_ref()
+            .map(|kept| (kept.image.width(), kept.image.height()))
+    }
+
+    /// The bytes of image pixels currently held, the quantity the budget
+    /// bounds.
+    #[must_use]
+    pub fn decoded_bytes(&self) -> usize {
+        *self.decoded_bytes.lock()
+    }
+
+    /// Returns the protocol that draws `image` in a box `rows` tall,
+    /// creating it when none matches and reusing the held one otherwise.
+    ///
+    /// Takes an image that is already decoded and already fitted: nothing on
+    /// this path decodes, and the only copy made is the box-sized one the
+    /// protocol keeps. A protocol is rebuilt whenever `rows` or the
+    /// image's width in cells differs from the one held, which is what makes
+    /// a resize or a row-limit change redraw correctly.
+    pub fn protocol_for(
         &mut self,
         key: &ImageKey,
         rows: u16,
-        decode: D,
-    ) -> Option<Arc<SlicedProtocolHolder>>
-    where
-        D: FnOnce() -> Option<image::DynamicImage>,
-    {
-        let cols = {
-            // The image's width in cells: the box the protocol fits into.
-            // Read off the cached decode; a cold image recomputes after
-            // decode below, so this peek only fast-paths the warm path.
-            self.peek_decoded(key).flatten().map_or(0, |img| {
-                let (font_w, _) = self
-                    .picker
-                    .as_ref()
-                    .map_or((10, 20), |p| (p.font_size().width, p.font_size().height));
-                if font_w == 0 {
-                    0
-                } else {
-                    u16::try_from(img.width() / u32::from(font_w)).unwrap_or(u16::MAX)
-                }
-            })
-        };
+        image: &Arc<image::DynamicImage>,
+    ) -> Option<Arc<SlicedProtocolHolder>> {
+        let picker = self.picker.as_ref()?;
+        let cols = Self::columns_for(picker, image);
         if let Some(cached) = self
             .protocols
             .lock()
@@ -432,26 +767,10 @@ impl GraphicsState {
         {
             return Some(Arc::clone(cached));
         }
-        // Decode before borrowing the picker: both take `self`, so the
-        // borrows are sequenced rather than simultaneous.
-        let img = self.decode_once(key, decode)?;
-        let picker = self.picker.as_ref()?;
-        let cols = {
-            let (font_w, _) = (picker.font_size().width, picker.font_size().height);
-            // Sub-cell-wide images still need a one-column box; a zero-width
-            // target breaks the crate's resize invariants.
-            if font_w == 0 {
-                1
-            } else {
-                u16::try_from(img.width() / u32::from(font_w))
-                    .unwrap_or(u16::MAX)
-                    .max(1)
-            }
-        };
         let size = ratatui::layout::Size::new(cols, rows);
         let protocol = SlicedProtocol::new_with_resize(
             picker,
-            (*img).clone(),
+            image.as_ref().clone(),
             size,
             ratatui_image::Resize::Fit(None),
         )
@@ -459,6 +778,20 @@ impl GraphicsState {
         let holder = Arc::new(SlicedProtocolHolder::new(rows, cols, protocol));
         self.protocols.lock().put(key.clone(), Arc::clone(&holder));
         Some(holder)
+    }
+
+    /// An image's width in cells: the box the protocol fits it into.
+    ///
+    /// Sub-cell-wide images still need a one-column box; a zero-width target
+    /// breaks the crate's resize invariants.
+    fn columns_for(picker: &Picker, image: &image::DynamicImage) -> u16 {
+        let font_w = picker.font_size().width;
+        if font_w == 0 {
+            return 1;
+        }
+        u16::try_from(image.width() / u32::from(font_w))
+            .unwrap_or(u16::MAX)
+            .max(1)
     }
 
     /// The stored protocol for `key`, if one exists at exactly `rows`.
@@ -487,6 +820,7 @@ impl GraphicsState {
     /// Drops both caches' entries that `keep` rejects. One pass per cache,
     /// shared by the session eviction above.
     fn retain_caches(&mut self, keep: impl Fn(&ImageKey) -> bool) {
+        self.dimensions.lock().retain(|key, _| keep(key));
         {
             let mut decoded = self.decoded.lock();
             let stale: Vec<ImageKey> = decoded
@@ -596,11 +930,14 @@ pub fn chat_log_graphics_slot() -> SlotKey {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "test assertions need expect")]
+    #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "test code")]
 
-    use super::{GraphicsState, ImageKey, SlotGeometry};
+    use std::sync::Arc;
+
+    use super::{DECODE_BUDGET_BYTES, GraphicsState, ImageKey, KeptImage, PixelBox, SlotGeometry};
     use jinn_core_types::{ChatEntryId, SessionId};
     use jinn_preferences_config::schemas::{GraphicsConfig, GraphicsProtocol};
+    use ratatui_image::picker::Picker;
 
     fn key() -> ImageKey {
         ImageKey::new(&SessionId::new(), &ChatEntryId::new(), 0)
@@ -677,6 +1014,19 @@ mod tests {
         assert!(!state.apply_config(&GraphicsConfig::default()));
     }
 
+    /// A box a small image already fits, so a kept copy is the image itself.
+    fn big_box() -> PixelBox {
+        PixelBox::new(4096, 4096)
+    }
+
+    /// A kept image of `width` by `height` fitted to `pixel_box`.
+    fn kept(width: u32, height: u32, pixel_box: PixelBox) -> KeptImage {
+        KeptImage {
+            image: Arc::new(image::DynamicImage::new_rgb8(width, height)),
+            pixel_box,
+        }
+    }
+
     #[rstest::rstest]
     #[test]
     fn decode_tombstone_survives_a_roundtrip() {
@@ -685,36 +1035,216 @@ mod tests {
         let k = key();
         state.insert_decoded(k.clone(), None);
 
-        // When peeking the decode cache.
-        let peeked = state.peek_decoded(&k);
+        // When asking for the same image again.
+        let asked = state.request_decode(&k, big_box());
 
-        // Then the tombstone comes back as Some(None), not a fresh miss.
-        assert_eq!(peeked, Some(None));
-        assert_eq!(state.decoded_count(), 1);
+        // Then the tombstone answers, instead of the image being asked for
+        // again.
+        assert_eq!(state.pending_count(), 0);
+        assert!(asked.is_none());
     }
 
     #[rstest::rstest]
     #[test]
-    fn decode_once_decodes_exactly_once() {
-        // Given a state and a decode closure that counts its calls.
+    fn an_image_is_asked_for_once_while_undecoded() {
+        // Given a state that has not decoded an image.
         let mut state = GraphicsState::new();
         let k = key();
-        let mut calls = 0;
 
-        // When decoding twice through decode_once.
-        let first = state.decode_once(&k, || {
-            calls += 1;
-            None
-        });
-        let second = state.decode_once(&k, || {
-            calls += 1;
-            None
-        });
+        // When ten frames each ask for it before the decode lands.
+        for _ in 0..10 {
+            let _ = state.request_decode(&k, big_box());
+        }
 
-        // Then the closure ran once and both calls saw the cached result.
-        assert_eq!(calls, 1);
-        assert_eq!(first, None);
-        assert_eq!(second, None);
+        // Then one ask is recorded, not ten.
+        assert_eq!(state.pending_count(), 1);
+    }
+
+    /// A PNG large enough that its decode outlasts several frames.
+    fn slow_png() -> jinn_core_types::attachment::ImageBytes {
+        let img = image::DynamicImage::new_rgb8(2400, 2400);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png)
+            .expect("a solid RGB image always encodes as PNG");
+        jinn_core_types::attachment::ImageBytes::new(bytes.into_inner())
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn frames_during_a_decode_do_not_start_another() {
+        // Given a state whose image is with the decode thread, and a frame's
+        // worth of asks and hand-offs arriving while that decode runs.
+        let mut state = GraphicsState::new();
+        let k = key();
+        let bytes = slow_png();
+        let before = state.decodes_completed();
+        for _ in 0..8 {
+            let _ = state.request_decode(&k, big_box());
+            state.dispatch_decodes(|_| Some(bytes.clone()));
+            assert_eq!(
+                state.decodes_completed(),
+                before,
+                "the decode finished too early for this test to mean anything"
+            );
+        }
+
+        // When the worker is allowed to finish and its result is collected.
+        while !state.decoder_idle() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let _ = state.collect_decodes();
+
+        // Then exactly one decode was performed for the eight frames.
+        assert_eq!(state.decodes_completed(), before + 1);
+        // And the image is held, ready to draw.
+        assert!(state.peek_decoded(&k, big_box()).is_some());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_kept_image_is_returned_without_being_asked_for_again() {
+        // Given a state holding a decoded image.
+        let mut state = GraphicsState::new();
+        let k = key();
+        state.insert_decoded(k.clone(), Some(kept(40, 40, big_box())));
+
+        // When a frame asks for it.
+        let got = state.request_decode(&k, big_box());
+
+        // Then the kept copy is returned and nothing is asked of the worker.
+        assert!(got.is_some());
+        assert_eq!(state.pending_count(), 0);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_copy_kept_for_another_box_is_not_returned() {
+        // Given a state holding an image fitted to a narrow box.
+        let mut state = GraphicsState::new();
+        let k = key();
+        state.insert_decoded(k.clone(), Some(kept(40, 40, PixelBox::new(80, 80))));
+
+        // When a frame asks for it in a wide box.
+        let got = state.request_decode(&k, PixelBox::new(1600, 320));
+
+        // Then the narrow copy is not handed back, and a fresh decode is
+        // asked for instead of the narrow one being stretched.
+        assert!(got.is_none());
+        assert_eq!(state.pending_count(), 1);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn keeping_an_image_over_the_budget_drops_the_least_recently_drawn() {
+        // Given a budget two images fill: each is 4096x4096 RGB, 48 MB.
+        let mut state = GraphicsState::new();
+        let keys: Vec<ImageKey> = (0..3)
+            .map(|i| ImageKey::new(&SessionId::new(), &ChatEntryId::new(), i))
+            .collect();
+        let size = 4096usize * 4096 * 3;
+        assert!(
+            size * 2 <= DECODE_BUDGET_BYTES && size * 3 > DECODE_BUDGET_BYTES,
+            "the fixture must fill the budget at two images and overflow it at three"
+        );
+        for k in &keys[..2] {
+            state.insert_decoded(k.clone(), Some(kept(4096, 4096, big_box())));
+        }
+
+        // When a third image of the same size is kept.
+        state.insert_decoded(keys[2].clone(), Some(kept(4096, 4096, big_box())));
+
+        // Then the total held is within the budget, and the least recently
+        // drawn copy is the one that was dropped.
+        assert!(state.decoded_bytes() <= DECODE_BUDGET_BYTES);
+        assert!(state.peek_decoded(&keys[0], big_box()).is_none());
+        assert!(state.peek_decoded(&keys[1], big_box()).is_some());
+        assert!(state.peek_decoded(&keys[2], big_box()).is_some());
+    }
+
+    /// Puts `key` on screen for the frame in progress and completes it, the
+    /// way a frame that drew a slot for the image does.
+    fn show(state: &mut GraphicsState, key: &ImageKey) {
+        state.begin_frame();
+        let _ = state.request_decode(key, big_box());
+        state.end_frame();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_image_larger_than_the_whole_budget_is_not_kept_off_screen() {
+        // Given a state, and an image one pixel wide whose pixels exceed the
+        // whole budget on their own, for a slot no frame has drawn.
+        let mut state = GraphicsState::new();
+        let k = key();
+        let over = u32::try_from(DECODE_BUDGET_BYTES / 3 + 1).expect("fits a u32 height");
+        state.insert_decoded(k.clone(), Some(kept(1, over, big_box())));
+
+        // Then nothing is held in breach of the budget, and the image is not
+        // reported as drawable.
+        assert_eq!(state.decoded_bytes(), 0);
+        assert!(state.peek_decoded(&k, big_box()).is_none());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_image_larger_than_the_whole_budget_is_kept_while_on_screen() {
+        // Given an image whose pixels exceed the whole budget on their own.
+        let mut state = GraphicsState::new();
+        let k = key();
+        let over = u32::try_from(DECODE_BUDGET_BYTES / 3 + 1).expect("fits a u32 height");
+        show(&mut state, &k);
+
+        // When its decode lands.
+        state.insert_decoded(k.clone(), Some(kept(1, over, big_box())));
+
+        // Then it is kept and drawable: refusing it would have every later
+        // frame decode it again, and it would never be drawn.
+        assert!(state.peek_decoded(&k, big_box()).is_some());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_image_is_evictable_again_once_no_frame_shows_it() {
+        // Given an image over the budget that a frame showed and that was
+        // kept for it.
+        let mut state = GraphicsState::new();
+        let k = key();
+        let over = u32::try_from(DECODE_BUDGET_BYTES / 3 + 1).expect("fits a u32 height");
+        show(&mut state, &k);
+        state.insert_decoded(k.clone(), Some(kept(1, over, big_box())));
+        assert!(state.peek_decoded(&k, big_box()).is_some());
+
+        // When a later frame draws no slot for it.
+        state.begin_frame();
+        state.end_frame();
+        state.insert_decoded(key(), None);
+
+        // Then it is dropped, and the held bytes are back within budget.
+        assert!(state.peek_decoded(&k, big_box()).is_none());
+        assert_eq!(state.decoded_bytes(), 0);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn clearing_kept_images_drops_copies_and_protocols_but_keeps_dimensions() {
+        // Given a state holding a dimension, a kept image, and a protocol.
+        let mut state = GraphicsState::new();
+        state.set_picker(Some(Picker::halfblocks()));
+        let k = key();
+        let _ = state.dimensions_of(&k, || Some((40, 40)));
+        let held = state
+            .protocol_for(&k, 2, &Arc::new(image::DynamicImage::new_rgb8(40, 40)))
+            .expect("a halfblocks picker builds a protocol");
+        let _ = held;
+        state.insert_decoded(k.clone(), Some(kept(40, 40, big_box())));
+
+        // When the kept images are cleared for a new box.
+        state.clear_kept_images();
+
+        // Then the image and its protocol are gone, and the dimension stays.
+        assert_eq!(state.decoded_bytes(), 0);
+        assert!(state.peek_protocol(&k, 2).is_none());
+        assert_eq!(state.dimensions_of(&k, || None), Some((40, 40)));
     }
 
     #[rstest::rstest]
@@ -733,8 +1263,8 @@ mod tests {
         state.evict_other_sessions(&keep_session);
 
         // Then only the keep session's entry remains.
-        assert_eq!(state.peek_decoded(&keep), Some(None));
-        assert_eq!(state.peek_decoded(&other), None);
+        assert!(state.peek_decoded(&keep, big_box()).is_some());
+        assert!(state.peek_decoded(&other, big_box()).is_none());
     }
 
     #[rstest::rstest]
@@ -751,7 +1281,7 @@ mod tests {
         state.evict_other_sessions(&session);
 
         // Then the entry survives.
-        assert_eq!(state.peek_decoded(&keep), Some(None));
+        assert!(state.peek_decoded(&keep, big_box()).is_some());
     }
 
     #[rstest::rstest]

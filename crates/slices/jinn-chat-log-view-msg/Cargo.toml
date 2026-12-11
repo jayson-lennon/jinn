@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 [dependencies]
 jinn-core-types = { workspace = true }
+png = { workspace = true }
 jinn-slices = { workspace = true }
 ratatui = { workspace = true }
 # GraphicsState carries the terminal-graphics picker and decode caches as pure
@@ -14,6 +15,7 @@ lru = { workspace = true }
 # The payload reads [graphics] config shape and the row-cap default.
 jinn-preferences-config = { workspace = true }
 serde = { workspace = true }
+kanal = { workspace = true }
 parking_lot = { workspace = true }
 trouper = { workspace = true }
 

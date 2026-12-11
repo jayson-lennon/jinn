@@ -549,6 +549,7 @@ image = { version = "0.25", default-features = false, features = [
     "gif",
     "webp",
 ] }
+png = { version = "0.18", default-features = false }
 # Database
 daow = "0.2.0"
 # Embedded graph database behind the builtin MCP server (`crates/jinn-mcp-overgraph`).

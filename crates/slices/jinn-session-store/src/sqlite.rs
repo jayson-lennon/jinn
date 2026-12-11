@@ -1529,17 +1529,34 @@ fn insert_entry_and_junction(
         ],
     )?;
 
-    // Persist attachment blobs. The lean `kind` JSON carries no raw bytes;
-    // `entry_blobs` holds them keyed by ordinal within the entry.
-    // Replace any prior blobs for this entry (the entry is upserted above).
-    conn.execute(
-        "DELETE FROM entry_blobs WHERE entry_id = ?",
-        rusqlite::params![entry.entry_id],
-    )?;
+    persist_attachment_blobs(conn, entry)
+}
+
+/// Writes an entry's attachment blobs, each once.
+///
+/// The lean `kind` JSON carries no raw bytes; `entry_blobs` holds them keyed
+/// by ordinal within the entry. An image's bytes never change after its
+/// entry is created, and the row belongs to the entry — every session
+/// showing the entry shares it — so a row that already exists is left
+/// exactly as it is. A save that lands an image the store has never seen
+/// writes it; a later save of the same session, a fork, or a self-edit
+/// writes nothing. The insert rides the save's own transaction, so a save
+/// that fails leaves no half-written image behind.
+///
+/// This is an append-only rule, and it relies on the invariant that an
+/// entry's attachments only ever grow: a pending tool result is saved with
+/// none and saved again with its images when it completes, and both saves
+/// are correct here. No path removes an image from an entry that has one,
+/// which is what makes leaving an existing row untouched safe.
+fn persist_attachment_blobs(
+    conn: &rusqlite::Connection,
+    entry: &PersistableEntry,
+) -> rusqlite::Result<()> {
     for (ordinal, attachment) in entry.attachments.iter().enumerate() {
         conn.execute(
             "INSERT INTO entry_blobs (entry_id, ordinal, media_type, data) \
-             VALUES (?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(entry_id, ordinal) DO NOTHING",
             rusqlite::params![
                 entry.entry_id,
                 i64::try_from(ordinal).unwrap_or(i64::MAX),
