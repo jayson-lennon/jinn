@@ -1,5 +1,11 @@
 **(Note to agents: CHANGELOG.md requires human authorization to edit)**
 
+## (development)
+
+## 2026-12-09 v1.44.1
+
+- Database writes are now incremental instead of snapshot.
+
 ## 2026-12-09 v1.44.0
 
 - Add "session profiles" which save tools, skills, MCP, model, endpoint, reasoning effort, persona, system template into `jinn.toml`.

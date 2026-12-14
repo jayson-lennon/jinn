@@ -9,8 +9,15 @@
 //! Single statements use `pool.execute`/`pool.query_*`; multi-statement
 //! transactional bodies (save, delete, fork) use `pool.with_conn` to drive a
 //! native rusqlite `transaction(|tx| …)` on one held connection.
+//!
+//! A save is incremental: the store reads the session's stored rows inside
+//! the save transaction and writes only what differs from the snapshot — new
+//! rows, changed junction fields, moved ordinals, removed entries. A save of
+//! an unchanged session writes only the `sessions` row. The stored rows are
+//! the record of the last save, so the diff survives a restart with nothing
+//! held in memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -1163,13 +1170,18 @@ impl TryFrom<&SessionSnapshot> for SnapshotWrite {
     }
 }
 
-/// Saves a complete session in a single transaction.
+/// Saves a complete session in one transaction, writing only what changed.
 ///
-/// Upserts session metadata, replaces all junction rows and token ledger rows,
-/// and inserts any new entries. Orphaned-entry reaping is intentionally not done
-/// here — it belongs in `delete`/`fork`, where the removing session is known. A
-/// global cleanup in the save hot-path could wipe every entry if
-/// `session_history` is transiently empty (e.g. mid-migration).
+/// The store itself is the record of the last save: the session's junction
+/// rows and token ledger rows are read inside the save transaction and
+/// compared with the snapshot, so a save after a restart — when no in-memory
+/// state survives — diffs against exactly what is on disk. See
+/// [`write_snapshot`] for the diff's shape.
+///
+/// Orphaned-entry reaping is intentionally not done here — it belongs in
+/// `delete`/`fork`, where the removing session is known. A global cleanup in
+/// the save hot-path could wipe every entry if `session_history` is
+/// transiently empty (e.g. mid-migration).
 fn save_in_transaction(
     pool: &Pool,
     snapshot: &SessionSnapshot,
@@ -1214,7 +1226,238 @@ fn clone_row(row: &NewSessionRow) -> NewSessionRow {
     }
 }
 
-/// Writes one complete serialized snapshot into the current transaction.
+/// One `session_history` row as the store last wrote it, joined with the
+/// per-entry columns a later save is allowed to change in place.
+struct StoredEntry {
+    entry_id: String,
+    ordinal: i32,
+    pin_position: Option<String>,
+    ignored: bool,
+    context_override: String,
+    /// The stored entry body, for detecting an in-place rewrite.
+    timing: String,
+    kind: String,
+    context_history: String,
+    token_count: Option<i64>,
+    model_used: Option<String>,
+    model_requested: Option<String>,
+}
+
+/// Reads the session's junction rows with their entry bodies, by entry id.
+///
+/// One indexed read of the session's rows. Reading the bodies is what lets the
+/// save skip rewriting them: a tool result is finalized in place after it is
+/// first pushed, so an entry id alone cannot say the body is unchanged.
+fn load_stored_entries(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+) -> rusqlite::Result<HashMap<String, StoredEntry>> {
+    let mut stmt = tx.prepare(
+        "SELECT entries.id AS entry_id, session_history.ordinal AS ordinal, \
+         session_history.pin_position AS pin_position, session_history.ignored AS ignored, \
+         session_history.context_override AS context_override, entries.timing AS timing, \
+         entries.kind AS kind, entries.context_history AS context_history, \
+         entries.token_count AS token_count, entries.model_used AS model_used, \
+         entries.model_requested AS model_requested \
+         FROM session_history INNER JOIN entries ON entries.id = session_history.entry_id \
+         WHERE session_history.session_id = ?",
+    )?;
+    let rows = stmt.query_map([session_id], |row| {
+        Ok(StoredEntry {
+            entry_id: row.get("entry_id")?,
+            ordinal: row.get("ordinal")?,
+            pin_position: row.get("pin_position")?,
+            ignored: row.get("ignored")?,
+            context_override: row.get("context_override")?,
+            timing: row.get("timing")?,
+            kind: row.get("kind")?,
+            context_history: row.get("context_history")?,
+            token_count: row.get("token_count")?,
+            model_used: row.get("model_used")?,
+            model_requested: row.get("model_requested")?,
+        })
+    })?;
+    let mut stored = HashMap::new();
+    for row in rows {
+        let row = row?;
+        stored.insert(row.entry_id.clone(), row);
+    }
+    Ok(stored)
+}
+
+/// One `token_ledger` row as the store last wrote it, in bind order.
+struct StoredLedgerRow {
+    id: i64,
+    record: PersistableTokenRecord,
+}
+
+/// Reads the session's token ledger rows in storage order.
+fn load_stored_ledger(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+) -> rusqlite::Result<Vec<StoredLedgerRow>> {
+    let mut stmt = tx.prepare(
+        "SELECT id, timestamp, tokens_sent, tokens_received, cost, model_used, prompt_tokens, \
+         cached_tokens FROM token_ledger WHERE session_id = ? ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map([session_id], |row| {
+        Ok(StoredLedgerRow {
+            id: row.get("id")?,
+            record: PersistableTokenRecord {
+                timestamp: row.get("timestamp")?,
+                tokens_sent: row.get("tokens_sent")?,
+                tokens_received: row.get("tokens_received")?,
+                cost: row.get("cost")?,
+                model_used: row.get("model_used")?,
+                prompt_tokens: row.get("prompt_tokens")?,
+                cached_tokens: row.get("cached_tokens")?,
+            },
+        })
+    })?;
+    rows.collect()
+}
+
+/// Whether two floats are equal, treating `NaN` as equal to itself.
+///
+/// `f64: PartialEq` says `NaN != NaN`, and a stored `NaN` cost would then
+/// look changed on every save and be rewritten each time.
+fn cost_equal(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => (a == b) || (a.is_nan() && b.is_nan()),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// What one save has to write, derived by comparing the snapshot with the
+/// session's stored rows.
+///
+/// Every field borrows from the snapshot's pre-serialized rows, so applying
+/// the diff re-binds exactly what was compared.
+#[derive(Default)]
+struct SaveDiff<'a> {
+    /// Junction rows to insert, for entry ids the session does not hold.
+    insert_junction: Vec<&'a PersistableEntry>,
+    /// Junction rows whose entry kept its ordinal, updated in place.
+    update_junction: Vec<&'a PersistableEntry>,
+    /// Junction rows whose entry moved to a different ordinal.
+    move_junction: Vec<&'a PersistableEntry>,
+    /// Junction rows to delete, for entry ids the session no longer holds.
+    delete_junction: Vec<String>,
+    /// Entry bodies to upsert: new entries, and entries whose stored body or
+    /// attribution differs from the snapshot's.
+    upsert_entries: Vec<&'a PersistableEntry>,
+    /// Ledger rows to insert, at a fixed `id` when one is named.
+    insert_ledger: Vec<(Option<i64>, &'a PersistableTokenRecord)>,
+    /// Ledger rows to delete outright.
+    delete_ledger: Vec<i64>,
+    /// Ledger rows to update in place, when a stored row's values changed.
+    update_ledger: Vec<(i64, &'a PersistableTokenRecord)>,
+}
+
+/// Compares the snapshot against the session's stored rows.
+///
+/// The entries are keyed by id and the ledger by position: the ledger is
+/// append-only in memory, so a stored row and the incoming row at the same
+/// position describe the same record, and the last one may have been
+/// finalized since it was stored.
+fn diff_snapshot<'a>(
+    stored_entries: &HashMap<String, StoredEntry>,
+    stored_ledger: &[StoredLedgerRow],
+    write: &'a SnapshotWrite,
+) -> SaveDiff<'a> {
+    let mut diff = SaveDiff::default();
+    let mut held: HashSet<&str> = HashSet::with_capacity(write.entries.len());
+    for entry in &write.entries {
+        held.insert(entry.entry_id.as_str());
+        match stored_entries.get(entry.entry_id.as_str()) {
+            None => {
+                diff.insert_junction.push(entry);
+                diff.upsert_entries.push(entry);
+            }
+            Some(stored) => {
+                let fields_changed = stored.pin_position != entry.pin_position
+                    || stored.ignored != entry.ignored
+                    || stored.context_override != entry.context_override;
+                match (stored.ordinal != entry.ordinal, fields_changed) {
+                    (true, _) => diff.move_junction.push(entry),
+                    (false, true) => diff.update_junction.push(entry),
+                    (false, false) => {}
+                }
+                if stored.timing != entry.timing
+                    || stored.kind != entry.kind
+                    || stored.context_history != entry.context_history
+                    || !attribution_equal(stored, entry)
+                {
+                    diff.upsert_entries.push(entry);
+                }
+            }
+        }
+    }
+    for stored in stored_entries.values() {
+        if !held.contains(stored.entry_id.as_str()) {
+            diff.delete_junction.push(stored.entry_id.clone());
+        }
+    }
+
+    // Ledger, by position: update rows whose values changed, insert the
+    // surplus, delete any excess. A stored row at a position the snapshot no
+    // longer has is deleted; the surplus past the stored rows is inserted.
+    for (index, record) in write.ledger.iter().enumerate() {
+        match stored_ledger.get(index) {
+            Some(stored) if !ledger_row_equal(&stored.record, record) => {
+                diff.update_ledger.push((stored.id, record));
+            }
+            Some(_) => {}
+            None => diff.insert_ledger.push((None, record)),
+        }
+    }
+    for stored in stored_ledger.iter().skip(write.ledger.len()) {
+        diff.delete_ledger.push(stored.id);
+    }
+    diff
+}
+
+/// Whether the stored and incoming attribution columns agree.
+///
+/// An incoming `NULL` keeps the stored value (the upsert's `COALESCE` rule),
+/// so it is "unchanged" here only when the stored value is already what the
+/// snapshot would leave in place.
+fn attribution_equal(stored: &StoredEntry, entry: &PersistableEntry) -> bool {
+    let token_count = match entry.token_count {
+        Some(count) => stored.token_count == Some(count),
+        None => true,
+    };
+    let model_used = match &entry.model_used {
+        Some(model) => stored.model_used.as_deref() == Some(model.as_str()),
+        None => true,
+    };
+    let model_requested = match &entry.model_requested {
+        Some(model) => stored.model_requested.as_deref() == Some(model.as_str()),
+        None => true,
+    };
+    token_count && model_used && model_requested
+}
+
+/// Whether two ledger records have the same stored values.
+fn ledger_row_equal(a: &PersistableTokenRecord, b: &PersistableTokenRecord) -> bool {
+    a.timestamp == b.timestamp
+        && a.tokens_sent == b.tokens_sent
+        && a.tokens_received == b.tokens_received
+        && cost_equal(a.cost, b.cost)
+        && a.model_used == b.model_used
+        && a.prompt_tokens == b.prompt_tokens
+        && a.cached_tokens == b.cached_tokens
+}
+
+/// Writes the snapshot into the current transaction, writing only what
+/// changed since the session's last save.
+///
+/// The session row is upserted on every save: its update trigger is what
+/// re-marks the session dirty for search. Everything else is the diff — a
+/// save of an unchanged session writes no entry, junction, ledger, or blob
+/// row. A session the store has never written has no stored rows, so every
+/// row is new and the diff degenerates to a full write.
 fn write_snapshot(tx: &rusqlite::Transaction<'_>, write: &SnapshotWrite) -> rusqlite::Result<()> {
     upsert_session_row(
         tx,
@@ -1228,24 +1471,201 @@ fn write_snapshot(tx: &rusqlite::Transaction<'_>, write: &SnapshotWrite) -> rusq
         write.row.is_bot,
         &write.row.metadata,
     )?;
-    tx.execute(
-        "DELETE FROM session_history WHERE session_id = ?",
-        rusqlite::params![&write.row.id],
-    )?;
-    tx.execute(
-        "DELETE FROM token_ledger WHERE session_id = ?",
-        rusqlite::params![&write.row.id],
-    )?;
-    for entry in &write.entries {
-        insert_entry_and_junction(tx, &write.session_id, entry)?;
+    let stored_entries = load_stored_entries(tx, &write.row.id)?;
+    let stored_ledger = load_stored_ledger(tx, &write.row.id)?;
+    let diff = diff_snapshot(&stored_entries, &stored_ledger, write);
+    for id in &diff.delete_junction {
+        tx.execute(
+            "DELETE FROM session_history WHERE session_id = ? AND entry_id = ?",
+            rusqlite::params![&write.row.id, id],
+        )?;
     }
-    for record in &write.ledger {
-        insert_token_ledger_row(tx, &write.session_id, record)?;
+    for entry in &diff.upsert_entries {
+        upsert_entry_body(tx, entry)?;
+    }
+    for entry in &diff.insert_junction {
+        insert_junction_row(tx, &write.session_id, entry)?;
+    }
+    // A junction row whose entry kept its ordinal is updated in place. One
+    // whose ordinal moved goes through a negative slot first:
+    // `session_history` carries `UNIQUE (session_id, ordinal)` and the
+    // ordinals are dense positions, so when entries are removed every later
+    // ordinal shifts down onto a value another row still holds. Moving the
+    // moving rows aside frees their old ordinals without colliding with the
+    // rows keeping theirs, and the final ordinals are distinct, so the
+    // second pass cannot collide either. A row that kept its ordinal never
+    // collides, so it pays one update instead of two.
+    if !diff.update_junction.is_empty() {
+        let mut stmt = tx.prepare(
+            "UPDATE session_history SET pin_position = ?, ignored = ?, context_override = ? \
+             WHERE session_id = ? AND entry_id = ?",
+        )?;
+        for entry in &diff.update_junction {
+            stmt.execute(rusqlite::params![
+                entry.pin_position,
+                entry.ignored,
+                entry.context_override,
+                write.row.id,
+                entry.entry_id,
+            ])?;
+        }
+    }
+    if !diff.move_junction.is_empty() {
+        let mut aside = tx.prepare(
+            "UPDATE session_history SET ordinal = ? WHERE session_id = ? AND entry_id = ?",
+        )?;
+        for entry in &diff.move_junction {
+            aside.execute(rusqlite::params![
+                -(entry.ordinal + 1),
+                write.row.id,
+                entry.entry_id,
+            ])?;
+        }
+        drop(aside);
+        let mut final_ = tx.prepare(
+            "UPDATE session_history SET ordinal = ?, pin_position = ?, ignored = ?, \
+             context_override = ? WHERE session_id = ? AND entry_id = ?",
+        )?;
+        for entry in &diff.move_junction {
+            final_.execute(rusqlite::params![
+                entry.ordinal,
+                entry.pin_position,
+                entry.ignored,
+                entry.context_override,
+                write.row.id,
+                entry.entry_id,
+            ])?;
+        }
+    }
+    for id in &diff.delete_ledger {
+        tx.execute(
+            "DELETE FROM token_ledger WHERE id = ?",
+            rusqlite::params![id],
+        )?;
+    }
+    for (id, record) in &diff.insert_ledger {
+        insert_token_ledger_row_at(tx, &write.session_id, record, *id)?;
+    }
+    for (id, record) in &diff.update_ledger {
+        update_token_ledger_row(tx, record, *id)?;
     }
     Ok(())
 }
 
+/// Upserts one entry's body and attribution columns.
+///
+/// The same statement the full-replace save issued for every entry, now
+/// issued only for an entry that is new or whose stored body differs. The
+/// `COALESCE` rule stands: an incoming `NULL` keeps a value another session
+/// persisted.
+fn upsert_entry_body(
+    tx: &rusqlite::Transaction<'_>,
+    entry: &PersistableEntry,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO entries (id, timing, kind, context_history, token_count, model_used, model_requested) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET context_history = excluded.context_history, \
+         timing = excluded.timing, kind = excluded.kind, \
+         token_count = COALESCE(excluded.token_count, entries.token_count), \
+         model_used = COALESCE(excluded.model_used, entries.model_used), \
+         model_requested = COALESCE(excluded.model_requested, entries.model_requested)",
+        rusqlite::params![
+            entry.entry_id,
+            entry.timing,
+            entry.kind,
+            entry.context_history,
+            entry.token_count,
+            entry.model_used,
+            entry.model_requested
+        ],
+    )?;
+    persist_attachment_blobs(tx, entry)
+}
+
+/// Inserts one junction row and its entry's attachment blobs.
+fn insert_junction_row(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &SessionId,
+    entry: &PersistableEntry,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO session_history \
+         (session_id, entry_id, ordinal, pin_position, ignored, context_override) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+        rusqlite::params![
+            session_id.to_string(),
+            entry.entry_id,
+            entry.ordinal,
+            entry.pin_position,
+            entry.ignored,
+            entry.context_override,
+        ],
+    )?;
+    persist_attachment_blobs(tx, entry)
+}
+
+/// Inserts one token ledger row, at a fixed `id` when the diff named one.
+///
+/// A diff never names an `id` today — the ledger only grows — but the insert
+/// is written so a row replacing a deleted one keeps its position rather than
+/// depending on `AUTOINCREMENT` monotonicity.
+fn insert_token_ledger_row_at(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &SessionId,
+    record: &PersistableTokenRecord,
+    id: Option<i64>,
+) -> rusqlite::Result<()> {
+    let Some(id) = id else {
+        return insert_token_ledger_row(tx, session_id, record);
+    };
+    tx.execute(
+        "INSERT INTO token_ledger \
+         (id, session_id, timestamp, tokens_sent, tokens_received, cost, model_used, prompt_tokens, cached_tokens) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rusqlite::params![
+            id,
+            session_id.to_string(),
+            record.timestamp,
+            record.tokens_sent,
+            record.tokens_received,
+            record.cost,
+            record.model_used,
+            record.prompt_tokens,
+            record.cached_tokens,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Updates one token ledger row's values in place.
+fn update_token_ledger_row(
+    tx: &rusqlite::Transaction<'_>,
+    record: &PersistableTokenRecord,
+    id: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE token_ledger SET timestamp = ?, tokens_sent = ?, tokens_received = ?, cost = ?, \
+         model_used = ?, prompt_tokens = ?, cached_tokens = ? WHERE id = ?",
+        rusqlite::params![
+            record.timestamp,
+            record.tokens_sent,
+            record.tokens_received,
+            record.cost,
+            record.model_used,
+            record.prompt_tokens,
+            record.cached_tokens,
+            id,
+        ],
+    )?;
+    Ok(())
+}
+
 /// Archives all supplied snapshots in one transaction.
+///
+/// Each snapshot goes through the same diffing write as a plain save, inside
+/// the one transaction, so a tree of sessions archives atomically and no
+/// member's unchanged rows are rewritten.
 async fn archive_snapshots_in_transaction(
     pool: &Pool,
     snapshots: &[SessionSnapshot],
@@ -1481,55 +1901,6 @@ fn upsert_session_row(
         ],
     )?;
     Ok(())
-}
-
-/// Inserts an entry row (upserting `context_history`) and its junction row.
-fn insert_entry_and_junction(
-    conn: &rusqlite::Connection,
-    session_id: &SessionId,
-    entry: &PersistableEntry,
-) -> rusqlite::Result<()> {
-    // Insert entry. On conflict (entry shared across sessions), update
-    // context_history since it mutates after first insertion via
-    // `apply_context_override`. `token_count`, `model_used`, and
-    // `model_requested` keep the already-stored value when the incoming one
-    // is NULL — a session saved before its actor computed the count (or
-    // before model attribution existed) must not erase a value another
-    // session persisted.
-    conn.execute(
-        "INSERT INTO entries (id, timing, kind, context_history, token_count, model_used, model_requested) \
-         VALUES (?, ?, ?, ?, ?, ?, ?) \
-         ON CONFLICT(id) DO UPDATE SET context_history = excluded.context_history, \
-         token_count = COALESCE(excluded.token_count, entries.token_count), \
-         model_used = COALESCE(excluded.model_used, entries.model_used), \
-         model_requested = COALESCE(excluded.model_requested, entries.model_requested)",
-        rusqlite::params![
-            entry.entry_id,
-            entry.timing,
-            entry.kind,
-            entry.context_history,
-            entry.token_count,
-            entry.model_used,
-            entry.model_requested
-        ],
-    )?;
-
-    // Insert junction row.
-    conn.execute(
-        "INSERT INTO session_history \
-         (session_id, entry_id, ordinal, pin_position, ignored, context_override) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-        rusqlite::params![
-            session_id.to_string(),
-            entry.entry_id,
-            entry.ordinal,
-            entry.pin_position,
-            entry.ignored,
-            entry.context_override,
-        ],
-    )?;
-
-    persist_attachment_blobs(conn, entry)
 }
 
 /// Writes an entry's attachment blobs, each once.

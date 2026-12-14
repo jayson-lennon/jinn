@@ -4713,3 +4713,461 @@ async fn scope_all_never_enumerates_a_snapshot() {
     assert!(enumerated.contains(&parent));
     assert!(!enumerated.contains(&snapshot_id));
 }
+
+// ── Incremental save: a save writes only what changed ─────────────────────
+//
+// The store diffs the snapshot against the session's stored rows, so these
+// tests count rows written with SQLite's `total_changes()` across a save.
+// The `sessions` row is upserted on every save — its trigger is what marks
+// the session dirty for search — so "zero rows" for the data tables reads as
+// exactly one change overall, and "unchanged" is asserted per table.
+
+/// Rows written by a save, split by what wrote them.
+///
+/// SQLite's `total_changes()` counts every row any statement changed,
+/// including rows written by triggers. Upserting the `sessions` row fires
+/// `sessions_fts_dirty_upd`, which inserts into `fts_dirty` the first time a
+/// session is marked, so a counter that does not separate the two over-reports
+/// every save by one. This reads both totals around the save and reports the
+/// trigger's contribution separately.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+struct WritesDuringSave {
+    /// Every row any statement changed, triggers included.
+    all: i64,
+    /// Rows the dirty-marking trigger wrote into `fts_dirty`.
+    fts_dirty: i64,
+}
+
+impl WritesDuringSave {
+    /// Rows the save's own statements wrote.
+    fn by_save(self) -> i64 {
+        self.all - self.fts_dirty
+    }
+}
+
+/// Reads the two counters a before/after pair is taken from.
+async fn counters(store: &SqliteSessionStore) -> (i64, i64) {
+    store
+        .pool()
+        .with_conn(|conn| {
+            let dirty: i64 =
+                conn.query_row("SELECT COUNT(*) FROM fts_dirty", [], |row| row.get(0))?;
+            Ok((
+                i64::try_from(conn.total_changes()).expect("changes fit i64"),
+                dirty,
+            ))
+        })
+        .await
+        .expect("counters")
+}
+
+/// Runs `save`, returning how many rows it wrote and how many of those the
+/// dirty-marking trigger wrote.
+async fn save_counting(
+    store: &SqliteSessionStore,
+    snapshot: &jinn_session_state::SessionSnapshot,
+) -> WritesDuringSave {
+    let (all_before, dirty_before) = counters(store).await;
+    store.save(snapshot).await.expect("save");
+    let (all_after, dirty_after) = counters(store).await;
+    WritesDuringSave {
+        all: all_after - all_before,
+        fts_dirty: dirty_after - dirty_before,
+    }
+}
+
+/// A three-entry session, saved once, with its entry ids in order.
+async fn saved_three_entry_session() -> (
+    jinn_testutil::JinnTempDir,
+    SqliteSessionStore,
+    ChatSessionState,
+    Vec<jinn_core_types::ChatEntryId>,
+) {
+    let (dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id);
+    session.set_title("incremental".to_owned());
+    session.push_entry(ChatEntry::user("one"));
+    session.push_entry(ChatEntry::assistant("two"));
+    session.push_entry(ChatEntry::user("three"));
+    let ids: Vec<_> = session
+        .history()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("baseline");
+    (dir, store, session, ids)
+}
+
+/// Counts the rows in one of the session's data tables.
+async fn count_rows(store: &SqliteSessionStore, sql: &str) -> i64 {
+    let sql = sql.to_owned();
+    store
+        .pool()
+        .with_conn(move |conn| {
+            let n: i64 = conn.query_row(&sql, [], |row| row.get(0))?;
+            Ok(n)
+        })
+        .await
+        .expect("count")
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_save_of_an_unchanged_session_writes_no_data_rows() {
+    // Given a saved session and nothing changed since.
+    let (_dir, store, session, _ids) = saved_three_entry_session().await;
+
+    // When the same session is saved again at a new revision.
+    let writes = save_counting(&store, &session.capture_snapshot()).await;
+
+    // Then the save's own statements wrote only the session row.
+    assert_eq!(
+        writes.by_save(),
+        1,
+        "an unchanged session must write only its sessions row"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_save_after_one_new_entry_inserts_only_that_entry() {
+    // Given a saved three-entry session.
+    let (_dir, store, mut session, _ids) = saved_three_entry_session().await;
+
+    // When one entry is pushed and the session is saved.
+    session.push_entry(ChatEntry::user("four"));
+    let writes = save_counting(&store, &session.capture_snapshot()).await;
+
+    // Then the save wrote the session row, one entry body, and one junction
+    // row — nothing else.
+    assert_eq!(
+        writes.by_save(),
+        3,
+        "one new entry must write sessions + entries + session_history only"
+    );
+}
+
+/// Per-table row counts for one session, for asserting which tables a save
+/// touched.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+struct TableRowCounts {
+    entries: i64,
+    session_history: i64,
+    token_ledger: i64,
+    entry_blobs: i64,
+}
+
+impl TableRowCounts {
+    async fn of(store: &SqliteSessionStore, session_id: &SessionId) -> Self {
+        let id = session_id.to_string();
+        Self {
+            entries: count_rows(store, "SELECT COUNT(*) FROM entries").await,
+            session_history: count_rows(
+                store,
+                &format!("SELECT COUNT(*) FROM session_history WHERE session_id = '{id}'"),
+            )
+            .await,
+            token_ledger: count_rows(
+                store,
+                &format!("SELECT COUNT(*) FROM token_ledger WHERE session_id = '{id}'"),
+            )
+            .await,
+            entry_blobs: count_rows(store, "SELECT COUNT(*) FROM entry_blobs").await,
+        }
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_pin_on_an_old_entry_writes_only_session_history_rows() {
+    // Given a saved session.
+    let (dir, store, mut session, ids) = saved_three_entry_session().await;
+    let session_id = session.session_id().clone();
+    let rows_before = TableRowCounts::of(&store, &session_id).await;
+
+    // When the oldest entry is pinned and the session is saved.
+    session.pin_entry(&ids[0], jinn_core_types::PinPosition::Top);
+    let writes = save_counting(&store, &session.capture_snapshot()).await;
+
+    // Then every write past the session row was a junction-row update: no
+    // table gained or lost a row, and the writes are the session row plus
+    // one junction row per pinned entry — the pin, and nothing else.
+    let written = writes.by_save();
+    let pinned = session
+        .history()
+        .iter()
+        .filter(|entry| entry.pin_position.is_some())
+        .count() as i64;
+    assert!(pinned >= 1, "the fixture must pin at least one entry");
+    assert_eq!(
+        written,
+        1 + pinned,
+        "a pin must write the session row and one row per pinned entry"
+    );
+    assert_eq!(
+        TableRowCounts::of(&store, &session_id).await,
+        rows_before,
+        "a pin must not insert or delete any row"
+    );
+    drop(dir);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_context_override_on_an_old_entry_writes_only_session_history_rows() {
+    // Given a saved session.
+    let (dir, store, mut session, ids) = saved_three_entry_session().await;
+    let session_id = session.session_id().clone();
+    let rows_before = TableRowCounts::of(&store, &session_id).await;
+
+    // When the oldest entry is force-excluded and the session is saved.
+    session
+        .set_entry_context_override_by_id(&ids[0], jinn_core_types::ContextOverride::ForcedExclude);
+    let writes = save_counting(&store, &session.capture_snapshot()).await;
+
+    // Then the writes are the session row, one junction row per entry
+    // whose override changed, and one body upsert per such entry — the
+    // override is recorded in the entry's context history, so its body
+    // changes with it. Nothing else is written, and no table gains a row.
+    let written = writes.by_save();
+    let excluded = session
+        .history()
+        .iter()
+        .filter(|entry| entry.context_override() == jinn_core_types::ContextOverride::ForcedExclude)
+        .count() as i64;
+    assert!(excluded >= 1, "the fixture must exclude at least one entry");
+    assert_eq!(
+        written,
+        1 + 2 * excluded,
+        "an override must write the session row and a junction and body row per excluded entry"
+    );
+    assert_eq!(
+        TableRowCounts::of(&store, &session_id).await,
+        rows_before,
+        "an override must not insert or delete any row"
+    );
+    drop(dir);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_unchanged_entry_body_is_not_written_on_save() {
+    // Given a saved session, with the entry bodies present.
+    let (_dir, store, mut session, _ids) = saved_three_entry_session().await;
+    let entries_before = count_rows(&store, "SELECT COUNT(*) FROM entries").await;
+
+    // When a save that changes nothing about any entry body runs.
+    session.set_title("retitled".to_owned());
+    let writes = save_counting(&store, &session.capture_snapshot()).await;
+
+    // Then no `entries` row was written: the table's row count is unchanged
+    // and the save's only write was the session row.
+    assert_eq!(
+        writes.by_save(),
+        1,
+        "a retitle must write only the sessions row"
+    );
+    assert_eq!(
+        count_rows(&store, "SELECT COUNT(*) FROM entries").await,
+        entries_before
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_finalized_tool_result_body_is_rewritten_in_place() {
+    // Given a saved session holding a pending tool result.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("pending".to_owned());
+    session.push_entry(ChatEntry::user("run it"));
+    session.begin_tool_result(
+        &jinn_core_types::ToolCallId::from("tc-1"),
+        "bash",
+        jiff::Timestamp::now(),
+    );
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("save pending");
+
+    // When the tool result is finalized with real output and saved again.
+    session.finalize_tool_result(
+        &jinn_core_types::ToolCallId::from("tc-1"),
+        "bash",
+        "real output",
+        true,
+        None,
+        None,
+        None,
+    );
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("save finalized");
+
+    // Then the stored body carries the finalized content, not the pending one.
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("session");
+    let jinn_core_types::ChatEntryKind::ToolResult {
+        content, status, ..
+    } = &loaded.entries[1].kind
+    else {
+        panic!("the tool result entry should survive");
+    };
+    assert_eq!(content, "real output");
+    assert_eq!(*status, ToolResultStatus::Success);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn removing_entries_mid_session_leaves_dense_in_order_ordinals() {
+    // Given a saved five-entry session.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("shift".to_owned());
+    for text in ["a", "b", "c", "d", "e"] {
+        session.push_entry(ChatEntry::user(text));
+    }
+    let ids: Vec<_> = session
+        .history()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("baseline");
+
+    // When the middle entries are removed, as a self-edit adoption does by
+    // replacing the history, so every later ordinal shifts down.
+    let kept: Vec<ChatEntry> = session
+        .history()
+        .iter()
+        .filter(|entry| entry.id == ids[0] || entry.id == ids[4])
+        .cloned()
+        .collect();
+    session.restore_history(kept);
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("save shifted");
+
+    // Then the stored ordinals are dense, in history order, and the removed
+    // entries' junction rows are gone.
+    let stored: Vec<(String, i64)> = {
+        let session_id = session_id.to_string();
+        store
+            .pool()
+            .with_conn(move |conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT entry_id, ordinal FROM session_history WHERE session_id = ? ORDER BY ordinal",
+                )?;
+                let rows = stmt.query_map([session_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .expect("ordinals")
+    };
+    assert_eq!(
+        stored,
+        vec![(ids[0].to_string(), 0), (ids[4].to_string(), 1)],
+        "ordinals must be dense after a removal"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_reload_then_save_writes_no_data_rows() {
+    // Given a saved session that is loaded back from the store, as after a
+    // restart, so no in-memory state from the save survives.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("restart".to_owned());
+    session.push_entry(ChatEntry::user("kept"));
+    session.push_token_record(token_record(10, 5));
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("baseline");
+
+    // A session rebuilt from storage resumes its capture numbering above the
+    // revision the store already accepted, or its next save is refused as
+    // stale — the load path's standing rule.
+    let floor = store
+        .last_accepted_revision(&session_id)
+        .await
+        .expect("floor");
+    let mut reloaded = ChatSessionState::new();
+    reloaded.set_core(
+        store
+            .load_session(&session_id)
+            .await
+            .expect("load")
+            .expect("session")
+            .into_core_resuming_after(floor),
+    );
+    // When the reloaded session is saved unchanged.
+    let writes = save_counting(&store, &reloaded.capture_snapshot()).await;
+
+    // Then only the session row was written — the diff is against the disk,
+    // not against in-memory state that a restart discarded.
+    assert_eq!(
+        writes.by_save(),
+        1,
+        "a reloaded session must not rewrite its rows"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_new_token_record_inserts_exactly_one_row() {
+    // Given a saved session whose last token record is a placeholder.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("ledger".to_owned());
+    session.push_entry(ChatEntry::user("hi"));
+    session.push_token_record(token_record(100, 0));
+    store
+        .save(&session.capture_snapshot())
+        .await
+        .expect("baseline");
+
+    // When a second token record is pushed and saved.
+    session.push_token_record(token_record(100, 42));
+    let writes = save_counting(&store, &session.capture_snapshot()).await;
+
+    // Then exactly one ledger row was written — the new record — and the
+    // ledger holds two rows, not a duplicate of the first.
+    assert_eq!(
+        writes.by_save(),
+        2,
+        "a new token record must insert exactly one row"
+    );
+    assert_eq!(
+        count_rows(
+            &store,
+            &format!("SELECT COUNT(*) FROM token_ledger WHERE session_id = '{session_id}'")
+        )
+        .await,
+        2
+    );
+}
