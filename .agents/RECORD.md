@@ -1688,3 +1688,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) The web UI's profile picker opens from the ☰ menu's session group and from the clickable profile name in the status bar. BECAUSE: the user wanted the name always visible, as the persona is.
 - (webui2) The web UI's status bar shows no profile name while the session has none recorded. BECAUSE: the user chose a bar identical to today's over a greyed "no profile".
 - (webui2) The web UI saves, loads, and deletes profiles through the profiles slice's own apply, capture, and store code. BECAUSE: a second copy of the rules in the web slice would drift from the TUI's.
+- (session-store) A session save writes only rows that differ from the session's last-saved state. BECAUSE: a full replace made every save cost the whole history, on a database that reached 8 GB.
+- (session-store) The `sessions` row is upserted on every save and is the one fixed write. BECAUSE: its update trigger is what re-marks the session dirty for search.
+- (session-store) A save never reaps orphaned `entries` rows. BECAUSE: a transiently-empty session during migration could otherwise delete every entry.

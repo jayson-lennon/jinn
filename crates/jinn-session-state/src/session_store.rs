@@ -43,8 +43,11 @@ pub trait SessionStore: Send + Sync + 'static {
 
     /// Save a complete session.
     ///
-    /// Upserts session metadata, entries, and token ledger in one transaction.
-    /// Entries are deduplicated across sessions via the junction table.
+    /// The snapshot is the session's whole durable state, so a store may
+    /// write it however it likes: replacing every row, or writing only what
+    /// differs from what it already holds. Either way the stored session
+    /// afterwards equals the snapshot, the write is one transaction, and
+    /// entries are deduplicated across sessions via the junction table.
     ///
     /// # Errors
     ///
