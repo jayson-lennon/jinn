@@ -893,8 +893,10 @@ async fn a_frame_draws_no_successor_while_idle() {
 #[rstest::rstest]
 #[tokio::test]
 async fn a_state_write_after_an_idle_frame_owes_a_new_frame() {
-    // Given an app, outside any frame window.
+    // Given an app, outside any frame window, with no ring pending.
     let app = test_app().await;
+    let targets = jinn_slices::redraw::tui_targets(app.core.state.id());
+    let _ = jinn_slices::redraw::take_rings(&targets);
 
     // When an actor's write lands — a session phase change.
     app.core
@@ -903,8 +905,8 @@ async fn a_state_write_after_an_idle_frame_owes_a_new_frame() {
         .active_session_mut()
         .rewind_for_retry();
 
-    // Then a frame is owed.
-    assert!(jinn_slices::redraw::is_dirty_for_test());
+    // Then a ring for the TUI's targets is pending, so a frame is owed.
+    assert!(jinn_slices::redraw::take_rings(&targets) > 0);
 }
 
 /// Renders one frame of the whole app and returns its visible text.

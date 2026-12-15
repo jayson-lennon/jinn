@@ -16,7 +16,14 @@ use super::app_state::AppState;
 pub struct State {
     /// The underlying shared, lock-protected application state.
     inner: Arc<RwLock<AppState>>,
+    /// Which `State` this is: process-unique, stable across clones, so a
+    /// consumer told "a state was written" can tell whether it was one it
+    /// reads. Every `State::new` mints a fresh one; clones share it.
+    id: StateId,
 }
+
+/// Which shared state a redraw ring names; see `jinn_slices::redraw::StateId`.
+pub use jinn_slices::redraw::StateId;
 
 /// Read guard for application data.
 pub struct StateReadGuard<'a> {
@@ -28,6 +35,8 @@ pub struct StateReadGuard<'a> {
 pub struct StateWriteGuard<'a> {
     /// The underlying write lock guard.
     inner: RwLockWriteGuard<'a, AppState>,
+    /// The `State` being written, for the redraw ring on drop.
+    id: StateId,
 }
 
 impl State {
@@ -36,7 +45,14 @@ impl State {
     pub fn new(data: AppState) -> Self {
         Self {
             inner: Arc::new(RwLock::new(data)),
+            id: StateId::mint(),
         }
+    }
+
+    /// This `State`'s identity, as the redraw doorbell names it.
+    #[must_use]
+    pub fn id(&self) -> StateId {
+        self.id
     }
 
     /// Acquire a read lock on the state.
@@ -50,6 +66,7 @@ impl State {
     pub fn write(&self) -> StateWriteGuard<'_> {
         StateWriteGuard {
             inner: self.inner.write(),
+            id: self.id,
         }
     }
 
@@ -80,7 +97,7 @@ impl State {
     pub fn try_write(&self) -> Option<StateWriteGuard<'_>> {
         self.inner
             .try_write()
-            .map(|inner| StateWriteGuard { inner })
+            .map(|inner| StateWriteGuard { inner, id: self.id })
     }
 }
 
@@ -114,9 +131,10 @@ impl Drop for StateWriteGuard<'_> {
     /// "changed". Dropping is the one moment the mutation is finished and
     /// visible, whatever path the writer took to get here — early return
     /// included. The flag coalesces, so a write that changed nothing costs a
-    /// store, and the frame it wakes is one.
+    /// store, and the frame it wakes is one. The ring names the `State`
+    /// written, so a consumer holding a different one ignores it.
     fn drop(&mut self) {
-        jinn_slices::redraw::mark_dirty();
+        jinn_slices::redraw::mark_dirty_from(jinn_slices::redraw::Target::State(self.id));
     }
 }
 
@@ -170,27 +188,31 @@ mod tests {
 
     #[rstest::rstest]
     fn a_state_write_marks_the_screen_stale() {
-        // Given a clear flag and a State.
-        let _ = redraw::take_dirty_for_test();
+        // Given a State with no pending ring.
         let state = State::new(AppState::default());
+        let targets = [redraw::Target::State(state.id())];
+        let _ = redraw::take_rings(&targets);
 
         // When a write completes.
         drop(state.write());
 
-        // Then the next draw slot owes a frame.
-        assert!(redraw::is_dirty_for_test());
+        // Then a ring for this State is pending, so the next draw slot
+        // owes a frame.
+        assert_eq!(redraw::take_rings(&targets), 1);
     }
 
     #[rstest::rstest]
-    fn taking_the_stale_flag_clears_it() {
-        // Given a stale flag.
-        redraw::mark_dirty();
+    fn taking_the_ring_clears_it() {
+        // Given a pending ring.
+        let state = State::new(AppState::default());
+        let targets = [redraw::Target::State(state.id())];
+        drop(state.write());
 
-        // When a test consumes it.
-        let _ = redraw::take_dirty_for_test();
+        // When a consumer takes it.
+        let _ = redraw::take_rings(&targets);
 
         // Then nothing is owed.
-        assert!(!redraw::is_dirty_for_test());
+        assert_eq!(redraw::take_rings(&targets), 0);
     }
 
     #[rstest::rstest]

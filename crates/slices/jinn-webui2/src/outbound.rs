@@ -1,12 +1,16 @@
 //! The outbound actor: subscribes to the events a page shows, pushes frames.
 //!
 //! One `MsgHandler` per subscribed event, each a one-line delegation to a
-//! handler in `handlers.rs`. Streamed text is not pushed per token: a
-//! handler queues a chunk and the [`OutboundFlushTick`] — which the actor
-//! schedules for itself — merges the queue into one `EntryDelta` per
-//! entry and field. Everything else (an appended or rewritten entry, a
-//! phase, the model, the session set) is pushed as it happens, read from
-//! `State` at that moment.
+//! handler in `handlers.rs`. Streamed text is not pushed per token, and
+//! facts written as plain state with no event behind them (a title, a queue
+//! depth, the dash's figures) are not pushed per write: both are read on a
+//! flush, which diffs committed state against what pages were last told.
+//! A flush is **write-driven**: every state write rings the redraw
+//! doorbell, the actor hears it through [`StateWritten`], and the first one
+//! after a flush arms a single [`FlushDue`] 150 ms out — a trailing
+//! debounce, so a token burst is one flush, not one per token, and a
+//! connected-but-idle browser tab costs nothing. There is no timer: nothing
+//! is scheduled while nothing is being written.
 //!
 //! Every history-affecting event bumps the session's revision, which is
 //! what lets a reconnecting page resume incrementally when — and only
@@ -34,13 +38,21 @@ use crate::{connections::ConnectionRegistry, revision::RevisionTracker, settle::
 /// The name the outbound actor is spawned under.
 pub const OUTBOUND_ACTOR_NAME: &str = "webui2-outbound";
 
-/// How often queued stream chunks are flushed to pages.
+/// The flush window: the longest a write can wait before a page sees it.
+///
+/// Flushes land on multiples of this from the actor's start, so a write
+/// waits only until the next boundary — never a full window on top of the
+/// one it landed in. That is the same bound the periodic tick gave: a page
+/// sees a change within one window of the write, and a burst inside a
+/// window is one flush.
 pub const FLUSH_INTERVAL: Duration = Duration::from_millis(150);
 
-/// The actor's self-addressed tick that flushes queued stream chunks.
+/// The actor's self-addressed message that runs one flush.
 ///
 /// A `Command`, never published on the bus: it is the actor scheduling a
 /// message to itself, which is why it still carries the schema derive.
+/// Scheduled only by [`OutboundActor::arm_flush`], and only while unarmed,
+/// so at most one is ever pending and none exists while nothing is written.
 #[derive(
     Debug,
     Clone,
@@ -52,11 +64,38 @@ pub const FLUSH_INTERVAL: Duration = Duration::from_millis(150);
     trouper::schema::Command,
 )]
 #[schema(
-    description = "Flush queued stream chunks from the web UI outbound actor to its connected pages."
+    description = "Run one flush of the web UI outbound actor: diff committed state against what pages were told and push the difference."
 )]
-pub struct OutboundFlushTick;
+pub struct FlushDue;
 
-impl jinn_slices::BusMessage for OutboundFlushTick {}
+impl jinn_slices::BusMessage for FlushDue {}
+
+/// Announces that the actor's own state was written.
+///
+/// Published by the one watcher task [`spawn`] starts, which parks on the
+/// redraw doorbell for this actor's `State` alone. Titles, queue depths,
+/// and the dash's figures are written as plain state with no event of their
+/// own — nine slices set a title — so the one fact that covers every writer
+/// is "a write completed", which is the same signal the TUI draws on. The
+/// watcher filters to the one `State` the actor reads, so a harness running
+/// several actors over several states never wakes one for another's write.
+/// The actor is the single declarant, so the publish routes here.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    trouper::schema::Command,
+)]
+#[schema(
+    description = "A state write landed in the web UI outbound actor's own state; it arms a flush."
+)]
+pub struct StateWritten;
+
+impl jinn_slices::BusMessage for StateWritten {}
 
 /// Everything the outbound actor reads or pushes through.
 #[derive(Debug, Clone)]
@@ -151,6 +190,9 @@ pub struct OutboundHandle {
     /// The title each session's pages were last told, so the tick pushes a
     /// `Title` frame only when a loaded session's title has actually changed.
     told_titles: Arc<Mutex<HashMap<SessionId, String>>>,
+    /// How many flushes the spawned actor has run. A test seam: "an idle
+    /// actor never flushes" has no frame to observe, so the count is it.
+    flushes: Arc<std::sync::atomic::AtomicU64>,
     /// How many pages have a dash open, across every connection. The tick
     /// pushes the dash's statistics only while this is above zero.
     dash_open: Arc<Mutex<usize>>,
@@ -308,11 +350,18 @@ pub(crate) use handlers::{
 pub struct OutboundActor {
     handle: OutboundHandle,
     bus: BusService,
-    /// Sessions whose overrides changed since the last flush tick. A prune
+    /// Sessions whose overrides changed since the last flush. A prune
     /// burst fans out one event per changed entry and each one would
-    /// otherwise re-scan the whole history; the tick reconciles each dirty
+    /// otherwise re-scan the whole history; the flush reconciles each dirty
     /// session once instead.
     reconcile_dirty: std::collections::HashSet<jinn_core_types::SessionId>,
+    /// Whether a `FlushDue` is pending. Set by the first mark after a
+    /// flush, cleared when it fires; the one bit that makes the debounce
+    /// a debounce.
+    flush_armed: bool,
+    /// When this actor started: the epoch its flush windows are measured
+    /// from.
+    started: std::time::Instant,
 }
 
 impl ServiceActor for OutboundActor {
@@ -337,17 +386,57 @@ impl BusPublish for OutboundActor {
     }
 }
 
-impl MsgHandler<OutboundFlushTick> for OutboundActor {
-    async fn handle(&mut self, _msg: &OutboundFlushTick, ctx: &mut MsgCtx<'_>) {
+impl MsgHandler<StateWritten> for OutboundActor {
+    async fn handle(&mut self, _msg: &StateWritten, ctx: &mut MsgCtx<'_>) {
+        self.arm_flush(ctx);
+    }
+}
+
+impl MsgHandler<FlushDue> for OutboundActor {
+    async fn handle(&mut self, _msg: &FlushDue, _ctx: &mut MsgCtx<'_>) {
+        self.flush_armed = false;
+        self.handle
+            .flushes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.flush_streaming();
         self.reconcile_dirty_sessions();
-        ctx.schedule_self(OutboundFlushTick, FLUSH_INTERVAL);
     }
 }
 
 impl OutboundActor {
+    /// Arms one flush at the next window boundary, unless one is already.
+    ///
+    /// The debounce: a mark that lands while a flush is pending changes
+    /// nothing, because that flush will read the state it wrote. The first
+    /// mark after a flush is the one that pays for the timer, and it pays
+    /// for the remainder of the current window only. Trouper's
+    /// `schedule_self` has no cancellation handle, so the armed bit — not a
+    /// cancelled timer — is what keeps the count at one.
+    fn arm_flush(&mut self, ctx: &mut MsgCtx<'_>) {
+        if self.flush_armed {
+            return;
+        }
+        self.flush_armed = true;
+        let delay = self.until_next_window();
+        ctx.schedule_self(FlushDue, delay);
+    }
+
+    /// How long until the next `FLUSH_INTERVAL` boundary.
+    ///
+    /// Boundaries are multiples of the window from the actor's
+    /// [`started`](Self::started) instant, so they are stable across
+    /// flushes: a write lands in some window and waits for that window's
+    /// end, never a whole extra window.
+    fn until_next_window(&self) -> Duration {
+        let window_ms = u64::try_from(FLUSH_INTERVAL.as_millis()).unwrap_or(u64::MAX);
+        let elapsed_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        window_ms
+            .checked_sub(elapsed_ms % window_ms)
+            .map_or(Duration::ZERO, Duration::from_millis)
+    }
+
     /// Reconciles every session an override change marked since the last
-    /// tick. Taken before iterating so a change landing during the pass
+    /// flush. Taken before iterating so a change landing during the pass
     /// marks the session again rather than being lost.
     fn reconcile_dirty_sessions(&mut self) {
         let dirty = std::mem::take(&mut self.reconcile_dirty);
@@ -373,6 +462,7 @@ impl OutboundHandle {
             told_queue_lens: Arc::new(Mutex::new(std::collections::HashMap::new())),
             told_status: Arc::new(Mutex::new(HashMap::new())),
             told_titles: Arc::new(Mutex::new(HashMap::new())),
+            flushes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             dash_open: Arc::new(Mutex::new(0)),
             told_dash: Arc::new(Mutex::new(HashMap::new())),
             told_dash_rows: Arc::new(Mutex::new(HashMap::new())),
@@ -477,6 +567,20 @@ impl OutboundHandle {
     #[must_use]
     pub(crate) fn tearing_down(&self) -> std::collections::HashSet<SessionId> {
         self.tearing_down.lock().clone()
+    }
+
+    /// The bus the actor publishes on, for a test driving its trigger.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn deps_bus(&self) -> &BusService {
+        &self.deps.bus
+    }
+
+    /// How many flushes the spawned actor has run.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn flushes(&self) -> u64 {
+        self.flushes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Every entry signature the page bookkeeping holds, as (entry id, bytes).
@@ -608,6 +712,23 @@ pub fn spawn(system: &ActorSystem, deps: OutboundActorDeps) -> OutboundHandle {
     spawn_with_mailbox(system, deps, OutboundMailbox::Unbounded)
 }
 
+/// Starts the one task that rings the actor on every state write.
+///
+/// Parks on the redraw doorbell and republishes each ring as
+/// [`StateWritten`]. The doorbell keeps a permit per ring, so a write that
+/// lands while the task is mid-publish is not lost: its next wait resolves
+/// at once. The actor coalesces the rings into one flush per window; this
+/// task only has to not drop them.
+fn spawn_state_watcher(bus: BusService, state: jinn_slices::redraw::StateId) {
+    tokio::spawn(async move {
+        let targets = [jinn_slices::redraw::Target::State(state)];
+        loop {
+            let _ = jinn_slices::redraw::wait_for_writes(&targets).await;
+            bus.publish(StateWritten).await;
+        }
+    });
+}
+
 /// Spawns the outbound actor with an explicit inbox policy.
 pub(crate) fn spawn_with_mailbox(
     system: &ActorSystem,
@@ -628,10 +749,13 @@ pub(crate) fn spawn_with_mailbox(
                     handle,
                     bus,
                     reconcile_dirty: std::collections::HashSet::new(),
+                    flush_armed: false,
+                    started: std::time::Instant::now(),
                 })
             })
         })
-        .handles::<OutboundFlushTick>()
+        .handles::<StateWritten>()
+        .handles::<FlushDue>()
         // A settled message hold is the one fact of it a page needs: its
         // placeholder stands in for the hold, and this tells it the hold
         // is over — and, when nothing was sent, why.
@@ -727,10 +851,11 @@ pub(crate) fn spawn_with_mailbox(
         // snapshot. Never `SessionCreated`: that has several publishers,
         // and a bot session's creation must not move the page.
         .handles::<jinn_kernel::protocol::system::ActiveSessionChanged>()
-        // Arms the first flush; the chain self-perpetuates from there (the
-        // tick's handler schedules the next one). Without this the tick
-        // never starts and no delta ever leaves the actor.
-        .kickoff(OutboundFlushTick, Duration::ZERO);
+        // No kickoff: a flush is armed by the first write, and the one
+        // below is what makes the doorbell ring. A freshly connected page
+        // is answered by the connect snapshot, never by a flush.
+        ;
+    spawn_state_watcher(returned.deps.bus.clone(), returned.deps.state.id());
     match mailbox {
         OutboundMailbox::Unbounded => builder.mailbox_unbounded().start(),
         // Say nothing: trouper's default is 64/Block, the production shape

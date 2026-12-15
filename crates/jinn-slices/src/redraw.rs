@@ -1,18 +1,34 @@
-//! The redraw flag and the draw-slot scheduler.
+//! The redraw flag, its wake, and the draw-slot scheduler.
 //!
 //! The TUI draws a frame only when something on screen changed or a spinner
 //! is turning. Both facts arrive from anywhere — an actor's state write, a
 //! slice's cell update, an intent's bus closure — so the "something changed"
 //! signal is one process-wide flag rather than a message any one subsystem
-//! owns. The poll thread reads it on each wake and hands the main loop a
-//! [`RedrawDue`] at the next draw slot; an idle jinn reads a false flag and
-//! sends nothing, so the main loop stays parked on `recv()`.
+//! owns. The poll thread hands the main loop a [`RedrawDue`] at the next draw
+//! slot; an idle jinn never wakes, so the main loop stays parked on `recv()`.
+//!
+//! The doorbell has two halves. The ring log is the memory: each mark adds
+//! to a per-target count, and a consumer takes the counts for the targets
+//! it reads, so a burst coalesces and a mark that lands while a consumer is
+//! awake is never lost. The wake is a [`Notify`] the mark rings so every
+//! parked consumer resumes at once instead of sampling the log. The web UI's
+//! outbound actor listens to the same doorbell, which is what lets it push
+//! on a write with no timer.
+//!
+//! A ring names the `State` that was written, and every consumer hears
+//! every ring: the doorbell wakes all waiters, and each keeps only the
+//! rings for the `State` it reads. The TUI keeps all of them. Rings are a
+//! log per `State`, not a single slot, so two `State`s interleaving their
+//! writes cannot lose one of them, and no consumer's wake can consume
+//! another's.
 //!
 //! The scheduler is a pure function of (now, dirty, animating, last slot) so
 //! the timing rules are unit-testable without a terminal or a thread.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+
+use tokio::sync::Notify;
 
 /// The shortest gap between two dirty-driven frames.
 ///
@@ -22,8 +38,53 @@ use std::time::{Duration, Instant};
 /// slot.
 pub const DRAW_SLOT: Duration = Duration::from_millis(33);
 
-/// The process-wide "something that renders has changed" flag.
-static DIRTY: AtomicBool = AtomicBool::new(false);
+/// The doorbell a mark rings: one `Notify` every parked consumer listens on.
+static WAKE: Notify = Notify::const_new();
+
+/// A process-unique identity for one shared state.
+///
+/// Minted by the kernel's `State::new` from a counter, so every `State` is
+/// a distinct id and clones share one. The redraw doorbell carries it: a
+/// consumer told "a state was written" can tell whether it was one it
+/// reads. Lives here, below the kernel, because the doorbell is what names
+/// it — the kernel's `State` re-exports this type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct StateId(u64);
+
+/// The next `StateId` to mint. Monotonic for the life of the process; never
+/// reused, and never `u64::MAX` short of wrapping.
+static NEXT_STATE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl StateId {
+    /// Mints a fresh id.
+    #[must_use]
+    pub fn mint() -> Self {
+        Self(NEXT_STATE_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// What a ring is about: the shared state it was written through, or the
+/// chrome — a slice's cell, a bridge closure — which belongs to no one
+/// `State`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// A write through this `State`.
+    State(StateId),
+    /// A cell update or a bridge send: not any `State`'s, and every
+    /// renderer's concern.
+    Chrome,
+}
+
+/// The rings not yet taken, per target: how many writes each has pending.
+///
+/// A consumer takes its own targets' counts on wake. The log is the memory
+/// the `Notify` cannot be — a `Notify` keeps one permit per notify, so
+/// several rings before a consumer wakes would collapse to one wake, and a
+/// consumer that cares *which* target rang would lose all but the last.
+/// A count rather than a list: the fact is "something was written", and
+/// how many times is the debounce's business, not the consumer's.
+static RINGS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Target, u64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 // Whether the calling thread is drawing a frame.
 //
@@ -50,11 +111,58 @@ thread_local! {
 /// fills — is output of this frame, not input to the next, and marking on
 /// it would make every frame the reason for the next.
 pub fn mark_dirty() {
+    mark_dirty_from(Target::Chrome);
+}
+
+/// Marks the screen stale on behalf of `target`: the next draw slot draws a
+/// frame, and every consumer of `target`'s doorbell is woken.
+pub fn mark_dirty_from(target: Target) {
     if in_frame() {
         SUPPRESSED.with(|n| n.set(n.get() + 1));
         return;
     }
-    DIRTY.store(true, Ordering::Relaxed);
+    push_ring(target);
+    WAKE.notify_waiters();
+}
+
+fn push_ring(target: Target) {
+    let mut rings = RINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *rings.entry(target).or_insert(0) += 1;
+}
+
+/// Takes and clears the pending ring count for each of `targets`, summed.
+fn take_rings_for(targets: &[Target]) -> u64 {
+    let mut rings = RINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    targets.iter().filter_map(|t| rings.remove(t)).sum()
+}
+
+/// Resolves once any of `targets` has been written at least once, and
+/// returns how many writes are pending across them.
+///
+/// The wait is per target: a ring for some other target wakes this
+/// consumer (every ring wakes every waiter) but it goes straight back to
+/// sleep, having taken nothing. A ring that lands between a consumer's
+/// last wake and its next call is not lost — it sits in the log, and the
+/// `Notify`'s stored permit resolves the wait at once.
+pub async fn wait_for_writes(targets: &[Target]) -> u64 {
+    loop {
+        let pending = take_rings_for(targets);
+        if pending > 0 {
+            return pending;
+        }
+        WAKE.notified().await;
+    }
+}
+
+/// The targets the TUI's poll thread listens on: its own `State` and the
+/// chrome. Every frame input that is not a keystroke is one of the two.
+#[must_use]
+pub fn tui_targets(state: StateId) -> [Target; 2] {
+    [Target::State(state), Target::Chrome]
 }
 
 /// Whether the calling thread is drawing a frame.
@@ -85,21 +193,14 @@ impl Drop for FrameWindow {
     }
 }
 
-/// Takes the dirty flag for a test's assertion; see [`mark_dirty`].
+/// Takes and clears the pending ring count for each of `targets`, summed.
 ///
-/// Compiled into the library, hidden from docs, so a downstream crate's
-/// tests observe the flag through the same store production reads — a
-/// frame being drawn is the only other observable, and that needs a
-/// terminal.
-#[doc(hidden)]
-pub fn take_dirty_for_test() -> bool {
-    take_dirty()
-}
-
-/// Reads the dirty flag without taking it, for a test's assertion.
-#[doc(hidden)]
-pub fn is_dirty_for_test() -> bool {
-    DIRTY.load(Ordering::Relaxed)
+/// The non-blocking form of [`wait_for_writes`]: what the TUI's poll loop
+/// reads on each wake to decide whether a frame is owed — a mark that
+/// landed while the loop was awake is in the log, never lost. Returns `0`
+/// when nothing is pending.
+pub fn take_rings(targets: &[Target]) -> u64 {
+    take_rings_for(targets)
 }
 
 /// Takes the count of marks the current thread's frame window swallowed.
@@ -116,19 +217,18 @@ pub fn take_suppressed_for_test() -> u64 {
 /// What the poll thread should do on this wake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wake {
-    /// Sleep until `Instant`, or an input event, whichever is first.
-    SleepUntil(Instant),
-    /// Send one redraw to the main loop now; the next wake is at `Instant`.
-    RedrawAt(Instant),
+    /// Block indefinitely: wake only on an event, a ring, or `stop`.
+    Park,
+    /// Send one redraw to the main loop now.
+    Redraw,
 }
 
-/// Takes the dirty flag, leaving it clear.
-///
-/// The poll thread calls this once per wake, before asking the schedule to
-/// decide. Split from the decision so the schedule is a pure function of
-/// the bits it is handed and the tests never share the process-wide flag.
-pub fn take_dirty() -> bool {
-    DIRTY.swap(false, Ordering::Relaxed)
+impl Wake {
+    /// Whether this wake owes the main loop a frame.
+    #[must_use]
+    pub const fn redraws(self) -> bool {
+        matches!(self, Self::Redraw)
+    }
 }
 
 /// The scheduler's memory across wakes: when the last frame was sent.
@@ -153,8 +253,7 @@ impl DrawSchedule {
 
     /// Decides this wake's action.
     ///
-    /// * Nothing dirty and nothing animating: sleep, for the poll's stop-check
-    ///   interval, and send nothing.
+    /// * Nothing dirty and nothing animating: park, and send nothing.
     /// * Dirty, and a slot has passed since the last frame: send one frame.
     /// * Dirty inside the slot: hold the frame until the slot ends.
     /// * Animating: a frame every slot, dirty or not, so a spinner turns at
@@ -164,13 +263,7 @@ impl DrawSchedule {
     ///
     /// A frame already sent inside this slot wins over a spinner tick, so a
     /// busy session never draws faster than the slot.
-    pub fn decide(
-        &mut self,
-        now: Instant,
-        dirty: bool,
-        animating: bool,
-        max_sleep: Duration,
-    ) -> Wake {
+    pub fn decide(&mut self, now: Instant, dirty: bool, animating: bool) -> Wake {
         self.held |= dirty;
         let slot_open = self
             .last_frame
@@ -179,13 +272,21 @@ impl DrawSchedule {
         if slot_open && (self.held || animating) {
             self.last_frame = Some(now);
             self.held = false;
-            return Wake::RedrawAt(now + DRAW_SLOT);
+            return Wake::Redraw;
         }
+        Wake::Park
+    }
 
-        let next_slot = self.last_frame.map_or(now, |t| (t + DRAW_SLOT).max(now));
-        let pending = self.held || animating;
-        let deadline = if pending { next_slot } else { now + max_sleep };
-        Wake::SleepUntil(deadline.min(now + max_sleep))
+    /// When the poll thread must next wake on its own, if ever: the end of
+    /// the current slot while a frame is held or a spinner turns, and never
+    /// otherwise.
+    ///
+    /// The poll thread has no timer. This is the one thing that arms one: a
+    /// one-shot to the returned instant, built fresh each time the thread
+    /// blocks. `None` means block indefinitely — an idle jinn.
+    #[must_use]
+    pub fn next_wake(&self, now: Instant, animating: bool) -> Option<Instant> {
+        (self.held || animating).then(|| self.last_frame.map_or(now, |t| (t + DRAW_SLOT).max(now)))
     }
 }
 
@@ -201,27 +302,27 @@ mod tests {
 
     use super::*;
 
-    const MAX_SLEEP: Duration = Duration::from_millis(16);
-
     /// A schedule that has just sent a frame at `now`, so its slot is closed.
     fn schedule_from(now: Instant) -> DrawSchedule {
         let mut schedule = DrawSchedule::new();
-        let _ = schedule.decide(now, true, false, MAX_SLEEP);
+        let _ = schedule.decide(now, true, false);
         schedule
     }
 
     #[rstest::rstest]
     #[test]
-    fn idle_wake_sleeps_and_sends_nothing() {
-        // Given a schedule with no dirty flag set and nothing animating.
+    fn idle_wake_parks_and_arms_no_timer() {
+        // Given a schedule with nothing dirty and nothing animating.
         let now = Instant::now();
         let mut schedule = DrawSchedule::new();
 
         // When deciding the wake.
-        let wake = schedule.decide(now, false, false, MAX_SLEEP);
+        let wake = schedule.decide(now, false, false);
 
-        // Then it sleeps to the stop-check horizon, not a redraw.
-        assert_eq!(wake, Wake::SleepUntil(now + MAX_SLEEP));
+        // Then no frame is owed, and nothing is armed: the thread blocks
+        // until an event, a ring, or stop.
+        assert_eq!(wake, Wake::Park);
+        assert_eq!(schedule.next_wake(now, false), None);
     }
 
     #[rstest::rstest]
@@ -232,48 +333,44 @@ mod tests {
         let mut schedule = DrawSchedule::new();
 
         // When deciding the wake with the flag set.
-        let wake = schedule.decide(now, true, false, MAX_SLEEP);
+        let wake = schedule.decide(now, true, false);
 
-        // Then exactly one redraw is sent, and the slot closes.
-        assert_eq!(wake, Wake::RedrawAt(now + DRAW_SLOT));
+        // Then exactly one frame is sent, and nothing further is armed.
+        assert_eq!(wake, Wake::Redraw);
+        assert_eq!(schedule.next_wake(now, false), None);
     }
 
     #[rstest::rstest]
     #[test]
     fn a_burst_of_writes_inside_a_slot_is_one_frame() {
-        // Given a frame just drawn, and ten writes landing inside its slot.
+        // Given a frame just drawn, and writes landing inside its slot.
         let now = Instant::now();
         let mut schedule = schedule_from(now);
 
-        // When deciding inside the slot with the writes having landed.
+        // When deciding inside the slot with a write having landed.
         let inside = now + DRAW_SLOT / 2;
-        let wake = schedule.decide(inside, true, false, MAX_SLEEP);
+        let wake = schedule.decide(inside, true, false);
 
-        // Then no second frame goes out before the slot ends.
-        assert!(
-            matches!(wake, Wake::SleepUntil(d) if d <= now + DRAW_SLOT),
-            "a write inside the slot must not draw a second frame: {wake:?}"
-        );
+        // Then no second frame goes out, and the slot's end is armed.
+        assert_eq!(wake, Wake::Park);
+        assert_eq!(schedule.next_wake(inside, false), Some(now + DRAW_SLOT));
     }
 
     #[rstest::rstest]
     #[test]
-    fn a_dirty_flag_waits_for_the_slot_then_draws_once() {
+    fn a_held_frame_draws_once_the_slot_elapses() {
         // Given a frame just drawn and a write landing inside its slot.
         let now = Instant::now();
         let mut schedule = schedule_from(now);
-        let _ = schedule.decide(now + DRAW_SLOT / 2, true, false, MAX_SLEEP);
+        let _ = schedule.decide(now + DRAW_SLOT / 2, true, false);
 
         // When the slot has elapsed.
-        let wake = schedule.decide(now + DRAW_SLOT, false, false, MAX_SLEEP);
+        let wake = schedule.decide(now + DRAW_SLOT, false, false);
 
-        // Then the held frame is drawn, and the debt is spent.
-        assert_eq!(wake, Wake::RedrawAt(now + 2 * DRAW_SLOT));
-        assert_eq!(
-            schedule.decide(now + 2 * DRAW_SLOT, false, false, MAX_SLEEP),
-            Wake::SleepUntil(now + 2 * DRAW_SLOT + MAX_SLEEP),
-            "a drawn frame clears the held debt"
-        );
+        // Then the held frame is drawn, the debt is spent, and nothing is
+        // armed afterwards.
+        assert_eq!(wake, Wake::Redraw);
+        assert_eq!(schedule.next_wake(now + DRAW_SLOT, false), None);
     }
 
     #[rstest::rstest]
@@ -284,10 +381,14 @@ mod tests {
         let mut schedule = schedule_from(now);
 
         // When deciding one slot later.
-        let wake = schedule.decide(now + DRAW_SLOT, false, true, MAX_SLEEP);
+        let wake = schedule.decide(now + DRAW_SLOT, false, true);
 
-        // Then a frame goes out, dirty or not.
-        assert_eq!(wake, Wake::RedrawAt(now + 2 * DRAW_SLOT));
+        // Then a frame goes out, dirty or not, and the next slot is armed.
+        assert_eq!(wake, Wake::Redraw);
+        assert_eq!(
+            schedule.next_wake(now + DRAW_SLOT, true),
+            Some(now + 2 * DRAW_SLOT)
+        );
     }
 
     #[rstest::rstest]
@@ -298,12 +399,13 @@ mod tests {
         let mut schedule = schedule_from(now);
 
         // When deciding inside the slot.
-        let wake = schedule.decide(now + DRAW_SLOT / 4, false, true, MAX_SLEEP);
+        let wake = schedule.decide(now + DRAW_SLOT / 4, false, true);
 
-        // Then the next animation frame waits for the slot's end.
-        assert!(
-            matches!(wake, Wake::SleepUntil(d) if d <= now + DRAW_SLOT),
-            "a spinner must not draw faster than the slot: {wake:?}"
+        // Then no frame goes out, and the slot's end is what is armed.
+        assert_eq!(wake, Wake::Park);
+        assert_eq!(
+            schedule.next_wake(now + DRAW_SLOT / 4, true),
+            Some(now + DRAW_SLOT)
         );
     }
 
@@ -312,69 +414,62 @@ mod tests {
     fn the_first_animation_frame_after_idle_goes_out_at_once() {
         // Given a schedule that has been idle, then a spinner appears.
         let now = Instant::now();
-        let mut schedule = schedule_from(now);
+        let mut schedule = DrawSchedule::new();
+        let _ = schedule.decide(now, false, false);
 
-        // When deciding with animation on.
-        let wake = schedule.decide(now + Duration::from_secs(30), false, true, MAX_SLEEP);
+        // When deciding with animation on, long after.
+        let wake = schedule.decide(now + Duration::from_secs(30), false, true);
 
         // Then it draws immediately rather than after a slot.
-        assert!(matches!(wake, Wake::RedrawAt(_)));
+        assert_eq!(wake, Wake::Redraw);
     }
-
-    /// The three window tests observe the process-wide flag, which every
-    /// test thread shares; they take turns so one test's mark cannot land
-    /// between another's.
-    static WINDOW_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[rstest::rstest]
     #[test]
     fn a_mark_inside_the_frame_window_is_dropped() {
-        let _turn = WINDOW_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = take_dirty();
-
-        // Given a frame being drawn on this thread.
+        // Given a frame being drawn on this thread, and a target only this
+        // test writes.
+        let mine = StateId::mint();
+        let target = [Target::State(mine)];
         let frame = FrameWindow::enter();
 
         // When the frame records a measurement back into state.
-        mark_dirty();
+        mark_dirty_from(Target::State(mine));
         drop(frame);
 
-        // Then the flag stays clear, so the frame draws no successor.
-        assert!(!take_dirty());
+        // Then no ring landed, so the frame draws no successor — and the
+        // swallowed count is the proof the mark was made, not merely absent.
+        assert_eq!(take_rings(&target), 0);
+        assert!(take_suppressed_for_test() > 0);
     }
 
     #[rstest::rstest]
     #[test]
     fn a_mark_after_the_frame_window_lands() {
-        let _turn = WINDOW_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = take_dirty();
-
-        // Given a frame that has finished.
+        // Given a frame that has finished, and a target only this test
+        // writes.
+        let mine = StateId::mint();
+        let target = [Target::State(mine)];
+        let _ = take_suppressed_for_test();
         {
             let _frame = FrameWindow::enter();
-            mark_dirty();
+            mark_dirty_from(Target::State(mine));
         }
 
         // When a write lands outside the window.
-        mark_dirty();
+        mark_dirty_from(Target::State(mine));
 
-        // Then the flag is set.
-        assert!(take_dirty());
+        // Then exactly that one rang.
+        assert_eq!(take_rings(&target), 1);
     }
 
     #[rstest::rstest]
     #[test]
     fn the_window_closes_when_the_frame_unwinds() {
-        let _turn = WINDOW_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = take_dirty();
-
         // Given a frame that panics while drawing.
+        let mine = StateId::mint();
+        let target = [Target::State(mine)];
+        let _ = take_suppressed_for_test();
         let result = std::panic::catch_unwind(|| {
             let _frame = FrameWindow::enter();
             panic!("a frame that unwinds");
@@ -382,9 +477,82 @@ mod tests {
         assert!(result.is_err(), "the frame must have unwound");
 
         // When a write lands afterwards.
-        mark_dirty();
+        mark_dirty_from(Target::State(mine));
 
-        // Then the window closed on the way out, so the mark landed.
-        assert!(take_dirty());
+        // Then the window closed on the way out, so the mark rang.
+        assert_eq!(take_rings(&target), 1);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_ring_wakes_only_its_target() {
+        // Given a consumer waiting on one state, and a ring for another.
+        let mine = StateId::mint();
+        let other = StateId::mint();
+        mark_dirty_from(Target::State(other));
+
+        // When the consumer waits with a bound: the foreign ring must not
+        // resolve it.
+        let woke = tokio::time::timeout(
+            Duration::from_millis(50),
+            wait_for_writes(&[Target::State(mine)]),
+        )
+        .await;
+
+        // Then it stayed parked.
+        assert!(
+            woke.is_err(),
+            "a ring for another state must not wake this one"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_ring_for_my_target_resolves_the_wait() {
+        // Given a ring for the consumer's own target.
+        let mine = StateId::mint();
+        mark_dirty_from(Target::State(mine));
+
+        // When the consumer waits.
+        let pending = wait_for_writes(&[Target::State(mine)]).await;
+
+        // Then it resolves at once with the pending count.
+        assert_eq!(pending, 1);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_ring_landing_while_parked_resolves_the_wait() {
+        // Given a consumer parked on its target.
+        let mine = StateId::mint();
+        let waiter = tokio::spawn(async move { wait_for_writes(&[Target::State(mine)]).await });
+
+        // When a ring lands from elsewhere.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        mark_dirty_from(Target::State(mine));
+
+        // Then the parked consumer wakes.
+        let pending = tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .expect("the waiter wakes")
+            .expect("the task joins");
+        assert_eq!(pending, 1);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn several_rings_before_the_wait_are_all_counted() {
+        // Given three rings landed before anyone waited.
+        let mine = StateId::mint();
+        for _ in 0..3 {
+            mark_dirty_from(Target::State(mine));
+        }
+
+        // When the consumer waits.
+        let pending = wait_for_writes(&[Target::State(mine)]).await;
+
+        // Then it sees all three, and a second wait finds none.
+        assert_eq!(pending, 3);
+        assert_eq!(take_rings_for(&[Target::State(mine)]), 0);
     }
 }

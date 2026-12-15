@@ -84,14 +84,15 @@ mod tests {
 
     #[rstest::rstest]
     fn a_cell_update_marks_the_screen_stale() {
-        // Given a clear flag and a cell.
-        let _ = redraw::take_dirty_for_test();
+        // Given no chrome ring pending, and a cell.
+        let chrome = [redraw::Target::Chrome];
+        let _ = redraw::take_rings(&chrome);
         let cell = TypedCell::new(0_u32);
 
         // When the cell is updated.
         cell.update(|n| *n = 1);
 
-        // Then the next draw slot owes a frame.
-        assert!(redraw::is_dirty_for_test());
+        // Then a chrome ring is pending, so the next draw slot owes a frame.
+        assert_eq!(redraw::take_rings(&chrome), 1);
     }
 }
