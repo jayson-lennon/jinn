@@ -40,7 +40,7 @@ pub fn read_rules(
 
     let disabled = config
         .get::<StreamRulesConfig>()
-        .map_or_default(|section| section.disabled_rules);
+        .map_or_default(|section| section.disabled_rules.clone());
     // Silent skip on purpose: a deliberate disable is the requested
     // behaviour, so a name that matches nothing is inert rather than a
     // warning the user would see on every read.

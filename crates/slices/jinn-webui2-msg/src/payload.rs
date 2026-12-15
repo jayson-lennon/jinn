@@ -477,11 +477,11 @@ fn wire_kind(kind: &ChatEntryKind) -> WireKind<'_> {
             name,
             content,
             status,
-            full_content: _,
             truncation,
             pin_position,
             is_alert,
             attachments,
+            ..
         } => WireKind::ToolResult(WireToolResult {
             id: id.as_str().to_owned(),
             name,

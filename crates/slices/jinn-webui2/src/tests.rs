@@ -9802,14 +9802,14 @@ async fn an_endpoints_load_pushes_the_detail_only_to_the_pinned_model() {
 //
 // The session actor fans out one `ContextOverrideChanged` per changed
 // entry and awaits each publish. Troupe's default `Block` inbox parks the
-// SENDER on a full queue, so a slow outbound actor — one whose reconcile
-// is parked on the state lock, as it is during a prune burst — froze
-// every session's input and cancel. These tests spawn the real actor on a
-// real fabric and assert what the publisher sees.
+// SENDER on a full queue, so a slow outbound actor — one whose flush is
+// parked on the state lock, as it is during a prune burst — froze every
+// session's input and cancel. These tests spawn the real actor on a real
+// fabric and assert what the publisher sees.
 
-/// How long to pause between publish batches, so the burst spans several
-/// flush ticks: the tick's reconcile is what parks on the held lock, so
-/// the flood must still be arriving when a tick fires.
+/// How long to pause between publish batches, so the burst is still
+/// arriving when the armed flush fires: the flush's reconcile is what
+/// parks on the held lock, so the flood must outlast the window boundary.
 const PACE: std::time::Duration = std::time::Duration::from_millis(2);
 /// Publish this many events between pauses.
 const PACE_EVERY: usize = 20;
@@ -9838,7 +9838,7 @@ struct SpawnedOutbound {
     services: jinn_kernel::Services,
     state: State,
     session_id: SessionId,
-    _handle: OutboundHandle,
+    handle: OutboundHandle,
 }
 
 impl SpawnedOutbound {
@@ -9862,7 +9862,7 @@ async fn spawned_outbound(mailbox: crate::outbound::OutboundMailbox) -> SpawnedO
         services,
         state,
         session_id,
-        _handle: handle,
+        handle,
     }
 }
 
@@ -9901,8 +9901,8 @@ async fn an_override_burst_never_parks_the_publisher() {
 #[rstest::rstest]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_blocking_outbound_inbox_parks_the_publisher() {
-    // Given trouper's default inbox. The handler is O(1); it is the flush
-    // TICK's reconcile that parks on the state read lock, and a parked
+    // Given trouper's default inbox. The handler is O(1); it is the armed
+    // FLUSH's reconcile that parks on the state read lock, and a parked
     // actor with a 64-slot Block inbox fills it and then holds the sender.
     let flood = time_flood(crate::outbound::OutboundMailbox::BlockingDefault).await;
 
@@ -9919,6 +9919,211 @@ async fn a_blocking_outbound_inbox_parks_the_publisher() {
         "a blocking inbox must park the publisher until the lock releases: finished {:?} before the release",
         flood.released_at.duration_since(flood.finished_at)
     );
+}
+
+/// The debounce window is 150 ms; long enough for a few windows to have
+/// passed if anything were firing on a timer.
+const IDLE_WATCH: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// Waits until the actor has run one more flush, so the test's own write
+/// lands against a settled baseline rather than racing the first-sight
+/// seed. The flush count is the observable: it only moves when a flush
+/// ran, whatever else the binary is doing.
+async fn await_next_flush(handle: &OutboundHandle) -> u64 {
+    let before = handle.flushes();
+    let ran = tokio::time::timeout(crate::outbound::FLUSH_INTERVAL * 4, async {
+        loop {
+            if handle.flushes() > before {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(
+        ran.is_ok(),
+        "a flush must land within two windows of a write"
+    );
+    handle.flushes()
+}
+
+/// Drives one flush through the actor's own trigger, so a page's baselines
+/// are seeded before the test's write lands.
+///
+/// The first flush after a page connects records what it reads and pushes
+/// nothing — the page is answered by its snapshot, and a frame racing
+/// ahead of that would describe a session it has not been shown. A test
+/// that then writes a title needs that baseline in place, or its write is
+/// swallowed as the first sight. Connecting is not a state write, so it
+/// arms nothing; this does.
+async fn seed_baselines(spawned: &SpawnedOutbound) {
+    spawned
+        .handle
+        .deps_bus()
+        .publish(crate::outbound::StateWritten)
+        .await;
+    await_next_flush(&spawned.handle).await;
+}
+
+/// An idle actor with no page connected never flushes.
+///
+/// The flush used to run on a 150 ms timer whether or not anything had
+/// been written. Now nothing arms one but a state write, and a freshly
+/// spawned actor has had none: over several windows the count stays at
+/// zero, which is the whole point of removing the timer.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_actor_with_no_page_never_flushes() {
+    // Given a spawned actor and no write since it started.
+    let spawned = spawned_outbound(crate::outbound::OutboundMailbox::Unbounded).await;
+    tokio::time::sleep(IDLE_WATCH).await;
+
+    // Then it has run no flush.
+    assert_eq!(spawned.handle.flushes(), 0, "an idle actor must not flush");
+    spawned.shutdown();
+}
+
+/// An idle actor with a page connected never flushes.
+///
+/// A browser tab left open on an idle jinn is the common case. The old tick
+/// ran for it six times a second forever; now the connection changes
+/// nothing — only a write does — so the tab costs nothing.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_actor_with_a_page_connected_never_flushes() {
+    // Given a spawned actor with one page connected. Connecting is a
+    // write, so it arms one flush that seeds the page's baselines — the
+    // same first-read the old tick performed. Let it land, then start.
+    let spawned = spawned_outbound(crate::outbound::OutboundMailbox::Unbounded).await;
+    let _connection = spawned.handle.register();
+    seed_baselines(&spawned).await;
+    let before = spawned.handle.flushes();
+
+    // When nothing is written for several windows.
+    tokio::time::sleep(IDLE_WATCH).await;
+
+    // Then it has run no further flush.
+    assert_eq!(
+        spawned.handle.flushes(),
+        before,
+        "an idle page must cost nothing"
+    );
+    spawned.shutdown();
+}
+
+/// A state write arms exactly one flush.
+///
+/// Every state write rings the redraw doorbell; the actor hears it and
+/// arms one flush at the next window boundary. A page connected, the
+/// flush is observable as the frames it pushes — here a title change, the
+/// one fact written as plain state with no event of its own.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_state_write_arms_one_flush() {
+    // Given a spawned actor with a page connected, its baselines seeded by
+    // the flush that connecting armed.
+    let spawned = spawned_outbound(crate::outbound::OutboundMailbox::Unbounded).await;
+    let (_page, mut inbox, _connection) = spawned.handle.register();
+    seed_baselines(&spawned).await;
+    let before = spawned.handle.flushes();
+
+    // When a title is written — the terminal's rename, with no event.
+    spawned
+        .state
+        .write()
+        .session
+        .get_mut(&spawned.session_id)
+        .expect("the session is loaded")
+        .set_title("renamed by the terminal".to_owned());
+    await_next_flush(&spawned.handle).await;
+
+    // Then exactly one flush ran, and the page holds the new title.
+    assert_eq!(
+        spawned.handle.flushes(),
+        before + 1,
+        "one write must arm exactly one flush"
+    );
+    let mut titles = Vec::new();
+    while let Ok(frame) = inbox.try_recv() {
+        if let jinn_webui2_msg::ServerMsg::Title(body) = frame {
+            titles.push(body.title);
+        }
+    }
+    assert_eq!(titles, ["renamed by the terminal".to_owned()]);
+    spawned.shutdown();
+}
+
+/// A burst of writes inside one window is one flush.
+///
+/// The debounce: a token fan-out or a prune burst is many writes in a few
+/// milliseconds, and each must not cost a flush. The first write arms;
+/// the rest land before the window ends and are absorbed by that flush.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_burst_of_writes_inside_a_window_is_one_flush() {
+    // Given a spawned actor with no write pending.
+    let spawned = spawned_outbound(crate::outbound::OutboundMailbox::Unbounded).await;
+    seed_baselines(&spawned).await;
+    let before = spawned.handle.flushes();
+
+    // When twenty writes land back to back.
+    for i in 0..20 {
+        spawned
+            .state
+            .write()
+            .session
+            .get_mut(&spawned.session_id)
+            .expect("the session is loaded")
+            .set_title(format!("burst {i}"));
+    }
+    await_next_flush(&spawned.handle).await;
+
+    // Then one flush ran for all of them.
+    assert_eq!(
+        spawned.handle.flushes(),
+        before + 1,
+        "a burst inside one window must be one flush"
+    );
+    spawned.shutdown();
+}
+
+/// A write is on a page within one window.
+///
+/// The bound the periodic tick gave: a change was on the wire within
+/// 150 ms of being written. The window-aligned flush keeps it — a write
+/// waits only for the remainder of the window it landed in, never a whole
+/// window on top.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_reaches_the_page_within_one_window() {
+    // Given a spawned actor with a page connected, its baselines seeded.
+    let spawned = spawned_outbound(crate::outbound::OutboundMailbox::Unbounded).await;
+    let (_page, mut inbox, _connection) = spawned.handle.register();
+    seed_baselines(&spawned).await;
+
+    // When a title is written, and we wait one window plus scheduling slack.
+    spawned
+        .state
+        .write()
+        .session
+        .get_mut(&spawned.session_id)
+        .expect("the session is loaded")
+        .set_title("prompt".to_owned());
+    let bound = crate::outbound::FLUSH_INTERVAL + std::time::Duration::from_millis(50);
+    let arrived = tokio::time::timeout(bound, async {
+        loop {
+            match inbox.try_recv() {
+                Ok(jinn_webui2_msg::ServerMsg::Title(_)) => break,
+                Ok(_) => {}
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+            }
+        }
+    })
+    .await;
+
+    // Then the title frame landed inside the window.
+    assert!(arrived.is_ok(), "the page must be told within one window");
+    spawned.shutdown();
 }
 
 /// What one flood run observed.
@@ -9949,6 +10154,15 @@ async fn time_flood(mailbox: crate::outbound::OutboundMailbox) -> Flood {
     // released, which is the line both cases are judged against.
     let released_at = Arc::new(parking_lot::Mutex::new(None));
     let release_thread = hold_state_lock(spawned.state.clone(), RELEASE_AT, &released_at);
+    // A flush is armed as the hold begins, so the reconcile parks on the
+    // held lock for the rest of it. The flush is write-driven now — no
+    // tick fires on its own — so this is what puts the actor in the
+    // parked state the burst then arrives against.
+    spawned
+        .handle
+        .deps_bus()
+        .publish(crate::outbound::StateWritten)
+        .await;
     let burst = override_burst(&spawned.session_id, BURST);
 
     let started = std::time::Instant::now();

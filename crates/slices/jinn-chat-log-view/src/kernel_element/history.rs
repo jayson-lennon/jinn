@@ -767,8 +767,9 @@ struct HistoryRender<'a> {
     /// This frame's chat-log settings, read once from the configuration
     /// layer. Resolving once per frame rather than per entry keeps the
     /// three call sites below consistent with each other even if a
-    /// `reload` lands mid-frame.
-    config: ChatLogConfig,
+    /// `reload` lands mid-frame. A shared handle to the layer's memoized
+    /// value, so the read copies nothing.
+    config: std::sync::Arc<ChatLogConfig>,
     content_width: u16,
     theme: Theme,
     area: Rect,
@@ -809,7 +810,7 @@ struct HistoryRender<'a> {
     frame_graphics: Option<(u64, HashMap<ChatEntryId, Vec<u16>>)>,
     /// The `[graphics]` config read with the snapshot, for the live-apply
     /// compare and the paint pass's slot gating.
-    graphics_config: GraphicsConfig,
+    graphics_config: std::sync::Arc<GraphicsConfig>,
     /// Shared sink the image paint appends computed rows to; the element
     /// owns the same handle and reads it after `paint` for test
     /// observation.
@@ -886,7 +887,7 @@ impl<'a> HistoryRender<'a> {
             image_slots: HashMap::new(),
             painted_slots,
             frame_graphics: None,
-            graphics_config: GraphicsConfig::default(),
+            graphics_config: std::sync::Arc::new(GraphicsConfig::default()),
             forced_protocol_unavailable: false,
             config_layer: config.clone(),
             cached_lines: HashMap::new(),
@@ -916,8 +917,7 @@ impl<'a> HistoryRender<'a> {
     /// changed or a lifecycle edge (suspend/restore) marked the state dirty;
     /// the epoch then rides every entry's render variant, forcing a re-render.
     fn prepare_graphics(&mut self, state: &AppState) {
-        let config = self.config_layer.read::<GraphicsConfig>();
-        self.graphics_config = config.clone();
+        self.graphics_config = self.config_layer.read::<GraphicsConfig>();
         let Some(cell) = state.frontend.graphics_cell() else {
             self.frame_graphics = None;
             self.forced_protocol_unavailable = false;
@@ -926,7 +926,7 @@ impl<'a> HistoryRender<'a> {
         let session_id = state.active_session().session_id().clone();
         let snapshot = cell.update(|graphics| {
             graphics.evict_other_sessions(&session_id);
-            let _changed = graphics.apply_config(&config);
+            let _changed = graphics.apply_config(&self.graphics_config);
             let unavailable = graphics.forced_protocol_unavailable();
             let geometry = graphics.geometry(self.area.height);
             (graphics.epoch(), geometry, unavailable)

@@ -6,7 +6,9 @@
 //! suspension and restarting it afterward.
 
 use std::io::{self, Stdout};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(windows))]
+use std::time::Instant;
 
 use crossterm::{
     event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
@@ -81,7 +83,7 @@ pub fn run(mut app: TuiApp) -> Result<(), Report<TuiRunError>> {
     install_graphics_picker(&app);
 
     // Start the event poll thread (independent of tokio runtime).
-    app.event_thread = Some(app.events.start_event_thread());
+    app.event_thread = Some(app.events.start_event_thread(app.core.state.clone()));
 
     let result = run_main_loop(&mut terminal, &mut app);
 
@@ -247,8 +249,6 @@ fn run_main_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut TuiApp,
 ) -> Result<(), Report<TuiRunError>> {
-    let mut last_render: Option<Instant> = None;
-
     loop {
         // ── Phase 1: Wait for next message ──────────────────────────────
         let event = app
@@ -257,12 +257,12 @@ fn run_main_loop(
             .change_context(TuiRunError)
             .attach("event channel closed")?;
 
-        let is_input = matches!(event, Msg::Input(crossterm::event::Event::Key(_)));
-
         // ── Phase 2: Handle event batch ─────────────────────────────────
+        // Only terminal events batch: a Redraw pulled in here would be
+        // consumed for free, and the frame below is the one it asked for.
         app.handle_msg(event);
-        while let Some(event) = app.events.try_recv() {
-            app.handle_msg(event);
+        while let Some(Msg::Input(next)) = app.events.try_recv() {
+            app.handle_msg(Msg::Input(next));
         }
 
         // ── Phase 3: State read for quit/scope ──────────────────────────
@@ -278,18 +278,15 @@ fn run_main_loop(
         }
 
         // ── Phase 4: Render ─────────────────────────────────────────────
-        let should_render =
-            is_input || last_render.is_none_or(|t| t.elapsed() >= Duration::from_millis(33));
-
-        if should_render {
-            terminal
-                .draw(|frame| {
-                    app.render(frame);
-                })
-                .change_context(TuiRunError)
-                .attach("failed to draw frame")?;
-            last_render = Some(Instant::now());
-        }
+        // Every message is a reason to draw: a terminal event is the user
+        // doing something, a Redraw is the poll thread saying a frame is
+        // owed. The poll thread owns cadence; there is no gate here.
+        terminal
+            .draw(|frame| {
+                app.render(frame);
+            })
+            .change_context(TuiRunError)
+            .attach("failed to draw frame")?;
 
         if should_quit {
             break;
@@ -410,7 +407,7 @@ fn handle_suspend_action(
     mark_graphics_dirty(app);
 
     // Restart the event poll thread with a fresh crossterm state.
-    app.event_thread = Some(app.events.start_event_thread());
+    app.event_thread = Some(app.events.start_event_thread(app.core.state.clone()));
 
     terminal
         .draw(|frame| {

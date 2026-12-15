@@ -328,13 +328,13 @@ mod tests {
         // Given a document written before the budget moved.
 
         // When the document is read.
-        let config: LegacyStreamRulesBudget = jinn_config::testutil::config_layer(
+        let config = jinn_config::testutil::config_layer(
             r#"
             [stream_rules]
             max_interrupts = 5
         "#,
         )
-        .get()
+        .get::<LegacyStreamRulesBudget>()
         .expect("read");
 
         // Then the tuned threshold survives the move rather than silently
@@ -349,8 +349,8 @@ mod tests {
         // Given a document with no `[stream_rules]` table at all.
 
         // When the document is read.
-        let config: LegacyStreamRulesBudget = jinn_config::testutil::config_layer("")
-            .get()
+        let config = jinn_config::testutil::config_layer("")
+            .get::<LegacyStreamRulesBudget>()
             .expect("defaulted");
 
         // Then it reads the floor, never zero — zero would cancel the first
@@ -376,7 +376,7 @@ mod tests {
         );
 
         // When both are read.
-        let budget: LegacyStreamRulesBudget = layer.get().expect("read budget");
+        let budget = layer.get::<LegacyStreamRulesBudget>().expect("read budget");
         let rules: Vec<StreamRuleConfig> = layer.get_list().expect("read rules");
 
         // Then each is read from the same file without disturbing the other.
@@ -416,7 +416,7 @@ mod tests {
         // Given a document with rules but no `disabled_rules` key.
 
         // When the document is read.
-        let config: StreamRulesConfig = jinn_config::testutil::config_layer(
+        let config = jinn_config::testutil::config_layer(
             r#"
             [[stream_rules.entry]]
             name = 'no-todo'
@@ -424,7 +424,7 @@ mod tests {
             body = 'Finish it.'
         "#,
         )
-        .get()
+        .get::<StreamRulesConfig>()
         .expect("read");
 
         // Then every rule is armed: absence reads empty, never an error.
@@ -437,7 +437,7 @@ mod tests {
         // Given a document carrying the name array beside its rules.
 
         // When the document is read.
-        let config: StreamRulesConfig = jinn_config::testutil::config_layer(
+        let config = jinn_config::testutil::config_layer(
             r#"
             [stream_rules]
             disabled_rules = ['no-todo', 'no-yelling']
@@ -448,7 +448,7 @@ mod tests {
             body = 'Finish it.'
         "#,
         )
-        .get()
+        .get::<StreamRulesConfig>()
         .expect("read");
 
         // Then both names survive the table sharing the section with the

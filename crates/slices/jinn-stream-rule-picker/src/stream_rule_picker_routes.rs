@@ -271,7 +271,8 @@ fn open_stream_rule_picker(
         .get::<jinn_preferences_config::StreamRulesConfig>()
         .unwrap_or_default()
         .disabled_rules
-        .into_iter()
+        .iter()
+        .cloned()
         .collect();
     // The theme the rows were last painted with, so a reopen does not
     // recolor under the user's eyes; a first open falls back to the default.
