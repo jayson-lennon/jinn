@@ -1691,6 +1691,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session-store) A session save writes only rows that differ from the session's last-saved state. BECAUSE: a full replace made every save cost the whole history, on a database that reached 8 GB.
 - (session-store) The `sessions` row is upserted on every save and is the one fixed write. BECAUSE: its update trigger is what re-marks the session dirty for search.
 - (session-store) A save never reaps orphaned `entries` rows. BECAUSE: a transiently-empty session during migration could otherwise delete every entry.
+- (session-store) A diff-path constraint violation rolls back and the full snapshot write runs, logging a `WARN`. BECAUSE: the diff is an optimisation, so a wrong diff must cost a slow save, never a lost session.
+- (session-store) The diff's set-aside runs before its inserts, so a mid-history insert never collides on an ordinal. BECAUSE: `UNIQUE (session_id, ordinal)` must hold after every statement, not only at commit.
+- (session-store) A save that fails in the full snapshot write terminates the session in place: read-only, non-persisting, turn cancelled. BECAUSE: a session that cannot persist must stop, and the `Error` entry reporting the loss must stay on screen to be read.
+- (session-store) A terminated session's `Error` entry is in-memory only. BECAUSE: the store is the thing that failed, so persisting it would re-enter the failed path.
+- (session-store) The full-write fallback never triggers on an I/O error. BECAUSE: a disk-full rewrite is the most expensive write at the worst moment and fails identically.
 - (config) `ConfigLayer::read` and `get` return a memoized `Arc<T>`, deserializing each section once per document generation. BECAUSE: every read used to deep-clone the whole document and re-parse the section, on every frame.
 - (config) Every document mutation — `reload`, `reload_validated`, `use_storage`, `put` — invalidates the section memo before any reader sees the new document. BECAUSE: a memo that outlived its document would hand a picker or a live reload a stale value.
 - (ui) A frame is drawn only when a render input changed or a throbber is on screen; an idle jinn draws nothing. BECAUSE: the unconditional 100 ms tick kept the main thread rendering forever.

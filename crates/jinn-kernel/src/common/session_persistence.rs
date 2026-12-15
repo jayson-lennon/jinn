@@ -22,8 +22,10 @@
 //! reads the cell. An absent cell is a working system, not a broken one: a
 //! harness that never registered the catalog simply saves no intervals.
 
+use jinn_core_types::ChatEntry;
 use jinn_core_types::SessionId;
 use jinn_core_types::WorkingInterval;
+use jinn_inference_msg::CancelTurn;
 use jinn_session_state::ChatSessionState;
 
 use crate::common::services::Services;
@@ -42,8 +44,16 @@ use crate::common::state::State;
 ///
 /// The write lock is held only for the cheap timestamp mutation. The
 /// follow-up read lock captures durable state before store I/O runs.
-/// Failures are logged as warnings — persistence failure must not break the
-/// user experience.
+///
+/// A failed save terminates the session in place. The store's full write is
+/// correct for any snapshot, so a failure that reaches here is an I/O
+/// condition the session cannot write its way out of; left live, every entry
+/// it adds is one a restart will lose. The session gets an in-memory `Error`
+/// entry naming how many entries were never written — in-memory only, since
+/// persisting it would route through the store that just failed — turns
+/// read-only so nothing more can be submitted to it, and stops persisting so
+/// nothing more is lost. It stays on screen: the entry reporting the loss is
+/// the one thing the user must be able to read.
 pub async fn save_session_stamped(
     services: &Services,
     state: &State,
@@ -63,26 +73,30 @@ pub async fn save_session_stamped(
         Some(intervals) => intervals,
         None => working_intervals(services, session_id),
     };
-    let snapshot = tokio::task::spawn_blocking(move || {
-        {
-            state.with_session(|view| {
-                if let Some(session) = view.session.map().get_mut(&requested_id) {
-                    session.touch();
-                }
-            });
-        }
-        let state = state.read();
-        state
-            .session
-            .get(&requested_id)
-            .filter(|session| session.is_persistable())
-            .map(ChatSessionState::capture_snapshot)
-    })
-    .await
-    .unwrap_or_else(|error| {
-        tracing::warn!(?error, "spawn_blocking panicked during session save");
-        None
-    });
+    let snapshot = {
+        let state = state.clone();
+        let requested_id = requested_id.clone();
+        tokio::task::spawn_blocking(move || {
+            {
+                state.with_session(|view| {
+                    if let Some(session) = view.session.map().get_mut(&requested_id) {
+                        session.touch();
+                    }
+                });
+            }
+            let state = state.read();
+            state
+                .session
+                .get(&requested_id)
+                .filter(|session| session.is_persistable())
+                .map(ChatSessionState::capture_snapshot)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(?error, "spawn_blocking panicked during session save");
+            None
+        })
+    };
 
     let Some(mut snapshot) = snapshot else { return };
 
@@ -92,11 +106,68 @@ pub async fn save_session_stamped(
     snapshot.metadata.working_intervals = working;
 
     if let Err(error) = store.save(&snapshot).await {
-        tracing::warn!(
+        tracing::error!(
             session_id = ?logged_id,
             ?error,
             "failed to persist session"
         );
+        terminate_unpersistable(services, &state, &logged_id).await;
+        return;
+    }
+    state.with_session(|view| {
+        if let Some(session) = view.session.map().get_mut(&requested_id) {
+            session.mark_saved();
+        }
+    });
+}
+
+/// Ends a session whose save failed: an `Error` entry in memory, read-only
+/// and no longer persisting, then the turn cancelled.
+///
+/// The count is read before the entry is pushed, so it names the content
+/// that was lost and not the message reporting it. A session no longer in
+/// the live map has nothing to terminate. The turn ends through the ordinary
+/// cancel — the drain, the synthesized tool closings, the stream report,
+/// the settle — so a tool child is killed and the ledger's live turn is
+/// retired rather than left streaming into a session that will record
+/// nothing.
+async fn terminate_unpersistable(services: &Services, state: &State, session_id: &SessionId) {
+    let unsaved = {
+        let mut state = state.write();
+        let Some(session) = state.session.get_mut(session_id) else {
+            return;
+        };
+        let total = session.history().len();
+        // Past the last accepted save when there was one; the whole
+        // history when there was not, since none of it is on disk.
+        let unsaved = session.unsaved_entry_count().unwrap_or(total);
+        session.push_entry(ChatEntry::error(format!(
+            "This session could not be saved and has been terminated. {}",
+            unsaved_message(unsaved)
+        )));
+        session.terminate_in_place();
+        unsaved
+    };
+    tracing::error!(
+        session_id = %session_id,
+        unsaved_entries = unsaved,
+        "terminating session: its entries cannot be written to the store"
+    );
+    services
+        .bus
+        .publish(CancelTurn {
+            session_id: session_id.clone(),
+            drain_buffers_to_input: false,
+        })
+        .await;
+}
+
+/// The termination message's account of what was lost.
+fn unsaved_message(unsaved: usize) -> String {
+    match unsaved {
+        0 => "Every entry was saved; only this turn's bookkeeping was not.".to_owned(),
+        1 => "1 entry was never written and is lost.".to_owned(),
+        count => format!("{count} entries were never written and are lost."),
     }
 }
 

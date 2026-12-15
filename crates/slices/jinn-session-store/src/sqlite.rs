@@ -85,6 +85,11 @@ impl PoolConfig {
 /// run on the pool before any store method is used.
 pub struct SqliteSessionStore {
     pool: Pool,
+    /// Test-only: run the diff's inserts before its set-aside, the 1.44.1
+    /// ordering that collides on a mid-history insert. Lets a test provoke a
+    /// real constraint violation on a real snapshot to exercise the fallback.
+    #[cfg(test)]
+    misorder_diff: std::sync::atomic::AtomicBool,
     save_gates: parking_lot::Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<SessionRevision>>>>,
     archive_gate: tokio::sync::Mutex<()>,
 }
@@ -191,6 +196,8 @@ impl SqliteSessionStore {
 
         Ok(Self {
             pool,
+            #[cfg(test)]
+            misorder_diff: std::sync::atomic::AtomicBool::new(false),
             save_gates: parking_lot::Mutex::new(HashMap::new()),
             archive_gate: tokio::sync::Mutex::new(()),
         })
@@ -202,6 +209,13 @@ impl SqliteSessionStore {
             .entry(session_id.clone())
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(SessionRevision::default())))
             .clone()
+    }
+
+    /// Test-only: make the diff path run its inserts before its set-aside.
+    #[cfg(test)]
+    pub(crate) fn misorder_diff_for_test(&self) {
+        self.misorder_diff
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Returns a handle to the underlying connection pool.
@@ -244,7 +258,7 @@ impl SessionStore for SqliteSessionStore {
             return Ok(());
         }
         let row = NewSessionRow::try_from(snapshot)?;
-        save_in_transaction(&self.pool, snapshot, &row)?.await?;
+        save_in_transaction(self, snapshot, &row)?.await?;
         *saved_revision = snapshot.revision;
         Ok(())
     }
@@ -1155,6 +1169,11 @@ struct SnapshotWrite {
     session_id: SessionId,
     entries: Vec<PersistableEntry>,
     ledger: Vec<PersistableTokenRecord>,
+    /// Test-only: mirror of the store's misorder flag, read inside the
+    /// transaction so the test's real collision happens where production's
+    /// did. Always `false` outside tests.
+    #[cfg(test)]
+    misorder_diff: bool,
 }
 
 impl TryFrom<&SessionSnapshot> for SnapshotWrite {
@@ -1166,6 +1185,8 @@ impl TryFrom<&SessionSnapshot> for SnapshotWrite {
             session_id: snapshot.metadata.session_id.clone(),
             entries: persistable_entries(&snapshot.entries)?,
             ledger: persistable_ledger(&snapshot.token_ledger),
+            #[cfg(test)]
+            misorder_diff: false,
         })
     }
 }
@@ -1183,7 +1204,7 @@ impl TryFrom<&SessionSnapshot> for SnapshotWrite {
 /// the save hot-path could wipe every entry if `session_history` is
 /// transiently empty (e.g. mid-migration).
 fn save_in_transaction(
-    pool: &Pool,
+    store: &SqliteSessionStore,
     snapshot: &SessionSnapshot,
     row: &NewSessionRow,
 ) -> Result<
@@ -1195,19 +1216,17 @@ fn save_in_transaction(
         session_id: snapshot.metadata.session_id.clone(),
         entries: persistable_entries(&snapshot.entries)?,
         ledger: persistable_ledger(&snapshot.token_ledger),
+        #[cfg(test)]
+        misorder_diff: store
+            .misorder_diff
+            .load(std::sync::atomic::Ordering::Relaxed),
     };
-    let pool = pool.clone();
-
+    let pool = store.pool.clone();
     Ok(async move {
-        pool.with_conn(move |conn| -> daow::Result<()> {
-            let tx = conn.transaction()?;
-            write_snapshot(&tx, &write)?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await
-        .change_context(SessionStoreError)
-        .attach("failed to save session")?;
+        pool.with_conn(move |conn| write_snapshot_with_fallback(conn, &write))
+            .await
+            .change_context(SessionStoreError)
+            .attach("failed to save session")?;
         Ok(())
     })
 }
@@ -1458,6 +1477,30 @@ fn ledger_row_equal(a: &PersistableTokenRecord, b: &PersistableTokenRecord) -> b
 /// save of an unchanged session writes no entry, junction, ledger, or blob
 /// row. A session the store has never written has no stored rows, so every
 /// row is new and the diff degenerates to a full write.
+///
+/// # Why the statements run in this order
+///
+/// `session_history` carries `UNIQUE (session_id, ordinal)` and the
+/// constraint must hold after *every* statement, not only at commit. The
+/// snapshot's ordinals are dense and distinct, so two facts follow: a row
+/// that keeps its ordinal never sits on an ordinal any other snapshot row
+/// wants, and a row that moves vacates an ordinal some other row may want.
+/// The order below is the one that never hands a wanted ordinal to a row
+/// that has not yet given it up:
+///
+/// 1. deletions free the ordinals of rows the snapshot no longer holds;
+/// 2. every moving row is set aside to a negative slot, freeing its old
+///    ordinal — negatives collide with nothing, because the final ordinals
+///    are distinct and every moving row's slot is its own final ordinal;
+/// 3. new rows take their final ordinals — each was free, or was freed by
+///    1 or 2, because its only other claimant would be a row keeping that
+///    ordinal, which the snapshot's distinctness rules out;
+/// 4. rows keeping their ordinal are updated in place, and the set-aside
+///    rows take their final ordinals, which no row holds after step 3.
+///
+/// Inserting before the set-aside was the 1.44.1 defect: a synthetic tool
+/// result inserted mid-history landed on the ordinal of the tail entry that
+/// was about to move, and every later save rebuilt the same colliding diff.
 fn write_snapshot(tx: &rusqlite::Transaction<'_>, write: &SnapshotWrite) -> rusqlite::Result<()> {
     upsert_session_row(
         tx,
@@ -1483,18 +1526,38 @@ fn write_snapshot(tx: &rusqlite::Transaction<'_>, write: &SnapshotWrite) -> rusq
     for entry in &diff.upsert_entries {
         upsert_entry_body(tx, entry)?;
     }
+    // The test seam's 1.44.1 ordering: inserts before the set-aside. The
+    // later insert loop is skipped in that mode, so the ordering is the only
+    // difference between the two runs.
+    #[cfg(test)]
+    if write.misorder_diff {
+        for entry in &diff.insert_junction {
+            insert_junction_row(tx, &write.session_id, entry)?;
+        }
+    }
+    if !diff.move_junction.is_empty() {
+        let mut aside = tx.prepare(
+            "UPDATE session_history SET ordinal = ? WHERE session_id = ? AND entry_id = ?",
+        )?;
+        for entry in &diff.move_junction {
+            aside.execute(rusqlite::params![
+                -(entry.ordinal + 1),
+                write.row.id,
+                entry.entry_id,
+            ])?;
+        }
+        drop(aside);
+    }
+    #[cfg(not(test))]
     for entry in &diff.insert_junction {
         insert_junction_row(tx, &write.session_id, entry)?;
     }
-    // A junction row whose entry kept its ordinal is updated in place. One
-    // whose ordinal moved goes through a negative slot first:
-    // `session_history` carries `UNIQUE (session_id, ordinal)` and the
-    // ordinals are dense positions, so when entries are removed every later
-    // ordinal shifts down onto a value another row still holds. Moving the
-    // moving rows aside frees their old ordinals without colliding with the
-    // rows keeping theirs, and the final ordinals are distinct, so the
-    // second pass cannot collide either. A row that kept its ordinal never
-    // collides, so it pays one update instead of two.
+    #[cfg(test)]
+    if !write.misorder_diff {
+        for entry in &diff.insert_junction {
+            insert_junction_row(tx, &write.session_id, entry)?;
+        }
+    }
     if !diff.update_junction.is_empty() {
         let mut stmt = tx.prepare(
             "UPDATE session_history SET pin_position = ?, ignored = ?, context_override = ? \
@@ -1511,17 +1574,6 @@ fn write_snapshot(tx: &rusqlite::Transaction<'_>, write: &SnapshotWrite) -> rusq
         }
     }
     if !diff.move_junction.is_empty() {
-        let mut aside = tx.prepare(
-            "UPDATE session_history SET ordinal = ? WHERE session_id = ? AND entry_id = ?",
-        )?;
-        for entry in &diff.move_junction {
-            aside.execute(rusqlite::params![
-                -(entry.ordinal + 1),
-                write.row.id,
-                entry.entry_id,
-            ])?;
-        }
-        drop(aside);
         let mut final_ = tx.prepare(
             "UPDATE session_history SET ordinal = ?, pin_position = ?, ignored = ?, \
              context_override = ? WHERE session_id = ? AND entry_id = ?",
@@ -1550,6 +1602,105 @@ fn write_snapshot(tx: &rusqlite::Transaction<'_>, write: &SnapshotWrite) -> rusq
         update_token_ledger_row(tx, record, *id)?;
     }
     Ok(())
+}
+
+/// Writes the whole snapshot, replacing the session's junction and ledger
+/// rows outright.
+///
+/// This is the 1.44.0 write: correct by construction for any entry array,
+/// because it never reasons about what was stored — it removes the session's
+/// rows and inserts the snapshot's. It is what a never-saved session's save
+/// degenerates to, and it is the write [`save_in_transaction`] falls back to
+/// when the diff path trips `UNIQUE (session_id, ordinal)`: the diff is an
+/// optimisation over this write, never the thing that decides whether a
+/// snapshot can be stored.
+///
+/// Orphaned `entries` rows are not reaped here, for the reason
+/// [`write_snapshot`] gives.
+fn write_full_snapshot(
+    tx: &rusqlite::Transaction<'_>,
+    write: &SnapshotWrite,
+) -> rusqlite::Result<()> {
+    upsert_session_row(
+        tx,
+        &write.row.id,
+        &write.row.title,
+        &write.row.updated_at,
+        &write.row.created_at,
+        &write.row.parent_session,
+        write.row.archived,
+        write.row.in_library,
+        write.row.is_bot,
+        &write.row.metadata,
+    )?;
+    tx.execute(
+        "DELETE FROM session_history WHERE session_id = ?",
+        rusqlite::params![&write.row.id],
+    )?;
+    tx.execute(
+        "DELETE FROM token_ledger WHERE session_id = ?",
+        rusqlite::params![&write.row.id],
+    )?;
+    for entry in &write.entries {
+        upsert_entry_body(tx, entry)?;
+        insert_junction_row(tx, &write.session_id, entry)?;
+    }
+    for record in &write.ledger {
+        insert_token_ledger_row(tx, &write.session_id, record)?;
+    }
+    Ok(())
+}
+
+/// Whether a store error is a uniqueness or check constraint the diff path
+/// tripped, as opposed to an I/O failure.
+///
+/// Only this class falls back to the full write. The data is sound and the
+/// diff was wrong, so replacing the session's rows stores it. An I/O error,
+/// a busy database, or a full disk would fail the full write identically —
+/// and a full write is the most expensive write there is — so those return
+/// as the genuine save failure they are.
+fn is_constraint_violation(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(error, _)
+            if error.code == rusqlite::ErrorCode::ConstraintViolation
+    )
+}
+
+/// Runs the diffing write, falling back to the full write on a constraint
+/// violation.
+///
+/// The diff runs in one transaction. When it trips a constraint the
+/// transaction is dropped — which rolls it back to its start — and the full
+/// write runs in a fresh transaction on the same connection, so the two
+/// never share a partially-written state. The fallback is announced at
+/// `WARN`: it means the diff mis-ordered a legal snapshot, which is a store
+/// bug worth seeing, while the save itself succeeded.
+fn write_snapshot_with_fallback(
+    conn: &mut rusqlite::Connection,
+    write: &SnapshotWrite,
+) -> daow::Result<()> {
+    let diffed = {
+        let tx = conn.transaction()?;
+        match write_snapshot(&tx, write) {
+            Ok(()) => tx.commit(),
+            Err(error) => Err(error),
+        }
+    };
+    match diffed {
+        Ok(()) => Ok(()),
+        Err(error) if is_constraint_violation(&error) => {
+            tracing::warn!(
+                session_id = %write.session_id,
+                %error,
+                "incremental save tripped a constraint; writing the full snapshot"
+            );
+            let tx = conn.transaction()?;
+            write_full_snapshot(&tx, write)?;
+            Ok(tx.commit()?)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Upserts one entry's body and attribution columns.
@@ -1665,7 +1816,10 @@ fn update_token_ledger_row(
 ///
 /// Each snapshot goes through the same diffing write as a plain save, inside
 /// the one transaction, so a tree of sessions archives atomically and no
-/// member's unchanged rows are rewritten.
+/// member's unchanged rows are rewritten. A constraint violation from any
+/// member's diff rolls the whole tree back and rewrites every member with
+/// the full write in a fresh transaction: the tree stays atomic — either the
+/// diffed archive or the full one lands, never a mix.
 async fn archive_snapshots_in_transaction(
     pool: &Pool,
     snapshots: &[SessionSnapshot],
@@ -1679,12 +1833,32 @@ async fn archive_snapshots_in_transaction(
         .collect::<Result<Vec<_>, _>>()?;
     let pool = pool.clone();
     pool.with_conn(move |conn| -> daow::Result<()> {
-        let tx = conn.transaction()?;
-        for write in &writes {
-            write_snapshot(&tx, write)?;
+        let diffed = {
+            let tx = conn.transaction()?;
+            let result = writes
+                .iter()
+                .try_for_each(|write| write_snapshot(&tx, write));
+            match result {
+                Ok(()) => tx.commit(),
+                Err(error) => Err(error),
+            }
+        };
+        match diffed {
+            Ok(()) => Ok(()),
+            Err(error) if is_constraint_violation(&error) => {
+                tracing::warn!(
+                    session_count = writes.len(),
+                    %error,
+                    "incremental archive tripped a constraint; writing the full snapshots"
+                );
+                let tx = conn.transaction()?;
+                for write in &writes {
+                    write_full_snapshot(&tx, write)?;
+                }
+                Ok(tx.commit()?)
+            }
+            Err(error) => Err(error.into()),
         }
-        tx.commit()?;
-        Ok(())
     })
     .await
     .change_context(SessionStoreError)

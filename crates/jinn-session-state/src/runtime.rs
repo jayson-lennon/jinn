@@ -26,6 +26,20 @@ pub struct SessionCoreEphemeral {
     /// this field exists so a renderer reads one value instead of asking a
     /// service across the workspace.
     pub phase: PhaseView,
+    /// How many entries the session held when the store last accepted a save.
+    ///
+    /// `None` until the first accepted save. The one number a failed save's
+    /// termination message needs: everything past this count exists only in
+    /// memory, and the session is about to leave the live map, so it is
+    /// about to stop existing anywhere. Written only by the stamped-save
+    /// flow, on success.
+    #[serde(skip, default)]
+    pub saved_entry_count: Option<usize>,
+    /// Set when the store refused the session's save and the session was
+    /// terminated in place: it stays on screen, scrollable, with the error
+    /// entry reporting what was lost, and refuses every continuation.
+    #[serde(skip, default)]
+    pub terminated_in_place: bool,
     /// Index into history for the entry currently receiving stream tokens.
     pub streaming_entry_index: Option<usize>,
     /// Index into history for the entry currently receiving thinking tokens.
