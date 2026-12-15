@@ -2,6 +2,11 @@
 
 ## (development)
 
+## 2026-12-10 v1.45.0
+
+- Reduced idle CPU usage.
+- Interface no longer redraws on plain mouse movements.
+
 ## 2026-12-09 v1.44.1
 
 - Database writes are now incremental instead of snapshot.
