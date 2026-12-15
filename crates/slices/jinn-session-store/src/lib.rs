@@ -187,6 +187,8 @@ mod session_store_actor_tests;
 #[cfg(test)]
 mod session_store_tests_support;
 #[cfg(test)]
+mod sqlite_shape_tests;
+#[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]
 mod transcript_snapshot_picker_tests;

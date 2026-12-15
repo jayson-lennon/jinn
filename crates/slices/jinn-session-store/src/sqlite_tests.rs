@@ -232,7 +232,7 @@ async fn save_updates_existing_session() {
 }
 
 /// A token ledger record with the given sent/received counts.
-fn token_record(sent: u32, received: u32) -> jinn_token_count_msg::TokenRecord {
+pub(super) fn token_record(sent: u32, received: u32) -> jinn_token_count_msg::TokenRecord {
     jinn_token_count_msg::TokenRecord {
         model_used: None,
         timestamp: jiff::Timestamp::now(),
@@ -4746,7 +4746,7 @@ impl WritesDuringSave {
 }
 
 /// Reads the two counters a before/after pair is taken from.
-async fn counters(store: &SqliteSessionStore) -> (i64, i64) {
+pub(super) async fn counters(store: &SqliteSessionStore) -> (i64, i64) {
     store
         .pool()
         .with_conn(|conn| {

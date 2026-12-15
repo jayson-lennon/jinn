@@ -126,6 +126,123 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn a_failed_save_pushes_an_error_entry_naming_the_unsaved_count() {
+        // Given an interacted session with three entries, one save accepted,
+        // then two more entries — and the store now refusing every save.
+        let (actor, store, _audit) = test_actor_with_store_recording(vec![]).await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+        {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            session.mark_interacted();
+            session.push_entry(jinn_core_types::ChatEntry::user("one"));
+            session.push_entry(jinn_core_types::ChatEntry::assistant("two"));
+        }
+        actor.save_active_session(&session_id).await;
+        {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            session.push_entry(jinn_core_types::ChatEntry::user("three"));
+            session.push_entry(jinn_core_types::ChatEntry::assistant("four"));
+        }
+        store.set_fail_save(true);
+
+        // When the session is saved again and the store refuses.
+        actor.save_active_session(&session_id).await;
+
+        // Then the session holds an `Error` entry naming the two entries
+        // past the accepted save, and nothing reached the store this time.
+        let state = actor.state.read();
+        let session = state.active_session();
+        let error = session
+            .history()
+            .iter()
+            .rev()
+            .find_map(|e| match &e.kind {
+                jinn_core_types::ChatEntryKind::Error(text) => Some(text.clone()),
+                _ => None,
+            })
+            .expect("the failed save must leave an Error entry");
+        assert!(
+            error.contains("2 entries were never written"),
+            "the entry must name the unsaved count: {error}"
+        );
+        drop(state);
+        assert!(
+            store
+                .last_saved_session(&session_id)
+                .is_none_or(|saved| saved.entries.len() == 2),
+            "the refused save must not reach the store"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_failed_save_makes_the_session_read_only_and_non_persisting() {
+        // Given an interacted session and a store that refuses every save.
+        let (actor, store, _audit) = test_actor_with_store_recording(vec![]).await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+        {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            session.mark_interacted();
+            session.push_entry(jinn_core_types::ChatEntry::user("one"));
+        }
+        store.set_fail_save(true);
+
+        // When the session is saved and the store refuses.
+        actor.save_active_session(&session_id).await;
+
+        // Then the session is read-only and no longer persistable, and a
+        // later save writes nothing.
+        let state = actor.state.read();
+        let session = state.active_session();
+        assert!(
+            session.is_read_only(),
+            "the session must refuse continuation"
+        );
+        assert!(
+            !session.is_persistable(),
+            "the session must stop persisting"
+        );
+        drop(state);
+        store.set_fail_save(false);
+        actor.save_active_session(&session_id).await;
+        assert!(
+            store.last_saved_session(&session_id).is_none(),
+            "a terminated session must not be saved again"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_failed_save_cancels_the_live_turn() {
+        // Given an interacted session with a live turn, and a store that
+        // refuses every save.
+        let (actor, store, audit) = test_actor_with_store_recording(vec![]).await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+        {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            session.mark_interacted();
+            session.push_entry(jinn_core_types::ChatEntry::user("one"));
+        }
+        store.set_fail_save(true);
+
+        // When the session is saved and the store refuses.
+        actor.save_active_session(&session_id).await;
+
+        // Then a cancel for the session was published, so the turn ends
+        // through the ordinary drain rather than streaming into a session
+        // that records nothing.
+        assert!(
+            !audit.of_type::<jinn_inference_msg::CancelTurn>().is_empty(),
+            "the failed save must cancel the session's turn"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn save_active_session_skips_non_persistable_session() {
         // Given a recording actor whose active session has never been interacted with.
         let (actor, store, _audit) = test_actor_with_store_recording(vec![]).await;

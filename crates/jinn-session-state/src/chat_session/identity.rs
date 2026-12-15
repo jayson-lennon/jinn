@@ -206,7 +206,19 @@ impl ChatSessionState {
     /// would fork the record itself.
     #[must_use]
     pub fn is_read_only(&self) -> bool {
-        self.is_decision_record() || self.origin() == SessionOrigin::SelfEdit
+        self.core.ephemeral.terminated_in_place
+            || self.is_decision_record()
+            || self.origin() == SessionOrigin::SelfEdit
+    }
+
+    /// Ends a session whose save the store refused, in place.
+    ///
+    /// The session stays on screen so the `Error` entry reporting what was
+    /// lost is readable, and refuses every continuation: nothing more is
+    /// written (so nothing more is lost), and no message can be submitted.
+    pub fn terminate_in_place(&mut self) {
+        self.core.ephemeral.terminated_in_place = true;
+        self.core.storage.persist = false;
     }
 
     /// Whether this session is the record of a decision call.
@@ -265,6 +277,28 @@ impl ChatSessionState {
     /// Update the timestamp to now.
     pub fn touch(&mut self) {
         self.core.identity.updated_at = Timestamp::now();
+    }
+
+    /// Records that the store accepted a save of the session as it stands.
+    ///
+    /// Called by the stamped-save flow on success only, so the count it
+    /// writes is exactly what is on disk.
+    pub fn mark_saved(&mut self) {
+        self.core.ephemeral.saved_entry_count = Some(self.core.history_work.history.len());
+    }
+
+    /// How many entries exist only in memory — past the last save the store
+    /// accepted.
+    ///
+    /// `None` when no save was ever accepted: every entry is unsaved, which
+    /// the caller reports as the whole history rather than as a count past
+    /// a floor that does not exist.
+    #[must_use]
+    pub fn unsaved_entry_count(&self) -> Option<usize> {
+        self.core
+            .ephemeral
+            .saved_entry_count
+            .map(|saved| self.core.history_work.history.len().saturating_sub(saved))
     }
 
     /// Generic blob storage for future subsystems.
