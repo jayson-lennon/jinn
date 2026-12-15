@@ -196,7 +196,10 @@ fn clear_or_leave_pruner_accumulation(cell: &PrunerCell) -> RouteResult {
 /// A failed write is logged, not surfaced: the popup closes either way,
 /// and the threshold is a tuning value the user can re-enter.
 fn set_accumulation_threshold(config: &ConfigLayer, threshold: u32) {
-    let mut auto_prune = config.get::<AutoPruneConfig>().unwrap_or_default();
+    // Edited and written back, so the section is taken owned; the layer's
+    // memoized value is never mutated in place.
+    let mut auto_prune =
+        std::sync::Arc::unwrap_or_clone(config.get::<AutoPruneConfig>().unwrap_or_default());
     auto_prune.accumulation_threshold_tokens = threshold;
     if let Err(error) = config.put::<AutoPruneConfig>(&auto_prune) {
         tracing::warn!(err = ?error, "failed to persist the accumulation threshold to jinn.toml");

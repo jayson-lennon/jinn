@@ -2,7 +2,7 @@
 //!
 //! [`MsgHandler`] manages the kanal channel, providing synchronous receive
 //! for the main loop and a dedicated OS thread that polls crossterm events
-//! and periodic ticks.
+//! and schedules redraws.
 //!
 //! The event thread runs independently of the tokio runtime so that terminal
 //! input is never starved by async work on tokio worker threads.
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
 use derive_more::Debug;
+use jinn_kernel::State;
+use jinn_slices::redraw::{DrawSchedule, Wake, take_dirty};
 use kanal::Receiver;
 
 use super::{Msg, MsgSender};
@@ -63,7 +65,8 @@ impl MsgHandler {
         while self.try_recv().is_some() {}
     }
 
-    /// Spawns a dedicated OS thread that polls crossterm events and periodic ticks.
+    /// Spawns a dedicated OS thread that polls crossterm events and schedules
+    /// redraws.
     ///
     /// The thread runs until the returned [`EventThreadGuard`] is dropped or
     /// [`EventThreadGuard::stop`] is called. This is independent of the tokio
@@ -73,7 +76,7 @@ impl MsgHandler {
     ///
     /// Panics if the OS thread cannot be spawned (e.g. resource exhaustion).
     #[expect(clippy::expect_used, reason = "thread spawn failure is fatal")]
-    pub fn start_event_thread(&self) -> EventThreadGuard {
+    pub fn start_event_thread(&self, state: State) -> EventThreadGuard {
         let sender = self.sender();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
@@ -81,7 +84,7 @@ impl MsgHandler {
         let handle = std::thread::Builder::new()
             .name("tui-event-poll".to_owned())
             .spawn(move || {
-                run_event_poll(&sender, stop_clone);
+                run_event_poll(&sender, &state, stop_clone);
             })
             .expect("failed to spawn tui-event-poll thread");
 
@@ -122,11 +125,11 @@ impl Drop for EventThreadGuard {
     }
 }
 
-/// Polling interval for crossterm events when no event is immediately available.
+/// The longest the poll thread ever sleeps, so `stop` is noticed promptly.
+///
+/// Not a frame cadence: an idle jinn wakes here, reads a clear dirty flag,
+/// and goes back to sleep without sending anything.
 const POLL_TIMEOUT: Duration = Duration::from_millis(16);
-
-/// Tick interval for periodic render refresh.
-const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Concatenates a leading paste chunk with any immediately-following paste
 /// chunks from `pending`, returning the full coalesced paste text and the
@@ -222,44 +225,56 @@ fn forward_read_event(sender: &MsgSender, evt: Event, stop: &AtomicBool) {
 ///
 /// Uses synchronous `crossterm::event::poll` / `read` instead of the async
 /// `EventStream`, so this thread never competes with tokio worker threads.
+///
+/// There is no timer. Each wake asks [`DrawSchedule::decide`] whether a
+/// frame is owed — the dirty flag, or a spinner on screen — and sends a
+/// [`Msg::Redraw`] only when it is; the next poll sleeps until the next draw
+/// slot or the stop-check horizon, whichever is first. An idle jinn wakes
+/// every [`POLL_TIMEOUT`] to read a clear flag and sends nothing, so the
+/// main loop stays parked on `recv()`.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Arc is moved into the thread closure"
 )]
-fn run_event_poll(sender: &MsgSender, stop: Arc<AtomicBool>) {
-    let mut next_tick = Instant::now() + TICK_INTERVAL;
+fn run_event_poll(sender: &MsgSender, state: &State, stop: Arc<AtomicBool>) {
+    let mut schedule = DrawSchedule::new();
 
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
+        let animating = jinn_kernel::common::render_ctx::screen_is_animating(&state.read());
 
-        // Send tick if interval elapsed.
-        if now >= next_tick {
-            sender.send(Msg::Tick);
-            next_tick = now + TICK_INTERVAL;
+        match schedule.decide(now, take_dirty(), animating, POLL_TIMEOUT) {
+            Wake::RedrawAt(next) => {
+                sender.send(Msg::Redraw);
+                poll_until(sender, &stop, next);
+            }
+            Wake::SleepUntil(deadline) => poll_until(sender, &stop, deadline),
         }
+    }
+}
 
-        // Poll crossterm with a short timeout so we can check `stop` regularly.
-        let poll_deadline = next_tick.min(now + POLL_TIMEOUT);
-        let poll_duration = poll_deadline.saturating_duration_since(now);
-
-        match crossterm::event::poll(poll_duration) {
-            Ok(true) => {
-                // Event available - read and forward, coalescing paste chunks.
-                match crossterm::event::read() {
-                    Ok(evt) => forward_read_event(sender, evt, &stop),
-                    Err(e) => {
-                        tracing::error!(err = ?e, "crossterm event read error");
-                    }
+/// Blocks on crossterm until a terminal event or `deadline`, forwarding any
+/// event read. Returns when either happens, so the caller re-evaluates the
+/// schedule.
+fn poll_until(sender: &MsgSender, stop: &AtomicBool, deadline: Instant) {
+    let duration = deadline.saturating_duration_since(Instant::now());
+    match crossterm::event::poll(duration) {
+        Ok(true) => {
+            // Event available - read and forward, coalescing paste chunks.
+            match crossterm::event::read() {
+                Ok(evt) => forward_read_event(sender, evt, stop),
+                Err(e) => {
+                    tracing::error!(err = ?e, "crossterm event read error");
                 }
             }
-            Ok(false) => {
-                // Timeout - no event, loop back to check tick/stop.
-            }
-            Err(e) => {
-                tracing::error!(err = ?e, "crossterm event poll error");
-                // Brief sleep to avoid busy-looping on persistent errors.
-                std::thread::sleep(Duration::from_millis(50));
-            }
+        }
+        Ok(false) => {
+            // Deadline - no event, loop back to re-evaluate the schedule.
+        }
+        Err(e) => {
+            tracing::error!(err = ?e, "crossterm event poll error");
+            // Brief sleep to avoid busy-looping on persistent errors.
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
@@ -280,11 +295,11 @@ mod tests {
         let handler = MsgHandler::new();
 
         // When sending a Tick.
-        handler.sender().send(Msg::Tick);
+        handler.sender().send(Msg::Redraw);
 
         // Then recv returns Tick.
         let msg = handler.recv().expect("should receive");
-        assert!(matches!(msg, Msg::Tick));
+        assert!(matches!(msg, Msg::Redraw));
     }
 
     #[rstest::rstest]
@@ -303,9 +318,9 @@ mod tests {
     fn msg_handler_drain() {
         // Given a handler with 3 messages.
         let handler = MsgHandler::new();
-        handler.sender().send(Msg::Tick);
-        handler.sender().send(Msg::Tick);
-        handler.sender().send(Msg::Tick);
+        handler.sender().send(Msg::Redraw);
+        handler.sender().send(Msg::Redraw);
+        handler.sender().send(Msg::Redraw);
 
         // When draining.
         handler.drain();

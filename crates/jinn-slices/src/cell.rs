@@ -52,13 +52,19 @@ where
     ///
     /// This is the only mutation path. The closure runs to completion
     /// before the lock is released, so each `update` is atomic to readers.
+    /// Every cell is render state, so a completed update marks the screen
+    /// stale; the flag coalesces, so the frame it wakes is never more than
+    /// one per draw slot however many updates land inside it.
     pub fn update<F, R>(&self, f: F) -> R
     where
         R: Sized,
         F: FnOnce(&mut T) -> R,
     {
         let mut guard = self.inner.write();
-        f(&mut guard)
+        let result = f(&mut guard);
+        drop(guard);
+        crate::redraw::mark_dirty();
+        result
     }
 
     /// Snapshots the payload for reading.
@@ -66,5 +72,26 @@ where
     /// The guard borrows the cell's lock: drop it before awaiting.
     pub fn read(&self) -> RwLockReadGuard<'_, T> {
         self.inner.read()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+
+    use super::*;
+    use crate::redraw;
+
+    #[rstest::rstest]
+    fn a_cell_update_marks_the_screen_stale() {
+        // Given a clear flag and a cell.
+        let _ = redraw::take_dirty_for_test();
+        let cell = TypedCell::new(0_u32);
+
+        // When the cell is updated.
+        cell.update(|n| *n = 1);
+
+        // Then the next draw slot owes a frame.
+        assert!(redraw::is_dirty_for_test());
     }
 }

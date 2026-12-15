@@ -56,9 +56,11 @@ impl State {
     /// Acquire a write lock for a named mutation projection.
     ///
     /// Sibling projection modules use this seam to split-borrow disjoint fields
-    /// of [`AppState`] while preserving one shared write-lock acquisition.
-    pub(in crate::common) fn write_lock(&self) -> parking_lot::RwLockWriteGuard<'_, AppState> {
-        self.inner.write()
+    /// of [`AppState`] while preserving one shared write-lock acquisition. The
+    /// guard is the same [`StateWriteGuard`] every write takes, so a write
+    /// through this seam marks the screen stale exactly like any other.
+    pub(in crate::common) fn write_lock(&self) -> StateWriteGuard<'_> {
+        self.write()
     }
 
     /// Non-blocking read attempt — test/diagnostic only.
@@ -104,6 +106,20 @@ impl std::ops::DerefMut for StateWriteGuard<'_> {
     }
 }
 
+impl Drop for StateWriteGuard<'_> {
+    /// Marks the screen stale once the write is complete.
+    ///
+    /// On drop rather than on deref: a single logical write reborrows
+    /// `&mut AppState` many times, and each reborrow would be a false
+    /// "changed". Dropping is the one moment the mutation is finished and
+    /// visible, whatever path the writer took to get here — early return
+    /// included. The flag coalesces, so a write that changed nothing costs a
+    /// store, and the frame it wakes is one.
+    fn drop(&mut self) {
+        jinn_slices::redraw::mark_dirty();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -113,6 +129,8 @@ mod tests {
         clippy::indexing_slicing,
         reason = "test code"
     )]
+    use jinn_slices::redraw;
+
     use crate::protocol::ChatEntry;
 
     use super::*;
@@ -148,6 +166,31 @@ mod tests {
         // Then the entry appears on next read.
         let guard = state.read();
         assert_eq!(guard.active_session().history().len(), 1);
+    }
+
+    #[rstest::rstest]
+    fn a_state_write_marks_the_screen_stale() {
+        // Given a clear flag and a State.
+        let _ = redraw::take_dirty_for_test();
+        let state = State::new(AppState::default());
+
+        // When a write completes.
+        drop(state.write());
+
+        // Then the next draw slot owes a frame.
+        assert!(redraw::is_dirty_for_test());
+    }
+
+    #[rstest::rstest]
+    fn taking_the_stale_flag_clears_it() {
+        // Given a stale flag.
+        redraw::mark_dirty();
+
+        // When a test consumes it.
+        let _ = redraw::take_dirty_for_test();
+
+        // Then nothing is owed.
+        assert!(!redraw::is_dirty_for_test());
     }
 
     #[rstest::rstest]

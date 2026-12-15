@@ -75,20 +75,10 @@ impl TuiApp {
     /// Processes a single message.
     pub fn handle_msg(&mut self, msg: Msg) {
         match msg {
-            // The tick no longer times out a session load. A large load is
-            // now bounded by the chat log layout supervisor's own deadline,
-            // which releases the loading indication and — unlike the watchdog
-            // this replaces — writes nothing into the conversation, because a
-            // measurement that could not be taken is not a conversation event.
-            //
-            // It does decay the cancel prompt. A prompt is armed by a
-            // keystroke, but the work it refers to ends on its own; keystroke
-            // dismissal cannot catch that, since it only runs when a key
-            // arrives. The kernel owns the condition, and this is the tick
-            // that notices — keeping the app layer out of the decision.
-            Msg::Tick => jinn_kernel::feat::intent::cancel::disarm_stale_cancel_prompt(
-                &mut self.core.state.write(),
-            ),
+            // A frame is owed. Nothing to handle here: the main loop draws,
+            // and the frame itself runs the one liveness check that used to
+            // ride the periodic tick (see `render::render`).
+            Msg::Redraw => {}
             Msg::Input(event) => {
                 // Sync scope from state before processing key.
                 // This ensures the which-key scope matches the actual scope stack,

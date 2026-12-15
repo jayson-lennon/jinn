@@ -16,7 +16,10 @@
 
 use marked_path::MarkedPathAccess as _;
 use marked_path::{Absolute, MarkedPathBuf};
+use std::any::Any;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use error_stack::{Report, ResultExt};
 use jinn_common::toml_patch::{DocumentPatcher, PatchError};
@@ -29,7 +32,10 @@ use crate::configurable::{ConfigList, ConfigSectionError, Configurable};
 /// configuration document.
 ///
 /// Consumers read at the point of use and never cache: the handle is
-/// cheap to clone and every read observes the current snapshot.
+/// cheap to clone and every read observes the current snapshot. A read
+/// hands back an [`Arc`] to the memoized value, so holding one costs a
+/// refcount bump and a value held across a swap keeps showing what it
+/// was read at — the next read shows the new document.
 #[derive(Debug, Clone)]
 pub struct ConfigLayer {
     inner: Arc<ConfigInner>,
@@ -43,6 +49,13 @@ struct ConfigInner {
     storage: RwLock<Arc<dyn ConfigDocumentStorage>>,
     /// Sections registered for `validate()`, in registration order.
     registry: RwLock<Vec<RegisteredSection>>,
+    /// Each section's parsed value for the current document generation,
+    /// keyed by the section's dotted key. Filled on first read, emptied
+    /// by every document swap, so a section parses once per generation.
+    memo: RwLock<HashMap<&'static str, Arc<dyn Any + Send + Sync>>>,
+    /// How many times a section was parsed. Test observation of the
+    /// memo's once-per-generation contract; nothing in production reads it.
+    section_parses: AtomicU64,
 }
 
 impl std::fmt::Debug for ConfigInner {
@@ -50,6 +63,7 @@ impl std::fmt::Debug for ConfigInner {
         f.debug_struct("ConfigInner")
             .field("backend", &self.storage.read().name())
             .field("registered_sections", &self.registry.read().len())
+            .field("memoized_sections", &self.memo.read().len())
             .finish_non_exhaustive()
     }
 }
@@ -280,6 +294,14 @@ impl InMemoryConfigStorage {
     pub fn set_broken(&self, broken: bool) {
         *self.broken.write() = broken;
     }
+
+    /// Replaces the stored document, as an editor saving the file would.
+    ///
+    /// What the "disk" says changes; the layer's live snapshot does not,
+    /// until it reloads.
+    pub fn set_document(&self, doc: DocumentMut) {
+        *self.doc.write() = doc;
+    }
 }
 
 impl ConfigDocumentStorage for InMemoryConfigStorage {
@@ -316,6 +338,8 @@ impl ConfigLayer {
                 doc: RwLock::new(doc),
                 storage: RwLock::new(storage),
                 registry: RwLock::new(Vec::new()),
+                memo: RwLock::new(HashMap::new()),
+                section_parses: AtomicU64::new(0),
             }),
         })
     }
@@ -371,9 +395,16 @@ impl ConfigLayer {
 
     /// Reads the live value of `T`'s section.
     ///
-    /// The document's table is cloned out under the read guard and
-    /// deserialized outside it, so a slow section never holds the lock
-    /// against a concurrent writer.
+    /// The value is memoized per document generation: the first read after
+    /// a load or a swap parses the section once, and every later read hands
+    /// back an [`Arc`] to that same value. Only the section's own table is
+    /// copied out of the document, under the read guard; the parse runs
+    /// outside it, so a slow section never holds the lock against a
+    /// concurrent writer. A failed parse is never memoized — a malformed
+    /// section reports its error on every read until a swap fixes it.
+    ///
+    /// An [`Arc`] held across a swap keeps the value it was read at; the
+    /// next read observes the new document.
     ///
     /// # Errors
     ///
@@ -381,12 +412,52 @@ impl ConfigLayer {
     /// not a table, and [`ConfigSectionError::Malformed`] when the
     /// table does not deserialize. An absent section at any depth is
     /// *not* an error — it reads `T::default()`.
-    pub fn get<T: Configurable>(&self) -> Result<T, ConfigSectionError> {
-        let doc = self.inner.doc.read().clone();
-        let Some(table) = section_table(&doc, T::KEY)? else {
-            return Ok(T::default());
+    pub fn get<T: Configurable>(&self) -> Result<Arc<T>, ConfigSectionError> {
+        if let Some(cached) = self.memoized::<T>() {
+            return Ok(cached);
+        }
+        let parsed = self.parse_section::<T>()?;
+        Ok(self.memoize(parsed))
+    }
+
+    /// The memoized value for `T`, when this generation has already parsed it.
+    fn memoized<T: Configurable>(&self) -> Option<Arc<T>> {
+        let cached = Arc::clone(self.inner.memo.read().get(T::KEY)?);
+        cached.downcast::<T>().ok()
+    }
+
+    /// Parses `T`'s section from the current document, outside the lock.
+    fn parse_section<T: Configurable>(&self) -> Result<T, ConfigSectionError> {
+        let table = {
+            let doc = self.inner.doc.read();
+            section_table(&doc, T::KEY)?
         };
-        T::from_table(&table)
+        self.inner.section_parses.fetch_add(1, Ordering::Relaxed);
+        match table {
+            Some(table) => T::from_table(&table),
+            None => Ok(T::default()),
+        }
+    }
+
+    /// Stores `value` as this generation's `T` and hands back the shared handle.
+    ///
+    /// Taken under the document's read lock, so a concurrent [`Self::swap_doc`]
+    /// cannot land between the parse and this insert: `value` was parsed
+    /// from the document that is still live when it is memoized. A swap
+    /// waits for this guard, then clears the memo on its way in. When a
+    /// sibling reader already filled the slot, the stored value wins so
+    /// every reader of one generation shares one allocation.
+    fn memoize<T: Configurable>(&self, value: T) -> Arc<T> {
+        let _doc = self.inner.doc.read();
+        let mut memo = self.inner.memo.write();
+        if let Some(cached) = memo.get(T::KEY)
+            && let Ok(shared) = Arc::clone(cached).downcast::<T>()
+        {
+            return shared;
+        }
+        let value = Arc::new(value);
+        memo.insert(T::KEY, Arc::clone(&value) as Arc<dyn Any + Send + Sync>);
+        value
     }
 
     /// Reads the live value of `T`'s section, falling back to
@@ -398,8 +469,35 @@ impl ConfigLayer {
     /// reads, the user has a running app and is better served by the
     /// documented default than by a blank pane. Use [`Self::get`] where
     /// the failure should surface.
-    pub fn read<T: Configurable>(&self) -> T {
-        self.get::<T>().unwrap_or_default()
+    pub fn read<T: Configurable>(&self) -> Arc<T> {
+        self.get::<T>().unwrap_or_else(|_| Arc::new(T::default()))
+    }
+
+    /// How many times a section has been parsed since the layer loaded.
+    ///
+    /// The memo's observable: a section parses once per document
+    /// generation, so this counts generations seen, not reads served.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn section_parses(&self) -> u64 {
+        self.inner.section_parses.load(Ordering::Relaxed)
+    }
+
+    /// Installs `doc` as the live document and retires the memo.
+    ///
+    /// The one way the document changes hands. Every mutation path —
+    /// the reloads, the backend swap, and each `put` — ends here, so a
+    /// value memoized against the previous document can never be served
+    /// against the new one.
+    ///
+    /// The memo is cleared while the document lock is held, so no reader
+    /// can miss the memo, parse the outgoing document, and re-memoize a
+    /// retired value under the new generation: a reader's memo lookup
+    /// needs the memo's read lock, which this guard holds throughout.
+    fn swap_doc(&self, doc: DocumentMut) {
+        let mut current = self.inner.doc.write();
+        self.inner.memo.write().clear();
+        *current = doc;
     }
 
     /// Writes `value` over `T`'s section and persists the document.
@@ -462,7 +560,7 @@ impl ConfigLayer {
         // Disk first, then memory: a failed write leaves the in-memory
         // document agreeing with what is actually on disk.
         self.inner.storage.read().write(&doc)?;
-        *self.inner.doc.write() = doc;
+        self.swap_doc(doc);
         Ok(())
     }
 
@@ -571,7 +669,7 @@ impl ConfigLayer {
         drop_unmatched_entries(&mut doc, T::KEY, T::ENTRY_KEY, value);
 
         self.inner.storage.read().write(&doc)?;
-        *self.inner.doc.write() = doc;
+        self.swap_doc(doc);
         Ok(())
     }
 
@@ -646,7 +744,7 @@ impl ConfigLayer {
         // Disk first, then memory: a failed write leaves the in-memory
         // document agreeing with what is actually on disk.
         self.inner.storage.read().write(&doc)?;
-        *self.inner.doc.write() = doc;
+        self.swap_doc(doc);
         Ok(())
     }
 
@@ -698,7 +796,7 @@ impl ConfigLayer {
                 detail: section.to_string(),
             })
         })?;
-        *self.inner.doc.write() = candidate;
+        self.swap_doc(candidate);
         Ok(())
     }
 
@@ -716,7 +814,7 @@ impl ConfigLayer {
     /// when the document cannot be re-read or parsed.
     pub fn reload(&self) -> Result<(), Report<ConfigError>> {
         let doc = self.inner.storage.read().read()?;
-        *self.inner.doc.write() = doc;
+        self.swap_doc(doc);
         Ok(())
     }
 
@@ -737,7 +835,7 @@ impl ConfigLayer {
     ) -> Result<(), Report<ConfigError>> {
         let doc = storage.read()?;
         *self.inner.storage.write() = storage;
-        *self.inner.doc.write() = doc;
+        self.swap_doc(doc);
         Ok(())
     }
 }
@@ -1227,7 +1325,7 @@ mod tests {
         let value = layer.get::<WatchdogCfg>().expect("absence is not an error");
 
         // Then it reads the type's default.
-        assert_eq!(value, WatchdogCfg::default());
+        assert_eq!(&*value, &WatchdogCfg::default());
     }
 
     #[rstest::rstest]
@@ -1293,7 +1391,7 @@ mod tests {
 
         // Then the value is readable back through the layer.
         let read = layer.get::<WatchdogCfg>().expect("section reads");
-        assert_eq!(read, value);
+        assert_eq!(&*read, &value);
     }
 
     #[rstest::rstest]
@@ -2207,7 +2305,7 @@ mod read_tests {
         let read = config.read::<Watchdog>();
 
         // Then it is the document's value.
-        assert_eq!(read, Watchdog { timeout_secs: 42 });
+        assert_eq!(&*read, &Watchdog { timeout_secs: 42 });
     }
 
     /// A malformed section is a launch-time error caught by `validate`;
@@ -2223,7 +2321,297 @@ mod read_tests {
         let read = config.read::<Watchdog>();
 
         // Then the default comes back rather than an error.
-        assert_eq!(read, Watchdog::default());
+        assert_eq!(&*read, &Watchdog::default());
+    }
+}
+
+/// The section memo: a section parses once per document generation, and
+/// every document mutation retires the memo so the next read sees the
+/// fresh value. `section_parses` is the observable — it counts parses,
+/// so a flat count across many reads is the memo working.
+#[cfg(test)]
+mod memo_tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        reason = "test code"
+    )]
+
+    use error_stack::Report;
+    use serde::{Deserialize, Serialize};
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    struct Watchdog {
+        #[serde(default)]
+        timeout_secs: u32,
+    }
+
+    impl Configurable for Watchdog {
+        const KEY: &'static str = "watchdog.stall";
+    }
+
+    /// An in-memory backend whose `write` fails on demand, so a `put` can
+    /// be driven through its failed-persist path.
+    struct UnwritableStorage {
+        inner: InMemoryConfigStorage,
+    }
+
+    impl ConfigDocumentStorage for UnwritableStorage {
+        fn name(&self) -> &'static str {
+            "UnwritableStorage"
+        }
+
+        fn read(&self) -> Result<DocumentMut, Report<ConfigError>> {
+            self.inner.read()
+        }
+
+        fn write(&self, _doc: &DocumentMut) -> Result<(), Report<ConfigError>> {
+            Err(Report::new(ConfigError::Storage {
+                detail: "write refused by the test".to_owned(),
+            }))
+        }
+    }
+
+    fn layer(document: &str) -> (ConfigLayer, Arc<InMemoryConfigStorage>) {
+        let storage = Arc::new(InMemoryConfigStorage::new(
+            document.parse().expect("test TOML parses"),
+        ));
+        let layer = ConfigLayer::load(storage.clone()).expect("layer loads");
+        (layer, storage)
+    }
+
+    fn unwritable_layer(document: &str) -> ConfigLayer {
+        let storage = Arc::new(UnwritableStorage {
+            inner: InMemoryConfigStorage::new(document.parse().expect("test TOML parses")),
+        });
+        ConfigLayer::load(storage).expect("layer loads")
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn read_parses_a_section_once_per_generation() {
+        // Given a layer carrying the section.
+        let (config, _storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+
+        // When reading the section a hundred times.
+        for _ in 0..100 {
+            let _ = config.read::<Watchdog>();
+        }
+
+        // Then the section was parsed exactly once.
+        assert_eq!(config.section_parses(), 1);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn read_hands_every_reader_the_same_allocation() {
+        // Given a layer carrying the section, read once.
+        let (config, _storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        let first = config.read::<Watchdog>();
+
+        // When reading it again.
+        let second = config.read::<Watchdog>();
+
+        // Then both handles point at one value.
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    /// The user edits `jinn.toml` in their editor and the watcher calls
+    /// `reload`: the memo must not keep serving the value they changed.
+    #[rstest::rstest]
+    #[test]
+    fn reload_serves_the_externally_edited_value_on_the_next_read() {
+        // Given a layer that has already memoized the section's value.
+        let (config, storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When the file changes on disk and the watcher reloads.
+        storage.set_document(
+            "[watchdog.stall]\ntimeout_secs = 99\n"
+                .parse()
+                .expect("edited document parses"),
+        );
+        config.reload().expect("reload succeeds");
+
+        // Then the next read returns the edited value, not the memoized one.
+        let read = config.read::<Watchdog>();
+        assert_eq!(read.timeout_secs, 99);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn reload_reparses_the_section() {
+        // Given a layer that has already memoized the section's value.
+        let (config, storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        let _ = config.read::<Watchdog>();
+
+        // When the document is reloaded with a changed value.
+        storage.set_document(
+            "[watchdog.stall]\ntimeout_secs = 99\n"
+                .parse()
+                .expect("edited document parses"),
+        );
+        config.reload().expect("reload succeeds");
+        let _ = config.read::<Watchdog>();
+
+        // Then the section was parsed a second time for the new generation.
+        assert_eq!(config.section_parses(), 2);
+    }
+
+    /// The watcher's live path: a validated reload is what production
+    /// runs, so the same freshness must hold through it.
+    #[rstest::rstest]
+    #[test]
+    fn reload_validated_serves_the_externally_edited_value_on_the_next_read() {
+        // Given a layer that has already memoized the section's value.
+        let (config, storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When the file changes on disk and the watcher reloads, validated.
+        storage.set_document(
+            "[watchdog.stall]\ntimeout_secs = 99\n"
+                .parse()
+                .expect("edited document parses"),
+        );
+        config.reload_validated().expect("reload succeeds");
+
+        // Then the next read returns the edited value, not the memoized one.
+        let read = config.read::<Watchdog>();
+        assert_eq!(read.timeout_secs, 99);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_rejected_reload_keeps_serving_the_previous_value() {
+        // Given a layer that has already memoized the section's value.
+        let (config, storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        config.register::<Watchdog>();
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When the file is edited into a shape the registered check refuses.
+        storage.set_document(
+            "[watchdog.stall]\ntimeout_secs = \"soon\"\n"
+                .parse()
+                .expect("edited document parses"),
+        );
+        assert!(config.reload_validated().is_err());
+
+        // Then the memo is untouched and still serves the previous value.
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+    }
+
+    /// An in-app picker saving through `put` is the other way a user
+    /// changes a value; the next read must reflect the save.
+    #[rstest::rstest]
+    #[test]
+    fn put_serves_the_saved_value_on_the_next_read() {
+        // Given a layer that has already memoized the section's value.
+        let (config, _storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When the user saves a new value through the layer.
+        config
+            .put(&Watchdog { timeout_secs: 7 })
+            .expect("section writes");
+
+        // Then the next read returns the saved value, not the memoized one.
+        let read = config.read::<Watchdog>();
+        assert_eq!(read.timeout_secs, 7);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_failed_put_keeps_serving_the_memoized_value() {
+        // Given a layer over a backend that refuses writes, with the
+        // section already memoized.
+        let config = unwritable_layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When a save fails on disk before memory is touched.
+        let result = config.put(&Watchdog { timeout_secs: 7 });
+
+        // Then the memo still serves the value that matches the document.
+        assert!(result.is_err());
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn put_section_value_serves_the_written_leaf_on_the_next_read() {
+        // Given a layer that has already memoized the section's value.
+        let (config, _storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When a leaf inside the section is written on its own.
+        config
+            .put_section_value::<Watchdog>("timeout_secs", Some(&toml::Value::Integer(5)))
+            .expect("leaf writes");
+
+        // Then the next read returns the written leaf, not the memoized one.
+        let read = config.read::<Watchdog>();
+        assert_eq!(read.timeout_secs, 5);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn use_storage_serves_the_new_backend_s_value_on_the_next_read() {
+        // Given a layer that has already memoized the section's value.
+        let (config, _storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 42);
+
+        // When the layer is pointed at a backend carrying another document.
+        let other = Arc::new(InMemoryConfigStorage::new(
+            "[watchdog.stall]\ntimeout_secs = 3\n"
+                .parse()
+                .expect("test TOML parses"),
+        ));
+        config.use_storage(other).expect("storage swaps");
+
+        // Then the next read returns the new backend's value.
+        let read = config.read::<Watchdog>();
+        assert_eq!(read.timeout_secs, 3);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_malformed_section_is_not_memoized() {
+        // Given a layer whose section has a wrong-typed field.
+        let (config, storage) = layer("[watchdog.stall]\ntimeout_secs = \"soon\"\n");
+
+        // When the malformed section is read, then the file is fixed.
+        assert!(config.get::<Watchdog>().is_err());
+        storage.set_document(
+            "[watchdog.stall]\ntimeout_secs = 8\n"
+                .parse()
+                .expect("fixed document parses"),
+        );
+        config.reload().expect("reload succeeds");
+
+        // Then the read reflects the fix rather than a memoized default.
+        assert_eq!(config.read::<Watchdog>().timeout_secs, 8);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_arc_held_across_a_reload_keeps_its_value() {
+        // Given a handle to the memoized value.
+        let (config, storage) = layer("[watchdog.stall]\ntimeout_secs = 42\n");
+        let held = config.read::<Watchdog>();
+
+        // When the document is reloaded with a changed value.
+        storage.set_document(
+            "[watchdog.stall]\ntimeout_secs = 99\n"
+                .parse()
+                .expect("edited document parses"),
+        );
+        config.reload().expect("reload succeeds");
+
+        // Then the held handle still shows what it was read at.
+        assert_eq!(held.timeout_secs, 42);
     }
 }
 

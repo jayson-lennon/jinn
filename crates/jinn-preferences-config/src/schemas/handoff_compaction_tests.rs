@@ -72,7 +72,9 @@ fn legacy_keys_are_ignored() {
 
     // When reading it through the configuration layer.
     let config = jinn_config::testutil::config_layer(raw);
-    let read: HandoffCompactionConfig = config.get().expect("section reads");
+    let read = config
+        .get::<HandoffCompactionConfig>()
+        .expect("section reads");
 
     // Then the section reads enabled but fire-less: serde drops the
     // unknown legacy keys and no work trigger exists, so the gate
@@ -94,7 +96,9 @@ fn section_roundtrips_through_its_documented_key() {
 
     // When reading it through the configuration layer.
     let config = jinn_config::testutil::config_layer(raw);
-    let read: HandoffCompactionConfig = config.get().expect("section reads");
+    let read = config
+        .get::<HandoffCompactionConfig>()
+        .expect("section reads");
 
     // Then every field survives the read.
     assert!(read.enabled);
@@ -108,8 +112,10 @@ fn absent_section_reads_as_disabled_defaults() {
     let config = jinn_config::testutil::config_layer("");
 
     // When reading the section.
-    let read: HandoffCompactionConfig = config.get().expect("absent section reads");
+    let read = config
+        .get::<HandoffCompactionConfig>()
+        .expect("absent section reads");
 
     // Then it reads as the inert default.
-    assert_eq!(read, HandoffCompactionConfig::default());
+    assert_eq!(&*read, &HandoffCompactionConfig::default());
 }

@@ -1341,8 +1341,8 @@ pub(crate) fn mcp_row_bodies(
             .map_or_default(|config| {
                 config
                     .0
-                    .into_iter()
-                    .map(|(name, server)| (name, server.description_for_picker()))
+                    .iter()
+                    .map(|(name, server)| (name.clone(), server.description_for_picker()))
                     .collect()
             });
     let enabled = out

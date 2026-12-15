@@ -224,7 +224,8 @@ mod tests {
         let array = layer
             .get::<jinn_preferences_config::schemas::StreamRulesConfig>()
             .expect("section reads")
-            .disabled_rules;
+            .disabled_rules
+            .clone();
         assert_eq!(array, vec!["alpha".to_owned()]);
     }
 
@@ -422,7 +423,8 @@ mod bus_tests {
         let array = layer
             .get::<jinn_preferences_config::schemas::StreamRulesConfig>()
             .expect("section reads")
-            .disabled_rules;
+            .disabled_rules
+            .clone();
         assert_eq!(array, vec!["alpha".to_owned()]);
         // And no error entry was pushed.
         assert!(

@@ -34,7 +34,8 @@ fn auto_prune_regex_rules_round_trips_as_array_of_tables() {
 
     // When reading the auto-prune section through the layer.
     let layer = jinn_config::testutil::config_layer(toml_str);
-    let cfg = layer.get::<AutoPruneConfig>().expect("section reads").regex;
+    let section = layer.get::<AutoPruneConfig>().expect("section reads");
+    let cfg = &section.regex;
 
     // Then both rules are present and key fields preserved.
     assert_eq!(cfg.rules.len(), 2);

@@ -276,6 +276,7 @@ impl SessionPruneActor {
         if parsed.is_none()
             && let Some(raw) = config
                 .session_retention
+                .as_deref()
                 .filter(|raw| !raw.trim().is_empty())
         {
             tracing::warn!(

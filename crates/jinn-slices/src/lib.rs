@@ -38,6 +38,7 @@ pub mod persona;
 pub mod phase_view;
 pub mod picker_kind;
 mod pre_render;
+pub mod redraw;
 pub mod render_facts;
 mod render_slot;
 pub mod route;

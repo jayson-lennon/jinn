@@ -13,13 +13,31 @@ pub mod which_key;
 pub use app_layout::{AppFrameLayout, AppLayout, MIN_HEIGHT, MIN_WIDTH, TabLayout};
 
 use jinn_kernel::common::app_state::AppState;
+use jinn_kernel::feat::intent::cancel::disarm_stale_cancel_prompt;
 use jinn_kernel::{FocusScope, Mode, RenderCtx};
 use ratatui::{Frame, layout::Rect};
 
 use crate::TuiApp;
 
 /// Renders the full application frame.
+///
+/// The whole pass runs inside the redraw flag's frame window: every state
+/// write and cell update it makes is this frame recording what it measured,
+/// and none of it is a reason to draw the next one.
 pub fn render(app: &mut TuiApp, frame: &mut Frame<'_>) {
+    // The frame window: every state write and cell update below is this
+    // frame recording what it measured, and none of it is a reason to draw
+    // the next one. Held to the end of the function on every exit path.
+    let _frame = jinn_slices::redraw::FrameWindow::enter();
+
+    // The one liveness check that used to ride the periodic tick. A prompt
+    // is armed by a keystroke, but the work it refers to ends on its own, and
+    // keystroke dismissal cannot catch that. The work ending is a state write,
+    // which is what scheduled this frame; running the check here means the
+    // frame that notices is the frame that fixes it, and inside the window
+    // the write cannot schedule another.
+    disarm_stale_cancel_prompt(&mut app.core.state.write());
+
     let area = frame.area();
     if !AppLayout::meets_min_size(area) {
         too_small::render_too_small(frame, area, app);
@@ -125,7 +143,9 @@ fn apply_pre_render_mutation(app: &mut TuiApp, area: Rect) {
         .slices
         .run_pre_render_hooks(&mut *wstate, &hook_ctx)
     {
-        let _ = app.core.bridge.send(closure);
+        // Not the dirtying send: a frame is in progress, and a hook's
+        // publish that marked stale would make every frame draw the next.
+        let _ = app.core.bridge.send_from_render(closure);
     }
 
     // A read-only session is never viewed in insert mode. A switch that no

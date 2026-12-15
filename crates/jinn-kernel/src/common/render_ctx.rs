@@ -53,8 +53,9 @@ pub struct RenderCtx<'a> {
     /// of use — rather than through a cache seeded elsewhere.
     ///
     /// A cheap cloneable handle, not a borrowed snapshot: a frame that
-    /// straddles a `reload` sees the new value, and holding it costs an
-    /// `Arc` bump rather than a document clone.
+    /// straddles a `reload` sees the new value. A read hands back a shared
+    /// handle to the layer's memoized section value, so it costs a lock,
+    /// a map lookup, and a refcount bump — never a document clone.
     pub config: &'a jinn_config::ConfigLayer,
 }
 
@@ -224,11 +225,48 @@ pub fn empty_config_layer() -> &'static jinn_config::ConfigLayer {
     })
 }
 
+/// Whether anything on screen animates, so a frame must be drawn to advance it.
+///
+/// The one predicate the poll thread asks to decide a frame is owed without
+/// input. It is conservative — any session working, anywhere, counts, since
+/// the sidebar marks every busy session with a turning throbber and a
+/// background session's marker animates as much as the active one's. The
+/// spinners it covers, by surface:
+///
+/// * the active session's streaming indicator, when its phase is working;
+/// * every sidebar row's throbber, for the same reason;
+/// * the sidebar footer's hydration spinner, while startup hydration runs;
+/// * the chat log's session-load line, while a session loads from disk;
+/// * the session preview's loading box, while a preview render is in flight.
+///
+/// The preview's working-time clock is covered by the first bullet: a
+/// previewed session that is working animates its own row. An idle jinn
+/// has none of these and draws nothing.
+#[must_use]
+pub fn screen_is_animating(state: &AppState) -> bool {
+    let any_working = state
+        .session
+        .iter()
+        .any(|(_, session)| session.phase().is_working());
+    let startup_hydrating = state.session.is_startup_hydrating();
+    let loading = state.session.is_loading();
+    let preview_loading = state.frontend.with_sections(
+        |s| {
+            s.sessions
+                .selected_id
+                .as_ref()
+                .is_some_and(|id| s.sessions.preview.is_in_flight_for(id))
+        },
+        || false,
+    );
+    any_working || startup_hydrating || loading || preview_loading
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
 
-    use super::RenderCtx;
+    use super::{RenderCtx, screen_is_animating};
     use crate::common::app_state::AppState;
     use crate::protocol::ChangeSource;
     use crate::protocol::ChatEntry;
@@ -257,6 +295,62 @@ mod tests {
     fn facts_via(state: &AppState, slices: &Slices) -> jinn_slices::render_facts::RenderFacts {
         let views = OverlayViews::new();
         ctx_for(state, slices, &views).facts()
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_idle_app_state_is_not_animating() {
+        // Given a default state: every session idle, nothing loading.
+        let state = AppState::default();
+
+        // When asking whether the screen animates.
+        let animating = screen_is_animating(&state);
+
+        // Then it does not, so an idle jinn draws nothing.
+        assert!(!animating);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_working_session_animates_the_screen() {
+        // Given a session whose phase is working.
+        let mut state = AppState::default();
+        state.active_session_mut().rewind_for_retry();
+
+        // When asking whether the screen animates.
+        let animating = screen_is_animating(&state);
+
+        // Then it does: the streaming indicator and the sidebar row turn.
+        assert!(animating);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn startup_hydration_animates_the_screen() {
+        // Given startup hydration in progress.
+        let mut state = AppState::default();
+        state.session.begin_startup_hydration();
+
+        // When asking whether the screen animates.
+        let animating = screen_is_animating(&state);
+
+        // Then it does: the sidebar footer spins.
+        assert!(animating);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_loading_from_disk_animates_the_screen() {
+        // Given a session load in progress.
+        let mut state = AppState::default();
+        let id = state.session.active_session_id().clone();
+        state.session.begin_load(id);
+
+        // When asking whether the screen animates.
+        let animating = screen_is_animating(&state);
+
+        // Then it does: the chat log's load line spins.
+        assert!(animating);
     }
 
     #[rstest::rstest]
