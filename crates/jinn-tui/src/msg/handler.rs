@@ -215,16 +215,39 @@ where
     events
 }
 
+/// Whether the poll loop drops `evt` instead of forwarding it.
+///
+/// Pointer motion with no button held is the one terminal event that
+/// cannot change the screen: no scope binds a hover, and the selection
+/// tracks a held button through `Drag`, never through `Moved`. Every
+/// forwarded event costs the main loop a frame, so moving the mouse over
+/// an idle jinn would otherwise render continuously for nothing. The event
+/// ends here, before it crosses the channel.
+fn is_pointer_motion(evt: &Event) -> bool {
+    matches!(
+        evt,
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Moved,
+            ..
+        })
+    )
+}
+
 /// Forwards a crossterm event read by the poll loop, coalescing pastes.
 ///
 /// A `Paste` event triggers a non-blocking drain of any immediately-following
 /// chunks; the merged text is emitted as a single [`Msg::Input(Event::Paste(_))`].
 /// Any trailing non-paste event consumed by the drain is re-emitted in order.
-/// Non-paste events forward unchanged.
+/// Non-paste events forward unchanged, except pointer motion, which
+/// [`is_pointer_motion`] drops.
 fn forward_read_event<S>(sender: &MsgSender, stream: &mut S, evt: Event)
 where
     S: Stream<Item = EventItem> + Unpin,
 {
+    if is_pointer_motion(&evt) {
+        return;
+    }
+
     let Event::Paste(initial) = evt else {
         sender.send(Msg::Input(evt));
         return;
@@ -235,7 +258,7 @@ where
 
     sender.send(Msg::Input(Event::Paste(full)));
 
-    for trailing in remaining {
+    for trailing in remaining.iter().filter(|evt| !is_pointer_motion(evt)) {
         sender.send(Msg::Input(trailing.clone()));
     }
 }
@@ -435,6 +458,17 @@ mod tests {
         Event::Paste(text.to_owned())
     }
 
+    /// A mouse event of the given kind, as crossterm parses it off a
+    /// terminal with capture on.
+    fn mouse_event(kind: crossterm::event::MouseEventKind) -> Event {
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: 10,
+            row: 5,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    }
+
     /// A non-paste event used as a boundary in merge tests.
     fn key_event() -> Event {
         Event::Key(crossterm::event::KeyEvent::new_with_kind_and_state(
@@ -500,6 +534,114 @@ mod tests {
         // Then the empty chunks contribute nothing and the data merges in.
         assert_eq!(full, "data");
         assert_eq!(remaining, []);
+    }
+
+    /// A pointer-motion event is dropped before it reaches the channel.
+    ///
+    /// Driven through the real poll loop over a finite stream, so the loop
+    /// ends on its own when the input is exhausted; what the channel holds
+    /// afterwards is exactly what the loop forwarded.
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn pointer_motion_is_not_forwarded() {
+        // Given a poll loop fed one pointer-motion event.
+        let handler = MsgHandler::new();
+        let sender = handler.sender();
+        let state = State::new(jinn_kernel::AppState::default());
+        let stop = Notify::const_new();
+        let targets = [jinn_slices::redraw::Target::State(state.id())];
+        let _ = jinn_slices::redraw::take_rings(&targets);
+        let motion = mouse_event(crossterm::event::MouseEventKind::Moved);
+
+        // When the loop runs to the end of its input.
+        poll_loop(
+            &sender,
+            &state,
+            &stop,
+            futures::stream::iter([Ok(motion)]),
+            &targets,
+        )
+        .await;
+
+        // Then nothing was forwarded and no frame was asked for.
+        assert!(
+            handler.try_recv().is_none(),
+            "pointer motion must not cross the channel"
+        );
+    }
+
+    /// A scroll event still crosses the channel, so dropping motion did not
+    /// take the rest of the mouse with it.
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn scroll_is_forwarded() {
+        // Given a poll loop fed one scroll-down event.
+        let handler = MsgHandler::new();
+        let sender = handler.sender();
+        let state = State::new(jinn_kernel::AppState::default());
+        let stop = Notify::const_new();
+        let targets = [jinn_slices::redraw::Target::State(state.id())];
+        let _ = jinn_slices::redraw::take_rings(&targets);
+        let scroll = mouse_event(crossterm::event::MouseEventKind::ScrollDown);
+
+        // When the loop runs to the end of its input.
+        poll_loop(
+            &sender,
+            &state,
+            &stop,
+            futures::stream::iter([Ok(scroll.clone())]),
+            &targets,
+        )
+        .await;
+
+        // Then the scroll event was forwarded as input.
+        assert!(
+            matches!(handler.try_recv(), Some(Msg::Input(evt)) if evt == scroll),
+            "a scroll must cross the channel as input"
+        );
+    }
+
+    /// Pointer motion that trails a paste is dropped too, while the key
+    /// after it still arrives.
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn pointer_motion_trailing_a_paste_is_not_forwarded() {
+        // Given a poll loop fed a paste, then pointer motion, then a key.
+        let handler = MsgHandler::new();
+        let sender = handler.sender();
+        let state = State::new(jinn_kernel::AppState::default());
+        let stop = Notify::const_new();
+        let targets = [jinn_slices::redraw::Target::State(state.id())];
+        let _ = jinn_slices::redraw::take_rings(&targets);
+        let events = [
+            Ok(paste("hello")),
+            Ok(mouse_event(crossterm::event::MouseEventKind::Moved)),
+            Ok(key_event()),
+        ];
+
+        // When the loop runs to the end of its input.
+        poll_loop(
+            &sender,
+            &state,
+            &stop,
+            futures::stream::iter(events),
+            &targets,
+        )
+        .await;
+
+        // Then the paste and the key were forwarded and the motion was not.
+        let forwarded = [handler.try_recv(), handler.try_recv(), handler.try_recv()];
+        assert!(
+            matches!(
+                &forwarded,
+                [
+                    Some(Msg::Input(Event::Paste(text))),
+                    Some(Msg::Input(Event::Key(_))),
+                    None
+                ] if text == "hello"
+            ),
+            "only the paste and the key may cross the channel: {forwarded:?}"
+        );
     }
 
     /// The poll loop parked on an idle state sends nothing and never

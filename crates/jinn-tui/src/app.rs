@@ -125,6 +125,14 @@ impl TuiApp {
                         self.route_intent(intent);
                     }
                     crossterm::event::Event::Mouse(mouse) => {
+                        // Pointer motion changes nothing, so it writes
+                        // nothing either — not even the prompt dismissal
+                        // below. The poll loop drops it before it gets here;
+                        // this is the same rule for any other caller, so the
+                        // app is a no-op on motion whoever hands it in.
+                        if matches!(mouse.kind, MouseEventKind::Moved) {
+                            return;
+                        }
                         // Selection handling - intercept before keymap
                         // (only when mouse capture is enabled).
                         if self.config.mouse_selection && self.handle_selection_mouse(mouse) {
@@ -206,8 +214,8 @@ impl TuiApp {
         }
     }
 
-    /// Dismisses a confirmation prompt that a key consumed before it became
-    /// an intent.
+    /// Dismisses a confirmation prompt that an input consumed before it
+    /// became an intent.
     ///
     /// Most keystrokes resolve to an intent, and [`IntentHandler::handle`]
     /// dismisses every armed prompt on its own. These mint none: opening a
@@ -217,7 +225,12 @@ impl TuiApp {
     /// handler never runs and a prompt armed beforehand would sit on screen
     /// advertising a confirmation the user has moved on from.
     ///
-    /// Every one of those is a keypress, so this dismisses unconditionally.
+    /// The mouse arm reaches this too, for an event no scope binds — a
+    /// scroll where nothing scrolls. Every event that arrives here is the
+    /// user acting on the terminal, so this dismisses unconditionally.
+    /// Pointer motion never reaches it: it is the one input that is never
+    /// the user acting on jinn, so the poll loop drops it and the mouse arm
+    /// returns before this.
     pub(super) fn dismiss_prompt_for_unresolved_key(&self) {
         self.core.state.write().frontend.cancel_stream_prompt = false;
     }

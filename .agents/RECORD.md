@@ -1700,3 +1700,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) The cancel-confirm prompt disarms on the phase-`Idle` state write, not a timer. BECAUSE: the prompt ends when its work ends, which is a state transition.
 - (ui) The working-time clock advances only on throbber-driven frames. BECAUSE: an idle screen has nothing moving.
 - (arch) `Msg::Input` renders immediately, bypassing the dirty-flag debounce. BECAUSE: typing must never wait for a draw slot.
+- (ui) A pointer-motion mouse event is dropped before it reaches the handler, so moving the mouse draws no frame. BECAUSE: a `Moved` report changes nothing on screen, and every message used to cost a full frame.
+- (ui) A left-button drag arrives as `Drag(Left)`, never `Moved`, so dropping `Moved` cannot clip a text selection. BECAUSE: crossterm emits `Moved` only for the no-button codes.

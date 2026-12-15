@@ -200,6 +200,70 @@ async fn mouse_events_not_handled_when_mouse_selection_disabled() {
     assert_eq!(app.selection, SelectionState::Idle);
 }
 
+/// The selectable rect the pointer tests position their events inside.
+const POINTER_RECT: Rect = Rect::new(5, 5, 20, 10);
+
+/// An input message carrying a mouse event of the given kind, positioned
+/// inside [`POINTER_RECT`].
+fn pointer_input(kind: MouseEventKind) -> Msg {
+    Msg::Input(crossterm::event::Event::Mouse(MouseEvent {
+        kind,
+        column: POINTER_RECT.x + 1,
+        row: POINTER_RECT.y + 1,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    }))
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn pointer_motion_leaves_an_armed_cancel_prompt_armed() {
+    // Given an app with an armed cancel-confirm prompt and a selectable rect.
+    let mut app = test_app().await;
+    app.core.state.write().frontend.cancel_stream_prompt = true;
+    app.selectable_rects.rebuild(vec![POINTER_RECT]);
+
+    // When a pointer-motion event arrives over the rect.
+    app.handle_msg(pointer_input(MouseEventKind::Moved));
+
+    // Then the prompt is still armed.
+    assert!(
+        app.core.state.read().frontend.cancel_stream_prompt,
+        "pointer motion must not dismiss an armed prompt"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn pointer_motion_starts_no_selection() {
+    // Given an app with a selectable rect and no selection.
+    let mut app = test_app().await;
+    app.selectable_rects.rebuild(vec![POINTER_RECT]);
+
+    // When a pointer-motion event arrives over the rect.
+    app.handle_msg(pointer_input(MouseEventKind::Moved));
+
+    // Then the selection is still idle.
+    assert_eq!(app.selection, SelectionState::Idle);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn scroll_still_dismisses_an_armed_cancel_prompt() {
+    // Given an app with an armed cancel-confirm prompt, as a session with
+    // nothing to scroll would leave it.
+    let mut app = test_app().await;
+    app.core.state.write().frontend.cancel_stream_prompt = true;
+
+    // When a scroll-down event arrives.
+    app.handle_msg(pointer_input(MouseEventKind::ScrollDown));
+
+    // Then the prompt is dismissed.
+    assert!(
+        !app.core.state.read().frontend.cancel_stream_prompt,
+        "a scroll is the user acting, so it must still dismiss the prompt"
+    );
+}
+
 // -----------------------------------------------------------------------------
 // Keymap tests for the task-list zoom picker (sidebar `s` binding)
 // -----------------------------------------------------------------------------
