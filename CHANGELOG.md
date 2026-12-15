@@ -6,6 +6,9 @@
 
 - Reduced idle CPU usage.
 - Interface no longer redraws on plain mouse movements.
+- Fix data loss bug introduced by the optimization in `v1.44.1`.
+  - Future regressions should be largely impossible since the backend will now always fallback to writing a snapshot if the incremental write fails.
+  - Snapshots are large and expensive to write (full session rewrite on every message), so a WARN is logged when this happens. This is considered a bug and should be reported.
 
 ## 2026-12-09 v1.44.1
 
