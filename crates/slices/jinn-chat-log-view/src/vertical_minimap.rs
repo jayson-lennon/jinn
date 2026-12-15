@@ -167,6 +167,7 @@ pub fn render_vertical_minimap(
     let selected_idx = state.active_session().selected_entry_index();
     let selected_block = find_block_index(selected_idx, &visible)?;
     let midpoint = viewport_height / 2;
+    let max_tokens = config.read::<MinimapConfig>().max_tokens;
 
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(viewport_height);
     for row in 0..viewport_height {
@@ -176,10 +177,7 @@ pub fn render_vertical_minimap(
             let span = match entry.token_count {
                 Some(count) => Span::styled(
                     FULL_BLOCK.to_owned(),
-                    Style::default().fg(token_threshold_color(
-                        count,
-                        config.read::<MinimapConfig>().max_tokens,
-                    )),
+                    Style::default().fg(token_threshold_color(count, max_tokens)),
                 ),
                 None => Span::raw(" "),
             };

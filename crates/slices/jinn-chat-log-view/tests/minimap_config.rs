@@ -38,5 +38,5 @@ fn load_without_minimap_section_uses_defaults() {
     let minimap = config.get::<MinimapConfig>().expect("minimap reads");
 
     // Then minimap uses defaults.
-    assert_eq!(minimap, MinimapConfig::default());
+    assert_eq!(&*minimap, &MinimapConfig::default());
 }

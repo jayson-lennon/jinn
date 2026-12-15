@@ -119,12 +119,14 @@ impl StreamRulesStorage for ConfigLayer {
             ));
         }
 
-        let mut disabled_rules = self
-            .get::<StreamRulesConfig>()
-            .map_err(|error| StreamRulesStorageError::Read {
-                detail: error.to_string(),
-            })?
-            .disabled_rules;
+        let section =
+            self.get::<StreamRulesConfig>()
+                .map_err(|error| StreamRulesStorageError::Read {
+                    detail: error.to_string(),
+                })?;
+        // The array is edited and written back, so it is taken owned; the
+        // section itself stays the layer's memoized value.
+        let mut disabled_rules = section.disabled_rules.clone();
         let held = disabled_rules.iter().any(|held| held == name);
         if held == disabled {
             return Ok(());
@@ -212,6 +214,7 @@ mod tests {
             .get::<StreamRulesConfig>()
             .expect("section reads")
             .disabled_rules
+            .clone()
     }
 
     #[rstest::rstest]

@@ -7,9 +7,9 @@
 //! Streamed text is **not** handled per event. The token event is published
 //! before the session actor writes the token into history, so a handler
 //! that reads the entry when the event arrives can miss it or read a stale
-//! length. The flush tick is the one reader instead: it reads the committed
+//! length. The flush is the one reader instead: it reads the committed
 //! history and emits the suffix of each streaming field the page has not
-//! seen — so any number of tokens become one frame per entry per tick, and
+//! seen — so any number of tokens become one frame per entry per flush, and
 //! the frames can never disagree with the history.
 
 use std::collections::{HashMap, HashSet};
@@ -30,7 +30,7 @@ use jinn_kernel::State;
 ///
 /// Keyed by entry id. The length is what a streaming field's suffix is cut
 /// against; the signature is the whole serialized entry, compared when a
-/// turn settles to find entries that changed while no tick was watching.
+/// turn settles to find entries that changed while no flush was watching.
 ///
 /// `held` is the set of entries some frame has carried to pages. The
 /// transcript a page receives is a bounded tail plus pages it asks for, so
@@ -47,7 +47,7 @@ pub(crate) struct SentLengths {
     held: std::collections::HashSet<ChatEntryId>,
     /// Per session, how many leading entries of the history any frame
     /// has carried — the newest held entry's index plus one. A reconcile
-    /// treats an unheld entry at or after it as new (an append the ticks
+    /// treats an unheld entry at or after it as new (an append the flushes
     /// missed), and one before it as history a page never asked for.
     held_through: HashMap<SessionId, usize>,
 }
@@ -212,7 +212,7 @@ impl OutboundActor {
         self.push(&crate::frames::upsert_at(session_id, index, entry));
     }
 
-    /// The tick: one flush.
+    /// One flush: the debounced read of everything written since the last.
     pub(super) fn flush_streaming(&mut self) {
         flush(&self.handle);
     }
@@ -513,7 +513,7 @@ pub(crate) fn context_override_changed(
     handle: &super::OutboundHandle,
     msg: &jinn_context_assembly_msg::ContextOverrideChanged,
 ) {
-    // O(1): the reconcile itself runs once per tick per dirty session, not
+    // O(1): the reconcile itself runs once per flush per dirty session, not
     // once per event. A prune burst of hundreds of events would otherwise
     // each clone and re-serialize the whole history.
     handle.bump(&msg.session_id);
@@ -564,7 +564,7 @@ impl OutboundActor {
 /// Turns one provider switch into the frames a page needs: the new model's
 /// label, and the context figure recomputed against the new model's window.
 ///
-/// The figure's own push is not left to the tick: the label changes this
+/// The figure's own push is not left to the flush: the label changes this
 /// instant, so the figure beside it changes this instant too.
 pub(crate) fn provider_switched(
     handle: &super::OutboundHandle,
@@ -749,9 +749,9 @@ impl MsgHandler<jinn_provider_selection_msg::ModelCacheStored> for OutboundActor
 ///   The frame is what tells the page its refresh is done.
 /// - Every loaded session is reconciled. The provider actor writes the
 ///   refresh's summary table into history as a transient entry and publishes
-///   no history event for it — the terminal re-reads history on every tick,
-///   so it shows; a page only shows what it is told. Without this the table
-///   the TUI shows would never reach the web UI.
+///   no history event for it — the terminal re-reads history on every
+///   frame, so it shows; a page only shows what it is told. Without this
+///   the table the TUI shows would never reach the web UI.
 pub(crate) fn model_cache_stored(handle: &super::OutboundHandle) {
     for (session_id, filter) in handle.filters_for_kind(super::RowsKind::Model) {
         handle.broadcast(&jinn_webui2_msg::ServerMsg::ModelRows(
@@ -1261,12 +1261,12 @@ pub(crate) fn status_facts(handle: &super::OutboundHandle) -> Option<(SessionId,
 /// receive, and records that figure as what the page was told.
 ///
 /// The header replaces the page's view of the session, and the page resets
-/// the status bar's figure with it. Left to the tick alone, the figure would
-/// depend on a change that an idle session never has: the tick records a
+/// the status bar's figure with it. Left to the flush alone, the figure would
+/// depend on a change that an idle session never has: the flush records a
 /// baseline on its first read and pushes nothing, so a fresh page — or one
 /// that just switched sessions — would show an empty figure for good. The
 /// header carries the figure, and seeding the told-baseline here keeps the
-/// next tick from pushing the same one again.
+/// next flush from pushing the same one again.
 pub(crate) fn with_status_figure(
     handle: &super::OutboundHandle,
     body: &mut jinn_webui2_msg::SessionMetaBody,
@@ -1289,8 +1289,8 @@ pub(crate) fn with_status_figure(
         },
     );
     // The header carries the title too, so the page is told it here: seed
-    // the tick's baseline with it, and a title that changes between this
-    // snapshot and the first tick is pushed rather than swallowed.
+    // the flush's baseline with it, and a title that changes between this
+    // snapshot and the first flush is pushed rather than swallowed.
     handle.remember_told_title(&session_id, &body.title);
     body.context_label = label;
 }
@@ -1300,7 +1300,7 @@ pub(crate) fn with_status_figure(
 /// told.
 ///
 /// The first read of a session records a baseline and pushes nothing, the
-/// way the queue depth does: the tick is silent until something has actually
+/// way the queue depth does: the flush is silent until something has actually
 /// changed. An idle connection therefore never receives this frame.
 pub(crate) fn push_status(handle: &super::OutboundHandle) {
     let Some((session_id, status)) = status_facts(handle) else {
@@ -1398,7 +1398,7 @@ struct StatsLabels {
 ///
 /// The first read of a session records a baseline and pushes nothing —
 /// unless `dash_opened` dropped that baseline, which it does, so an open
-/// dash gets its full frame on the next tick. With no dash open the tick
+/// dash gets its full frame on the next flush. With no dash open the flush
 /// does no work at all, and an unchanged frame is never sent: an idle
 /// connection with a dash open is silent too.
 pub(crate) fn push_dash(handle: &super::OutboundHandle) {
@@ -1423,12 +1423,12 @@ pub(crate) fn push_dash(handle: &super::OutboundHandle) {
     handle.broadcast(&ServerMsg::SessionStats(Box::new(body)));
 }
 
-/// The dash's rows — pins, tasks, MCP — on the tick, while a dash is open
+/// The dash's rows — pins, tasks, MCP — on the flush, while a dash is open
 /// and only when one of them changed.
 ///
 /// The event-driven pushes these replace missed every session that already
 /// had pins or a task list when the page opened it: nothing publishes a
-/// change for facts the page is only now learning. Reading them on the tick,
+/// change for facts the page is only now learning. Reading them on the flush,
 /// the way the statistics are read, makes a restored session's rows arrive
 /// the moment the dash opens, and the diff keeps an idle one silent.
 pub(crate) fn push_dash_rows(handle: &super::OutboundHandle) {
@@ -1467,7 +1467,7 @@ pub(crate) fn push_dash_rows(handle: &super::OutboundHandle) {
     handle.broadcast(&ServerMsg::DashMcpRows(now.mcp));
 }
 
-/// What the page was last told for one session's dash rows, diffed on the tick.
+/// What the page was last told for one session's dash rows, diffed on the flush.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DashRows {
     pins: DashPinRowsBody,
@@ -1478,8 +1478,8 @@ pub(crate) struct DashRows {
 /// One flush: reads every streaming field and emits its unsent suffix, and
 /// the status-bar facts if they have drifted.
 ///
-/// A free function over the handle so the tick's behaviour is driven
-/// directly in a test, with nothing spawned: the actor's tick calls it, and
+/// A free function over the handle so the flush's behaviour is driven
+/// directly in a test, with nothing spawned: the actor's flush calls it, and
 /// so does a test that has put a session into its streaming phase by hand.
 pub(crate) fn flush(handle: &super::OutboundHandle) {
     if handle.no_connections() {
@@ -1518,7 +1518,7 @@ pub(crate) fn flush(handle: &super::OutboundHandle) {
     }
 }
 
-/// One delta a flush tick pushed, and how old the entry it grew was.
+/// One delta a flush pushed, and how old the entry it grew was.
 struct SentDelta {
     entry_age_ms: i64,
 }
@@ -1538,7 +1538,7 @@ fn live_queue_len(state: &State, session_id: &SessionId) -> usize {
 /// A message queued behind a running turn publishes nothing — not a
 /// history event (the entry is not in the transcript yet) and not a phase
 /// change — so without this a page would not learn its queue had grown
-/// until the turn ended. The tick reads the committed depth, so the value
+/// until the turn ended. The flush reads the committed depth, so the value
 /// is never the pre-enqueue one a reply racing the session actor would read.
 fn push_drifted_queue_depths(handle: &super::OutboundHandle) {
     let depths = {
@@ -1554,7 +1554,7 @@ fn push_drifted_queue_depths(handle: &super::OutboundHandle) {
         match told.get(&session_id) {
             // Unchanged: the page already holds this depth.
             Some(known) if *known == queue_len => continue,
-            // The first tick for a session only records its baseline. A
+            // The first flush for a session only records its baseline. A
             // page that connects late is sent its snapshot, and a depth
             // frame racing ahead of it would describe a session the page
             // has not been shown yet; the depth rides the snapshot anyway.
@@ -1574,14 +1574,14 @@ fn push_drifted_queue_depths(handle: &super::OutboundHandle) {
 /// terminal, or a rename on another page.
 ///
 /// The title is written as a plain state change with no bus event behind it,
-/// so the tick's read of committed state is the one path that sees every
+/// so the flush's read of committed state is the one path that sees every
 /// writer; a snapshot's `Sessions` frame already carries the rail row, and
-/// this is what carries the title bar. The first tick for a session only
+/// this is what carries the title bar. The first flush for a session only
 /// records its baseline, the way the queue depth does: a page that connects
 /// late is sent its snapshot, whose header carries the title, and a title
 /// frame racing ahead of it would describe a session the page has not been
 /// shown yet. The snapshot and rename paths seed the baseline with what they
-/// delivered, so a change landing between them and the first tick is pushed
+/// delivered, so a change landing between them and the first flush is pushed
 /// rather than swallowed as the baseline.
 ///
 /// An untitled session resolves to the same placeholder the snapshot and the
@@ -1609,7 +1609,7 @@ fn push_drifted_titles(handle: &super::OutboundHandle) {
         match told.get(&session_id) {
             // Unchanged: the page already holds this title.
             Some(known) if *known == title => continue,
-            // The first tick for a session only records its baseline.
+            // The first flush for a session only records its baseline.
             None => {
                 told.insert(session_id, title);
                 continue;
@@ -1624,11 +1624,11 @@ fn push_drifted_titles(handle: &super::OutboundHandle) {
 /// Sends every entry of `session_id` that a page does not hold as it now
 /// stands.
 ///
-/// A turn can begin and end between two ticks — an instant reply, a
-/// cancelled one — and its entry then settles before any tick read it. The
+/// A turn can begin and end between two flushes — an instant reply, a
+/// cancelled one — and its entry then settles before any flush read it. The
 /// phase change to idle arrives after the history is committed, so
 /// comparing every entry against what was last sent catches whatever the
-/// ticks missed. An entry the page already holds costs one serialization
+/// flushes missed. An entry the page already holds costs one serialization
 /// and no frame.
 ///
 /// A free function over the handle so a test drives the real reconcile.

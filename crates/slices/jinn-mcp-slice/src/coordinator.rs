@@ -573,7 +573,8 @@ fn configured_servers(services: &Services) -> Vec<(String, McpServerConfig)> {
         .get::<McpServersConfig>()
         .unwrap_or_default()
         .0
-        .into_iter()
+        .iter()
+        .map(|(name, server)| (name.clone(), server.clone()))
         .collect()
 }
 

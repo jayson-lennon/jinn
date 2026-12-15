@@ -1402,7 +1402,7 @@ async fn run_stream(
     dispatched_at: jiff::Timestamp,
     turn: jinn_core_types::turn_identity::TurnToken,
     stream_id: jinn_core_types::turn_identity::StreamId,
-    retry_config: RequestRetryConfig,
+    retry_config: std::sync::Arc<RequestRetryConfig>,
     rules: Option<Box<dyn StreamRuleSession + '_>>,
 ) {
     let service = match build_streaming_service(&factory, &retry_config, &bus, &sid) {

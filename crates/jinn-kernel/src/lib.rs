@@ -53,7 +53,7 @@ pub use common::app_paths::AppPaths;
 pub use common::bridge::{Bridge, BridgeClosure};
 pub use common::bus::BusMessage;
 pub use common::render_ctx::RenderCtx;
-pub use common::state::{State, StateReadGuard, StateWriteGuard};
+pub use common::state::{State, StateId, StateReadGuard, StateWriteGuard};
 pub use common::{AppUiRegistry, register_all_ui_elements};
 pub use jinn_app_state::app_state::pin_sort_key;
 pub use jinn_app_state::app_state::{AppState, SessionState};

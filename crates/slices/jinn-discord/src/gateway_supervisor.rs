@@ -214,7 +214,11 @@ impl GatewaySupervisor {
     /// Returns the section error when the layer read fails; the caller
     /// keeps the applied config and logs.
     pub fn read_section(&self) -> Result<DiscordConfig, jinn_config::ConfigSectionError> {
-        self.config_layer.get::<DiscordConfig>()
+        // The supervisor keeps the section it applied by value, so the
+        // shared handle is unwrapped here, once per reload.
+        Ok(std::sync::Arc::unwrap_or_clone(
+            self.config_layer.get::<DiscordConfig>()?,
+        ))
     }
 
     /// The config handle the gateway reads through.

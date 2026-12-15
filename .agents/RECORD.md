@@ -87,7 +87,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slices) Slices read `jinn.toml` sections through configuration via Configurable, absent sections default to slice type Default.
 - (arch) `IntentHandler` directly mutates `AppState` and returns commands, never touching external services or emitting events.
 - (arch) `Keymap` maps user input to `Intent`, `IntentHandler` synchronously dispatches dynamic intents to route rows and kernel intents via match block.
-- (arch) `AppState` is shared state: frontend writes user input, domain actors write owned fields, TUI renderer reads it each tick.
+- (arch) `AppState` is shared state: frontend writes user input, domain actors write owned fields, and every completed write marks the screen stale so the TUI renderer reads it on the next frame.
 - (context) jinn has no memory subsystem by decision.
 - (context) jinn carries durable cross-session facts in AGENTS.md and CLAUDE.md files, personas, and skills.
 - (context) jinn uses `session_search` and `session_fetch` tools for cross-session recall.
@@ -560,7 +560,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session) Session activation is one command.
 - (session) Session store actor skips disk reads for in-memory sessions, measures chat logs, so sidebar, session picker, and subagent entry align.
 - (session) SessionLoadCompleted is published only on disk load, tree member restore, or hydration, never on activating an in-memory session. BECAUSE: Discovery supervisor re-runs project-resource discovery on that event, so changing-session switches re-scan and re-announce resources.
-- (ui) The spinner animation interval is a single shared constant.
+- (ui) The spinner animation interval is a single shared constant and is the only cadence at which frames draw without input. BECAUSE: a second cadence would drift from the throbber.
 - (ui) The animation state is per widget: the three loading indicators render through `throbber-widgets-tui`'s stateful widget.
 - (ui) Only the session preview derives its glyph from elapsed time. BECAUSE: The session preview is a bare paragraph with no widget to hold state.
 - (slices) The `jinn-chat-input` slice owns the input box element, validation, autocomplete rendering, directory-lister actor, and keybinds.
@@ -1691,3 +1691,14 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (session-store) A session save writes only rows that differ from the session's last-saved state. BECAUSE: a full replace made every save cost the whole history, on a database that reached 8 GB.
 - (session-store) The `sessions` row is upserted on every save and is the one fixed write. BECAUSE: its update trigger is what re-marks the session dirty for search.
 - (session-store) A save never reaps orphaned `entries` rows. BECAUSE: a transiently-empty session during migration could otherwise delete every entry.
+- (config) `ConfigLayer::read` and `get` return a memoized `Arc<T>`, deserializing each section once per document generation. BECAUSE: every read used to deep-clone the whole document and re-parse the section, on every frame.
+- (config) Every document mutation — `reload`, `reload_validated`, `use_storage`, `put` — invalidates the section memo before any reader sees the new document. BECAUSE: a memo that outlived its document would hand a picker or a live reload a stale value.
+- (ui) A frame is drawn only when a render input changed or a throbber is on screen; an idle jinn draws nothing. BECAUSE: the unconditional 100 ms tick kept the main thread rendering forever.
+- (ui) Dirty events coalesce into one frame at the next draw slot. BECAUSE: a burst of writes must not cost a frame each.
+- (arch) Render dirtiness is flagged at three write sites: `State::write`, the bridge drain, and `TypedCell::update`. BECAUSE: every render input that isn't a keystroke reaches state through one of them.
+- (arch) A frame's own state writes — the measurements it records back — are swallowed by the frame window and never schedule a successor. BECAUSE: a frame that dirtied itself would be a 30 fps loop with nothing changing.
+- (ui) The cancel-confirm prompt disarms on the phase-`Idle` state write, not a timer. BECAUSE: the prompt ends when its work ends, which is a state transition.
+- (ui) The working-time clock advances only on throbber-driven frames. BECAUSE: an idle screen has nothing moving.
+- (arch) `Msg::Input` renders immediately, bypassing the dirty-flag debounce. BECAUSE: typing must never wait for a draw slot.
+- (ui) A pointer-motion mouse event is dropped before it reaches the handler, so moving the mouse draws no frame. BECAUSE: a `Moved` report changes nothing on screen, and every message used to cost a full frame.
+- (ui) A left-button drag arrives as `Drag(Left)`, never `Moved`, so dropping `Moved` cannot clip a text selection. BECAUSE: crossterm emits `Moved` only for the no-button codes.

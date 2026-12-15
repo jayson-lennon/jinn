@@ -830,13 +830,16 @@ async fn a_session_with_nothing_running_shows_no_cancel_prompt() {
 /// A prompt whose work ends with no keystroke decays on its own.
 ///
 /// The flag is frontend state the kernel owns, and the only things that clear
-/// it are keystroke-driven — so without the tick, a turn that finished in
-/// silence left the prompt armed until the user happened to press something.
+/// it are keystroke-driven — so without a check that runs without a key, a
+/// turn that finished in silence left the prompt armed until the user
+/// happened to press something. The check rides every frame: the work ending
+/// is a state write, the write is what schedules the frame, and the frame is
+/// what notices.
 #[rstest::rstest]
 #[tokio::test]
 async fn the_cancel_prompt_disarms_when_the_turn_ends_without_a_keystroke() {
     // Given the armed prompt, with the turn now complete.
-    let app = app_with_cancel_prompt_armed().await;
+    let mut app = app_with_cancel_prompt_armed().await;
     {
         let mut state = app.core.state.write();
         {
@@ -846,15 +849,64 @@ async fn the_cancel_prompt_disarms_when_the_turn_ends_without_a_keystroke() {
         }
     }
 
-    // When the app ticks, as the 100ms poll loop does.
-    let mut app = app;
-    app.handle_msg(jinn_tui::msg::Msg::Tick);
+    // When the frame that write scheduled is drawn.
+    render_chat_tab(&mut app);
 
     // Then the flag itself is cleared, not merely hidden by the renderer.
     assert!(
         !app.core.state.read().frontend.cancel_stream_prompt,
-        "the tick must decay a prompt whose work has ended"
+        "the frame must decay a prompt whose work has ended"
     );
+}
+
+/// An idle frame schedules no successor.
+///
+/// The frame records measurements back into state and its cells — wrap width,
+/// scroll offset, line ranges, the line cache. Those writes are the frame's
+/// output, not input to the next one; if they marked the screen stale, every
+/// frame would draw another and an idle jinn would never go quiet.
+#[rstest::rstest]
+#[tokio::test]
+async fn a_frame_draws_no_successor_while_idle() {
+    // Given an idle app.
+    let mut app = test_app().await;
+    let _ = jinn_slices::redraw::take_suppressed_for_test();
+
+    // When one frame is drawn.
+    render_chat_tab(&mut app);
+
+    // Then its own bookkeeping was swallowed rather than owed a frame.
+    // The process-wide flag itself is not the observable: other tests in
+    // this binary write state on their own threads, and a mark of theirs
+    // landing mid-frame is a legitimate wake, not this frame's doing.
+    assert!(
+        jinn_slices::redraw::take_suppressed_for_test() > 0,
+        "a frame records measurements back; those writes must be swallowed"
+    );
+}
+
+/// A state write is what wakes a frame.
+///
+/// The poll thread sends a redraw only when the flag is set; the flag is set
+/// by a write completing. Together those are the whole event-driven path, so
+/// this is the half that can be observed without a terminal.
+#[rstest::rstest]
+#[tokio::test]
+async fn a_state_write_after_an_idle_frame_owes_a_new_frame() {
+    // Given an app, outside any frame window, with no ring pending.
+    let app = test_app().await;
+    let targets = jinn_slices::redraw::tui_targets(app.core.state.id());
+    let _ = jinn_slices::redraw::take_rings(&targets);
+
+    // When an actor's write lands — a session phase change.
+    app.core
+        .state
+        .write()
+        .active_session_mut()
+        .rewind_for_retry();
+
+    // Then a ring for the TUI's targets is pending, so a frame is owed.
+    assert!(jinn_slices::redraw::take_rings(&targets) > 0);
 }
 
 /// Renders one frame of the whole app and returns its visible text.

@@ -75,20 +75,10 @@ impl TuiApp {
     /// Processes a single message.
     pub fn handle_msg(&mut self, msg: Msg) {
         match msg {
-            // The tick no longer times out a session load. A large load is
-            // now bounded by the chat log layout supervisor's own deadline,
-            // which releases the loading indication and — unlike the watchdog
-            // this replaces — writes nothing into the conversation, because a
-            // measurement that could not be taken is not a conversation event.
-            //
-            // It does decay the cancel prompt. A prompt is armed by a
-            // keystroke, but the work it refers to ends on its own; keystroke
-            // dismissal cannot catch that, since it only runs when a key
-            // arrives. The kernel owns the condition, and this is the tick
-            // that notices — keeping the app layer out of the decision.
-            Msg::Tick => jinn_kernel::feat::intent::cancel::disarm_stale_cancel_prompt(
-                &mut self.core.state.write(),
-            ),
+            // A frame is owed. Nothing to handle here: the main loop draws,
+            // and the frame itself runs the one liveness check that used to
+            // ride the periodic tick (see `render::render`).
+            Msg::Redraw => {}
             Msg::Input(event) => {
                 // Sync scope from state before processing key.
                 // This ensures the which-key scope matches the actual scope stack,
@@ -135,6 +125,14 @@ impl TuiApp {
                         self.route_intent(intent);
                     }
                     crossterm::event::Event::Mouse(mouse) => {
+                        // Pointer motion changes nothing, so it writes
+                        // nothing either — not even the prompt dismissal
+                        // below. The poll loop drops it before it gets here;
+                        // this is the same rule for any other caller, so the
+                        // app is a no-op on motion whoever hands it in.
+                        if matches!(mouse.kind, MouseEventKind::Moved) {
+                            return;
+                        }
                         // Selection handling - intercept before keymap
                         // (only when mouse capture is enabled).
                         if self.config.mouse_selection && self.handle_selection_mouse(mouse) {
@@ -216,8 +214,8 @@ impl TuiApp {
         }
     }
 
-    /// Dismisses a confirmation prompt that a key consumed before it became
-    /// an intent.
+    /// Dismisses a confirmation prompt that an input consumed before it
+    /// became an intent.
     ///
     /// Most keystrokes resolve to an intent, and [`IntentHandler::handle`]
     /// dismisses every armed prompt on its own. These mint none: opening a
@@ -227,7 +225,12 @@ impl TuiApp {
     /// handler never runs and a prompt armed beforehand would sit on screen
     /// advertising a confirmation the user has moved on from.
     ///
-    /// Every one of those is a keypress, so this dismisses unconditionally.
+    /// The mouse arm reaches this too, for an event no scope binds — a
+    /// scroll where nothing scrolls. Every event that arrives here is the
+    /// user acting on the terminal, so this dismisses unconditionally.
+    /// Pointer motion never reaches it: it is the one input that is never
+    /// the user acting on jinn, so the poll loop drops it and the mouse arm
+    /// returns before this.
     pub(super) fn dismiss_prompt_for_unresolved_key(&self) {
         self.core.state.write().frontend.cancel_stream_prompt = false;
     }

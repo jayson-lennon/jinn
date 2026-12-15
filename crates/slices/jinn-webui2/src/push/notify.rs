@@ -69,8 +69,11 @@ impl PushSender {
             });
         let contact = config
             .get::<jinn_preferences_config::schemas::WebUi2Config>()
-            .unwrap_or_else(|_| jinn_preferences_config::schemas::WebUi2Config::default())
-            .push_contact;
+            .unwrap_or_else(|_| {
+                std::sync::Arc::new(jinn_preferences_config::schemas::WebUi2Config::default())
+            })
+            .push_contact
+            .clone();
         Self { store, contact }
     }
 

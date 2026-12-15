@@ -119,8 +119,10 @@ pub fn activate(
     // Config: read through the layer at the point of use. A stock
     // `jinn.toml` carries no `[discord]` table, so absence must be a
     // normal configuration (the disabled default) rather than a launch
-    // abort; a present-but-malformed one still aborts here.
-    let config = services.config.get::<DiscordConfig>()?;
+    // abort; a present-but-malformed one still aborts here. The activation
+    // keeps the section by value: it is read once at boot and handed to two
+    // owners that snapshot it.
+    let config = std::sync::Arc::unwrap_or_clone(services.config.get::<DiscordConfig>()?);
 
     let system = host.system().clone();
 

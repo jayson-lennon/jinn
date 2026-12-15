@@ -83,8 +83,8 @@ mod tests {
         // Given a document with no `[watchdog.stream_rules]` section.
 
         // When the section is read.
-        let config: StreamRuleWatchdogConfig = jinn_config::testutil::config_layer("")
-            .get()
+        let config = jinn_config::testutil::config_layer("")
+            .get::<StreamRuleWatchdogConfig>()
             .expect("defaulted");
 
         // Then the maximum is the documented default.
@@ -97,13 +97,13 @@ mod tests {
         // Given a document setting the maximum.
 
         // When the section is read.
-        let config: StreamRuleWatchdogConfig = jinn_config::testutil::config_layer(
+        let config = jinn_config::testutil::config_layer(
             r#"
             [watchdog.stream_rules]
             max_failures = 2
         "#,
         )
-        .get()
+        .get::<StreamRuleWatchdogConfig>()
         .expect("read");
 
         // Then it is what the user asked for.
@@ -116,13 +116,13 @@ mod tests {
         // Given a document setting the maximum to zero.
 
         // When the section is read.
-        let config: StreamRuleWatchdogConfig = jinn_config::testutil::config_layer(
+        let config = jinn_config::testutil::config_layer(
             r#"
             [watchdog.stream_rules]
             max_failures = 0
         "#,
         )
-        .get()
+        .get::<StreamRuleWatchdogConfig>()
         .expect("read");
 
         // Then the threshold is one, because zero would cancel on the first
@@ -148,10 +148,13 @@ mod tests {
         );
 
         // When each is read.
-        let stream_rules: StreamRuleWatchdogConfig = layer.get().expect("read");
-        let tool_call: super::super::tool_call_watchdog::ToolCallWatchdogConfig =
-            layer.get().expect("read");
-        let stall: super::super::stall_watchdog::StallWatchdogConfig = layer.get().expect("read");
+        let stream_rules = layer.get::<StreamRuleWatchdogConfig>().expect("read");
+        let tool_call = layer
+            .get::<super::super::tool_call_watchdog::ToolCallWatchdogConfig>()
+            .expect("read");
+        let stall = layer
+            .get::<super::super::stall_watchdog::StallWatchdogConfig>()
+            .expect("read");
 
         // Then each is read from the same table without disturbing the others.
         assert_eq!(stream_rules.max_failures, 2);

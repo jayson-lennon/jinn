@@ -106,12 +106,37 @@ impl Bridge {
 
     /// Sends a closure through the bridge (synchronous, non-blocking).
     ///
+    /// Marks the screen stale: a closure crossing this bridge was minted by
+    /// a user gesture — an intent's result, a picker's confirm — so the
+    /// screen it refers to is about to change, and the synchronous send is
+    /// the earliest moment that is known. The work the closure publishes
+    /// writes state in turn and marks again; this first mark is what makes
+    /// the gesture visible before the async drain has run anything.
+    ///
     /// # Errors
     ///
     /// Returns the inner channel's [`SendError`] if the drain task has exited
     /// and the channel is closed. The closure will be called by the async drain task
     /// with the publish sink.
     pub fn send(&self, msg: BridgeClosure) -> Result<(), kanal::SendError> {
+        jinn_slices::redraw::mark_dirty();
+        self.sender.send(msg)
+    }
+
+    /// Sends a closure the render pass itself minted, without marking the
+    /// screen stale.
+    ///
+    /// For a frame's own bookkeeping only — a pre-render hook publishing a
+    /// measurement or a preview request. A frame is already being drawn, so
+    /// there is nothing to wake; marking here would make every frame the
+    /// reason for the next one. Whatever the closure publishes writes state
+    /// when it lands, and *that* write is what draws the frame it needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the inner channel's [`SendError`] if the drain task has exited
+    /// and the channel is closed.
+    pub fn send_from_render(&self, msg: BridgeClosure) -> Result<(), kanal::SendError> {
         self.sender.send(msg)
     }
 
