@@ -250,6 +250,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (providers) `--dump-requests <dir>` CLI flag is off by default.
 - (providers) Model metadata precedence is: per-model config > provider-block config > API-discovered cache > models.dev.
 - (providers) `providers.toml` is hand-authored only, and discovered models are never written into it.
+- (providers) A network market models fetch merges its OpenRouter listings into the registry and the model cache. BECAUSE: dispatch resolves through the registry, and the market alone never reached it.
+- (providers) A warm-cache or failed market fetch changes nothing in the registry. BECAUSE: stale rows must not be mistaken for a fresh discovery.
 - (selection) Chat entry selection applies an accumulated-exclude guard only after a threshold.
 - (selection) Chat entry selection tracks per-entry forced include/exclude separately.
 - (session) A replacement session seeded on archive inherits reasoning effort from the global default.

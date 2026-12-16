@@ -79,3 +79,33 @@ pub struct ModelCacheLoaded {
 }
 
 impl BusMessage for ModelCacheLoaded {}
+
+/// One provider's listings arrived from a second source, to be merged
+/// into the standing model cache.
+///
+/// The model market publishes this after a network fetch of OpenRouter's
+/// catalog: its popup can switch a session onto a model the picker's
+/// discovery has never seen, and dispatch resolves a model through the
+/// registry that only a cache merge extends. The event is the bridge —
+/// the market holds the listings, the provider actor owns the merge.
+///
+/// Unlike [`ModelsRefreshed`], this is a merge and never a replacement:
+/// the actor folds `models` into the cache it already holds under
+/// `provider`, so every other provider's discovered models stand. No
+/// session is addressed, because nothing here is a user's refresh to
+/// report — the market's own status line already carries its outcome.
+///
+/// One declarant by design: the OpenRouter market actor is the only
+/// publisher, and the provider actor the only handler.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(
+    description = "One provider's listings arrived outside discovery, to merge into the model cache."
+)]
+pub struct ProviderModelsDiscovered {
+    /// The `providers.toml` block the listings belong to, by name.
+    pub provider: String,
+    /// The listings, one per model, in catalog order.
+    pub models: Vec<ModelInfo>,
+}
+
+impl BusMessage for ProviderModelsDiscovered {}
