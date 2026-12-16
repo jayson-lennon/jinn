@@ -2,10 +2,12 @@
 
 ## (development)
 
+## 2026-12-15 v1.45.1
+
 - Models newly released on OpenRouter work right after a refresh in the model market, with no "unable to build provider" error.
 - Models OpenRouter doesn't describe are hidden from the pickers instead of being shown as chat models.
 
-## 2026-12-10 v1.45.0
+## 2026-12-15 v1.45.0
 
 - Reduced idle CPU usage.
 - Interface no longer redraws on plain mouse movements.
