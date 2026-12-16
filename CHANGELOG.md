@@ -2,6 +2,9 @@
 
 ## (development)
 
+- A model newly found by the model market's refresh is usable at once; it no longer fails with "unknown provider" until the model picker is also refreshed.
+- A model's output-modality tag now carries exactly what its listing names; a model OpenRouter does not describe stays out of the pickers instead of being assumed to be a chat model.
+
 ## 2026-12-10 v1.45.0
 
 - Reduced idle CPU usage.
