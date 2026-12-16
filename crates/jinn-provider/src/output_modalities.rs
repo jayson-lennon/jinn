@@ -12,6 +12,14 @@
 //! [`OutputModality`] enum. On the wire and in the model cache it is spelled
 //! in OpenRouter's own vocabulary — a list of `"text"` / `"decisions"` — so a
 //! cache entry and the provider's listing cannot disagree about the spelling.
+//!
+//! The set carries exactly what a listing names and nothing more. Its
+//! default is **empty**, meaning unknown: a listing that names only kinds
+//! jinn has no bit for, or none at all, leaves the model untagged rather
+//! than guessed at. The one place text is still assigned without a listing
+//! saying so is [`super::ModelInfo`]'s serde default, for a cache entry
+//! written before the field existed — that cache held only chat models,
+//! so the absence there is knowledge, not a gap.
 
 /// A single output modality a model may produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,24 +63,37 @@ impl OutputModality {
 /// The set of output modalities a model produces.
 ///
 /// Stored as a private `u8`; query and mutate exclusively through
-/// [`OutputModality`]. The default is text-only, which is what every model
-/// was before decision models existed — so a cache written before the field
-/// loads with every entry reading as text, and `OutputModalities::default()`
-/// is the one value a plain chat model has.
+/// [`OutputModality`]. The default is empty — unknown — so a reader that
+/// folds a listing into the set starts from nothing and ends with exactly
+/// what the listing named. A plain chat model's value is [`Self::text`],
+/// which a listing earns by naming `"text"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OutputModalities(u8);
 
 impl Default for OutputModalities {
     fn default() -> Self {
-        Self::text()
+        Self::empty()
     }
 }
 
 impl OutputModalities {
+    /// Empty — unknown. Neither text nor decisions; the model belongs to
+    /// no picker until something learns what it produces.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
     /// Text-only — every chat model.
     #[must_use]
     pub const fn text() -> Self {
         Self(OutputModality::Text.bit())
+    }
+
+    /// `true` when no modality is set: the model's output is unknown.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
     }
 
     /// Returns `true` if `modality` is present.
@@ -119,7 +140,10 @@ impl<'de> serde::Deserialize<'de> for OutputModalities {
         D: serde::Deserializer<'de>,
     {
         let spellings: Vec<String> = Vec::deserialize(deserializer)?;
-        let mut modalities = Self::default();
+        // From empty, so the result is exactly what the list names: a
+        // decisions-only listing stays decisions-only, and a list of
+        // unknown kinds leaves the model unknown rather than text.
+        let mut modalities = Self::empty();
         for spelling in &spellings {
             if let Some(modality) = OutputModality::from_wire(spelling) {
                 modalities.insert(modality);
@@ -201,7 +225,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn the_default_is_text_only() {
+    fn the_default_is_empty() {
         // Given the default output modalities.
         let modalities = OutputModalities::default();
 
@@ -209,26 +233,64 @@ mod tests {
         let has_text = modalities.contains(OutputModality::Text);
         let has_decisions = modalities.contains(OutputModality::Decisions);
 
-        // Then it is exactly the plain-chat-model value.
-        assert_eq!(modalities, OutputModalities::text());
-        assert!(has_text);
+        // Then it is the unknown value: no bit set, and reported empty.
+        assert!(modalities.is_empty());
+        assert!(!has_text);
         assert!(!has_decisions);
     }
 
     #[rstest::rstest]
-    fn an_empty_wire_listing_reads_as_text() {
-        // Given a listing whose modality array is empty, which is how a
-        // provider that publishes no modalities at all answers.
+    fn an_empty_wire_listing_reads_as_unknown() {
+        // Given a listing whose modality array is empty.
         let modalities: OutputModalities =
             serde_json::from_value(serde_json::json!([])).expect("deserialize");
 
         // When asking what it contains.
         let has_text = modalities.contains(OutputModality::Text);
-        let has_decisions = modalities.contains(OutputModality::Decisions);
 
-        // Then it is the plain-chat-model value, and not a decision model.
-        assert!(has_text);
-        assert!(!has_decisions);
+        // Then nothing is inferred — the model is unknown, not text.
+        assert!(!has_text);
+        assert!(modalities.is_empty());
+    }
+
+    #[rstest::rstest]
+    fn a_decisions_only_listing_carries_no_text_bit() {
+        // Given the listing shape OpenRouter returns for a decision model.
+        let value = serde_json::json!(["decisions"]);
+
+        // When deserializing.
+        let modalities: OutputModalities = serde_json::from_value(value).expect("deserialize");
+
+        // Then the set is exactly what the listing named.
+        assert!(modalities.is_decision_model());
+        assert!(!modalities.contains(OutputModality::Text));
+    }
+
+    #[rstest::rstest]
+    fn a_listing_of_only_unknown_kinds_reads_as_unknown() {
+        // Given a listing naming a kind jinn has no bit for, and nothing else.
+        let value = serde_json::json!(["audio"]);
+
+        // When deserializing.
+        let modalities: OutputModalities = serde_json::from_value(value).expect("deserialize");
+
+        // Then the model is unknown rather than guessed to be text.
+        assert!(modalities.is_empty());
+        assert!(!modalities.contains(OutputModality::Text));
+    }
+
+    #[rstest::rstest]
+    fn an_empty_set_serializes_as_an_empty_list() {
+        // Given the unknown value.
+        let modalities = OutputModalities::empty();
+
+        // When serializing and reading back.
+        let raw = serde_json::to_string(&modalities).expect("serialize");
+        let restored: OutputModalities = serde_json::from_str(&raw).expect("deserialize");
+
+        // Then it round-trips as an empty list and stays unknown.
+        assert_eq!(raw, "[]");
+        assert!(restored.is_empty());
     }
 
     #[rstest::rstest]

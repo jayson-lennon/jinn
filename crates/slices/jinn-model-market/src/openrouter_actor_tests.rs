@@ -1369,3 +1369,50 @@ async fn the_hand_off_carries_every_listing_with_its_own_output_modalities() {
     assert!(modalities["author/decider"].is_decision_model());
     assert!(!modalities["author/chat"].is_decision_model());
 }
+
+// ── Reader parity: the market stamps a model as the deserializer does ─────
+
+#[rstest::rstest]
+#[case::text(&["text"][..], true, false)]
+#[case::decisions_only(&["decisions"][..], false, true)]
+#[case::unknown_kind(&["audio"][..], false, false)]
+#[case::nothing(&[][..], false, false)]
+fn the_market_converter_agrees_with_the_deserializer(
+    #[case] wire: &[&str],
+    #[case] has_text: bool,
+    #[case] has_decisions: bool,
+) {
+    // Given a listing whose architecture names exactly `wire`.
+    let raw = serde_json::json!({
+        "id": "author/m",
+        "architecture": {"output_modalities": wire}
+    });
+    let model: crate::or_models::RawModel = serde_json::from_value(raw).expect("fixture parses");
+    let expected: jinn_provider::OutputModalities =
+        serde_json::from_value(serde_json::json!(wire)).expect("deserializes");
+
+    // When the market converts the listing's modalities.
+    let got = super::wire_output_modalities(&model);
+
+    // Then it is exactly what the deserializer produces, bit for bit.
+    assert_eq!(got, expected);
+    assert_eq!(got.contains(jinn_provider::OutputModality::Text), has_text);
+    assert_eq!(
+        got.contains(jinn_provider::OutputModality::Decisions),
+        has_decisions
+    );
+}
+
+#[rstest::rstest]
+fn a_listing_with_no_architecture_block_is_unknown_not_text() {
+    // Given a listing with no architecture block at all.
+    let raw = serde_json::json!({"id": "author/m"});
+    let model: crate::or_models::RawModel = serde_json::from_value(raw).expect("fixture parses");
+
+    // When the market converts the listing's modalities.
+    let got = super::wire_output_modalities(&model);
+
+    // Then nothing is inferred: the model is unknown.
+    assert!(got.is_empty());
+    assert!(!got.contains(jinn_provider::OutputModality::Text));
+}

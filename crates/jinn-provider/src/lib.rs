@@ -96,11 +96,16 @@ pub struct ModelInfo {
     #[serde(default = "InputModalities::text")]
     pub input_modalities: InputModalities,
     /// Output modalities the model produces: text, or typed decision
-    /// answers. A model marked with the decisions modality is a decision
-    /// model — a separate kind from a chat model, listed by its own picker
-    /// and excluded from the chat model picker and the model market.
-    /// Defaults to text-only, so a cache written before the field existed
-    /// loads with every entry read as a chat model.
+    /// answers — exactly what the listing named, nothing inferred. A model
+    /// marked with the decisions modality is a decision model — a separate
+    /// kind from a chat model, listed by its own picker and excluded from
+    /// the chat model picker and the model market. An empty set means the
+    /// model's output is unknown, and it belongs to no picker.
+    ///
+    /// The serde default is text, and only for a cache entry written
+    /// before the field existed: that cache held only chat models, so the
+    /// absence there is knowledge. A listing that names nothing is not
+    /// this case — it deserializes to empty.
     #[serde(default = "OutputModalities::text")]
     pub output_modalities: OutputModalities,
 }

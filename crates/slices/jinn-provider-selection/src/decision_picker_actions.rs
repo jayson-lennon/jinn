@@ -175,3 +175,7 @@ pub fn decision_status(
     ));
     ratatui::text::Line::from(spans)
 }
+
+#[cfg(test)]
+#[path = "decision_picker_actions_tests.rs"]
+mod tests;

@@ -796,30 +796,18 @@ fn model_info(model: &RawModel) -> ModelInfo {
 
 /// The listing's output modalities in the cache's vocabulary.
 ///
-/// The fold starts from the set's default — text — and adds what the wire
-/// names, which is exactly how discovery's own listing reader folds the
-/// same block. Matching it is the point: the two sources must stamp one
-/// model identically, or the cache would flip a model's kind depending
-/// on which of them named it last.
+/// Read through `OutputModalities`'s own deserializer, so the market
+/// stamps a model exactly as discovery's listing reader does — there is
+/// one implementation of "what did the listing name", and this is it.
+/// A listing with no modality list is unknown, not text: nothing is
+/// inferred from a block the provider did not send.
 fn wire_output_modalities(model: &RawModel) -> jinn_provider::OutputModalities {
-    let Some(list) = model
+    model
         .architecture
         .as_ref()
         .and_then(|arch| arch.output_modalities.as_deref())
-    else {
-        return jinn_provider::OutputModalities::text();
-    };
-    list.iter().fold(
-        jinn_provider::OutputModalities::default(),
-        |mut set, spelling| {
-            match spelling.as_str() {
-                "text" => set.insert(jinn_provider::OutputModality::Text),
-                "decisions" => set.insert(jinn_provider::OutputModality::Decisions),
-                _ => {}
-            }
-            set
-        },
-    )
+        .and_then(|list| serde_json::from_value(serde_json::json!(list)).ok())
+        .unwrap_or_else(jinn_provider::OutputModalities::empty)
 }
 
 /// Converts one fetched endpoint into the `-msg` detail row.
