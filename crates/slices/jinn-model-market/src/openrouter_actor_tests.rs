@@ -79,6 +79,10 @@ struct World {
     /// The score cache dir inside the market cache dir — the score
     /// actor's own drop target.
     score_dir: MarkedPathBuf<Absolute>,
+    /// The actor's own `ActorDeps`. The harness mints a fresh `Services`
+    /// per `actor_deps()` call, so a test that wants to reach the
+    /// registry *the actor holds* must go through this one.
+    deps: jinn_kernel::common::actor_deps::ActorDeps,
 }
 
 impl World {
@@ -98,7 +102,7 @@ impl World {
         OpenRouterMarketActor::spawn(
             harness.system(),
             OpenRouterMarketActorDeps {
-                deps,
+                deps: deps.clone(),
                 data: data.clone(),
                 ui: ui.clone(),
                 base_url: base_url.to_owned(),
@@ -116,6 +120,7 @@ impl World {
                 .join("scores")
                 .expect("cache root joins a bare name"),
             cache_dir,
+            deps,
         }
     }
 
@@ -1043,7 +1048,7 @@ async fn start_with_opener(
     OpenRouterMarketActor::spawn(
         harness.system(),
         OpenRouterMarketActorDeps {
-            deps,
+            deps: deps.clone(),
             data: data.clone(),
             ui: ui.clone(),
             base_url: "http://127.0.0.1:9".to_owned(),
@@ -1059,6 +1064,7 @@ async fn start_with_opener(
         api_keys,
         score_dir: cache_dir.clone(),
         cache_dir,
+        deps,
     };
     let session_id = jinn_core_types::SessionId::new_v5_tag("s-page-open");
     (world, session_id)
@@ -1129,4 +1135,284 @@ async fn a_successful_page_open_reports_nothing() {
         "a successful open is silent, got: {:?}",
         chat.drain()
     );
+}
+
+// ── The provider-side hand-off ─────────────────────────────��────────────
+
+/// A `providers.toml` with one OpenRouter block under a user-chosen name.
+///
+/// The name is deliberately not `openrouter`: the registry files listings
+/// under whatever the block is called, and the hand-off must find the
+/// block by its backend rather than assume the name.
+fn openrouter_config() -> jinn_provider_config::ProvidersConfig {
+    let mut providers = std::collections::BTreeMap::new();
+    providers.insert(
+        "router".to_owned(),
+        jinn_provider_config::ProviderEntry {
+            model_info: Vec::new(),
+            backend: "openrouter".to_owned(),
+            models: vec!["anthropic/claude-sonnet-4.5".to_owned()],
+            base_url: None,
+            api_key_env: Some("OPENROUTER_API_KEY".to_owned()),
+            requires_key: true,
+            extra_body: None,
+            context_length: None,
+        },
+    );
+    jinn_provider_config::ProvidersConfig {
+        providers,
+        aliases: Vec::new(),
+        default_provider: None,
+        endpoint_defaults: Vec::new(),
+    }
+}
+
+/// Builds the world with the provider registry holding an OpenRouter
+/// block, so a network fetch has a provider to hand its listings to.
+async fn start_with_openrouter_provider(
+    base_url: &str,
+    cache_dir: MarkedPathBuf<Absolute>,
+) -> World {
+    let world = World::start(base_url, cache_dir).await;
+    let registry = jinn_provider_config::ProviderRegistry::from_config(openrouter_config())
+        .expect("a valid providers config");
+    world.deps.services.provider_registry.replace(registry);
+    world
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_network_models_fetch_hands_the_catalog_to_the_provider_side() {
+    // Given a cold cache, an OpenRouter block in the registry, and a mock
+    // serving one new listing.
+    let mut server = mockito::Server::new_async().await;
+    let dir = jinn_testutil::tempdir();
+    let world = start_with_openrouter_provider(&server.url(), dir.path.clone()).await;
+    let recorder = world
+        .harness
+        .spawn_recorder::<jinn_provider_selection_msg::ProviderModelsDiscovered>()
+        .await;
+    let models_mock = expect_models_once(&mut server).await;
+
+    // When the models fetch goes to the network.
+    world.harness.publish(FetchModels).await;
+    let handed = await_recorded(&recorder, 1, REFRESH_SETTLE).await;
+
+    // Then one event carries the listing under the block's own name.
+    models_mock.assert_async().await;
+    assert_eq!(handed.len(), 1, "one hand-off per network fetch");
+    assert_eq!(handed[0].provider, "router");
+    assert_eq!(handed[0].models.len(), 1);
+    assert_eq!(handed[0].models[0].id, "test/model");
+    assert_eq!(handed[0].models[0].context_length, Some(100_000));
+    assert!(!handed[0].models[0].output_modalities.is_decision_model());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_warm_models_cache_hands_nothing_to_the_provider_side() {
+    // Given a warm disk cache and no mock at all — a request would be
+    // refused by mockito's default 404, which the actor reports as a
+    // failed fetch rather than a cache hit.
+    let server = mockito::Server::new_async().await;
+    let dir = jinn_testutil::tempdir();
+    crate::market_cache::store(
+        &dir.path
+            .join("models.json")
+            .expect("temp root joins a bare name"),
+        &crate::market_cache::stamped(fixture_rows(), jiff::Timestamp::now()),
+    )
+    .expect("seed the warm cache");
+    let world = start_with_openrouter_provider(&server.url(), dir.path.clone()).await;
+    let recorder = world
+        .harness
+        .spawn_recorder::<jinn_provider_selection_msg::ProviderModelsDiscovered>()
+        .await;
+
+    // When the models load is served from the cache.
+    world.harness.publish(FetchModels).await;
+    let loaded = world.models_recorder().await;
+    await_recorded(&loaded, 1, REFRESH_SETTLE).await;
+    jinn_testutil::wait::await_settled(
+        &recorder,
+        std::time::Duration::from_millis(200),
+        std::time::Duration::from_secs(10),
+    )
+    .await;
+
+    // Then no hand-off fires — the listings reached the provider side
+    // the first time they were fetched.
+    assert!(
+        recorder.is_empty(),
+        "a cache hit must not hand off, got: {:?}",
+        recorder.drain(),
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_failed_models_fetch_hands_nothing_to_the_provider_side() {
+    // Given a cold cache and a mock answering with a server error.
+    let mut server = mockito::Server::new_async().await;
+    let dir = jinn_testutil::tempdir();
+    let world = start_with_openrouter_provider(&server.url(), dir.path.clone()).await;
+    let recorder = world
+        .harness
+        .spawn_recorder::<jinn_provider_selection_msg::ProviderModelsDiscovered>()
+        .await;
+    let _failed_mock = server
+        .mock("GET", "/models")
+        .with_status(500)
+        .create_async()
+        .await;
+
+    // When the models fetch fails.
+    world.harness.publish(FetchModels).await;
+    let failed = world
+        .harness
+        .spawn_recorder::<jinn_model_market_msg::RefreshFailed>()
+        .await;
+    await_recorded(&failed, 1, REFRESH_SETTLE).await;
+    jinn_testutil::wait::await_settled(
+        &recorder,
+        std::time::Duration::from_millis(200),
+        std::time::Duration::from_secs(10),
+    )
+    .await;
+
+    // Then nothing reached the provider side — a failed fetch is not a
+    // discovery.
+    assert!(
+        recorder.is_empty(),
+        "a failed fetch must not hand off, got: {:?}",
+        recorder.drain(),
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hand_off_without_an_openrouter_block_publishes_nothing() {
+    // Given a registry with no OpenRouter block and a mock serving a
+    // listing.
+    let mut server = mockito::Server::new_async().await;
+    let dir = jinn_testutil::tempdir();
+    let world = World::start(&server.url(), dir.path.clone()).await;
+    let recorder = world
+        .harness
+        .spawn_recorder::<jinn_provider_selection_msg::ProviderModelsDiscovered>()
+        .await;
+    let models_mock = expect_models_once(&mut server).await;
+
+    // When the models fetch goes to the network.
+    world.harness.publish(FetchModels).await;
+    let loaded = world.models_recorder().await;
+    await_recorded(&loaded, 1, REFRESH_SETTLE).await;
+    jinn_testutil::wait::await_settled(
+        &recorder,
+        std::time::Duration::from_millis(200),
+        std::time::Duration::from_secs(10),
+    )
+    .await;
+
+    // Then the table still loaded, but nothing was handed off — there
+    // is no provider for the listings to belong to.
+    models_mock.assert_async().await;
+    assert!(
+        recorder.is_empty(),
+        "no OpenRouter block means no hand-off, got: {:?}",
+        recorder.drain(),
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_hand_off_carries_every_listing_with_its_own_output_modalities() {
+    // Given a mock serving one text listing, one decision-only listing,
+    // and one audio listing.
+    let mut server = mockito::Server::new_async().await;
+    let dir = jinn_testutil::tempdir();
+    let world = start_with_openrouter_provider(&server.url(), dir.path.clone()).await;
+    let recorder = world
+        .harness
+        .spawn_recorder::<jinn_provider_selection_msg::ProviderModelsDiscovered>()
+        .await;
+    server
+        .mock("GET", "/models")
+        .with_status(200)
+        .with_body(
+            serde_json::json!({
+                "data": [
+                    {"id": "author/chat", "architecture": {"output_modalities": ["text"]}},
+                    {"id": "author/decider", "architecture": {"output_modalities": ["decisions"]}},
+                    {"id": "author/asr", "architecture": {"output_modalities": ["audio"]}}
+                ]
+            })
+            .to_string(),
+        )
+        .create_async()
+        .await;
+
+    // When the models fetch goes to the network.
+    world.harness.publish(FetchModels).await;
+    let handed = await_recorded(&recorder, 1, REFRESH_SETTLE).await;
+
+    // Then all three ride, and a listing the wire marks as a decision
+    // model carries the decisions mark — the decision picker reads its
+    // rows off the same cache, so the mark must survive the hand-off.
+    assert_eq!(handed[0].models.len(), 3);
+    let modalities: std::collections::HashMap<&str, _> = handed[0]
+        .models
+        .iter()
+        .map(|m| (m.id.as_str(), m.output_modalities))
+        .collect();
+    assert!(modalities["author/chat"].contains(jinn_provider::OutputModality::Text));
+    assert!(modalities["author/decider"].is_decision_model());
+    assert!(!modalities["author/chat"].is_decision_model());
+}
+
+// ── Reader parity: the market stamps a model as the deserializer does ─────
+
+#[rstest::rstest]
+#[case::text(&["text"][..], true, false)]
+#[case::decisions_only(&["decisions"][..], false, true)]
+#[case::unknown_kind(&["audio"][..], false, false)]
+#[case::nothing(&[][..], false, false)]
+fn the_market_converter_agrees_with_the_deserializer(
+    #[case] wire: &[&str],
+    #[case] has_text: bool,
+    #[case] has_decisions: bool,
+) {
+    // Given a listing whose architecture names exactly `wire`.
+    let raw = serde_json::json!({
+        "id": "author/m",
+        "architecture": {"output_modalities": wire}
+    });
+    let model: crate::or_models::RawModel = serde_json::from_value(raw).expect("fixture parses");
+    let expected: jinn_provider::OutputModalities =
+        serde_json::from_value(serde_json::json!(wire)).expect("deserializes");
+
+    // When the market converts the listing's modalities.
+    let got = super::wire_output_modalities(&model);
+
+    // Then it is exactly what the deserializer produces, bit for bit.
+    assert_eq!(got, expected);
+    assert_eq!(got.contains(jinn_provider::OutputModality::Text), has_text);
+    assert_eq!(
+        got.contains(jinn_provider::OutputModality::Decisions),
+        has_decisions
+    );
+}
+
+#[rstest::rstest]
+fn a_listing_with_no_architecture_block_is_unknown_not_text() {
+    // Given a listing with no architecture block at all.
+    let raw = serde_json::json!({"id": "author/m"});
+    let model: crate::or_models::RawModel = serde_json::from_value(raw).expect("fixture parses");
+
+    // When the market converts the listing's modalities.
+    let got = super::wire_output_modalities(&model);
+
+    // Then nothing is inferred: the model is unknown.
+    assert!(got.is_empty());
+    assert!(!got.contains(jinn_provider::OutputModality::Text));
 }

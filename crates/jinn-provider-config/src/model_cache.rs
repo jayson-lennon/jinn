@@ -180,7 +180,7 @@ mod tests {
         reason = "test code"
     )]
     use super::*;
-    use jinn_provider::{InputModalities, OutputModalities};
+    use jinn_provider::{InputModalities, OutputModalities, OutputModality};
     use marked_path::MarkedPathAccess;
 
     #[rstest::rstest]
@@ -234,6 +234,51 @@ mod tests {
         assert_eq!(loaded.entries["ollama"].len(), 2);
         assert_eq!(loaded.entries["ollama"][0].id, "llama3");
         assert_eq!(loaded.entries["ollama"][0].context_length, Some(8192));
+    }
+
+    #[rstest::rstest]
+    fn an_entry_written_before_the_modality_field_loads_as_text() {
+        // Given a cache entry with no `output_modalities` field at all —
+        // the shape every cache had before decision models existed.
+        let entry: ModelInfo =
+            serde_json::from_str(r#"{"id":"llama3","context_length":8192}"#).expect("parse");
+
+        // When reading its output modalities.
+        let has_text = entry.output_modalities.contains(OutputModality::Text);
+
+        // Then it loads as a chat model: that cache held only chat models,
+        // so the field's absence is knowledge rather than a gap.
+        assert!(has_text);
+        assert!(!entry.output_modalities.is_empty());
+    }
+
+    #[rstest::rstest]
+    fn an_unknown_tag_round_trips_through_the_cache() {
+        // Given a cache holding one model whose output is unknown.
+        let mut cache = ModelCache::new();
+        cache.entries.insert(
+            "ollama".to_owned(),
+            vec![ModelInfo {
+                id: "mystery".to_owned(),
+                context_length: None,
+                input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::empty(),
+            }],
+        );
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("model_cache.json")
+            .expect("temp root joins a bare name");
+
+        // When saving and loading.
+        cache.save(&path).expect("save");
+        let loaded = ModelCache::load(&path).expect("load").expect("written");
+
+        // Then the model is still unknown — the empty tag is a persisted
+        // value, not a hole that the serde default fills with text.
+        let restored = &loaded.entries["ollama"][0];
+        assert!(restored.output_modalities.is_empty());
     }
 
     #[rstest::rstest]

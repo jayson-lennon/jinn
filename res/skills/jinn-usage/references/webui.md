@@ -219,7 +219,8 @@ mode. An installed app picks up a jinn update by reloading itself — see
   sort by it (prices ascending, scores descending), tap it again to
   reverse; PROJ ascending is the default. **mix** toggles the pricing mix
   between the fixed `10M·98%·50k` and the session tree's measured usage;
-  **⟳** refetches everything. The status line carries the catalog's age,
+  **⟳** refetches everything; a model it newly finds is in the model
+  picker too, with no second refresh. The status line carries the catalog's age,
   the active mix, and the row count, and a **stale** note when a fetch
   fails (the rows stand). The filter is the server-side fuzzy match. Tap a
   row for its **detail page**: a **←** back button, a ⧉ link opening the

@@ -33,8 +33,8 @@ use jinn_provider_config::{
 use jinn_provider_selection_msg::endpoint::EndpointEntry;
 use jinn_provider_selection_msg::{
     LoadEndpointPickerEntries, LoadProviderPickerEntries, ModelCacheLoaded, ModelCacheStored,
-    ModelsRefreshed, ProviderCell, ProviderSwitch, ProviderSwitched, RefreshEndpointPickerEntries,
-    SetEndpointDefault, SetSessionEndpoint,
+    ModelsRefreshed, ProviderCell, ProviderModelsDiscovered, ProviderSwitch, ProviderSwitched,
+    RefreshEndpointPickerEntries, SetEndpointDefault, SetSessionEndpoint,
 };
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
@@ -177,6 +177,7 @@ impl ProviderActor {
             .handles::<LoadEndpointPickerEntries>()
             .handles::<RefreshEndpointPickerEntries>()
             .handles::<ModelsRefreshed>()
+            .handles::<ProviderModelsDiscovered>()
             .handles::<ModelCacheLoaded>()
             .handles::<SetEndpointDefault>()
             .handles::<SetSessionEndpoint>()
@@ -225,6 +226,12 @@ impl MsgHandler<ModelsRefreshed> for ProviderActor {
 impl MsgHandler<ModelCacheLoaded> for ProviderActor {
     async fn handle(&mut self, msg: &ModelCacheLoaded, _ctx: &mut MsgCtx<'_>) {
         self.handle_model_cache_loaded(&msg.cache).await;
+    }
+}
+
+impl MsgHandler<ProviderModelsDiscovered> for ProviderActor {
+    async fn handle(&mut self, msg: &ProviderModelsDiscovered, _ctx: &mut MsgCtx<'_>) {
+        self.handle_provider_models_discovered(msg);
     }
 }
 
@@ -332,28 +339,16 @@ impl ProviderActor {
         });
     }
 
-    /// ModelsRefreshed: update model cache and reload provider picker entries.
+    /// ModelsRefreshed: replace the model cache with discovery's result,
+    /// report it to the session that asked, and reload picker entries.
     async fn handle_models_refreshed(&mut self, event: &ModelsRefreshed) {
-        let now = jiff::Timestamp::now();
-        let mut cache = ModelCache {
+        let cache = ModelCache {
             entries: event.results.clone(),
-            last_updated_at: Some(now),
+            last_updated_at: Some(jiff::Timestamp::now()),
         };
-        {
-            let registry = self.deps.services.provider_registry.read();
-            merge_context_lengths_from_registry(&mut cache, &registry);
-        }
-        let models_dev = jinn_provider_config::ModelsDevData::load(
-            &self.deps.services.paths.models_dev_user_path(),
-        );
-        merge_models_dev_data(&mut cache, &models_dev);
-        // Config overrides apply last so explicit per-model values beat
-        // models.dev enrichment (which unconditionally stamps the Image bit).
-        {
-            let registry = self.deps.services.provider_registry.read();
-            apply_config_overrides(&mut cache, registry.config());
-        }
-        // Merge remote models into the registry so create_factory() can find them.
+        // The replacement is deliberate: discovery's answer is the whole
+        // catalog, so a provider it no longer lists drops out here.
+        let cache = self.enrich_cache(cache);
         self.deps.services.provider_registry.merge_cache(&cache);
         self.store_model_cache(cache);
         self.handle_load_provider_picker_entries();
@@ -366,14 +361,74 @@ impl ProviderActor {
         });
         // The cache is now in the cell — the push-trigger event rides
         // strictly after the write, so a subscriber's re-read of the
-        // cell sees the merged cache (the the web UI push's ordering
+        // cell sees the merged cache (the web UI push's ordering
         // dependency).
         self.publish_after_cache_write().await;
     }
 
     /// ModelCacheLoaded: restore model cache from disk and reload picker entries.
     async fn handle_model_cache_loaded(&mut self, cache: &ModelCache) {
-        let mut cache = cache.clone();
+        let cache = self.enrich_cache(cache.clone());
+        self.deps.services.provider_registry.merge_cache(&cache);
+        self.store_model_cache(cache);
+        self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
+        // Same post-write ordering as the refresh path: the web UI's
+        // push must not precede the cell write it answers.
+        self.publish_after_cache_write().await;
+    }
+
+    /// ProviderModelsDiscovered: fold one provider's outside listings
+    /// into the standing cache, then make them dispatchable.
+    ///
+    /// A merge, never a replacement — the standing cache is the only
+    /// record of every other provider's discovery, and this event speaks
+    /// for one provider alone. Each arriving model the cache does not
+    /// hold is appended; one it already holds keeps its record, so a
+    /// later discovery pass never regresses a model's metadata. With no
+    /// standing cache there is nothing to merge into and the event is
+    /// dropped: the boot load has not landed, and it will carry the full
+    /// catalog.
+    ///
+    /// The merged cache then walks the same pipeline the two paths above
+    /// walk, and lands in the registry, the cell, and both pickers — so
+    /// the model the market just switched the session onto resolves on
+    /// the next dispatch.
+    fn handle_provider_models_discovered(&self, event: &ProviderModelsDiscovered) {
+        let Some(mut cache) = self.model_cache() else {
+            return;
+        };
+        let standing = cache.entries.entry(event.provider.clone()).or_default();
+        let known: std::collections::HashSet<String> =
+            standing.iter().map(|model| model.id.clone()).collect();
+        standing.extend(
+            event
+                .models
+                .iter()
+                .filter(|model| !known.contains(&model.id))
+                .cloned(),
+        );
+        cache.last_updated_at = Some(jiff::Timestamp::now());
+        let cache = self.enrich_cache(cache);
+        // The disk copy is written here too, not only the cell: discovery
+        // is otherwise the file's sole writer, so a model the market
+        // introduced would vanish on the next boot until the picker's
+        // refresh ran again. The merged cache is the file's whole content,
+        // so every other provider's models ride along.
+        if let Err(e) = cache.save(&self.deps.services.paths.cache_path()) {
+            tracing::warn!("failed to save model cache after a market hand-off: {e:?}");
+        }
+        self.deps.services.provider_registry.merge_cache(&cache);
+        self.store_model_cache(cache);
+        self.handle_load_provider_picker_entries();
+        self.handle_reload_decision_picker();
+    }
+
+    /// The one enrichment pipeline every cache write walks: registry
+    /// context lengths, then models.dev, then `providers.toml` overrides
+    /// — so a model's metadata resolves the same way whichever source
+    /// named it.
+    fn enrich_cache(&self, mut cache: ModelCache) -> ModelCache {
         {
             let registry = self.deps.services.provider_registry.read();
             merge_context_lengths_from_registry(&mut cache, &registry);
@@ -388,14 +443,7 @@ impl ProviderActor {
             let registry = self.deps.services.provider_registry.read();
             apply_config_overrides(&mut cache, registry.config());
         }
-        // Merge remote models into the registry so create_factory() can find them.
-        self.deps.services.provider_registry.merge_cache(&cache);
-        self.store_model_cache(cache);
-        self.handle_load_provider_picker_entries();
-        self.handle_reload_decision_picker();
-        // Same post-write ordering as the refresh path: the web UI's
-        // push must not precede the cell write it answers.
-        self.publish_after_cache_write().await;
+        cache
     }
 
     /// Emits [`ModelCacheStored`] — the push trigger the web UI's outbound
@@ -791,6 +839,7 @@ mod tests {
 
     use super::{
         ModelCacheLoaded, ModelsRefreshed, PROVIDER_ACTOR_PATH, ProviderActor, ProviderActorDeps,
+        ProviderModelsDiscovered,
     };
     use jinn_core_types::model_selection::ModelSelection;
     use jinn_kernel::common::actor_deps::ActorDeps;
@@ -1111,6 +1160,269 @@ mod tests {
             resolved.is_some(),
             "model should be in registry after ModelsRefreshed"
         );
+    }
+
+    /// A `providers.toml` whose single block is an OpenRouter one, under
+    /// a name the user chose rather than `openrouter` — the registry keys
+    /// the listings under that name.
+    fn openrouter_config_with(static_model: &str) -> ProvidersConfig {
+        ProvidersConfig {
+            providers: BTreeMap::from([(
+                "router".to_owned(),
+                ProviderEntry {
+                    model_info: Vec::new(),
+                    backend: "openrouter".to_owned(),
+                    models: vec![static_model.to_owned()],
+                    base_url: None,
+                    api_key_env: None,
+                    requires_key: false,
+                    extra_body: None,
+                    context_length: None,
+                },
+            )]),
+            aliases: vec![],
+            default_provider: None,
+            endpoint_defaults: vec![],
+        }
+    }
+
+    fn text_model(id: &str) -> ModelInfo {
+        ModelInfo {
+            id: id.to_owned(),
+            context_length: None,
+            input_modalities: InputModalities::text(),
+            output_modalities: OutputModalities::text(),
+        }
+    }
+
+    /// A ctx with the OpenRouter registry installed and a standing cache
+    /// in the cell — the state production is in once boot has loaded the
+    /// disk cache, which is the only state a hand-off can merge into.
+    async fn ctx_with_openrouter_and_standing_cache(static_model: &str) -> Ctx {
+        let ctx = create_ctx().await;
+        let registry =
+            ProviderRegistry::from_config(openrouter_config_with(static_model)).expect("registry");
+        ctx.deps.services.provider_registry.replace(registry);
+        ctx.spawn_provider_actor();
+        let mut standing = ModelCache::new();
+        standing
+            .entries
+            .insert("router".to_owned(), vec![text_model(static_model)]);
+        ctx.harness
+            .publish(ModelCacheLoaded { cache: standing })
+            .await;
+        ctx.await_model_cache().await;
+        ctx
+    }
+
+    async fn hand_off(ctx: &Ctx, models: Vec<ModelInfo>) {
+        ctx.harness
+            .publish(ProviderModelsDiscovered {
+                provider: "router".to_owned(),
+                models,
+            })
+            .await;
+    }
+
+    /// Waits until the cell's cache holds `id` under `router`.
+    async fn await_cached(ctx: &Ctx, id: &str) -> ModelCache {
+        let cell = ctx.cell();
+        let id = id.to_owned();
+        jinn_testutil::wait::await_cell(&cell, std::time::Duration::from_secs(2), move |c| {
+            c.model_cache
+                .as_ref()
+                .is_some_and(|cache| cache.entries["router"].iter().any(|m| m.id == id))
+        })
+        .await;
+        ctx.cell_model_cache().expect("cache set after the wait")
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_market_hand_off_makes_a_new_model_resolvable() {
+        // Given a standing cache holding only the static model.
+        let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
+
+        // When the market hands off a listing the registry has never seen.
+        hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
+        await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
+
+        // Then dispatch can resolve it through the registry.
+        let resolved =
+            ctx.deps
+                .services
+                .provider_registry
+                .get(&jinn_provider_config::ProviderId::new(
+                    "router/deepseek/deepseek-flash-1214".to_owned(),
+                ));
+        assert!(
+            resolved.is_some(),
+            "a handed-off model must be resolvable by create_factory"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_market_hand_off_lands_in_the_cell_and_the_disk_cache() {
+        // Given a standing cache holding only the static model.
+        let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
+
+        // When the market hands off a listing.
+        hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
+        let cache = await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
+
+        // Then the cell's cache and the disk cache both carry it.
+        assert!(
+            cache.entries["router"]
+                .iter()
+                .any(|m| m.id == "deepseek/deepseek-flash-1214")
+        );
+        let disk = ModelCache::load(&ctx.deps.services.paths.cache_path())
+            .expect("the disk cache loads")
+            .expect("a hand-off writes the disk cache");
+        assert!(
+            disk.entries["router"]
+                .iter()
+                .any(|m| m.id == "deepseek/deepseek-flash-1214")
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_market_hand_off_keeps_a_static_model_wins_over_the_listing() {
+        // Given a static model in providers.toml and a standing cache.
+        let ctx = ctx_with_openrouter_and_standing_cache("deepseek/deepseek-flash-1214").await;
+
+        // When the market hands off the same id with a different context.
+        let mut listing = text_model("deepseek/deepseek-flash-1214");
+        listing.context_length = Some(1);
+        hand_off(&ctx, vec![listing]).await;
+        await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
+
+        // Then the registry still holds the static entry, not a remote one.
+        let resolved =
+            ctx.deps
+                .services
+                .provider_registry
+                .get(&jinn_provider_config::ProviderId::new(
+                    "router/deepseek/deepseek-flash-1214".to_owned(),
+                ));
+        assert!(
+            resolved.is_some_and(|p| !p.is_remote),
+            "a static model must win over a market listing with the same id"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_market_hand_off_keeps_other_providers_models() {
+        // Given a standing cache that also holds an ollama model.
+        let ctx = create_ctx().await;
+        let mut config = openrouter_config_with("anthropic/claude-sonnet-4.5");
+        config.providers.insert(
+            "ollama".to_owned(),
+            ProviderEntry {
+                model_info: Vec::new(),
+                backend: "ollama".to_owned(),
+                models: vec!["llama3".to_owned()],
+                base_url: None,
+                api_key_env: None,
+                requires_key: false,
+                extra_body: None,
+                context_length: None,
+            },
+        );
+        let registry = ProviderRegistry::from_config(config).expect("registry");
+        ctx.deps.services.provider_registry.replace(registry);
+        ctx.spawn_provider_actor();
+        let mut standing = ModelCache::new();
+        standing.entries.insert(
+            "router".to_owned(),
+            vec![text_model("anthropic/claude-sonnet-4.5")],
+        );
+        standing
+            .entries
+            .insert("ollama".to_owned(), vec![text_model("llama3")]);
+        ctx.harness
+            .publish(ModelCacheLoaded { cache: standing })
+            .await;
+        ctx.await_model_cache().await;
+
+        // When the market hands off a router listing.
+        hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
+        let cache = await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
+
+        // Then the ollama model is still in the cell's cache.
+        assert!(
+            cache.entries["ollama"].iter().any(|m| m.id == "llama3"),
+            "a hand-off must not drop another provider's models"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_market_hand_off_without_a_standing_cache_is_dropped() {
+        // Given an actor whose cell holds no cache — boot has not loaded
+        // one, and discovery has not run.
+        let ctx = create_ctx().await;
+        let registry =
+            ProviderRegistry::from_config(openrouter_config_with("anthropic/claude-sonnet-4.5"))
+                .expect("registry");
+        ctx.deps.services.provider_registry.replace(registry);
+        let stored: Recorder<jinn_provider_selection_msg::ModelCacheStored> =
+            ctx.harness.spawn_recorder().await;
+        ctx.spawn_provider_actor();
+
+        // When the market hands off a listing.
+        hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
+        // The settle is the signal that the actor has finished with the
+        // event: a stored event would follow any write, and the stream
+        // has gone quiet without one.
+        jinn_testutil::wait::await_settled(
+            &stored,
+            std::time::Duration::from_millis(200),
+            std::time::Duration::from_secs(10),
+        )
+        .await;
+
+        // Then nothing was written — the boot load will carry the full
+        // catalog, and a partial one written now would be replaced.
+        assert!(
+            ctx.cell_model_cache().is_none(),
+            "a hand-off with nothing to merge into must not create a cache"
+        );
+        assert!(
+            ctx.deps
+                .services
+                .provider_registry
+                .get(&jinn_provider_config::ProviderId::new(
+                    "router/deepseek/deepseek-flash-1214".to_owned(),
+                ))
+                .is_none(),
+            "a dropped hand-off must not reach the registry"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_market_hand_off_prints_no_transcript_entry() {
+        // Given a standing cache and an empty session.
+        let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
+        let session_id = ctx.state.read().session.active_session_id().clone();
+
+        // When the market hands off a listing.
+        hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
+        await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
+
+        // Then the session's history is untouched — the market's status
+        // line already carries its own outcome.
+        let history_len = ctx
+            .state
+            .read()
+            .session
+            .get(&session_id)
+            .map_or(0, |s| s.history().len());
+        assert_eq!(history_len, 0, "a hand-off must not print into the chat");
     }
 
     #[rstest::rstest]

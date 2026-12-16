@@ -82,6 +82,9 @@ use jinn_model_market_msg::RefreshFailed;
 use jinn_model_market_msg::ValsIndex;
 use jinn_model_market_msg::ValsLoaded;
 use jinn_model_market_msg::model_page_url;
+use jinn_provider::Backend;
+use jinn_provider::ModelInfo;
+use jinn_provider_selection_msg::ProviderModelsDiscovered;
 use jinn_session_history_msg::PushChatEntry;
 use jinn_slices::TypedCell;
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
@@ -291,6 +294,7 @@ impl OpenRouterMarketActor {
             .emits::<EndpointsLoaded>()
             .emits::<RefreshFailed>()
             .emits::<MarketModelsRefreshed>()
+            .emits::<ProviderModelsDiscovered>()
             .emits::<PushChatEntry>()
             .mailbox(64, trouper::inbox::OverloadPolicy::Block)
             .start();
@@ -431,7 +435,7 @@ impl OpenRouterMarketActor {
                 let (eci, vals) = self.score_snapshots();
                 let rows = rows::build_rows(&raw, eci.as_deref(), vals.as_deref());
                 let at = jiff::Timestamp::now();
-                self.raw_models = Some((raw, at));
+                self.raw_models = Some((raw.clone(), at));
                 self.models = Some((rows.clone(), at));
                 if let Err(report) =
                     market_cache::store(&disk_path, &market_cache::stamped(rows.clone(), at))
@@ -444,6 +448,14 @@ impl OpenRouterMarketActor {
                     from_cache: false,
                 })
                 .await;
+                // The hand-off to the provider side, on the network
+                // branch alone: a model this fetch first made known is
+                // one the session can be switched onto from the table
+                // below, and dispatch resolves through the provider
+                // registry, which only a cache merge extends. A cache
+                // hit above publishes nothing — its listings reached
+                // the provider side the first time they were fetched.
+                self.publish_discovered_models(&raw).await;
             }
             Err(report) => {
                 tracing::warn!(?report, "models fetch failed; stale rows stand");
@@ -630,6 +642,27 @@ impl OpenRouterMarketActor {
         }
     }
 
+    /// Hands a freshly fetched catalog to the provider side as one
+    /// [`ProviderModelsDiscovered`] event.
+    ///
+    /// The catalog rides as one `ModelInfo` per listing — every listing,
+    /// not only the text-output rows the table keeps, because the
+    /// decision-model picker reads its rows off the same cache and a
+    /// decision-only model would vanish between the two sources. The
+    /// provider named is the `providers.toml` block whose backend is
+    /// OpenRouter, which is the key the registry files the models under;
+    /// with no such block there is nowhere for the listings to land and
+    /// nothing publishes.
+    async fn publish_discovered_models(&self, raw: &[RawModel]) {
+        let Some(provider) = openrouter_provider_name(&self.deps.services.provider_registry.read())
+        else {
+            return;
+        };
+        let models: Vec<ModelInfo> = raw.iter().map(model_info).collect();
+        self.publish(ProviderModelsDiscovered { provider, models })
+            .await;
+    }
+
     /// Writes a models load into the data cell. The rows arrive
     /// pre-joined with the score indexes current at build time.
     fn write_models(&self, rows: &[jinn_model_market_msg::MarketRow], at: jiff::Timestamp) {
@@ -727,6 +760,54 @@ fn row_count(rows: &[jinn_model_market_msg::MarketRow]) -> u32 {
 /// into the OpenRouter listing id the `/endpoints` route expects.
 fn openrouter_listing_id(row_id: &str) -> &str {
     row_id.strip_prefix("openrouter/").unwrap_or(row_id)
+}
+
+/// The `providers.toml` name of the first block whose backend is
+/// OpenRouter — the provider key the registry files OpenRouter's
+/// listings under, whatever the user named the block.
+fn openrouter_provider_name(registry: &jinn_provider_config::ProviderRegistry) -> Option<String> {
+    registry
+        .config()
+        .providers
+        .iter()
+        .find(|(_, entry)| {
+            entry
+                .backend
+                .parse::<Backend>()
+                .is_ok_and(|b| b == Backend::OpenRouter)
+        })
+        .map(|(name, _)| name.clone())
+}
+
+/// One listing as the provider side's `ModelInfo`.
+///
+/// Output modalities are read off the listing's own architecture block in
+/// OpenRouter's spelling, the same way discovery reads them, so a model
+/// the two sources both name carries the same mark from each. A listing
+/// with no block, or an empty one, reads as text.
+fn model_info(model: &RawModel) -> ModelInfo {
+    ModelInfo {
+        id: model.id.clone(),
+        context_length: model.context_length,
+        input_modalities: jinn_provider::InputModalities::text(),
+        output_modalities: wire_output_modalities(model),
+    }
+}
+
+/// The listing's output modalities in the cache's vocabulary.
+///
+/// Read through `OutputModalities`'s own deserializer, so the market
+/// stamps a model exactly as discovery's listing reader does — there is
+/// one implementation of "what did the listing name", and this is it.
+/// A listing with no modality list is unknown, not text: nothing is
+/// inferred from a block the provider did not send.
+fn wire_output_modalities(model: &RawModel) -> jinn_provider::OutputModalities {
+    model
+        .architecture
+        .as_ref()
+        .and_then(|arch| arch.output_modalities.as_deref())
+        .and_then(|list| serde_json::from_value(serde_json::json!(list)).ok())
+        .unwrap_or_else(jinn_provider::OutputModalities::empty)
 }
 
 /// Converts one fetched endpoint into the `-msg` detail row.

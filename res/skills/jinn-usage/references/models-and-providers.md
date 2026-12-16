@@ -35,10 +35,11 @@ model and routes it through the highlighted endpoint, and `<c-enter>` also
 seeds the model and that endpoint. The MODEL column leads with the same two
 markers as the model picker — `★` on the seed model, `●` on the one this
 session uses — and the detail page's title carries them beside the model's
-name. `m`
-toggles the pricing mix, `O` opens the highlighted model's openrouter.ai page
-in your OS default browser (in detail mode it opens the drilled-in model's page),
-`<c-r>` refetches everything, `?` shows the help card.
+name. `m` toggles the pricing mix, `O` opens the highlighted model's
+openrouter.ai page in your OS default browser (in detail mode it opens the
+drilled-in model's page), `<c-r>` refetches everything — a model the
+refetch newly finds is ready to use at once, and is in the model picker
+too, with no second refresh — and `?` shows the help card.
 
 ### In the web UI
 

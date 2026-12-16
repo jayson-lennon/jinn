@@ -163,7 +163,12 @@ fn merge_remote_entries(
             // A decision model answers typed questions, not prompts, so it
             // is no candidate for a chat model. It has its own picker; here
             // it would fail the first turn with an opaque provider error.
-            if model_info.output_modalities.is_decision_model() {
+            // An empty tag is the same story one step earlier: the model's
+            // output is unknown, and a model nobody can place is no
+            // candidate until something learns what it produces.
+            if model_info.output_modalities.is_decision_model()
+                || model_info.output_modalities.is_empty()
+            {
                 continue;
             }
             entries.push(remote_entry(
