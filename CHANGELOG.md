@@ -2,6 +2,8 @@
 
 ## (development)
 
+- `n` keybind now opens sessions in `jinn` CWD.
+
 ## 2026-12-15 v1.45.1
 
 - Models newly released on OpenRouter work right after a refresh in the model market, with no "unable to build provider" error.
