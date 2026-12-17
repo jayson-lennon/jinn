@@ -1,5 +1,5 @@
 //! CWD input popup vocabulary — the popup's edit state and the pure path
-//! resolver shared between the kernel's project-add popup and the cwd slice.
+//! resolver shared between the cwd slice and its other consumers.
 //!
 //! The kernel owns the popup-independent flows (the external `<M-c>`/`<M-d>`
 //! selector suspend in composition); the cwd slice owns the in-app popup.

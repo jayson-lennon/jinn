@@ -148,13 +148,6 @@ pub fn attach_reasoning_picker_rows(routes: &KeyRoutes, cell: &ReasoningPickerCe
         action(cell, cancel_reasoning_picker),
     ));
     routes.attach(row(
-        "new-session-from-reasoning-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-reasoning-picker",
         "<c-c>",
         "general",
@@ -331,15 +324,6 @@ fn confirm_reasoning(
 /// so there is no staged edit to undo.
 fn cancel_reasoning_picker(_ctx: &mut ActionCtx<'_>, _cell: &ReasoningPickerCell) -> IntentResult {
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(reasoning_picker_scope()))
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &ReasoningPickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
 }
 
 /// Clears a non-empty filter, or closes the picker when the filter is empty.

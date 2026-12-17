@@ -369,7 +369,7 @@ fn the_picker_binds_every_navigation_key() {
 
     // Then the list can be walked and paged, and the filter cleared or left.
     for key in [
-        "<up>", "<down>", "<pgup>", "<pgdn>", "<enter>", "<esc>", "<c-n>", "<c-c>",
+        "<up>", "<down>", "<pgup>", "<pgdn>", "<enter>", "<esc>", "<c-c>",
     ] {
         assert!(
             bound.contains(&key),

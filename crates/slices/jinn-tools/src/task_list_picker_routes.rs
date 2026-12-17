@@ -108,13 +108,6 @@ pub fn attach_task_list_picker_rows(routes: &KeyRoutes, cell: &TaskListPickerCel
         action(cell, close_task_list_picker),
     ));
     routes.attach(row(
-        "new-session-from-task-list-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-task-list-picker",
         "<c-c>",
         "general",
@@ -250,15 +243,6 @@ fn close_task_list_picker(_ctx: &mut ActionCtx<'_>, _cell: &TaskListPickerCell) 
 /// leaving the user to discover it by pressing a key that does nothing.
 fn confirm_task_list_picker(_ctx: &mut ActionCtx<'_>, _cell: &TaskListPickerCell) -> IntentResult {
     IntentResult::empty()
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &TaskListPickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
 }
 
 /// Ctrl-C: clear the filter, or close when it is already empty.

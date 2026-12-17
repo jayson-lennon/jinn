@@ -146,13 +146,6 @@ pub fn attach_tool_picker_rows(routes: &KeyRoutes, cell: &ToolPickerCell) {
         action(cell, cancel_tool_picker),
     ));
     routes.attach(row(
-        "new-session-from-tool-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-tool-picker",
         "<c-c>",
         "general",
@@ -383,15 +376,6 @@ fn cancel_tool_picker(ctx: &mut ActionCtx<'_>, cell: &ToolPickerCell) -> IntentR
 fn toggle_highlighted_tool(_ctx: &mut ActionCtx<'_>, cell: &ToolPickerCell) -> IntentResult {
     cell.update(tool_picker_actions::toggle_highlighted);
     IntentResult::empty()
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &ToolPickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
 }
 
 /// Clears a non-empty filter, or closes the picker when the filter is empty.

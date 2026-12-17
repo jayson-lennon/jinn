@@ -526,6 +526,47 @@ async fn c_enter_creates_a_fresh_session_for_the_workflow() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn c_enter_starts_the_new_session_in_the_active_sessions_cwd() {
+    // Given an activated workflows slice with an open picker over one
+    // workflow, a launch directory, and an active session elsewhere.
+    let (slices, key_routes) = activated().await;
+    let cell = slices
+        .reader(&workflows_picker_slot())
+        .expect("workflow picker cell registered at activation");
+    opened(&cell, &["research-report"]);
+    let mut state = AppState::default_with_scope_focus();
+    let launch_dir = volume_root()
+        .join("launch")
+        .expect("bare-name join keeps the root absolute");
+    let session_dir = volume_root()
+        .join("session-project")
+        .expect("bare-name join keeps the root absolute");
+    state.session.set_default_cwd(launch_dir);
+    state.active_session_mut().set_cwd(session_dir.clone());
+    state
+        .frontend
+        .scope_push(jinn_slices::FocusScope::Dynamic(workflow_picker_scope()));
+
+    // When handling the picker's c-enter intent.
+    let _result = jinn_kernel::IntentHandler::handle(
+        &jinn_kernel::KernelIntent::Dynamic(jinn_slices::DynamicIntent::new(
+            workflow_picker_scope(),
+            "start-highlighted-workflow",
+            "start-highlighted-workflow",
+        )),
+        &mut state,
+        &slices,
+        &key_routes,
+        empty_config_layer(),
+    );
+
+    // Then the new session starts where the active session was, not at the
+    // launch directory.
+    assert_eq!(state.active_session().cwd(), &session_dir);
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn c_enter_enqueues_the_start_message_into_the_new_session() {
     // Given an activated workflows slice with an open picker over one
     // workflow.
@@ -576,8 +617,8 @@ async fn c_enter_enqueues_the_start_message_into_the_new_session() {
     // And the launch message is the only extra thing the launch published
     // beyond session creation.
     assert_eq!(sink.count_matching("EnqueueUserMessage"), 1);
-    // And the new session's lifecycle is the blank one `handle_session_new`
-    // always produces.
+    // And the new session's lifecycle is the blank one the setup always
+    // produces.
     assert!(state.active_session().lifecycle_name().is_none());
     assert_eq!(state.session.active_session_id(), &expected_session);
 }

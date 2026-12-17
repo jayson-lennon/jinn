@@ -139,19 +139,6 @@ pub fn attach_project_picker_rows(routes: &KeyRoutes, cell: &ProjectPickerCell) 
         action(cell, cancel_project_picker),
     ));
     routes.attach(row(
-        "new-session-from-project-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, |ctx, _cell| {
-            let config = ctx.config;
-            let Some(state) = app(ctx) else {
-                return IntentResult::empty();
-            };
-            jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
-        }),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-project-picker",
         "<c-c>",
         "general",
@@ -280,9 +267,8 @@ fn remove_highlighted_project(ctx: &mut ActionCtx<'_>, cell: &ProjectPickerCell)
 
 /// Drops `path` from the curated list and writes the document back.
 ///
-/// A failed write is logged, not surfaced, for the reason the project-add
-/// input gives: the row is already gone from the open picker, and refusing
-/// to act would strand the user.
+/// A failed write is logged, not surfaced: the row is already gone from the
+/// open picker, and refusing to act would strand the user.
 fn remove_project(config: &jinn_preferences_config::ConfigLayer, path: &MarkedPathBuf<Absolute>) {
     let mut projects = config.get_list::<ProjectConfig>().unwrap_or_default();
     let before = projects.len();

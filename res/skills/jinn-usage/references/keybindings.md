@@ -30,7 +30,7 @@ General / app:
 | `?`          | Toggle the which-key popup           |
 | `i`, `<c-j>` | Enter input mode (compose a message); refused with a status-bar hint on a read-only session |
 | `<esc>`      | Cancel selection / dismiss prompts   |
-| `n`          | New session                          |
+| `n`          | New session, in the launch directory |
 | `<Tab>`      | Cycle tabs (Dashboard ↔ Normal)      |
 
 `gci` and `gcp` are prefixes: press `g`, then `c`, then the final key.
@@ -269,7 +269,6 @@ Read-only navigation (status view). Manage servers via the MCP picker (see
 | `<pgup>` / `<pgdn>`                  | Page the list         |
 | `<left>` / `<right>` / `<backspace>` | Edit the filter       |
 | `<c-c>`                              | Clear the filter, or close when it is empty |
-| `<c-n>`                              | New session (Session, Persona, Tool, Skill, Endpoint, Theme, Reasoning, Lifecycle, Project, and Task-list pickers) |
 | any letter                           | Type into the filter  |
 
 ### Picker-specific keys
@@ -288,13 +287,11 @@ Read-only navigation (status view). Manage servers via the MCP picker (see
 | MCP server | `<Tab>`           | Stage enable/disable (`<enter>` applies it, `<esc>` reverts to how the picker opened) |
 | MCP server | `<c-r>`           | Restart the selected server                             |
 | MCP server | `<c-t>`           | Toggle preview pane (status/log ↔ tool list)            |
-| Project    | `<c-n>`           | Start a new session (leaves the picker)              |
 | Project    | `<c-d>`           | Remove the highlighted project                          |
 | Project    | `<c-enter>`       | New session at the highlighted project with a lifecycle |
 | Workflow   | `<enter>`         | Load the highlighted workflow into the current session |
 | Workflow   | `<c-enter>`       | New session running the highlighted workflow          |
 | Workflow   | `<c-r>`           | Re-scan the workflows directory                         |
-| Task list  | `<c-n>`           | Start a new session                                     |
 
 ## Text-input scopes
 

@@ -973,7 +973,7 @@ async fn the_picker_binds_every_base_key_through_an_action() {
     // static intent — a `StaticIntent` row naming a picker route id is
     // silently dropped at keymap generation.
     for key in [
-        "<enter>", "<esc>", "<up>", "<down>", "<pgup>", "<pgdn>", "<c-n>", "<c-c>",
+        "<enter>", "<esc>", "<up>", "<down>", "<pgup>", "<pgdn>", "<c-c>",
     ] {
         assert!(
             bound.contains(&key),

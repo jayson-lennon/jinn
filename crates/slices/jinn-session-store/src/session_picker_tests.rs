@@ -766,41 +766,12 @@ async fn escape_pops_only_the_browser() {
     );
 }
 
-// ── Ctrl-N ──────────────────────────────────────────────────────────────
-
-#[rstest::rstest]
-#[tokio::test]
-async fn ctrl_n_starts_a_new_session() {
-    // Given an open browser.
-    let h = Harness::new().await;
-    h.dispatch("open-session-picker");
-    let sessions_before = {
-        let state = h.state.borrow();
-        state.session.iter().count()
-    };
-
-    // When pressing Ctrl-N.
-    let _ = h.dispatch("new-session-from-session-picker");
-
-    // Then a new session exists — creating one from inside the browser is
-    // otherwise impossible, since the picker holds input.
-    let sessions_after = {
-        let state = h.state.borrow();
-        state.session.iter().count()
-    };
-    assert!(
-        sessions_after > sessions_before,
-        "Ctrl-N must create a session ({sessions_before} → {sessions_after})"
-    );
-}
-
 /// Maps a footer notation to the action that row binds.
 fn action_for_key(notation: &str) -> &'static str {
     match notation {
         "<esc>" => "close-session-picker",
         "<enter>" => "confirm-session-picker",
         "<c-enter>" => "confirm-session-tree-picker",
-        "<c-n>" => "new-session-from-session-picker",
         other => panic!("`{other}` is advertised but no action is mapped to it"),
     }
 }

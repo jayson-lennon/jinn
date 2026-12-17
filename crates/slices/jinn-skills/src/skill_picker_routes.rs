@@ -178,19 +178,6 @@ pub fn attach_skill_picker_rows(routes: &KeyRoutes, cell: &SkillPickerCell) {
         action(cell, cancel_skill_picker),
     ));
     routes.attach(row(
-        "new-session-from-skill-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, |ctx, _cell| {
-            let config = ctx.config;
-            let Some(state) = app(ctx) else {
-                return IntentResult::empty();
-            };
-            jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
-        }),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-skill-picker",
         "<c-c>",
         "general",

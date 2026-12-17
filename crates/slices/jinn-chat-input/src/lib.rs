@@ -16,6 +16,8 @@ mod held_tests;
 pub mod intent;
 pub mod key_hook;
 #[cfg(test)]
+mod new_session_tests;
+#[cfg(test)]
 mod read_only_tests;
 pub mod routes;
 pub(crate) mod token;

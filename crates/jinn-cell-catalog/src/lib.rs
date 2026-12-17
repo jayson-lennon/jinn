@@ -76,7 +76,7 @@ pub fn register_all_cells(slices: &Slices) {
 /// The `jinn-slices` infrastructure slots are not counted: they are
 /// registered lazily by the first caller that resolves one, and a harness
 /// that never renders never creates them.
-const EXPECTED_CELL_COUNT: usize = 55;
+const EXPECTED_CELL_COUNT: usize = 54;
 
 // ── The catalog ─────────────────────────────────────────────────────
 //
@@ -270,13 +270,7 @@ fn register_catalog(slices: &Slices) -> usize {
         jinn_preferences_msg::PrunerAccumulationInputState::default()
     );
 
-    // jinn-project — the add form and the picker.
-    register!(
-        slices,
-        count,
-        jinn_project_msg::project_add_slot(),
-        jinn_project_msg::ProjectAddInputState::default()
-    );
+    // jinn-project — the picker.
     register!(
         slices,
         count,
