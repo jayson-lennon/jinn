@@ -481,12 +481,27 @@ fn close_session_and_switch(closing_id: &SessionId) -> IntentResult {
     })
 }
 
-/// Handle `Intent::SessionNew`: a blank lifecycle setup.
+/// Handle `Intent::SessionNew`: a blank lifecycle setup in the launch directory.
 ///
 /// The new-session intent is a lifecycle setup with no name, no args, and
-/// no explicit cwd, so it delegates rather than duplicating the setup path.
+/// the application's launch directory as its explicit cwd, so it delegates
+/// rather than duplicating the setup path. Passing the launch directory as
+/// the explicit cwd — rather than changing what the setup falls back to —
+/// keeps every other caller (the `F` key, the workflow starter, the
+/// lifecycle picker's confirm) inheriting the active session's cwd.
+///
+/// The launch directory is the session map's stored default cwd, written
+/// once at boot, so it does not follow a later change of the process cwd.
 pub fn handle_session_new(state: &mut AppState, config: &ConfigLayer) -> IntentResult {
-    handle_session_lifecycle_setup(state, "", &[], None, config)
+    // An explicit cwd outranks the stashed creation in the setup's
+    // precedence, so the launch directory is passed only when nothing is
+    // stashed: a stashed project pick still names the directory.
+    let launch_dir = state
+        .frontend
+        .pending_creation
+        .is_none()
+        .then(|| state.session.default_cwd().clone());
+    handle_session_lifecycle_setup(state, "", &[], launch_dir.as_ref(), config)
 }
 
 #[cfg(test)]
@@ -998,6 +1013,74 @@ mod tests {
         // And one message emitted: SessionCreated.
         assert_eq!(result.message_names.len(), 1);
         assert!(result.message_names[0].contains("SessionCreated"));
+    }
+
+    #[rstest::rstest]
+    fn new_session_reads_the_launch_directory_from_the_stored_default() {
+        // Given a stored launch directory that is neither the process cwd
+        // nor the active session's CWD.
+        let dir = jinn_testutil::tempdir();
+        let launch_dir = dir
+            .path
+            .join("launch")
+            .expect("temp root joins a bare name");
+        let mut state = AppState::default_with_scope_focus();
+        state.session.set_default_cwd(launch_dir.clone());
+        state.active_session_mut().set_cwd(
+            dir.path
+                .join("active-project")
+                .expect("temp root joins a bare name"),
+        );
+
+        // When creating a new session.
+        let _result = handle_session_new(&mut state, jinn_config::empty_config_layer());
+
+        // Then the new session's CWD is the stored launch directory.
+        assert_eq!(state.active_session().cwd(), &launch_dir);
+    }
+
+    #[rstest::rstest]
+    fn new_session_use_the_launch_directory_even_when_it_no_longer_exists() {
+        // Given a stored launch directory that was deleted after launch.
+        let dir = jinn_testutil::tempdir();
+        let launch_dir = dir
+            .path
+            .join("vanished")
+            .expect("temp root joins a bare name");
+        let mut state = AppState::default_with_scope_focus();
+        state.session.set_default_cwd(launch_dir.clone());
+
+        // When creating a new session.
+        let _result = handle_session_new(&mut state, jinn_config::empty_config_layer());
+
+        // Then the new session's CWD is the missing directory, unchanged.
+        assert_eq!(state.active_session().cwd(), &launch_dir);
+    }
+
+    #[rstest::rstest]
+    fn new_session_takes_a_stashed_project_over_the_launch_directory() {
+        // Given a stashed project pick and a different launch directory.
+        let dir = jinn_testutil::tempdir();
+        let project = dir
+            .path
+            .join("picked-project")
+            .expect("temp root joins a bare name");
+        let mut state = AppState::default_with_scope_focus();
+        state.session.set_default_cwd(
+            dir.path
+                .join("launch")
+                .expect("temp root joins a bare name"),
+        );
+        state.frontend.pending_creation = Some(crate::frontend_state::PendingSessionCreation {
+            project_dir: project.clone(),
+            starting_cwd: project.clone(),
+        });
+
+        // When creating a new session.
+        let _result = handle_session_new(&mut state, jinn_config::empty_config_layer());
+
+        // Then the new session's CWD is the stashed project's.
+        assert_eq!(state.active_session().cwd(), &project);
     }
 
     #[rstest::rstest]

@@ -138,13 +138,6 @@ pub fn attach_picker_rows(routes: &KeyRoutes, cell: &ProfilePickerCell) {
         action(cell, cancel_picker),
     ));
     routes.attach(row(
-        "new-session-from-profile-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-profile-picker",
         "<c-c>",
         "general",
@@ -314,15 +307,6 @@ fn delete_profile(ctx: &mut ActionCtx<'_>, cell: &ProfilePickerCell) -> IntentRe
 /// `<esc>`: close without changing anything.
 fn cancel_picker(_ctx: &mut ActionCtx<'_>, _cell: &ProfilePickerCell) -> IntentResult {
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(profile_picker_scope()))
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &ProfilePickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_app_state::session_creation::intent::handle_session_new(state, config)
 }
 
 /// Clears a non-empty filter, or closes the picker when the filter is empty.

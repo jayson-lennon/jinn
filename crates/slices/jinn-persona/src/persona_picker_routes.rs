@@ -152,13 +152,6 @@ pub fn attach_persona_picker_rows(routes: &KeyRoutes, cell: &PersonaPickerCell) 
         action(cell, cancel_persona_picker),
     ));
     routes.attach(row(
-        "new-session-from-persona-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-persona-picker",
         "<c-c>",
         "general",
@@ -366,15 +359,6 @@ fn confirm_persona(ctx: &mut ActionCtx<'_>, cell: &PersonaPickerCell, seed: bool
 /// a persona only changes on confirm.
 fn cancel_persona_picker(_ctx: &mut ActionCtx<'_>, _cell: &PersonaPickerCell) -> IntentResult {
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(persona_picker_scope()))
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &PersonaPickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_app_state::session_creation::intent::handle_session_new(state, config)
 }
 
 /// Clears a non-empty filter, or closes the picker when the filter is empty.

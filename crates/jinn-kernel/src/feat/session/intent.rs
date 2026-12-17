@@ -240,17 +240,22 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn session_new_inherits_active_session_cwd() {
-        // Given a state whose active session has a distinct CWD (not the app
-        // launch dir).
+    fn session_new_starts_in_the_launch_directory() {
+        // Given a state whose launch directory differs from the active
+        // session's CWD.
         let dir = jinn_testutil::tempdir();
         let mut state = AppState::default_with_scope_focus();
-        let inherited_cwd = dir
+        let launch_dir = dir
             .path
-            .join("inherited-project")
+            .join("launch")
             .expect("temp root joins a bare name");
-        state.active_session_mut().set_cwd(inherited_cwd.clone());
-        assert_ne!(state.active_session().cwd(), state.session.default_cwd());
+        state.session.set_default_cwd(launch_dir.clone());
+        state.active_session_mut().set_cwd(
+            dir.path
+                .join("active-project")
+                .expect("temp root joins a bare name"),
+        );
+        assert_ne!(state.active_session().cwd(), &launch_dir);
 
         // When handling SessionNew.
         let _result = crate::session_lifecycle::intent::handle_session_new(
@@ -258,7 +263,8 @@ mod tests {
             crate::common::render_ctx::empty_config_layer(),
         );
 
-        // Then the new session inherited the active session's CWD.
-        assert_eq!(state.active_session().cwd(), &inherited_cwd);
+        // Then the new session starts in the launch directory, not the
+        // previous session's CWD.
+        assert_eq!(state.active_session().cwd(), &launch_dir);
     }
 }

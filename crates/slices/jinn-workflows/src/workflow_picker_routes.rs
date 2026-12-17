@@ -298,12 +298,12 @@ fn load_highlighted_workflow(ctx: &mut ActionCtx<'_>, cell: &WorkflowPickerCell)
 /// `<c-enter>`: create a new session and enqueue the workflow's launch
 /// message in it.
 ///
-/// Session creation runs through the same [`handle_session_new`] path every
-/// other session-creation caller uses — it clears overlays and pushes the
-/// Input scope itself, which is why this outcome carries no additional
-/// close signal (the lifecycle picker's no-args confirm path is the
-/// precedent). The launch message is a plain user entry, `start <name>
-/// workflow`, read by the orchestrating agent the way any prompt is.
+/// Session creation runs through the blank lifecycle setup — it clears
+/// overlays and pushes the Input scope itself, which is why this outcome
+/// carries no additional close signal (the lifecycle picker's no-args
+/// confirm path is the precedent). The launch message is a plain user entry,
+/// `start <name> workflow`, read by the orchestrating agent the way any
+/// prompt is.
 fn start_highlighted_workflow(ctx: &mut ActionCtx<'_>, cell: &WorkflowPickerCell) -> IntentResult {
     // Capture the config first: `app(ctx)` holds a mutable borrow of the
     // context for the rest of the action.
@@ -319,10 +319,16 @@ fn start_highlighted_workflow(ctx: &mut ActionCtx<'_>, cell: &WorkflowPickerCell
         return IntentResult::empty();
     };
 
-    // A fresh session for the workflow to run in — the same blank
-    // lifecycle setup `handle_session_new` always performs, inherited cwd
-    // and all — plus the launch message enqueued into that new session.
-    let created = jinn_kernel::session_lifecycle::intent::handle_session_new(state, config);
+    // A fresh session for the workflow to run in, started in the active
+    // session's cwd — the workflow runs where the user pressed the key —
+    // plus the launch message enqueued into that new session.
+    let created = jinn_kernel::session_lifecycle::intent::handle_session_lifecycle_setup(
+        state,
+        "",
+        &[],
+        None,
+        config,
+    );
     let session_id = state.session.active_session_id().clone();
     created.with_message(EnqueueUserMessage {
         session_id,

@@ -9,9 +9,8 @@ symbol; forks get the fork origin even when forked from a subagent).
 
 | Key          | Action                                                           |
 | ------------ | ---------------------------------------------------------------- |
-| `n`          | New session (immediately active)                                 |
-| `<c-n>`      | New session from most scopes (also inside pickers)               |
-| `/new`       | Type it in the chat input                                        |
+| `n`          | New session (immediately active), started in the directory jinn was launched from |
+| `/new`       | Same as `n`, typed in the chat input                             |
 | `<leader>sp` | Project picker: create a session in a curated project directory |
 | `<leader>sl` | Session lifecycle recipe picker                                  |
 

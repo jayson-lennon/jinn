@@ -13,8 +13,8 @@
 //!
 //! `<enter>` writes the profile to `jinn.toml` right here. A route action is
 //! synchronous and the configuration layer is in reach, so the save needs no
-//! actor — the same path the project-add popup and the bot properties popup
-//! take. The write either lands whole or changes nothing.
+//! actor — the same path the bot properties popup takes. The write either
+//! lands whole or changes nothing.
 
 use std::sync::Arc;
 

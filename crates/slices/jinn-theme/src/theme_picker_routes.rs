@@ -135,13 +135,6 @@ pub fn attach_theme_picker_rows(routes: &KeyRoutes, cell: &ThemePickerCell) {
         action(cell, cancel_theme_picker),
     ));
     routes.attach(row(
-        "new-session-from-theme-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-theme-picker",
         "<c-c>",
         "general",
@@ -329,15 +322,6 @@ fn cancel_theme_picker(ctx: &mut ActionCtx<'_>, cell: &ThemePickerCell) -> Inten
         state.invalidate_theme_caches();
     }
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(theme_picker_scope()))
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &ThemePickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_app_state::session_creation::intent::handle_session_new(state, config)
 }
 
 /// Clears a non-empty filter, or closes the picker when the filter is empty.

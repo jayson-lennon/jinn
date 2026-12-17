@@ -33,7 +33,6 @@ pub const SESSION_PICKER_BINDINGS: &[(&str, &str)] = &[
     ("<esc>", "close"),
     ("<enter>", "open session"),
     ("<c-enter>", "open whole tree"),
-    ("<c-n>", "new session"),
 ];
 
 /// The kernel's application state behind an [`ActionCtx`].
@@ -111,13 +110,6 @@ pub fn attach_session_picker_rows(routes: &KeyRoutes, cell: &SessionPickerCell) 
         "general",
         "open the highlighted session's whole tree",
         action(cell, confirm_session_tree_picker),
-    ));
-    routes.attach(row(
-        "new-session-from-session-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
     ));
     routes.attach(row(
         "clear-filter-or-leave-session-picker",
@@ -280,15 +272,6 @@ fn confirm_session_tree_picker(ctx: &mut ActionCtx<'_>, cell: &SessionPickerCell
         )),
     )
     .with_message(jinn_session_store_msg::LoadSessionTree { session_id })
-}
-
-/// Ctrl-N: start a new session.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &SessionPickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
 }
 
 /// Ctrl-C: clear the filter, or close when it is already empty.

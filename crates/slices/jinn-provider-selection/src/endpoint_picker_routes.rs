@@ -153,13 +153,6 @@ pub fn attach_endpoint_picker_rows(routes: &KeyRoutes, cell: &EndpointPickerCell
         action(cell, refresh_endpoints),
     ));
     routes.attach(row(
-        "new-session-from-endpoint-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-endpoint-picker",
         "<c-c>",
         "general",
@@ -448,15 +441,6 @@ fn refresh_endpoints(ctx: &mut ActionCtx<'_>, cell: &EndpointPickerCell) -> Inte
     }
     cell.update(endpoint_picker_actions::clear);
     IntentResult::new_message(RefreshEndpointPickerEntries)
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &EndpointPickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
 }
 
 /// Ctrl-C: clear the filter, or close when it is already empty.

@@ -40,7 +40,6 @@ Shared controls:
 | `<enter>`                            | Confirm                                                      |
 | `<esc>`                              | Close                                                        |
 | `<c-c>`                              | Clear the filter, or close when it is empty                  |
-| `<c-n>`                              | New session from here (Session, Persona, Tool, Skill, Endpoint, Theme, Reasoning, Lifecycle, Project, Session-profile, and Task-list pickers)   |
 
 Each picker shows its extra keys in its own which-key overlay. The
 highlights:
@@ -103,10 +102,9 @@ highlights:
   session. `<c-a>` attaches and keeps the picker open. `<c-enter>` spawns it
   as a **standalone** bot (roots its own tree) in its own session and
   switches to it (see `bots.md`).
-- **Project**: `<c-n>` starts a new session, `<c-d>` removes the highlighted
-  one, `<c-enter>` starts a session there with a lifecycle recipe.
+- **Project**: `<c-d>` removes the highlighted one, `<c-enter>` starts a
+  session there with a lifecycle recipe.
 - **Workflow**: `<c-r>` re-scans the workflows directory.
-- **Task list**: `<c-n>` starts a new session.
 - **In the web UI the pickers live behind the `☰` menu**, which stands in
   for the TUI's `<leader>s` keys. It opens the
   same Skill, Persona, Tool, and MCP server lists as modals: each a filter

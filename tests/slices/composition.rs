@@ -181,6 +181,32 @@ async fn every_picker_opener_key_has_exactly_one_claimant() {
 /// Each slice's `activate` (or `activate_*_picker`) is called over a real
 /// [`SliceHost`], exactly as `actor_wiring` does, so this exercises the rows
 /// production binds rather than a hand-built imitation.
+/// `<c-n>` is bound in no picker. The key was never approved: it arrived
+/// with the session browser as a "new session" row and was copied into
+/// every slice when pickers became slice-owned, so no single review saw
+/// it. A picker that wants a new session has `n` from Normal scope, and
+/// the web has its own modal.
+#[rstest::rstest]
+#[tokio::test]
+async fn no_picker_binds_ctrl_n() {
+    // Given every picker activated over a real host.
+    let routes = all_picker_routes();
+
+    // When looking for any row on the key.
+    let bound: Vec<_> = routes
+        .rows()
+        .iter()
+        .filter(|row| row.key == "<c-n>")
+        .map(|row| (row.route_id, row.scope.clone()))
+        .collect();
+
+    // Then none is found.
+    assert!(
+        bound.is_empty(),
+        "`<c-n>` must be unbound in every picker, got {bound:?}"
+    );
+}
+
 fn all_picker_routes() -> jinn_slices::KeyRoutes {
     let slices = jinn_slices::Slices::new();
     // Production boot seeds every slice cell here, before any activation.

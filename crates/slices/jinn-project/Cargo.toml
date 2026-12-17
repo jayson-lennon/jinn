@@ -8,7 +8,6 @@ marked-path = { workspace = true }
 jinn-common = { workspace = true }
 jinn-config = { workspace = true }
 jinn-core-types = { workspace = true }
-jinn-cwd-msg = { workspace = true }
 jinn-kernel = { workspace = true }
 jinn-picker = { workspace = true }
 jinn-preferences-config = { workspace = true }

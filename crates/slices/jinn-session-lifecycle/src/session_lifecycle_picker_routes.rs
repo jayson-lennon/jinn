@@ -140,13 +140,6 @@ pub fn attach_session_lifecycle_picker_rows(routes: &KeyRoutes, cell: &Lifecycle
         action(cell, cancel_session_lifecycle_picker),
     ));
     routes.attach(row(
-        "new-session-from-lifecycle-picker",
-        "<c-n>",
-        "general",
-        "start a new session",
-        action(cell, new_session),
-    ));
-    routes.attach(row(
         "clear-filter-or-leave-lifecycle-picker",
         "<c-c>",
         "general",
@@ -362,15 +355,6 @@ fn cancel_session_lifecycle_picker(
     _cell: &LifecyclePickerCell,
 ) -> IntentResult {
     IntentResult::empty().with_scope_signal(ScopeSignal::PopIf(session_lifecycle_picker_scope()))
-}
-
-/// Starts a new session, as the key does from any picker.
-fn new_session(ctx: &mut ActionCtx<'_>, _cell: &LifecyclePickerCell) -> IntentResult {
-    let config = ctx.config;
-    let Some(state) = app(ctx) else {
-        return IntentResult::empty();
-    };
-    jinn_kernel::session_lifecycle::intent::handle_session_new(state, config)
 }
 
 /// Ctrl-C: clear the filter, or close when it is already empty.

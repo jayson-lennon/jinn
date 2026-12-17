@@ -468,7 +468,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slices) Token-count slice crate owns per-session entry token cache cell and count-fill/cache-eviction actors, and session and prune workers share the cache.
 - (slices) The preferences slice owns the AppStateActor for state.toml persistence and the pruner accumulation threshold popup.
 - (slices) jinn.toml persistence belongs to the configuration layer, so there is no preferences actor.
-- (slices) The project slice owns project-add popup cell, dynamic scope, route rows, input hook, overlay rendering.
 - (config) The Configurable trait and the ConfigLayer live in the kernel-free jinn-config crate.
 - (config) Each jinn.toml section type is one module in kernel-free jinn-preferences-config under src/schemas, declaring its own Configurable or ConfigList impl.
 - (config) The jinn.toml patcher preserves user comments and key order.
@@ -1145,7 +1144,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (persona) Sessions with stored scanned-catalog-absent personas are rewritten to default persona on catalog load or hydration, backstopped by first available persona.
 - (persona) A persona may carry one `<compaction>` body block whose text replaces the handoff recap prompt. BECAUSE: personas process compaction in their own way.
 - (persona) A missing/malformed `<compaction>` block emits an error chat entry at persona switch/session load, falling back to shipped handoff prompt. BECAUSE: a missing block must be loud rather than silently tolerated.
-- (session) New sessions inherit the active session's persona and working directory.
 - (remote) A jinn serves an unauthenticated loopback HTTP control surface per `[remote]` config, defaulting to 127.0.0.1:0.
 - (remote) Each instance registers pid, port, and cwd in a registry file under AppPaths state dir, and discovery reads that registry.
 - (remote) An external send delivers only to an existing live session.
@@ -1711,3 +1709,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (arch) `Msg::Input` renders immediately, bypassing the dirty-flag debounce. BECAUSE: typing must never wait for a draw slot.
 - (ui) A pointer-motion mouse event is dropped before it reaches the handler, so moving the mouse draws no frame. BECAUSE: a `Moved` report changes nothing on screen, and every message used to cost a full frame.
 - (ui) A left-button drag arrives as `Drag(Left)`, never `Moved`, so dropping `Moved` cannot clip a text selection. BECAUSE: crossterm emits `Moved` only for the no-button codes.
+- (session) The `n` key and `/new` start a new session in the application's launch directory. BECAUSE: the user called inheriting the active session's cwd a regression.
+- (session) A launch directory that no longer exists is used unchanged. BECAUSE: the user chose no fallback.
+- (session) `F` starts the new session in the active session's cwd. BECAUSE: the user wants to remain in the session directory.
+- (session) The workflow picker's `<c-enter>` starts the new session in the active session's cwd. BECAUSE: the user chose the current session directory.
+- (session) The lifecycle picker's confirm starts the new session in the active session's cwd. BECAUSE: no project was picked, so the current directory is the only source.
+- (keybinds) No picker binds `<c-n>`. BECAUSE: the user never approved it and chose removal.
+- (slices) The project slice has no add-directory popup. BECAUSE: its only opener bound a scope that no longer exists.
