@@ -9,7 +9,7 @@
 //!
 //! Feature split: the `daemon` feature (default) builds the Chrome-owning
 //! process side — [`backend`], [`daemon`], [`api`] — and pulls chaser-oxide,
-//! axum, and tokio. Client-only consumers (the MCP server, the luau family)
+//! axum, and tokio. Client-only consumers (the MCP server, the lua family)
 //! depend on this crate with `default-features = false` and get only
 //! [`client`] + [`registry`]: the discovery/auto-start/HTTP-client surface,
 //! riding plain `reqwest`.

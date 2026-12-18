@@ -3474,7 +3474,7 @@ dependencies = [
  "jinn-install",
  "jinn-kernel",
  "jinn-llm-support",
- "jinn-luau",
+ "jinn-lua",
  "jinn-mcp",
  "jinn-mcp-browser",
  "jinn-mcp-msg",
@@ -4633,7 +4633,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jinn-luau"
+name = "jinn-lua"
 version = "1.46.0"
 dependencies = [
  "ctor 0.8.0",
@@ -5240,7 +5240,7 @@ dependencies = [
  "jinn-export-msg",
  "jinn-inference-msg",
  "jinn-kernel",
- "jinn-luau",
+ "jinn-lua",
  "jinn-mcp-msg",
  "jinn-persona-msg",
  "jinn-preferences-config",
@@ -6816,12 +6816,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
-name = "luau0-src"
-version = "0.22.0+luau740"
+name = "lua-src"
+version = "551.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ea012e8a8aaff2f7b6c788fad41a60630003b6a0932bcf045f7d14952c9bd31"
+checksum = "d400ffef0e3d4d29287092bdc5a276d0bf468b2c69709d5bab0d469312d9f947"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "luajit-src"
+version = "210.7.2+b925b3e"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "920cf654b23d217c550ceea57c32cd2a413ea27b6d47ed77b5ee0cf655adefa6"
+dependencies = [
+ "cc",
+ "which 8.0.6",
 ]
 
 [[package]]
@@ -7024,7 +7034,8 @@ dependencies = [
  "cc",
  "cfg-if",
  "libc",
- "luau0-src",
+ "lua-src",
+ "luajit-src",
  "pkg-config",
 ]
 

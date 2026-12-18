@@ -34,7 +34,7 @@ An entry states how the application works _now_, as it reads right after the imp
 
 If one grep or one file read gets the fact, it does not belong here. An entry earns its line when the behavior takes three hops to find: sent in one module, received in a second, side effect in a third.
 
-- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID`to the subprocess, and Luau`http`stamps`X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
+- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID`to the subprocess, and Lua`http`stamps`X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
 - ❌ `- (remote) `POST /run`returns 400 for unknown model`endpoint`, naming the tag and known model endpoints. BECAUSE: …` — `grep endpoint` in the remote slice finds it in one read.
 - ❌ `- (dictation) The volume meter owns the minimap column from the streaming-indicator row to the terminal bottom: idle it paints dotted cells in the inactive border color with a constant hotkey-accent… BECAUSE: …` — the paint loop in prose; one read of the widget.
 
@@ -1113,7 +1113,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) A missing path resolves against the session's working directory.
 - (arch) A slice is an integration unit with an activate or actor-install invoked by composition.
 - (arch) Every slice implementation crate lives under crates/slices/\*.
-- (arch) jinn-cli, jinn-install, jinn-luau, jinn-mcp-overgraph, jinn-mcp-smolvm, jinn-mcp-browser, jinn-tui, jinn-browser are crates/\* level entrypoint infrastructure, not slices, and composition never integrates them. BECAUSE: MCP child processes are isolated, and jinn-luau is a subcommand runtime without cell, routes, view.
+- (arch) jinn-cli, jinn-install, jinn-lua, jinn-mcp-overgraph, jinn-mcp-smolvm, jinn-mcp-browser, jinn-tui, jinn-browser are crates/\* level entrypoint infrastructure, not slices, and composition never integrates them. BECAUSE: MCP child processes are isolated, and jinn-lua is a subcommand runtime without cell, routes, view.
 - (arch) jinn-session-history is shared library code at crates/\* level: HistoryEditor has no actor, cell, or activate, and jinn-session-state imports it directly.
 - (arch) Every production lock is a parking_lot primitive.
 - (arch) std::sync::{RwLock, Mutex} survive only in test code.
@@ -1188,12 +1188,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (cli) jinn dictation list-devices prints the capture input devices one per line, marking the system default.
 - (cli) Each name printed by jinn dictation list-devices must exactly equal a [dictation] device value.
 - (cli) jinn dictation list-devices exits non-zero on platforms without a real backend or with no devices.
-- (luau) jinn embeds the Luau VM via mlua's vendored C++ build and exposes it as the `jinn luau` subcommand family. BECAUSE: hosts lacking any scripting runtime need the interpreter in the binary.
-- (luau) `jinn luau` runs without config, session store, or running instance, intercepted before config reads like `jinn remote`. BECAUSE: a lean-host scripting fallback must not depend on jinn's own configuration.
-- (luau) Scripts reach capabilities only through the injected `jinn` table and file-based require rooted at the script's directory. BECAUSE: Maximum capability is deliberate, and explicit injection keeps the surface auditable, not sandboxed.
-- (luau) The injected `jinn` table exposes fs, env, http, process, stdio, json, toml, sleep, and exit. BECAUSE: Maximum capability is deliberate, and explicit injection keeps the surface auditable, not sandboxed.
-- (luau) `jinn luau check` syntax-checks scripts through the vendored Luau compiler without executing them. BECAUSE: the agent's write-check-run loop needs a fail-fast gate and Luau Analysis type checking is deferred.
-- (luau) Luau scripts run under default wall-clock timeout and fixed memory cap, only as hang/crash guardrails. BECAUSE: they kill agent-written runaway scripts, not untrusted code. No security boundary wanted.
+- (lua) jinn embeds Lua 5.4 via mlua's vendored C build and exposes it as the `jinn lua` subcommand family. BECAUSE: hosts lacking any scripting runtime need the interpreter in the binary.
+- (lua) `jinn lua` runs without config, session store, or running instance, intercepted before config reads like `jinn remote`. BECAUSE: a lean-host scripting fallback must not depend on jinn's own configuration.
+- (lua) Scripts reach jinn's own capabilities through the injected `jinn` table and file-based `require` rooted at the script's directory; the Lua standard library is available unmodified. BECAUSE: Maximum capability is deliberate, and explicit injection keeps the surface auditable, not sandboxed.
+- (lua) The injected `jinn` table exposes fs, env, http, process, stdio, json, toml, sleep, and exit. BECAUSE: Maximum capability is deliberate, and explicit injection keeps the surface auditable, not sandboxed.
+- (lua) `jinn lua check` syntax-checks scripts without executing them. BECAUSE: the agent's write-check-run loop needs a fail-fast gate.
+- (lua) Lua scripts run under default wall-clock timeout and fixed memory cap, only as hang/crash guardrails. BECAUSE: they kill agent-written runaway scripts, not untrusted code. No security boundary wanted.
 - (build) Native dictation dependencies compile only inside parakeet backend crate and the slice's linux+windows target tables.
 - (build) Exactly one cfg module pair in jinn-dictation holds the linux+windows platform split.
 - (build) The Windows release binary statically links the CRT via crt-static RUSTFLAGS in the build-release-tarball recipe.
@@ -1283,14 +1283,14 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (applets) Standalone export inlines every vendored library and font, rewriting three.js from ES modules into a classic script over global `THREE`. BECAUSE: `/vendor/` paths resolve only while applets server runs, so files referencing them are not standalone.
 - (applets) An applet's standalone export writes `<id>.html` to the session cwd and overwrites its previous export. BECAUSE: Stable applet ids make stale copies worse, so the user chose cwd and silent overwrite.
 - (applets) Agent verifies standalone export by opening `file://` in a browser with no network requests or console errors, then reports path. BECAUSE: A silently non-rendering export reads as broken, and only the browser shows the result.
-- (browser) `jinn browser daemon` owns the lone headed Chrome instance through the vendored chaser-oxide fork. BECAUSE: one owner process lets live jinn, luau scripts, and sessions share one window across restarts.
+- (browser) `jinn browser daemon` owns the lone headed Chrome instance through the vendored chaser-oxide fork. BECAUSE: one owner process lets live jinn, lua scripts, and sessions share one window across restarts.
 - (browser) `jinn browser daemon` serves a loopback HTTP control API.
 - (browser) `jinn browser daemon` registers pid/port in a state-dir registry whose readers prune by TCP port probe.
 - (browser) Every browser tool and capability names a tab id explicitly, never acting on live tabs. BECAUSE: Blind interaction with whatever tab is open is excluded by design.
 - (browser) Browser clients auto-start the daemon when the registry shows none live. BECAUSE: the single window must persist across jinn restarts without babysitting.
 - (browser) The daemon outlives jinn instances until stopped explicitly. BECAUSE: the single window must persist across jinn restarts without babysitting.
 - (mcp) The bundled browser MCP server is a thin stdio browser-daemon client with no Chrome connection. BECAUSE: the config-edit server restart must never recycle the browser.
-- (luau) `jinn.browser` drives the browser daemon over HTTP using the MCP tools API. BECAUSE: agent-written scripts should not hand-roll transport and registry discovery.
+- (lua) `jinn.browser` drives the browser daemon over HTTP using the MCP tools API. BECAUSE: agent-written scripts should not hand-roll transport and registry discovery.
 - (browser) The `[browser]` config section sets the browser binary by absolute path or auto-detection.
 - (browser) Auto-detection checks PATH, then platform install paths, preferring branded Chrome and falling back to Chromium.
 - (browser) The daemon resolves `[browser]` at startup regardless of the client, and a configured path that fails resolution prevents daemon start. BECAUSE: The daemon alone launches Chrome, so the setting belongs to daemon startup not any client.
@@ -1307,15 +1307,17 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (config) Shipped [skills] filter is deny-mode with an empty names array, giving users a starting point. BECAUSE: the three task-loop skills consolidated into one wanted skill, leaving nothing to deny by default.
 - (browser) Daemon's headed Chrome launches without `--disable-extensions`, so shared-window webstore extensions persist in daemon's profile. BECAUSE: The missing extension surface is a fork V1 bot tell. Users curate extensions manually there.
 - (build) Vendored crates receive in-tree source fixes for clippy warnings rather than lint-table allows. BECAUSE: the fork is jinn-maintained, so hygiene is kept in the sources themselves.
-- (luau) `jinn luau serve <script>` serves script's `jinn.tool` registrations as MCP tools over stdio until disconnect. BECAUSE: one plain Lua file is one MCP server, configured and toggled like any `<jinn>` server.
-- (luau) In serve mode `print` writes to stderr and `jinn.stdio.read` refuses. BECAUSE: stdout and stdin are the MCP transport, and one stray line corrupts protocol stream irrecoverably.
-- (luau) `jinn.tool` called under plain `jinn luau run` fails loudly naming the serve subcommand. BECAUSE: a silently dead registration reads exactly like a bug from the tool author's chair.
-- (luau) A served Lua-error tool call returns an MCP tool error and the server keeps serving. BECAUSE: tool failures are content the model reads and acts on, the bundled servers' shared rule.
-- (luau) A served tool call uses per-call `--timeout`, with a 60-second serve-mode default and 0 disabling. BECAUSE: the server process must outlive calls that legitimately exceed a script run's 30-second default.
-- (luau) A tool call wedged over budget returns a tool error and later calls are refused. BECAUSE: VM interrupt only fires on instruction ticks and cannot unwind blocked capability calls.
-- (luau) `jinn.tool` input maps require every field, while tables with top-level `type` or `properties` keys pass as raw JSON schema. BECAUSE: predictable requiredness, with the raw schema as the optional-field escape hatch.
-- (luau) Universal Luau scripts live in AppPaths data dir's scripts folder.
-- (luau) Luau scripts persist loose or one subdirectory per multi-file script, an unenforced documentation-taught convention. BECAUSE: serve-mode scripts outlive cwd session, and enforcement would have `jinn luau run` police its storage.
+- (lua) `jinn lua serve <script>` serves script's `jinn.tool` registrations as MCP tools over stdio until disconnect. BECAUSE: one plain Lua file is one MCP server, configured and toggled like any `<jinn>` server.
+- (lua) In serve mode `print` and every `io` write go to stderr, stdin reads refuse, and `os.exit` follows `jinn.exit`'s load-legal/serving-error gate. BECAUSE: stdout and stdin are the MCP transport, and one stray line corrupts protocol stream irrecoverably.
+- (lua) The accepted script extension is `.lua`; any other is refused before the file is read with exit 2. BECAUSE: the user chose no compatibility with the old extension.
+- (lua) `jinn.tool` called under plain `jinn lua run` fails loudly naming the serve subcommand. BECAUSE: a silently dead registration reads exactly like a bug from the tool author's chair.
+- (lua) A served Lua-error tool call returns an MCP tool error and the server keeps serving. BECAUSE: tool failures are content the model reads and acts on, the bundled servers' shared rule.
+- (lua) A served tool call uses per-call `--timeout`, with a 60-second serve-mode default and 0 disabling. BECAUSE: the server process must outlive calls that legitimately exceed a script run's 30-second default.
+- (lua) A tool call wedged over budget returns a tool error and later calls are refused. BECAUSE: the VM deadline hook fires between Lua instructions and cannot unwind blocked capability calls.
+- (lua) `jinn.tool` input maps require every field, while tables with top-level `type` or `properties` keys pass as raw JSON schema. BECAUSE: predictable requiredness, with the raw schema as the optional-field escape hatch.
+- (lua) Universal Lua scripts live in AppPaths data dir's scripts folder.
+- (lua) The `jinn` table's shapes are documented in `jinn.d.lua` as `---@` annotations, and the drift test holds the file and the runtime to the same names. BECAUSE: the agent is the file's only reader, and the names are the one part that can rot silently.
+- (lua) Lua scripts persist loose or one subdirectory per multi-file script, an unenforced documentation-taught convention. BECAUSE: serve-mode scripts outlive cwd session, and enforcement would have `jinn lua run` police its storage.
 - (mcp) MCP server entry's args/env expand `<scripts>` to scripts directory at spawn alongside `<jinn>` and `<session_cwd>`. BECAUSE: a universal script must be referencable without any session's cwd, keeping shared-server entries machine-portable.
 - (pickers) Provider-picker row building handles availability, alias resolution, remote merge, sort, and active promotion.
 - (pickers) Provider-picker row building lives in the provider-selection msg crate and feeds TUI popup and web UI model picker. BECAUSE: one builder cannot drift between the two surfaces.
@@ -1590,12 +1592,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (theme) The `[automated]` tag and its yellow are a theme key, `automated_fg`, beside `bot_fg` and `subagent_fg`. BECAUSE: A hard-coded yellow cannot be themed.
 - (theme) The TUI sidebar shows the color alone. BECAUSE: The TUI sidebar stays color-only by the rule that keeps bot and subagent rows clean.
 - (theme) The web UI list and both transcript surfaces show the tag in each kind's color. BECAUSE: The web UI list names every kind the same way.
-- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Luau `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag agents would forget.
-- (tools) Bash exports the launching instance's remote listener port as `JINN_PORT`, and Luau's `http` resolves bare paths like `"/run"` against `JINN_PORT`. BECAUSE: a script cannot learn its own instance otherwise.
+- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Lua `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag agents would forget.
+- (tools) Bash exports the launching instance's remote listener port as `JINN_PORT`, and Lua's `http` resolves bare paths like `"/run"` against `JINN_PORT`. BECAUSE: a script cannot learn its own instance otherwise.
 - (tools) With no port, bare paths are script errors naming the fix, not newest-instance guesses. BECAUSE: two instances make the newest registry row wrong, so default must be exact or refuse.
 - (tools) `jinn.llm.request` makes requests via instance's `/run`, raises on failures, returns reply text and session id, passes all `/run` knobs unchanged. BECAUSE: Host knows instance and session, so HTTP is redundant and one failure model yields replies.
 - (tools) `jinn.http.request` has a default 120-second per-request timeout, `0` disables it, `--timeout` is the outer watchdog. BECAUSE: network waits are not script compute, and slow requests must not hit a loop budget.
-- (tools) A Luau script's `--timeout` counts compute only, while blocking `http.request` or `jinn.llm.request` calls extend the deadline and later compute counts. BECAUSE: Watchdog VM instruction interrupt can't reach blocking calls, so scripts die next instruction after reply.
+- (tools) A Lua script's `--timeout` counts compute only, while blocking `http.request` or `jinn.llm.request` calls extend the deadline and later compute counts. BECAUSE: Watchdog VM instruction interrupt can't reach blocking calls, so scripts die next instruction after reply.
 - (persona) The shipped `empty` persona is frontmatter and a one-line `<compaction>` block. BECAUSE: The persona name is the authority, so a bodyless file asks for the bare model.
 - (persona) A session bound to `empty` lacks a `<persona>` block and uses generic summary instructions. BECAUSE: A non-empty block means no special case for an empty block.
 - (persona) "no persona" is a name you select, not a state to configure.
@@ -1621,7 +1623,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (remote) A `POST /run` applies `NameFilter` mode+globs to tools/skills and always withholds `conclude`, `notify_parent`, `spawn_subagent`, `load_bot`. BECAUSE: `POST /run` is a provider call, not an agent, so four tools need session trees.
 - (remote) At terminal `TurnCompleted`, a `/run` reply is the last history entry's text with the outcome. BECAUSE: the session actor is the one authority on how a turn ended.
 - (remote) A `/run` timeout cancels the turn and answers 504 with the partial text. BECAUSE: a script holding a connection needs a bounded wait.
-- (skills) The `jinn-usage` skill description names luau scripts, Lua, batch processing, automation, and `POST /run` as triggers. BECAUSE: skill surfacing shows only this description, so unmatched asks never load the skill.
+- (skills) The `jinn-usage` skill description names lua scripts, Lua, batch processing, automation, and `POST /run` as triggers. BECAUSE: skill surfacing shows only this description, so unmatched asks never load the skill.
 - (compaction) The system prompt carries no compaction instructions. BECAUSE: The fold-kept message's persona `<compaction>` block carries per-fold, persona-neutral guidance as the only recap source.
 - (compaction) Model recap rides back after compaction in a fixed frame including summary, permanently pinned chat entries, and a continue-session prompt.
 - (webui2) **Teardown + archive** are unconfirmed in the ☰ menu's current-session band and every row's `⋮`. BECAUSE: Parity with the row menu's unconfirmed twin prevents one gesture on two doors drifting.
@@ -1651,7 +1653,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (export) The export links only http, https, and ftp addresses, in prose and Sources alike. BECAUSE: link addresses are model output, and the file is deliberately script-free.
 - (export) Sources entries export as linked bullets from structured citations, never from flattened text. BECAUSE: flattening keeps titles and drops every URL.
 - (export) Any known session exports by id, loaded from the store when not in memory. BECAUSE: activating an archived session unarchives it, and export must not mutate the archive.
-- (export) The remote slice's `POST /export` is the only non-TUI path to an export. BECAUSE: one door keeps CLI and Luau front ends on one code path.
+- (export) The remote slice's `POST /export` is the only non-TUI path to an export. BECAUSE: one door keeps CLI and Lua front ends on one code path.
 
 - (hooks) A `user_prompt_submit` hook runs only for a message a human typed into a composer. BECAUSE: the user keyed the gate on what the message is.
 - (hooks) The TUI submit path, the web `send`/`queue` actions, and Discord's inbound forward set the human-typed mark. BECAUSE: a message typed on any surface is a human typing.

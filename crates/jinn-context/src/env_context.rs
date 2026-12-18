@@ -246,7 +246,7 @@ mod tests {
     #[rstest::rstest]
     fn static_section_renders_content_under_jinn_heading() {
         // Given static section content from `_static.md`.
-        let content = "jinn carries its own Luau runtime (`jinn luau`).";
+        let content = "jinn carries its own Lua runtime (`jinn lua`).";
 
         // When building the static section.
         let result = static_section(Some(content));

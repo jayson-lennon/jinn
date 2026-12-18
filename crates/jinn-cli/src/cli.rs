@@ -94,7 +94,7 @@ impl Cli {
     /// store), the external-remote client (`jinn remote …`, an HTTP
     /// client that needs no session store), a dictation utility
     /// (`jinn dictation …`, which reads the audio host, not the store),
-    /// or the Luau runner (`jinn luau …`, a scripting runtime that needs
+    /// or the Lua runner (`jinn lua …`, a scripting runtime that needs
     /// no session store). Release builds always pass.
     ///
     /// # Errors
@@ -109,7 +109,7 @@ impl Cli {
                     Commands::Mcp { .. }
                         | Commands::Remote { .. }
                         | Commands::Dictation { .. }
-                        | Commands::Luau { .. }
+                        | Commands::Lua { .. }
                         | Commands::Browser { .. }
                 )
             )
@@ -217,9 +217,9 @@ pub enum Commands {
         subcommand: BrowserCommands,
     },
 
-    /// Run an embedded Luau script.
+    /// Run an embedded Lua script.
     ///
-    /// jinn carries its own Lua interpreter (the vendored Luau VM), so a
+    /// jinn carries its own Lua interpreter (the vendored Lua VM), so a
     /// script can run on a host with no python, node, or jq — and with no
     /// jinn config, session store, or running instance. Scripts reach
     /// capabilities through the injected `jinn` table (`jinn.fs`,
@@ -229,7 +229,7 @@ pub enum Commands {
     /// command.
     ///
     /// Trailing arguments after `--` become the script's `jinn.args`.
-    Luau {
+    Lua {
         /// Evaluate a code string instead of running a script file.
         ///
         /// A subcommand given alongside wins (files-win ordering is decided
@@ -243,11 +243,11 @@ pub enum Commands {
         #[arg(long)]
         timeout: Option<u64>,
 
-        /// The luau subcommand to run (run/check/version). When given,
+        /// The lua subcommand to run (run/check/version). When given,
         /// `--eval` is ignored (they are mutually exclusive by the
         /// conflict group; the group exists so the help says so).
         #[command(subcommand)]
-        subcommand: Option<LuauCommands>,
+        subcommand: Option<LuaCommands>,
     },
 }
 
@@ -280,10 +280,10 @@ pub enum BrowserCommands {
     Restart,
 }
 
-/// Embedded-Luau subcommands.
+/// Embedded-Lua subcommands.
 #[derive(Debug, Clone, Subcommand)]
-pub enum LuauCommands {
-    /// Run a Luau script file; everything after `--` becomes `jinn.args`.
+pub enum LuaCommands {
+    /// Run a Lua script file; everything after `--` becomes `jinn.args`.
     Run {
         /// The script to run.
         script: PathBuf,
@@ -299,7 +299,7 @@ pub enum LuauCommands {
     /// The script runs once at startup to collect registrations, then the
     /// process serves `tools/list` and `tools/call` until the client
     /// disconnects. Configuration rides the ordinary `[mcp.x]` machinery:
-    /// `command = "<jinn>"`, `args = ["luau", "serve", "<script>"]`. The
+    /// `command = "<jinn>"`, `args = ["lua", "serve", "<script>"]`. The
     /// parent `--timeout` flag is the per-call budget (default 60s, `0`
     /// disables).
     Serve {
@@ -314,14 +314,14 @@ pub enum LuauCommands {
     /// Syntax-check script files without executing them.
     ///
     /// Prints `path:line: message` per failure and exits non-zero when
-    /// any file fails to compile. Syntax only — the Luau type checker is
+    /// any file fails to compile. Syntax only — the Lua type checker is
     /// not part of this gate.
     Check {
         /// The scripts to check.
         scripts: Vec<PathBuf>,
     },
 
-    /// Print the jinn and vendored Luau versions.
+    /// Print the jinn and vendored Lua versions.
     Version,
 }
 
@@ -1415,34 +1415,34 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn luau_version_parses() {
-        // Given the luau version argv shape.
+    fn lua_version_parses() {
+        // Given the lua version argv shape.
         // When parsing.
-        let cli = Cli::parse_from(["jinn", "luau", "version"]);
+        let cli = Cli::parse_from(["jinn", "lua", "version"]);
 
         // Then the variant matches with no subcommand fields set.
         assert!(matches!(
             cli.command,
-            Some(Commands::Luau {
+            Some(Commands::Lua {
                 eval: None,
                 timeout: None,
-                subcommand: Some(LuauCommands::Version)
+                subcommand: Some(LuaCommands::Version)
             })
         ));
     }
 
     #[rstest::rstest]
     #[test]
-    fn luau_run_parses_with_trailing_args() {
-        // Given a luau run argv with script args after the separator.
+    fn lua_run_parses_with_trailing_args() {
+        // Given a lua run argv with script args after the separator.
         // When parsing.
-        let cli = Cli::parse_from(["jinn", "luau", "run", "s.luau", "--", "--flag", "value"]);
+        let cli = Cli::parse_from(["jinn", "lua", "run", "s.lua", "--", "--flag", "value"]);
 
         // Then the script and the post-`--` argv both land.
         assert!(matches!(
             cli.command,
-            Some(Commands::Luau {
-                subcommand: Some(LuauCommands::Run { args, .. }),
+            Some(Commands::Lua {
+                subcommand: Some(LuaCommands::Run { args, .. }),
                 ..
             }) if args == vec!["--flag".to_owned(), "value".to_owned()]
         ));
@@ -1450,15 +1450,15 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn luau_eval_parses_with_a_timeout() {
-        // Given a luau --eval argv carrying a timeout.
+    fn lua_eval_parses_with_a_timeout() {
+        // Given a lua --eval argv carrying a timeout.
         // When parsing.
-        let cli = Cli::parse_from(["jinn", "luau", "--timeout", "5", "--eval", "return 1"]);
+        let cli = Cli::parse_from(["jinn", "lua", "--timeout", "5", "--eval", "return 1"]);
 
         // Then the eval string and the explicit timeout both land.
         assert!(matches!(
             cli.command,
-            Some(Commands::Luau {
+            Some(Commands::Lua {
                 eval: Some(source),
                 timeout: Some(5),
                 subcommand: None,
@@ -1468,16 +1468,16 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn luau_check_parses_multiple_scripts() {
-        // Given a luau check argv naming two scripts.
+    fn lua_check_parses_multiple_scripts() {
+        // Given a lua check argv naming two scripts.
         // When parsing.
-        let cli = Cli::parse_from(["jinn", "luau", "check", "a.luau", "b.luau"]);
+        let cli = Cli::parse_from(["jinn", "lua", "check", "a.lua", "b.lua"]);
 
         // Then both scripts land in the check subcommand.
         assert!(matches!(
             cli.command,
-            Some(Commands::Luau {
-                subcommand: Some(LuauCommands::Check { scripts }),
+            Some(Commands::Lua {
+                subcommand: Some(LuaCommands::Check { scripts }),
                 ..
             }) if scripts.len() == 2
         ));
@@ -1485,16 +1485,16 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn luau_bare_parses_with_no_subcommand_and_no_eval() {
-        // Given a bare `jinn luau` (an error exit is the runner's choice,
+    fn lua_bare_parses_with_no_subcommand_and_no_eval() {
+        // Given a bare `jinn lua` (an error exit is the runner's choice,
         // not the parser's).
         // When parsing.
-        let cli = Cli::parse_from(["jinn", "luau"]);
+        let cli = Cli::parse_from(["jinn", "lua"]);
 
         // Then the variant matches with everything unset.
         assert!(matches!(
             cli.command,
-            Some(Commands::Luau {
+            Some(Commands::Lua {
                 eval: None,
                 timeout: None,
                 subcommand: None,
@@ -1504,31 +1504,31 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn luau_command_needs_no_db_path() {
-        // Given a luau command with no --db-path (a scripting runtime
+    fn lua_command_needs_no_db_path() {
+        // Given a lua command with no --db-path (a scripting runtime
         // that never opens the session store).
-        let cli = Cli::parse_from(["jinn", "luau", "version"]);
+        let cli = Cli::parse_from(["jinn", "lua", "version"]);
 
         // When the debug-build guard runs.
-        // Then it passes: luau joins the MCP/remote/dictation exemption.
-        cli.debug_db_path_required().expect("luau is exempt");
+        // Then it passes: lua joins the MCP/remote/dictation exemption.
+        cli.debug_db_path_required().expect("lua is exempt");
     }
 
     #[rstest::rstest]
     #[test]
-    fn luau_eval_with_a_subcommand_parses_and_the_subcommand_wins_at_the_runner() {
+    fn lua_eval_with_a_subcommand_parses_and_the_subcommand_wins_at_the_runner() {
         // Given both --eval and a subcommand on one argv.
         // When parsing.
-        let cli = Cli::parse_from(["jinn", "luau", "--eval", "return 1", "version"]);
+        let cli = Cli::parse_from(["jinn", "lua", "--eval", "return 1", "version"]);
 
         // Then the parse succeeds; files-win ordering is the runner's call.
-        let Some(Commands::Luau {
+        let Some(Commands::Lua {
             eval, subcommand, ..
         }) = cli.command
         else {
-            panic!("luau variant expected");
+            panic!("lua variant expected");
         };
         assert_eq!(eval.as_deref(), Some("return 1"));
-        assert!(matches!(subcommand, Some(LuauCommands::Version)));
+        assert!(matches!(subcommand, Some(LuaCommands::Version)));
     }
 }

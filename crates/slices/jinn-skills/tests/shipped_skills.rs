@@ -88,7 +88,7 @@ fn no_shipped_description_carries_an_untypeable_glyph() {
 #[case("terminal overlay")]
 #[case("dictation")]
 #[case("Discord")]
-#[case("Luau")]
+#[case("Lua")]
 fn jinn_usage_names_every_reference_topic(#[case] trigger: &str) {
     // Given the jinn-usage description.
     let description = shipped_description();

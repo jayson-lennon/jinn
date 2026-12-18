@@ -1,6 +1,6 @@
 //! `decide` — the chat model's way to ask a decision model.
 //!
-//! Where the Luau capability `jinn.llm.decide` and the `POST /decide` route
+//! Where the Lua capability `jinn.llm.decide` and the `POST /decide` route
 //! serve scripts and curl, this tool is what a model calls mid-turn when it
 //! wants a calibrated verdict instead of guessing one: "is this a bug?",
 //! "which team owns this?", "how urgent is this on a three-level scale?".

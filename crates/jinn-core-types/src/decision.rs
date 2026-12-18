@@ -388,7 +388,7 @@ pub struct DecisionUsage {
 /// knows what asked the question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionCallSource {
-    /// A Luau script through `jinn.llm.decide`.
+    /// A Lua script through `jinn.llm.decide`.
     Script,
     /// A bare `POST /decide` — a curl, or any HTTP client.
     Route,

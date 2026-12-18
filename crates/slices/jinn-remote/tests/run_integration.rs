@@ -1,5 +1,5 @@
-//! The script-to-server contract: a sample Luau batch script run through
-//! the real `jinn luau` runtime against the real `/run` router, with the
+//! The script-to-server contract: a sample Lua batch script run through
+//! the real `jinn lua` runtime against the real `/run` router, with the
 //! turn's completion faked at the bus.
 //!
 //! This is the test tier the plan named in place of a shipped script: it
@@ -259,9 +259,9 @@ fn sample_script(name: &str) -> MarkedPathBuf<Absolute> {
     .expect("script path is absolute")
 }
 
-/// Runs the sample through the real Luau runtime and returns its outcome.
+/// Runs the sample through the real Lua runtime and returns its outcome.
 ///
-/// The Luau runner builds its own tokio runtime, which must not be built
+/// The Lua runner builds its own tokio runtime, which must not be built
 /// or dropped inside this test's async context — so the call rides a
 /// blocking thread and the inner runtime never touches the outer one.
 ///
@@ -271,7 +271,7 @@ fn sample_script(name: &str) -> MarkedPathBuf<Absolute> {
 /// to its children — a value the "no caller" tests here must not inherit,
 /// or every run would parent to the session running the suite. Scrubbed
 /// here, at the one entry point, rather than assumed absent.
-async fn run_sample(script: &str, args: Vec<String>) -> jinn_luau::commands::CommandOutcome {
+async fn run_sample(script: &str, args: Vec<String>) -> jinn_lua::commands::CommandOutcome {
     run_sample_with_env(script, args, None).await
 }
 
@@ -282,7 +282,7 @@ async fn run_sample_on_port(
     script: &str,
     args: Vec<String>,
     port: u16,
-) -> jinn_luau::commands::CommandOutcome {
+) -> jinn_lua::commands::CommandOutcome {
     run_sample_with_env(script, args, Some(port)).await
 }
 
@@ -294,30 +294,30 @@ async fn run_sample_with_env(
     script: &str,
     args: Vec<String>,
     port: Option<u16>,
-) -> jinn_luau::commands::CommandOutcome {
+) -> jinn_lua::commands::CommandOutcome {
     let script = sample_script(script);
     tokio::task::spawn_blocking(move || {
         let _guard = SAMPLE_ENV_LOCK.lock();
         // SAFETY: the guard serialises every writer of these names in this
         // test binary, and the only other writer — the bash tool that
         // launched the suite — wrote before this process started.
-        unsafe { std::env::remove_var(jinn_luau::caps::SESSION_ID_ENV_VAR) };
+        unsafe { std::env::remove_var(jinn_lua::caps::SESSION_ID_ENV_VAR) };
         // SAFETY: same argument as above, for the port.
-        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
+        unsafe { std::env::remove_var(jinn_lua::caps::PORT_ENV_VAR) };
         if let Some(port) = port {
             // SAFETY: still under the guard, so no concurrent reader of
             // the environment races this write.
-            unsafe { std::env::set_var(jinn_luau::caps::PORT_ENV_VAR, port.to_string()) };
+            unsafe { std::env::set_var(jinn_lua::caps::PORT_ENV_VAR, port.to_string()) };
         }
-        let outcome = jinn_luau::commands::run(
-            &jinn_luau::RunMode::Script(script),
+        let outcome = jinn_lua::commands::run(
+            &jinn_lua::RunMode::Script(script),
             args,
-            jinn_luau::Timeout::Secs(60),
+            jinn_lua::Timeout::Secs(60),
         )
         .expect("script runs");
         // SAFETY: still under the guard: leave the process as the other
         // tests expect it.
-        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
+        unsafe { std::env::remove_var(jinn_lua::caps::PORT_ENV_VAR) };
         outcome
     })
     .await
@@ -347,7 +347,7 @@ async fn sample_batch_script_appends_replies_in_input_order() {
 
     // When the sample script runs against it.
     let outcome = run_sample(
-        "batch.luau",
+        "batch.lua",
         vec![
             input.as_path().display().to_string(),
             output.as_path().display().to_string(),
@@ -360,7 +360,7 @@ async fn sample_batch_script_appends_replies_in_input_order() {
     // Then it exits 0, two replies land in input order, and two prompts ran.
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "{:?}",
         outcome.lines
     );
@@ -381,7 +381,7 @@ async fn sample_batch_script_passes_the_profile_through() {
 
     // When the sample script runs against it.
     let outcome = run_sample(
-        "batch.luau",
+        "batch.lua",
         vec![
             input.as_path().display().to_string(),
             output.as_path().display().to_string(),
@@ -395,7 +395,7 @@ async fn sample_batch_script_passes_the_profile_through() {
     // and the prompt was the line.
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "{:?}",
         outcome.lines
     );
@@ -426,7 +426,7 @@ async fn sample_batch_script_exits_nonzero_when_the_server_refuses() {
 
     // When the sample script runs against it.
     let outcome = run_sample(
-        "batch.luau",
+        "batch.lua",
         vec![
             input.as_path().display().to_string(),
             output.as_path().display().to_string(),
@@ -438,7 +438,7 @@ async fn sample_batch_script_exits_nonzero_when_the_server_refuses() {
 
     // Then it exits 1 and wrote no reply.
 
-    assert_eq!(outcome.status, jinn_luau::ExitStatus(1));
+    assert_eq!(outcome.status, jinn_lua::ExitStatus(1));
     let written = std::fs::read_to_string(output.as_path()).expect("output reads");
     assert_eq!(written, "");
 }
@@ -460,12 +460,12 @@ async fn hello_script_with_a_cwd_knob_roots_the_run_there() {
     let server = Server::boot().await;
     let dir = jinn_testutil::tempdir();
     let raw = dir.path.as_path().to_string_lossy().into_owned();
-    let outcome = run_sample("cwd.luau", vec![port_of(&server), raw, MODEL.to_owned()]).await;
+    let outcome = run_sample("cwd.lua", vec![port_of(&server), raw, MODEL.to_owned()]).await;
     let refusal =
         std::fs::read_to_string(dir.path.as_path().join("refusal.txt")).unwrap_or_default();
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "refusal: {refusal:?}; lines: {:?}",
         outcome.lines
     );
@@ -536,10 +536,10 @@ async fn endpoints_route_refuses_an_unknown_model() {
 async fn hello_script_leaves_the_run_session_bare() {
     // Given a server, and the hello script run against it.
     let server = Server::boot().await;
-    let outcome = run_sample("hello.luau", vec![port_of(&server), MODEL.to_owned()]).await;
+    let outcome = run_sample("hello.lua", vec![port_of(&server), MODEL.to_owned()]).await;
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "{:?}",
         outcome.lines
     );
@@ -573,7 +573,7 @@ async fn hello_script_leaves_the_run_session_bare() {
 }
 
 // ---------------------------------------------------------------------------
-// POST /decide through the real Luau runtime
+// POST /decide through the real Lua runtime
 // ---------------------------------------------------------------------------
 
 /// The decision model the decide fixture's registry knows — the expanded
@@ -726,7 +726,7 @@ async fn sample_decide_script_reads_the_answer_from_the_picked_model() {
 
     // When the sample script runs against it, naming no model.
     let outcome = run_sample_on_port(
-        "decide.luau",
+        "decide.lua",
         vec![
             server.port.to_string(),
             result_file.display().to_string(),
@@ -741,7 +741,7 @@ async fn sample_decide_script_reads_the_answer_from_the_picked_model() {
     let error_text = std::fs::read_to_string(&error_file).unwrap_or_default();
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "script error: {error_text}"
     );
     assert_eq!(
@@ -764,7 +764,7 @@ async fn sample_decide_script_raises_when_no_model_is_picked() {
 
     // When the sample script runs against it.
     let outcome = run_sample_on_port(
-        "decide.luau",
+        "decide.lua",
         vec![
             server.port.to_string(),
             result_file.display().to_string(),
@@ -776,7 +776,7 @@ async fn sample_decide_script_raises_when_no_model_is_picked() {
 
     // Then the script exits non-zero and its error line carries the
     // server's help sentence naming the picker.
-    assert_eq!(outcome.status, jinn_luau::ExitStatus(1));
+    assert_eq!(outcome.status, jinn_lua::ExitStatus(1));
     let written = std::fs::read_to_string(&error_file).expect("error file reads");
     assert!(written.contains("<leader>sd"), "got: {written}");
 }
@@ -799,7 +799,7 @@ async fn sample_decide_script_reports_a_refused_question_without_raising() {
 
     // When the sample script runs against it.
     let outcome = run_sample_on_port(
-        "decide.luau",
+        "decide.lua",
         vec![
             server.port.to_string(),
             result_file.display().to_string(),
@@ -813,7 +813,7 @@ async fn sample_decide_script_reports_a_refused_question_without_raising() {
     let error_text = std::fs::read_to_string(&error_file).unwrap_or_default();
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "script error: {error_text}"
     );
     assert_eq!(
@@ -822,34 +822,34 @@ async fn sample_decide_script_reports_a_refused_question_without_raising() {
     );
 }
 
-/// Runs a sample script as the `luau` tool would: with `JINN_SESSION_ID`
+/// Runs a sample script as the `lua` tool would: with `JINN_SESSION_ID`
 /// set to `session`, so every request it makes rides `X-Jinn-Session`.
 async fn run_sample_as_session(
     script: &str,
     args: Vec<String>,
     port: u16,
     session: &jinn_core_types::SessionId,
-) -> jinn_luau::commands::CommandOutcome {
+) -> jinn_lua::commands::CommandOutcome {
     let script = sample_script(script);
     let session = session.to_string();
     tokio::task::spawn_blocking(move || {
         let _guard = SAMPLE_ENV_LOCK.lock();
         // SAFETY: the guard serialises every writer of these names in this
         // test binary; same argument as `run_sample_with_env`.
-        unsafe { std::env::set_var(jinn_luau::caps::PORT_ENV_VAR, port.to_string()) };
+        unsafe { std::env::set_var(jinn_lua::caps::PORT_ENV_VAR, port.to_string()) };
         // SAFETY: still under the guard, so no concurrent reader races it.
-        unsafe { std::env::set_var(jinn_luau::caps::SESSION_ID_ENV_VAR, session) };
-        let outcome = jinn_luau::commands::run(
-            &jinn_luau::RunMode::Script(script),
+        unsafe { std::env::set_var(jinn_lua::caps::SESSION_ID_ENV_VAR, session) };
+        let outcome = jinn_lua::commands::run(
+            &jinn_lua::RunMode::Script(script),
             args,
-            jinn_luau::Timeout::Secs(60),
+            jinn_lua::Timeout::Secs(60),
         )
         .expect("script runs");
         // SAFETY: still under the guard: leave the process as the other
         // tests expect it.
-        unsafe { std::env::remove_var(jinn_luau::caps::SESSION_ID_ENV_VAR) };
+        unsafe { std::env::remove_var(jinn_lua::caps::SESSION_ID_ENV_VAR) };
         // SAFETY: still under the guard, same restoration.
-        unsafe { std::env::remove_var(jinn_luau::caps::PORT_ENV_VAR) };
+        unsafe { std::env::remove_var(jinn_lua::caps::PORT_ENV_VAR) };
         outcome
     })
     .await
@@ -881,10 +881,10 @@ async fn a_script_run_as_a_session_leaves_that_sessions_transcript_untouched() {
         .with_session(|view| view.session.map().insert(caller));
     let dir = jinn_testutil::tempdir();
 
-    // When the sample script runs as that session — the `luau` tool's
+    // When the sample script runs as that session — the `lua` tool's
     // environment, `JINN_SESSION_ID` and all.
     let outcome = run_sample_as_session(
-        "decide.luau",
+        "decide.lua",
         vec![
             server.port.to_string(),
             dir.path.as_path().join("result.txt").display().to_string(),
@@ -898,7 +898,7 @@ async fn a_script_run_as_a_session_leaves_that_sessions_transcript_untouched() {
         std::fs::read_to_string(dir.path.as_path().join("error.txt")).unwrap_or_default();
     assert_eq!(
         outcome.status,
-        jinn_luau::ExitStatus(0),
+        jinn_lua::ExitStatus(0),
         "script error: {error_text}"
     );
 

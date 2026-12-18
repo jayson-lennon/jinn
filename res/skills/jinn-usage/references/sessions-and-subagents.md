@@ -7,12 +7,12 @@ symbol; forks get the fork origin even when forked from a subagent).
 
 ## Creating sessions
 
-| Key          | Action                                                           |
-| ------------ | ---------------------------------------------------------------- |
-| `n`          | New session (immediately active), started in the directory jinn was launched from |
-| `/new`       | Same as `n`, typed in the chat input                             |
-| `<leader>sp` | Project picker: create a session in a curated project directory |
-| `<leader>sl` | Session lifecycle recipe picker                                  |
+| Key            | Action                                                                              |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `n`            | New session (immediately active), started in the directory jinn was launched from   |
+| `/new`         | Same as `n`, typed in the chat input                                                |
+| `<leader>sp`   | Project picker: create a session in a curated project directory                     |
+| `<leader>sl`   | Session lifecycle recipe picker                                                     |
 
 One more slash command works the same way in the input box: `/export`
 (write the session to a self-contained file — `.html` or `.md`). The HTML
@@ -27,7 +27,7 @@ notes, and a source or link is clickable when its address is `http`,
 The web composer sends `/export` to the model as
 text; to export from the web UI, ask the agent to run `jinn remote export
 --session <id>` in bash, or call `jinn.session.export` from a script
-(`remote.md` and `luau.md`). Both reach any session by id, archived ones
+(`remote.md` and `lua.md`). Both reach any session by id, archived ones
 included. Context summarization is handoff compaction's job — see `context-management.md`.
 
 **On the web UI**, sessions live in the sidebar's **Sessions | Library**
@@ -47,13 +47,13 @@ also take positional arguments (jinn prompts for them).
 
 ## Navigating sessions
 
-| Key                        | Action                                                                    |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `<c-l>` → Persona section  | Focus the sidebar (`<M-s>` jumps straight to the Sessions section)        |
-| `j` / `k` / `J` / `K`      | Move within / between sidebar sections                                    |
-| `<enter>`                  | Switch to the selected session (live preview while browsing)              |
-| `i`                        | Switch to the session and enter input mode                                |
-| `<leader>ss`               | Session browser popup (filter by name; shows date + project + tree) |
+| Key                          | Action                                                                      |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| `<c-l>` → Persona section    | Focus the sidebar (`<M-s>` jumps straight to the Sessions section)          |
+| `j` / `k` / `J` / `K`        | Move within / between sidebar sections                                      |
+| `<enter>`                    | Switch to the selected session (live preview while browsing)                |
+| `i`                          | Switch to the session and enter input mode                                  |
+| `<leader>ss`                 | Session browser popup (filter by name; shows date + project + tree)         |
 
 Sessions remember their own model, persona, cwd, enabled tools/skills, and
 context state. Switching is instant; work continues in the background.
@@ -62,14 +62,14 @@ context state. Switching is instant; work continues in the background.
 
 Within the sidebar Sessions section:
 
-| Key | Action                                                                   |
-| --- | ------------------------------------------------------------------------ |
-| `r` | Rename the session (type, `<enter>` confirm, `<esc>` cancel)             |
-| `a` | Archive the session (removed from the sidebar, kept on disk; press again to confirm) |
-| `A` | Archive the session **and its entire subtree** (press again to confirm)  |
-| `x` | Close the selected session (press again to confirm)                      |
-| `t` | **Tear down**: run the session's `teardown_command` (the session stays open) |
-| `X` | Tear down the session **and its whole subtree**; press again to confirm |
+| Key   | Action                                                                                 |
+| ----- | -------------------------------------------------------------------------------------- |
+| `r`   | Rename the session (type, `<enter>` confirm, `<esc>` cancel)                           |
+| `a`   | Archive the session (removed from the sidebar, kept on disk; press again to confirm)   |
+| `A`   | Archive the session **and its entire subtree** (press again to confirm)                |
+| `x`   | Close the selected session (press again to confirm)                                    |
+| `t`   | **Tear down**: run the session's `teardown_command` (the session stays open)           |
+| `X`   | Tear down the session **and its whole subtree**; press again to confirm                |
 
 Notes:
 
@@ -85,10 +85,10 @@ Notes:
 
 ## Resuming a session (`c`) and lifecycle setup (`s`)
 
-| Key | Action                                                 |
-| --- | ------------------------------------------------------ |
-| `c` | Resume the session under the cursor: re-send its context to the provider (existing history only, focus unchanged) |
-| `s` | Run the session's lifecycle setup command (first run only) |
+| Key   | Action                                                                                                              |
+| ----- | ------------------------------------------------------------------------------------------------------------------- |
+| `c`   | Resume the session under the cursor: re-send its context to the provider (existing history only, focus unchanged)   |
+| `s`   | Run the session's lifecycle setup command (first run only)                                                          |
 
 `c` re-sends the session's existing history to the provider. A UI-only
 "↻ session resumed" marker entry is added; focus stays where it is, and
@@ -100,11 +100,11 @@ alone; once setup has run, further presses are inert.
 
 ## Changing a session's cwd
 
-| Key          | Action                                                    |
-| ------------ | --------------------------------------------------------- |
-| `<M-c>`      | Change cwd, browsing from the session's current directory |
-| `<M-d>`      | Change cwd, browsing from `$HOME`                         |
-| `<leader>cd` | Type a path directly (ghosts a fuzzy match as you type; `<tab>` accepts it) |
+| Key            | Action                                                                        |
+| -------------- | ----------------------------------------------------------------------------- |
+| `<M-c>`        | Change cwd, browsing from the session's current directory                     |
+| `<M-d>`        | Change cwd, browsing from `$HOME`                                             |
+| `<leader>cd`   | Type a path directly (ghosts a fuzzy match as you type; `<tab>` accepts it)   |
 
 ## Forking
 

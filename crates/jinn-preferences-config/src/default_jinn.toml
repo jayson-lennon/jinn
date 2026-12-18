@@ -517,7 +517,7 @@ teardown_command = """[ -z "$(git status --porcelain)" ] || { echo "TEARDOWN-DIR
 # >   <jinn>          the running jinn executable's path
 # >   <scripts>       the universal scripts directory
 # >                   (~/.local/share/jinn/scripts), where reusable
-# >                   Luau scripts live — most usefully `jinn luau
+# >                   Lua scripts live — most usefully `jinn lua
 # >                   serve` scripts, so one entry is an MCP server
 # >                   every session can enable. Expanded at each spawn
 # >                   in args and env values; always resolvable, so it
@@ -1187,7 +1187,7 @@ min_age = 50
 # > Shipped hook scripts install to ~/.config/jinn/hooks/ and are kept current
 # > across updates. Nothing runs until an entry below names one.
 # >
-# >   load-jinn-usage.luau   loads the jinn-usage skill before a message that
+# >   load-jinn-usage.lua   loads the jinn-usage skill before a message that
 # >                          needs the manual: a term match on the prompt,
 # >                          then one question to the decision model. It asks
 # >                          nothing once the session holds the skill.
@@ -1195,5 +1195,5 @@ min_age = 50
 # Uncomment below to activate.
 # [[hooks]]
 # event = "user_prompt_submit"
-# command = "jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau"
+# command = "jinn lua run ~/.config/jinn/hooks/load-jinn-usage.lua"
 # timeout_secs = 30

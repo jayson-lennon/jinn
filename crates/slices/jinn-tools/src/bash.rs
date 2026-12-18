@@ -449,7 +449,7 @@ async fn read_child_output_and_wait(
 /// `session_id`, when the tool runs inside a session, is exported to the
 /// child as `JINN_SESSION_ID`: a script the model runs can then name the
 /// session it was launched from without the model typing the id in. The
-/// Luau host's `http` capability reads it and stamps it on `/run`.
+/// Lua host's `http` capability reads it and stamps it on `/run`.
 ///
 /// `remote_port`, once this instance's remote listener has bound, is
 /// exported as `JINN_PORT` for the same reason: a script the model runs

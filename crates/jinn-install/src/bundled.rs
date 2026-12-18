@@ -338,7 +338,7 @@ mod tests {
         // real script rather than an empty placeholder.
         assert_eq!(
             hook.relative.as_path().to_string_lossy(),
-            "load-jinn-usage.luau"
+            "load-jinn-usage.lua"
         );
         assert!(
             std::str::from_utf8(hook.contents())
@@ -350,7 +350,7 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn bundled_static_prompt_ships_with_luau_blurb() {
+    fn bundled_static_prompt_ships_with_lua_blurb() {
         // Given the derived catalogue.
         let catalogue = bundled_catalogue().expect("derive catalogue");
 
@@ -362,7 +362,7 @@ mod tests {
             })
             .expect("prompts/_static.md must ship in the catalogue");
 
-        // Then its content is non-empty, body-only, and names the Luau
+        // Then its content is non-empty, body-only, and names the Lua
         // runtime — the harness fact the static section exists to carry.
         let content = std::str::from_utf8(entry.contents).expect("bundled resources are utf-8");
         assert!(
@@ -374,8 +374,8 @@ mod tests {
             "static prompt must stay body-only (no frontmatter)"
         );
         assert!(
-            content.contains("jinn luau"),
-            "static prompt must name the `jinn luau` runtime"
+            content.contains("jinn lua"),
+            "static prompt must name the `jinn lua` runtime"
         );
     }
 

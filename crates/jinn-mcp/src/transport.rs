@@ -87,8 +87,8 @@ const SCRIPTS_TOKEN: &str = "<scripts>";
 /// argument or an env value): each `<scripts>` substring becomes the
 /// universal scripts directory.
 ///
-/// Lets one static `[mcp.<name>]` entry name a reusable Luau script —
-/// most usefully a `jinn luau serve` MCP server — without assuming which
+/// Lets one static `[mcp.<name>]` entry name a reusable Lua script —
+/// most usefully a `jinn lua serve` MCP server — without assuming which
 /// session enabled it or which directory that session ran in: the scripts
 /// directory is a jinn-managed location, so the entry stays machine- and
 /// cwd-portable. Mirrors `<jinn>` and `<session_cwd>`.
@@ -347,12 +347,12 @@ mod tests {
 
         // When expanding an arg and an env value.
         let arg = expand_scripts_dir_token("<scripts>/foomart.lua", &scripts);
-        let env_value = expand_scripts_dir_token("--script=<scripts>/x.luau", &scripts);
+        let env_value = expand_scripts_dir_token("--script=<scripts>/x.lua", &scripts);
 
         // Then every occurrence becomes the scripts dir.
         let scripts_str = scripts.to_string();
         assert_eq!(arg, format!("{scripts_str}/foomart.lua"));
-        assert_eq!(env_value, format!("--script={scripts_str}/x.luau"));
+        assert_eq!(env_value, format!("--script={scripts_str}/x.lua"));
     }
 
     #[rstest::rstest]

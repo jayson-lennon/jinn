@@ -6,7 +6,7 @@ description = "The browser daemon: the single owner of the headed Chrome instanc
 
 [features]
 # The daemon binary feature: pulls chaser-oxide, axum, and the tokio process
-# stack. The MCP server and the luau family depend on this crate with
+# stack. The MCP server and the lua family depend on this crate with
 # `default-features = false` so the client-only build carries none of it.
 default = ["daemon"]
 daemon = [

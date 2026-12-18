@@ -73,7 +73,7 @@ refreshes the list in place, which is how a cache that predates the feature
 fills. With no session value and no seed, a call that names none raises with
 the help sentence naming `<leader>sd`. Scripts make the call
 through `jinn.llm.decide`; the chat model makes it through the `decide`
-tool. See `luau.md`.
+tool. See `lua.md`.
 
 ## Seed and session
 
@@ -94,13 +94,13 @@ session uses — a row can carry both. The status line names both (`Seed:` and
 `Session:`). "Pin" is a different thing in jinn: a pinned message is kept in
 context.
 
-| Picker | Key | `<enter>` sets | `<c-enter>` also seeds |
+| Picker             | Key            | `<enter>` sets                  | `<c-enter>` also seeds                    |
 | --- | --- | --- | --- |
-| Model | `<leader>sm` | this session's model | `last_model` in `state.toml` |
-| Persona | `<leader>se` | this session's persona | `persona_name` in `state.toml` |
-| Reasoning effort | `<leader>sr` | this session's effort | `reasoning_effort` in `state.toml` |
-| Decision model | `<leader>sd` | this session's decision model | `decision_model` in `state.toml` |
-| Endpoint | `<leader>sE` | this session's route | the model's `[[endpoint_defaults]]` row |
+| Model              | `<leader>sm`   | this session's model            | `last_model` in `state.toml`              |
+| Persona            | `<leader>se`   | this session's persona          | `persona_name` in `state.toml`            |
+| Reasoning effort   | `<leader>sr`   | this session's effort           | `reasoning_effort` in `state.toml`        |
+| Decision model     | `<leader>sd`   | this session's decision model   | `decision_model` in `state.toml`          |
+| Endpoint           | `<leader>sE`   | this session's route            | the model's `[[endpoint_defaults]]` row   |
 
 ## OpenRouter endpoint routing
 
@@ -133,7 +133,7 @@ session to that model.
 
 A seed is **per-model**, and a session route is per-conversation: a
 `POST /run` can route through any of the model's endpoints for one request with
-its `endpoint` knob, and a Luau script can set a session's route —
+its `endpoint` knob, and a Lua script can set a session's route —
 `jinn remote endpoints <model>` lists them. `<c-enter>` writes a
 `[[endpoint_defaults]]` row into `providers.toml`, so the seed applies to that
 model in every new session; the block is hand-editable, and a model absent from

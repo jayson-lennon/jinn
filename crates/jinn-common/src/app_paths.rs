@@ -492,7 +492,7 @@ impl AppPaths {
 
     /// Universal scripts directory (`~/.local/share/jinn/scripts`).
     ///
-    /// Where reusable Luau scripts persist — `jinn luau run`/`serve`
+    /// Where reusable Lua scripts persist — `jinn lua run`/`serve`
     /// take plain paths, so a stored script is just a path and nothing
     /// here enforces how it is used; serve-mode scripts (MCP servers
     /// shared across sessions) are the emphasized use, since those must
