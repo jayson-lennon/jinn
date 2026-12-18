@@ -54,11 +54,14 @@ mod activation {
     use jinn_slices::RenderFacts;
     use jinn_slices::SliceHost;
 
-    /// Assembles the pieces a slice activation needs, fresh per test:
-    /// the kernel registries `Ctx::host` borrows and the config layer.
-    /// A throwaway registry path under the shared test temp root. The
-    /// path never has to exist — activation failures refuse before the
-    /// write.
+    /// A registry path naming nothing on disk, for an activation that
+    /// refuses before any write.
+    ///
+    /// The `TestRoot` it is joined onto is dropped at return, so the
+    /// path's directory does not exist afterwards. A caller that needs the
+    /// file to exist owns its own `TestRoot` for as long as the file does
+    /// — recreating this path's directory by hand leaves a directory no
+    /// one owns.
     pub(crate) fn test_registry_path() -> marked_path::MarkedPathBuf<marked_path::Absolute> {
         let root = jinn_testutil::TestRoot::new();
         root.join_str("jinn-remote-test-registry.json")
@@ -607,7 +610,6 @@ mod registry_integration {
 /// actor adopts, a serving actor hot-rebinds, a failed rebind keeps the
 /// old listener, and a refused re-read keeps everything.
 mod reload {
-    use super::activation::test_registry_path;
     use super::test_run_ctx;
     use crate::remote_actor::RemoteListenerActorDeps;
     use jinn_app_state::AppState;
@@ -617,6 +619,13 @@ mod reload {
 
     /// A listener actor driving on a harness bus, its registry under
     /// the shared test root.
+    /// A listener actor driving on a harness bus, its registry under a
+    /// test root this function owns and hands to the caller.
+    ///
+    /// The root is returned so the test holds it: the actor pins its deps
+    /// for the process lifetime, but the deps carry only the registry
+    /// path, so the root is the one owner of the directory and drops it
+    /// when the test ends.
     async fn actor_over(
         config: jinn_config::ConfigLayer,
     ) -> (
@@ -626,18 +635,20 @@ mod reload {
         jinn_testutil::bus_harness::TestHarness,
         jinn_kernel::State,
         std::sync::Arc<std::sync::OnceLock<u16>>,
+        jinn_testutil::TestRoot,
     ) {
         let harness = jinn_testutil::bus_harness::TestHarness::new().await;
         let notes = harness.spawn_recorder::<ServiceStatusUpdate>().await;
         let system = harness.system().clone();
         let state = jinn_kernel::State::new(AppState::default());
         // The registry FILE must exist before spawn: the actor appends
-        // to it, it does not create it. (Each call gets a fresh
-        // TestRoot — create its directory first.)
-        let registry = test_registry_path();
+        // to it, it does not create it. The root owns the directory and
+        // stays alive for the caller's whole test.
+        let registry_root = jinn_testutil::TestRoot::new();
+        let registry = registry_root
+            .join_str("jinn-remote-test-registry.json")
+            .expect("name joins");
         let registry_file = registry.as_path().to_path_buf();
-        std::fs::create_dir_all(registry_file.parent().expect("the temp root has a parent"))
-            .expect("registry parent dir");
         std::fs::write(&registry_file, b"[]").expect("registry file seeds");
         let run = test_run_ctx(&state, harness.bus()).await;
         let remote_port = std::sync::Arc::new(std::sync::OnceLock::new());
@@ -659,7 +670,15 @@ mod reload {
         )
         .await
         .expect("the actor spawns");
-        (path, system, notes, harness, state, remote_port)
+        (
+            path,
+            system,
+            notes,
+            harness,
+            state,
+            remote_port,
+            registry_root,
+        )
     }
 
     #[rstest::rstest]
@@ -668,7 +687,8 @@ mod reload {
         // Given a serving listener actor spawned with the slot `Services`
         // would hand it.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
-        let (_actor, _system, _notes, _harness, _state, remote_port) = actor_over(config).await;
+        let (_actor, _system, _notes, _harness, _state, remote_port, _registry_root) =
+            actor_over(config).await;
 
         // When the tool layer reads the slot.
         let published = remote_port.get().copied();
@@ -700,7 +720,8 @@ mod reload {
         // Given a serving listener actor over a port-0 layer.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
         let layer = config.clone();
-        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port, _registry_root) =
+            actor_over(config).await;
 
         // When the bind changes to a concrete port and a reload lands.
         // The port is grabbed by this test's own squatter-listener
@@ -758,7 +779,8 @@ mod reload {
         // Given a serving listener actor on an ephemeral port.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
         let layer = config.clone();
-        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port, _registry_root) =
+            actor_over(config).await;
 
         // And a squatter holding the port the reload will name.
         let squatter = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -811,7 +833,8 @@ mod reload {
     async fn a_reload_with_an_unchanged_layer_rebinds_to_a_fresh_port_and_names_it() {
         // Given a serving listener actor whose layer still says :0.
         let config = jinn_config::testutil::config_layer("[remote]\nbind = \"127.0.0.1:0\"\n");
-        let (actor, system, notes, _harness, _state, _remote_port) = actor_over(config).await;
+        let (actor, system, notes, _harness, _state, _remote_port, _registry_root) =
+            actor_over(config).await;
 
         // When a reload lands with no bind change.
         system.publish(jinn_boot_msg::JinnTomlReloaded).await;

@@ -666,16 +666,17 @@ mod process_tests {
     #[tokio::test]
     async fn the_child_runs_in_the_session_cwd_with_jinn_session_id_exported() {
         // Given a cwd the hook echoes back, and the session id it reads
-        // from its environment.
-        let cwd = std::env::temp_dir().join("jinn-hook-cwd-test");
-        std::fs::create_dir_all(&cwd).expect("create cwd");
+        // from its environment. The cwd is a test root, so the directory
+        // exists for the child and is removed when the test ends.
+        use jinn_testutil::MarkedPathAccess as _;
+        let cwd = jinn_testutil::TestRoot::new();
         let session_id = SessionId::new();
         let mut request = request(
             r#"printf '{\"replace_text\":\"%s %s\"}' "$(pwd)" "$JINN_SESSION_ID""#,
             0,
         );
         request.session_id = session_id.clone();
-        request.cwd = cwd.to_string_lossy().into_owned();
+        request.cwd = cwd.path().as_path().to_string_lossy().into_owned();
 
         // When the hook runs.
         let outcome = ProcessHookRunner::new("sh".to_owned())
@@ -688,7 +689,8 @@ mod process_tests {
             panic!("expected a reply");
         };
         let text = reply.replace_text.expect("the echoed facts");
-        assert!(text.contains("jinn-hook-cwd-test"), "{text}");
+        let expected_cwd = cwd.path().as_path().to_string_lossy().into_owned();
+        assert!(text.contains(&expected_cwd), "{text}");
         assert!(text.ends_with(&session_id.to_string()), "{text}");
     }
 
