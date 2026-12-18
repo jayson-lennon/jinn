@@ -1006,6 +1006,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (testing) marked-path's Relative constructor normalizes separators to platform style and rejects Windows drive prefixes everywhere.
 - (testing) `trouper` pins `ActorDeps` for spawned actors, retaining services test fixtures' temp roots for process lifetime, so `Drop` never runs.
 - (testing) `jinn_testutil::retained_tempdir` creates retained temp roots, registers exact paths, and a ctor exit destructor in `jinn-testutil` removes them at test-binary exit.
+- (testing) No test calls `std::mem::forget` on a jinn-testutil temp dir; a dir a test cannot drop is `retained_tempdir`, removed at test-binary exit. BECAUSE: a forgotten dir has no owner and stays in the temp dir forever.
+- (testing) A test that needs a directory to exist creates it by keeping the `TestRoot` or `JinnTempDir` alive, never by `create_dir_all` on a path whose root has dropped. BECAUSE: a re-created directory has no owner, and nothing removes it.
 - (testing) A test asserting an absence must first wait for a positive completion signal.
 - (testing) A sleep cannot prove absence, so a sleep-then-assert-absence site passes vacuously on a slow host.
 - (testing) The two-phase primitive is `jinn_testutil::wait::await_completion_then_assert_absent`.

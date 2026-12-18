@@ -22,18 +22,25 @@ use jinn_core_types::{
 use jinn_session_state::ChatSessionState;
 use jinn_session_state::SessionStore;
 
-/// A fresh store and an interacted session, so the store accepts its saves.
-async fn store_and_session(title: &str) -> (SqliteSessionStore, ChatSessionState) {
+/// A fresh store under a temp dir the caller owns, and an interacted
+/// session, so the store accepts its saves.
+///
+/// The dir is returned so the test holds it: the store is a plain value the
+/// test owns too, and both drop when the test ends, removing the dir.
+async fn store_and_session(
+    title: &str,
+) -> (
+    jinn_testutil::JinnTempDir,
+    SqliteSessionStore,
+    ChatSessionState,
+) {
     let dir = jinn_testutil::tempdir();
     let store = SqliteSessionStore::new_in(&dir.path).await.expect("store");
     let mut session = ChatSessionState::new();
     session.set_session_id(SessionId::new());
     session.set_title(title.to_owned());
     session.mark_interacted();
-    // The temp dir must outlive the store, so it is leaked the way the
-    // other store tests rely on.
-    std::mem::forget(dir);
-    (store, session)
+    (dir, store, session)
 }
 
 /// Saves and reloads, asserting the stored session equals the snapshot.
@@ -97,7 +104,7 @@ async fn a_rule_intercept_synthetic_result_inserted_before_the_saved_tail_round_
     // rule interrupt: the on-disk shape of the session the 1.44.1 save first
     // failed on. The interrupt is the saved tail; the synthetic result the
     // intercept inserts lands on the interrupt's ordinal.
-    let (store, mut session) = store_and_session("intercept").await;
+    let (_dir, store, mut session) = store_and_session("intercept").await;
     session.push_entry(ChatEntry::user("run it"));
     streaming_with_assistant(&mut session, "");
     stream_tool_call(&mut session, "call_1", "bash", r#"{"command":"ls"}"#);
@@ -128,7 +135,7 @@ async fn a_rule_intercept_synthetic_result_inserted_before_the_saved_tail_round_
 async fn a_second_interrupted_call_in_one_turn_inserts_back_to_front_round_trips() {
     // Given a saved session whose turn streamed two tool calls before the
     // rule caught it, the interrupt saved at the tail.
-    let (store, mut session) = store_and_session("two-calls").await;
+    let (_dir, store, mut session) = store_and_session("two-calls").await;
     session.push_entry(ChatEntry::user("two things"));
     streaming_with_assistant(&mut session, "");
     stream_tool_call(&mut session, "call_1", "bash", r#"{"command":"ls"}"#);
@@ -158,7 +165,7 @@ async fn a_second_interrupted_call_in_one_turn_inserts_back_to_front_round_trips
 async fn a_handoff_fold_recap_inserted_before_a_trailing_pin_round_trips() {
     // Given a saved session with a pinned entry at the tail, preceded by
     // working entries — the shape a fold's recap is inserted before.
-    let (store, mut session) = store_and_session("fold").await;
+    let (_dir, store, mut session) = store_and_session("fold").await;
     session.push_entry(ChatEntry::user("first"));
     let pinned = ChatEntry::assistant("keep this");
     let pinned_id = pinned.id.clone();
@@ -218,7 +225,7 @@ async fn a_handoff_fold_recap_inserted_before_a_trailing_pin_round_trips() {
 async fn a_loop_normalisation_relocating_interstitials_round_trips() {
     // Given a saved session holding a tool loop with a thinking entry
     // strictly inside it, followed by a standalone entry.
-    let (store, mut session) = store_and_session("normalize").await;
+    let (_dir, store, mut session) = store_and_session("normalize").await;
     session.push_entry(ChatEntry::user("run a loop"));
     let call = ChatEntry::tool_call("call_1", "bash", r#"{"command":"ls"}"#);
     let call_id = call.id.clone();
@@ -251,7 +258,7 @@ async fn a_loop_normalisation_relocating_interstitials_round_trips() {
 async fn a_thinking_entry_inserted_before_an_existing_assistant_round_trips() {
     // Given a saved session whose tail is an assistant entry with no
     // thinking before it — a provider that sends content first.
-    let (store, mut session) = store_and_session("thinking").await;
+    let (_dir, store, mut session) = store_and_session("thinking").await;
     session.push_entry(ChatEntry::user("think then answer"));
     streaming_with_assistant(&mut session, "here is the answer");
     store
@@ -275,7 +282,7 @@ async fn a_thinking_entry_inserted_before_an_existing_assistant_round_trips() {
 #[tokio::test]
 async fn the_rule_intercept_shape_is_written_by_the_diff_not_the_fallback() {
     // Given the rule-intercept shape, saved at its pre-intercept baseline.
-    let (store, mut session) = store_and_session("intercept-diff").await;
+    let (_dir, store, mut session) = store_and_session("intercept-diff").await;
     session.push_entry(ChatEntry::user("run it"));
     streaming_with_assistant(&mut session, "");
     stream_tool_call(&mut session, "call_1", "bash", r#"{"command":"ls"}"#);
@@ -334,7 +341,7 @@ async fn ledger_ids(store: &SqliteSessionStore, session_id: &SessionId) -> Vec<i
 async fn a_diff_constraint_violation_falls_back_to_the_full_write() {
     // Given a saved session in the rule-intercept shape, with a ledger row,
     // and the store's diff forced into the 1.44.1 ordering.
-    let (store, mut session) = store_and_session("fallback").await;
+    let (_dir, store, mut session) = store_and_session("fallback").await;
     session.push_entry(ChatEntry::user("run it"));
     streaming_with_assistant(&mut session, "");
     stream_tool_call(&mut session, "call_1", "bash", r#"{"command":"ls"}"#);
@@ -448,7 +455,7 @@ async fn a_stuck_session_is_recovered_by_the_next_save() {
     // the tail, and the post-intercept snapshot — synthetic result inserted
     // before it — never written. Reproduced by saving the pre-intercept
     // shape, then applying the intercept without saving.
-    let (store, mut session) = store_and_session("stuck").await;
+    let (_dir, store, mut session) = store_and_session("stuck").await;
     session.push_entry(ChatEntry::user("run it"));
     streaming_with_assistant(&mut session, "");
     stream_tool_call(&mut session, "call_1", "bash", r#"{"command":"ls"}"#);
@@ -578,7 +585,7 @@ fn push_loop_with_interstitial(session: &mut ChatSessionState, n: usize) {
 #[tokio::test]
 async fn every_random_mutation_sequence_round_trips_through_the_store() {
     // Given a fresh store and a session seeded with a tool loop.
-    let (store, mut session) = store_and_session("property").await;
+    let (_dir, store, mut session) = store_and_session("property").await;
     push_loop_with_interstitial(&mut session, 0);
     assert_round_trips(&store, &session).await;
 

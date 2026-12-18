@@ -2,6 +2,8 @@
 
 ## (development)
 
+- (dev) No longer leak test data into /tmp
+
 ## 2026-12-18 v1.46.0
 
 - `n` keybind now opens sessions in `jinn` (application) CWD instead of the previously used CWD.
