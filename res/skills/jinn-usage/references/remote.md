@@ -16,7 +16,7 @@ with the reply, and archives the session. That session is an **automated**
 session — its own kind, yellow in the session list, `[automated]` on the
 status row — and it is parented to the session that ran the script when a
 jinn session did: the bash tool exports `JINN_SESSION_ID` to every command
-it runs, and the Luau host's `http` capability stamps it on every request
+it runs, and the Lua host's `http` capability stamps it on every request
 as `X-Jinn-Session`, so a script's `POST /run` names its caller without the
 script knowing any session id. The parent is provenance only — nothing
 reports the run's completion back to it (that is what bots are for) — but
@@ -26,12 +26,12 @@ canvas server.
 
 ## Find instances
 
-| Command                 | What it does                                                              |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `jinn remote instances` | One row per running instance: PID, PORT, STARTED, CWD                     |
-| `jinn remote endpoints <model>` | The model's routing tags, one per line; the seeded one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints |
-| `jinn remote export --session <id> [--path <dest>]` | Write one session to a self-contained file on the instance and print its path. Loaded, unloaded, or archived — found by id, never activated |
-| `jinn remote send`      | Deliver a message (flags below)                                    |
+| Command                                               | What it does                                                                                                                                                                               |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `jinn remote instances`                               | One row per running instance: PID, PORT, STARTED, CWD                                                                                                                                      |
+| `jinn remote endpoints <model>`                       | The model's routing tags, one per line; the seeded one marked `*`. Asks the instance, so it is the same list `/run` validates against. Empty list: exit 1, the provider has no endpoints   |
+| `jinn remote export --session <id> [--path <dest>]`   | Write one session to a self-contained file on the instance and print its path. Loaded, unloaded, or archived — found by id, never activated                                                |
+| `jinn remote send`                                    | Deliver a message (flags below)                                                                                                                                                            |
 
 Each running instance registers `{pid, port, cwd, started_at}` in a registry
 file under the state dir. Omit the instance and **the newest one is the
@@ -42,11 +42,11 @@ disk.
 
 ## Send: queue vs steer
 
-| Flag              | Meaning                                                                        |
-| ----------------- | ------------------------------------------------------------------------------ |
-| `--queue`         | Default. Waits until the session's current turn finishes, then runs as the user's next turn |
-| `--steer`         | Lands as a steering fragment at the session's next prompt-assembly boundary (mid-turn guidance, leaves work running) |
-| `--instance <pid>`| Target a specific instance by PID; the default target is the newest             |
+| Flag                | Meaning                                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--queue`           | Default. Waits until the session's current turn finishes, then runs as the user's next turn                            |
+| `--steer`           | Lands as a steering fragment at the session's next prompt-assembly boundary (mid-turn guidance, leaves work running)   |
+| `--instance <pid>`  | Target a specific instance by PID; the default target is the newest                                                    |
 
 A steer aimed at an **idle** session falls back to queue delivery; the CLI
 prints `(idle target; the steer was delivered as a queue message)`, so a
@@ -98,20 +98,20 @@ some-cmd | jinn remote run --prompt-file - \
   --context-files --timeout 900
 ```
 
-| Flag                      | Meaning                                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| `--prompt <text>`         | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error       |
-| `--prompt-file <path>`    | Read the prompt from this file; `-` reads stdin                                                 |
-| `--model <id>`            | Optional. Absent = the calling session's model, else the seed model. An id or a configured alias |
-| `--tools <mode:names>`    | `allow:bash,session_search` or `deny:spawn_subagent` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`) |
-| `--skills <mode:names>`   | Same shape for the skill filter; absent = no skills                                             |
-| `--mcp <a,b>`             | Enable these configured `[mcp.<name>]` servers for the run; absent = none                       |
-| `--persona <name>`        | A loaded persona; absent is `empty`, the shipped one with no body                                |
-| `--reasoning-effort <l>`  | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                 |
-| `--context-files`         | Turn on environment discovery: the user's `_static.md` and `AGENTS.md`/`CLAUDE.md` from the run's cwd go into the system prompt; off by default |
-| `--endpoint <tag>`        | Must name the model's seeded endpoint (see below); absent = no check                            |
-| `--timeout <secs>`        | How long the instance holds the turn; `0` (default) = the instance's ten-minute default        |
-| `--instance <pid>`        | Target a specific instance; the default target is the newest                                  |
+| Flag                        | Meaning                                                                                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--prompt <text>`           | The prompt. One of `--prompt`/`--prompt-file` is required; both together is a usage error                                                          |
+| `--prompt-file <path>`      | Read the prompt from this file; `-` reads stdin                                                                                                    |
+| `--model <id>`              | Optional. Absent = the calling session's model, else the seed model. An id or a configured alias                                                   |
+| `--tools <mode:names>`      | `allow:bash,session_search` or `deny:spawn_subagent` — the `[tools.tool_filter]` spelling; absent = no tools. Globs are allowed (`deny:spawn_*`)   |
+| `--skills <mode:names>`     | Same shape for the skill filter; absent = no skills                                                                                                |
+| `--mcp <a,b>`               | Enable these configured `[mcp.<name>]` servers for the run; absent = none                                                                          |
+| `--persona <name>`          | A loaded persona; absent is `empty`, the shipped one with no body                                                                                  |
+| `--reasoning-effort <l>`    | `minimal`/`low`/`medium`/`high`/`xhigh`/`max`; absent = the model's own default                                                                    |
+| `--context-files`           | Turn on environment discovery: the user's `_static.md` and `AGENTS.md`/`CLAUDE.md` from the run's cwd go into the system prompt; off by default    |
+| `--endpoint <tag>`          | Must name the model's seeded endpoint (see below); absent = no check                                                                               |
+| `--timeout <secs>`          | How long the instance holds the turn; `0` (default) = the instance's ten-minute default                                                            |
+| `--instance <pid>`          | Target a specific instance; the default target is the newest                                                                                       |
 
 **The four withheld tools.** `conclude`, `notify_parent`, `spawn_subagent`,
 and `load_bot` are withheld from every run whatever the filter says — they
@@ -133,20 +133,20 @@ has no endpoints refuses the flag. The flag is optional and most runs
 omit it.
 
 **The two zeros.** `--timeout 0` on the client sends no timeout, so the
-instance applies its ten-minute default. `jinn luau --timeout 0` disables
-Luau's own wall clock entirely — a batch of long turns needs that, or the
+instance applies its ten-minute default. `jinn lua --timeout 0` disables
+Lua's own wall clock entirely — a batch of long turns needs that, or the
 thirty-second script budget kills it.
 
 ## The HTTP surface (plain curl)
 
-| Route       | Method | Purpose                                                        |
-| ----------- | ------ | -------------------------------------------------------------- |
-| `/health`   | GET    | `{"pid":…,"version":"…","port":…}` (liveness probe)            |
-| `/sessions` | GET    | Live sessions: `id`, `title`, `phase` (`idle`/`streaming`/`working`/`cancelling`), `bot` |
-| `/send`     | POST   | Deliver a message into a live session; JSON body               |
-| `/run`      | POST   | Run one provider request in a fresh session and wait for the reply; JSON body |
-| `/decide`   | POST   | Ask a decision model typed questions about a state; JSON body; leaves a read-only node |
-| `/export`   | POST   | Write one session to a file on the instance; JSON body; answers with the written path |
+| Route         | Method   | Purpose                                                                                    |
+| ------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `/health`     | GET      | `{"pid":…,"version":"…","port":…}` (liveness probe)                                        |
+| `/sessions`   | GET      | Live sessions: `id`, `title`, `phase` (`idle`/`streaming`/`working`/`cancelling`), `bot`   |
+| `/send`       | POST     | Deliver a message into a live session; JSON body                                           |
+| `/run`        | POST     | Run one provider request in a fresh session and wait for the reply; JSON body              |
+| `/decide`     | POST     | Ask a decision model typed questions about a state; JSON body; leaves a read-only node     |
+| `/export`     | POST     | Write one session to a file on the instance; JSON body; answers with the written path      |
 
 The port comes from `jinn remote instances` (or the registry); discovery
 runs through jinn. All requests are plain `http://127.0.0.1:<port>/…`.
@@ -172,13 +172,13 @@ The send body is `{"session_id": …, "text": …, "mode": "queue"|"steer"}`;
 `mode` is optional and defaults to `queue`. Error responses are JSON
 `{"error": "…"}`:
 
-| Situation              | Status | Error body says                                  |
-| ---------------------- | ------ | ------------------------------------------------ |
-| Missing/incorrect `Content-Type` | 400 | `malformed request body: …`          |
-| Session id of another shape | 400  | `session_id is not a valid session id`           |
-| `text` missing         | 400    | `text must not be empty`                         |
-| Target is a bot session| 400    | `session … is a bot run; external delivery does not target bot sessions` |
-| Ended or unknown session id | 404  | `no live session with id …`                      |
+| Situation                          | Status   | Error body says                                                            |
+| ---------------------------------- | -------- | -------------------------------------------------------------------------- |
+| Missing/incorrect `Content-Type`   | 400      | `malformed request body: …`                                                |
+| Session id of another shape        | 400      | `session_id is not a valid session id`                                     |
+| `text` missing                     | 400      | `text must not be empty`                                                   |
+| Target is a bot session            | 400      | `session … is a bot run; external delivery does not target bot sessions`   |
+| Ended or unknown session id        | 404      | `no live session with id …`                                                |
 
 ### `/run` over curl
 
@@ -206,18 +206,18 @@ The body is the `RunRequest`. **`prompt` is required; `model` is
 optional** (absent: the caller's model, else the seed); every other
 field is a knob you add, and absent means none of it:
 
-| Field               | Shape                                             | Absent means         |
-| ------------------- | ------------------------------------------------- | -------------------- |
-| `prompt`            | string, required, non-blank                       | —                    |
-| `model`             | string: an expanded id or an alias. Optional       | the caller's model, else the seed |
-| `tools` / `skills`  | `{"mode":"allow"\|"deny","names":[…]}`            | no tools / no skills |
-| `mcp`               | `[name, …]`                                       | no server            |
-| `persona`           | string: a loaded persona's name; it must carry a `<compaction>` block | `empty`, no body     |
-| `cwd`               | string: an absolute path to an existing directory; where the run is rooted | the parent session's cwd, else the instance's |
-| `reasoning_effort`  | one of the lowercase level names                  | the model's default  |
-| `context_files`     | `true`                                            | no environment discovery: `_static.md` and the cwd's context files are both skipped |
-| `endpoint`          | string: a routing tag from `jinn remote endpoints <model>` | the model's seed |
-| `timeout_secs`      | integer; `0` = the default                        | the ten-minute default |
+| Field                 | Shape                                                                        | Absent means                                                                          |
+| --------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `prompt`              | string, required, non-blank                                                  | —                                                                                     |
+| `model`               | string: an expanded id or an alias. Optional                                 | the caller's model, else the seed                                                     |
+| `tools` / `skills`    | `{"mode":"allow"\|"deny","names":[…]}`                                       | no tools / no skills                                                                  |
+| `mcp`                 | `[name, …]`                                                                  | no server                                                                             |
+| `persona`             | string: a loaded persona's name; it must carry a `<compaction>` block        | `empty`, no body                                                                      |
+| `cwd`                 | string: an absolute path to an existing directory; where the run is rooted   | the parent session's cwd, else the instance's                                         |
+| `reasoning_effort`    | one of the lowercase level names                                             | the model's default                                                                   |
+| `context_files`       | `true`                                                                       | no environment discovery: `_static.md` and the cwd's context files are both skipped   |
+| `endpoint`            | string: a routing tag from `jinn remote endpoints <model>`                   | the model's seed                                                                      |
+| `timeout_secs`        | integer; `0` = the default                                                   | the ten-minute default                                                                |
 
 The reply is `{"text": …, "outcome": "succeeded"|"error"|"canceled", "session_id": …}`.
 `text` is the last thing the assistant wrote — the error text when the
@@ -225,20 +225,20 @@ turn ended in an error, the partial text when the deadline passed. A
 timeout answers **504** with `outcome: "canceled"` after cancelling the
 turn.
 
-| Situation                     | Status | Error body says                          |
-| ----------------------------- | ------ | ---------------------------------------- |
-| `prompt` missing or blank     | 400    | `prompt must not be empty`               |
-| `model` missing               | 400    | `model must be named: a run inherits nothing` |
-| Unknown `model`               | 400    | `unknown model: …`                       |
-| Unknown `persona`             | 400    | `unknown persona: …`                     |
-| `persona` carries no `<compaction>` block | 400 | `persona \`X\` carries no <compaction> block: …` |
-| Unknown `mcp` name            | 400    | `no [mcp.<name>] server is configured`   |
-| `endpoint` not among the model's | 400 | `endpoint \`…\` is not one of \`…\`'s endpoints; known: …` |
-| `endpoint` on a provider with no endpoints | 400 | `\`…\`'s provider has no endpoints to route through` |
-| the endpoint list cannot be read | 400 | `could not list \`…\`'s endpoints: …` — never a silent fall to the seed |
-| `timeout_secs` above 3600     | 400    | `timeout_secs must be at most 3600`      |
-| `cwd` not absolute, or not a directory | 400 | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory` |
-| The deadline passed           | 504    | (a `RunResponse` with `outcome: canceled`) |
+| Situation                                    | Status   | Error body says                                                                 |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------------------- |
+| `prompt` missing or blank                    | 400      | `prompt must not be empty`                                                      |
+| `model` missing                              | 400      | `model must be named: a run inherits nothing`                                   |
+| Unknown `model`                              | 400      | `unknown model: …`                                                              |
+| Unknown `persona`                            | 400      | `unknown persona: …`                                                            |
+| `persona` carries no `<compaction>` block    | 400      | `persona \`X\` carries no <compaction> block: …`                                |
+| Unknown `mcp` name                           | 400      | `no [mcp.<name>] server is configured`                                          |
+| `endpoint` not among the model's             | 400      | `endpoint \`…\` is not one of \`…\`'s endpoints; known: …`                      |
+| `endpoint` on a provider with no endpoints   | 400      | `\`…\`'s provider has no endpoints to route through`                            |
+| the endpoint list cannot be read             | 400      | `could not list \`…\`'s endpoints: …` — never a silent fall to the seed         |
+| `timeout_secs` above 3600                    | 400      | `timeout_secs must be at most 3600`                                             |
+| `cwd` not absolute, or not a directory       | 400      | `cwd \`/path\` is not usable: must be an absolute path` / `no such directory`   |
+| The deadline passed                          | 504      | (a `RunResponse` with `outcome: canceled`)                                      |
 
 ### `/decide` over curl
 
@@ -285,13 +285,13 @@ A question the provider declined comes back as `{"type":"refusal"}` under
 its key — never as a number, so never read a refusal as `0.0`. The same
 `ErrorBody` shape `/run` uses carries every refusal:
 
-| Case                                   | Status | `error`                                          |
-| -------------------------------------- | ------ | ------------------------------------------------ |
-| No `model`, none picked                | 400    | the help sentence, naming `<leader>sd`            |
-| `model` unknown to the registry        | 400    | `unknown model \`…\`: …`                       |
-| `model` not on OpenRouter              | 400    | says decision calls are served by OpenRouter      |
-| The OpenRouter provider has no API key | 400 | names the env var the key is read from           |
-| The provider fails                     | 502    | the upstream's sentence                           |
+| Case                                     | Status   | `error`                                             |
+| ---------------------------------------- | -------- | --------------------------------------------------- |
+| No `model`, none picked                  | 400      | the help sentence, naming `<leader>sd`              |
+| `model` unknown to the registry          | 400      | `unknown model \`…\`: …`                            |
+| `model` not on OpenRouter                | 400      | says decision calls are served by OpenRouter        |
+| The OpenRouter provider has no API key   | 400      | names the env var the key is read from              |
+| The provider fails                       | 502      | the upstream's sentence                             |
 
 ### `/export` over curl
 
@@ -322,14 +322,14 @@ archived — and an archived one stays archived. An absent `path` writes
 parent directories do not exist yet has them created. The same `ErrorBody`
 shape every route uses carries each refusal:
 
-| Case                                      | Status | `error`                                  |
-| ----------------------------------------- | ------ | ---------------------------------------- |
-| `session_id` not a UUID                   | 400    | `session_id is not a valid session id`   |
-| No loaded or stored session has that id   | 404    | names the id                             |
-| An extension with no renderer (`.txt`)    | 400    | names the extension and the supported set |
-| A relative `path` that cannot be resolved | 400    | the path resolver's sentence             |
-| The file cannot be written                | 500    | names the path and the filesystem's complaint |
-| The instance does not answer in 120 s     | 500    | says the export did not answer           |
+| Case                                        | Status   | `error`                                         |
+| ------------------------------------------- | -------- | ----------------------------------------------- |
+| `session_id` not a UUID                     | 400      | `session_id is not a valid session id`          |
+| No loaded or stored session has that id     | 404      | names the id                                    |
+| An extension with no renderer (`.txt`)      | 400      | names the extension and the supported set       |
+| A relative `path` that cannot be resolved   | 400      | the path resolver's sentence                    |
+| The file cannot be written                  | 500      | names the path and the filesystem's complaint   |
+| The instance does not answer in 120 s       | 500      | says the export did not answer                  |
 
 A busy session exports: the file is whatever the session holds at one
 instant, and nothing waits for the turn to finish.
@@ -369,8 +369,8 @@ dashboard row names the new port.
   finishes unwinding before any new turn starts.
 - **`/run` is synchronous and serial.** One request is one session; the
   instance runs as many as arrive concurrently, and the caller owns any
-  batching or parallelism. For a Luau loop over a file of prompts, see
-  `luau.md`'s "Make a provider request".
+  batching or parallelism. For a Lua loop over a file of prompts, see
+  `lua.md`'s "Make a provider request".
 - **A run inherits nothing** except the directory it is in. Not the
   active session's model, not the instance's `[tools]`/`[skills]`
   filters, not its auto-enabled MCP servers, not `_static.md` or the

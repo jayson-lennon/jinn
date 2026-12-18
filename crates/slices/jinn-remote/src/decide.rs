@@ -93,7 +93,7 @@ pub fn status(error: &DecideError) -> u16 {
     }
 }
 
-/// The help sentence a no-model refusal answers with, exposed so the Luau
+/// The help sentence a no-model refusal answers with, exposed so the Lua
 /// capability's tests and the skill can quote the one wording.
 #[must_use]
 pub fn no_model_sentence() -> &'static str {

@@ -301,7 +301,7 @@ fn scripts_token_expands_in_args_without_a_session_cwd() {
     let config = jinn_preferences_config::schemas::mcp::McpServerConfig {
         command: Some("<jinn>".to_owned()),
         args: vec![
-            "luau".to_owned(),
+            "lua".to_owned(),
             "serve".to_owned(),
             "<scripts>/foomart.lua".to_owned(),
         ],
@@ -317,7 +317,7 @@ fn scripts_token_expands_in_args_without_a_session_cwd() {
     assert_eq!(
         cmd.args,
         vec![
-            "luau".to_owned(),
+            "lua".to_owned(),
             "serve".to_owned(),
             format!("{}/foomart.lua", scripts.to_string_lossy()),
         ]

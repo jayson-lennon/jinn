@@ -152,24 +152,24 @@ Switching to the `freehand` system template, an agent can edit its own context. 
 
 </details>
 
-### Embedded Luau engine
+### Embedded Lua engine
 
-A [Luau](https://luau.org/) embedding for running automations and creating custom MCP servers.
+A [Lua](https://lua.org/) embedding for running automations and creating custom MCP servers.
 
-Scripts are ordinary Luau (a Lua 5.1 dialect with type annotations and string interpolation) and `jinn` provides several host functions:
+Scripts are ordinary Lua (a Lua 5.1 dialect with type annotations and string interpolation) and `jinn` provides several host functions:
 
 - `jinn.fs`, `jinn.env`, `jinn.proc`, `jinn.stdio`: files, environment, subprocesses, stdin/stderr
 - `jinn.http.request`: network requests, with a per-request `timeout`
 - `jinn.llm.request`: one provider request through the launching instance, `{ model, prompt, <knobs> }` in and `{ text, session_id }` back; raises on every failure
 - `jinn.json`, `jinn.toml`: encode/decode
 - `jinn.args`, `jinn.sleep`, `jinn.exit`: argv, timing, and the exit code (`return N` from the main chunk works too)
-- `jinn.tool`: register MCP tools, served over stdio by `jinn luau serve`
+- `jinn.tool`: register MCP tools, served over stdio by `jinn lua serve`
 - `jinn.browser`: drive the shared browser daemon (same surface as the `browser` MCP server)
 - `require("./module")`: load a sibling file, resolved from the script's directory
 
 #### Custom MCP servers
 
-Lua files can be written as MCP servers. `jinn luau serve <script>` runs the script once to collect its `jinn.tool` registrations, then stays alive speaking MCP over stdio:
+Lua files can be written as MCP servers. `jinn lua serve <script>` runs the script once to collect its `jinn.tool` registrations, then stays alive speaking MCP over stdio:
 
 ```lua
 -- foomart.lua
@@ -188,7 +188,7 @@ Point a `[mcp.<name>]` entry at it and toggle it in the MCP picker like any othe
 ```toml
 [mcp.foomart]
 command = "<jinn>"
-args = ["luau", "serve", "<scripts>/foomart.lua"]
+args = ["lua", "serve", "<scripts>/foomart.lua"]
 auto_enable = false
 ```
 
@@ -286,17 +286,17 @@ The primary usage target for `jinn` is agentic coding, so it comes pre-packaged 
 
 Here is a table of the builtin mechanisms for coding, and what each costs you:
 
-|                           | [Orchestration](#orchestration-based-development) (`autodev`)                               | [Task](#task-based-feature-implementation) (`#task`)                                     |  Plain prompting                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| **You provide**           | **A goal statement** (any altitude)                                                         | **The end state** (the what)                                                             | **Everything**, per step                                   |
-| **Your effort**           | Describe the feature once; **QA at the end**                                                | Answer a few question rounds; **review the brief; approve**                              | **Everything**: prompt, steer, verify each step            |
-| **Human time (hands-on)** | **Minutes**                                                                                 | **~15-30 min** across a feature                                                          | **The whole session**                                      |
-| **Tokens (relative)**     | **Highest**. Contracts, reviews, and orchestration overhead on top of implementation        | **Medium-high**: plan + replan + autonomous implementation                               | **Lowest**: no planning or review apparatus                |
-| **Wall clock**            | **High**, but parallel: large features can implement concurrently                           | **Medium**: single-session, sequential                                                   | **Shortest** per step, **longest** overall on big features |
-| **Autonomy**              | **Fully hands-off** between QA reports                                                      | **Autonomous** within the approved task                                              | **None**: you drive every turn                             |
-| **Quality control**       | **Built-in**: per-issue contracts, a reviewer gate, project checks at every landing         | Task end-state + verification you **approve up front**; optional `#gap-analysis`     | **Whatever you check yourself**                            |
-| **When it goes wrong**    | **Misread requirements surface only at QA** (longest feedback loop)                         | **An underspecified end state**: the task inherits the fuzziness and misses the mark | **Every mistake is yours to catch live**                   |
-| **Best for**              | **Bounded, decomposable work; parallel features**; letting it run while you do other things | **Clear end state, fuzzy details**; one focused feature                                  | **Quick fixes, exploration, one-shot edits**               |
+|                             | [Orchestration](#orchestration-based-development) (`autodev`)                                 | [Task](#task-based-feature-implementation) (`#task`)                                       | Plain prompting                                                                        |
+| --------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| **You provide**             | **A goal statement** (any altitude)                                                           | **The end state** (the what)                                                               | **Everything**, per step                                                               |
+| **Your effort**             | Describe the feature once; **QA at the end**                                                  | Answer a few question rounds; **review the brief; approve**                                | **Everything**: prompt, steer, verify each step                                        |
+| **Human time (hands-on)**   | **Minutes**                                                                                   | **~15-30 min** across a feature                                                            | **The whole session**                                                                  |
+| **Tokens (relative)**       | **Highest**. Contracts, reviews, and orchestration overhead on top of implementation          | **Medium-high**: plan + replan + autonomous implementation                                 | **Lowest**: no planning or review apparatus                                            |
+| **Wall clock**              | **High**, but parallel: large features can implement concurrently                             | **Medium**: single-session, sequential                                                     | **Shortest** per step, **longest** overall on big features                             |
+| **Autonomy**                | **Fully hands-off** between QA reports                                                        | **Autonomous** within the approved task                                                    | **None**: you drive every turn                                                         |
+| **Quality control**         | **Built-in**: per-issue contracts, a reviewer gate, project checks at every landing           | Task end-state + verification you **approve up front**; optional `#gap-analysis`           | **Whatever you check yourself**                                                        |
+| **When it goes wrong**      | **Misread requirements surface only at QA** (longest feedback loop)                           | **An underspecified end state**: the task inherits the fuzziness and misses the mark       | **Every mistake is yours to catch live**                                               |
+| **Best for**                | **Bounded, decomposable work; parallel features**; letting it run while you do other things   | **Clear end state, fuzzy details**; one focused feature                                    | **Quick fixes, exploration, one-shot edits**                                           |
 
 ### Orchestration-Based Development
 

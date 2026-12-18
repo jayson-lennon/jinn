@@ -50,7 +50,7 @@ An entry states how the application works _now_, as it reads right after the imp
 
 If one grep or one file read gets the fact, it does not belong here. An entry earns its line when the behavior takes three hops to find: sent in one module, received in a second, side effect in a third.
 
-- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Luau `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
+- ✅ `- (tools) The bash tool exports the calling session's id as `JINN_SESSION_ID` to the subprocess, and Lua `http` stamps `X-Jinn-Session` per request. BECAUSE: Scripts cannot learn their session, and an automatic header removes a flag the agent would forget.`
 - ❌ `- (remote) `POST /run` returns 400 for unknown model `endpoint`, naming the tag and known model endpoints. BECAUSE: …` — `grep endpoint` in the remote slice finds it in one read.
 - ❌ `- (dictation) The volume meter owns the minimap column from the streaming-indicator row to the terminal bottom: idle it paints dotted cells in the inactive border color with a constant hotkey-accent… BECAUSE: …` — the paint loop in prose; one read of the widget.
 

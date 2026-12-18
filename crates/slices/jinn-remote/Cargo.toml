@@ -65,9 +65,9 @@ rstest = { workspace = true }
 jinn-testutil = { workspace = true }
 jinn-app-state = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
-# The integration test runs a sample batch script through the real Luau
+# The integration test runs a sample batch script through the real Lua
 # runtime against the real router.
-jinn-luau = { workspace = true }
+jinn-lua = { workspace = true }
 # The decide tests stand up a mock OpenRouter host for the decision wire.
 mockito = { workspace = true }
 # The integration test boots the real router on an ephemeral port.

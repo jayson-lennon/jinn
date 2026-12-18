@@ -253,7 +253,7 @@ async fn run(
         )
     })?;
     // The calling session, when a jinn session launched the caller. The
-    // header is ambient metadata the Luau host stamps from the bash tool's
+    // header is ambient metadata the Lua host stamps from the bash tool's
     // `JINN_SESSION_ID`; a missing or malformed value is simply no caller,
     // never a refusal — the request body is what `/run` validates.
     let caller = caller_session(&headers);
@@ -327,11 +327,11 @@ async fn decide(
 }
 
 /// The header a jinn session's script carries, naming that session: the
-/// Luau host's `http` capability stamps it from the bash tool's
+/// Lua host's `http` capability stamps it from the bash tool's
 /// `JINN_SESSION_ID`, and `/run` parents the session it creates to it.
 ///
-/// A string twin of `jinn_luau::caps::SESSION_HEADER`, not a shared
-/// constant: the Luau crate is a dev-dependency here (the sample-script
+/// A string twin of `jinn_lua::caps::SESSION_HEADER`, not a shared
+/// constant: the Lua crate is a dev-dependency here (the sample-script
 /// integration test runs it), and the two slices share no crate above
 /// `jinn-common` for one `&str`. The integration test drives the real
 /// producer through to this consumer, which is what keeps them agreed.

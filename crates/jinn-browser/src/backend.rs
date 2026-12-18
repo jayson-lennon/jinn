@@ -1,7 +1,7 @@
 //! The browser control seam.
 //!
 //! [`BrowserBackend`] is the only way the daemon touches Chrome. Everything
-//! above the seam (HTTP API, MCP tools, luau family) speaks daemon tab ids
+//! above the seam (HTTP API, MCP tools, lua family) speaks daemon tab ids
 //! and plain data; everything below it is chaser-oxide, and chaser types
 //! never cross upward — not even as trait-object payloads: [`EngineHandle`]
 //! and [`PageHandle`] are the abstract shapes the supervised backend

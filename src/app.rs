@@ -334,7 +334,7 @@ impl App {
                     clap_complete::generate(shell, &mut cmd, name, &mut std::io::stdout());
                     return Ok(());
                 }
-                // The luau runner never reaches dispatch (prepare
+                // The lua runner never reaches dispatch (prepare
                 // intercepts it and exits the process), but the match
                 // must stay exhaustive over the parse surface. Routing
                 // it to the TUI arm like the other intercepted commands
@@ -345,7 +345,7 @@ impl App {
                 // commands are intercepted the same way; this arm is
                 // unreachable for them. `jinn remote …` is intercepted
                 // in `prepare` too — it never reaches a startup path.
-                Commands::Luau { .. }
+                Commands::Lua { .. }
                 | Commands::Tui
                 | Commands::Mcp { .. }
                 | Commands::Browser { .. }

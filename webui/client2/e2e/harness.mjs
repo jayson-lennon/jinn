@@ -162,7 +162,7 @@ models = ["second-model"]
  * position.
  *
  * With `mcp` staged, an `[mcp.e2e-echo]` entry points at the repo's
- * debug binary serving the scratch echo tool over stdio (`jinn luau
+ * debug binary serving the scratch echo tool over stdio (`jinn lua
  * serve`, network-free), so the MCP modal has a real server whose
  * coordinator can reach `running`.
  *
@@ -190,7 +190,7 @@ function jinnTomlFor(webui2Port, mcp, profiles) {
     ? `
 [mcp.e2e-echo]
 command = "${BIN_PATH}"
-args = ["luau", "serve", "${MCP_ECHO_SCRIPT}"]
+args = ["lua", "serve", "${MCP_ECHO_SCRIPT}"]
 `
     : "";
   const profileEntries = profiles

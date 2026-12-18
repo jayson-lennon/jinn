@@ -103,7 +103,7 @@ jinn-webui2 = { workspace = true }
 jinn-webui2-msg = { workspace = true }
 jinn-mcp-overgraph = { workspace = true }
 jinn-mcp-smolvm = { workspace = true }
-jinn-luau = { workspace = true }
+jinn-lua = { workspace = true }
 jinn-chat-input = { workspace = true }
 jinn-chat-log-view = { workspace = true }
 jinn-scope-focus = { workspace = true }
@@ -310,7 +310,7 @@ jinn-theme = { path = "crates/jinn-theme" }
 jinn-mcp = { path = "crates/jinn-mcp" }
 jinn-mcp-overgraph = { path = "crates/jinn-mcp-overgraph" }
 jinn-mcp-smolvm = { path = "crates/jinn-mcp-smolvm" }
-jinn-luau = { path = "crates/jinn-luau" }
+jinn-lua = { path = "crates/jinn-lua" }
 jinn-browser = { path = "crates/jinn-browser" }
 jinn-mcp-browser = { path = "crates/jinn-mcp-browser" }
 # The vendored stealth CDP driver (browser daemon's engine). Upstream is
@@ -318,10 +318,10 @@ jinn-mcp-browser = { path = "crates/jinn-mcp-browser" }
 # tarball (the GitHub repo moved) and patched in-tree — see
 # vendor/chaser-oxide/FORK.md for the patch list.
 chaser-oxide = { path = "vendor/chaser-oxide", default-features = false }
-# Embedded Luau scripting behind `jinn luau`. `default-features = false`
+# Embedded Lua scripting behind `jinn lua`. `default-features = false`
 # drops mlua's async + macos-event features so exactly one VM (the vendored
-# Luau) enters the graph; the runtime is sync and blocking by design.
-mlua = { version = "0.12", default-features = false, features = ["luau"] }
+# Lua 5.4) enters the graph; the runtime is sync and blocking by design.
+mlua = { version = "0.12", default-features = false, features = ["lua54", "vendored"] }
 jinn-mcp-slice = { path = "crates/slices/jinn-mcp-slice" }
 jinn-chat-input-msg = { path = "crates/slices/jinn-chat-input-msg" }
 jinn-chat-log-view-msg = { path = "crates/slices/jinn-chat-log-view-msg" }

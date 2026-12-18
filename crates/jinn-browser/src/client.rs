@@ -1,7 +1,7 @@
 //! The shared daemon client — how every consumer reaches the browser
 //! daemon.
 //!
-//! One discovery path for the bundled MCP server, the luau family, and
+//! One discovery path for the bundled MCP server, the lua family, and
 //! the `jinn browser` subcommands: read + prune the registry; a live
 //! entry is the daemon; none means auto-start — spawn the daemon child
 //! detached (it outlives jinn; that is the lifecycle contract), hold the
@@ -9,7 +9,7 @@
 //! double-spawn, and poll the registry for the child's registration.
 //!
 //! The calls are blocking HTTP over the loopback port (reqwest's
-//! blocking client — the same one the luau `Caps` already carries), so
+//! blocking client — the same one the lua `Caps` already carries), so
 //! the client is usable from synchronous contexts; the MCP server wraps
 //! it in its async handlers with `spawn_blocking` at its own layer.
 

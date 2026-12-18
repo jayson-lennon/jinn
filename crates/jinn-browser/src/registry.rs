@@ -4,7 +4,7 @@
 //! The daemon registers one [`DaemonEntry`] in a JSON file under the
 //! AppPaths state dir: pid, bound port, start time. The file is shared
 //! state between concurrent processes (two jinn instances auto-starting
-//! the daemon at once, a luau script and an MCP server racing), so every
+//! the daemon at once, a lua script and an MCP server racing), so every
 //! write is temp-file + rename (never corrupt) and every *reader* prunes
 //! entries whose port no longer accepts a TCP connection. The pid is
 //! carried for display and the start lock's staleness check; it is never

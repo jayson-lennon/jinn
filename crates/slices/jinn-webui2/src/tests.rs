@@ -4405,7 +4405,7 @@ fn mcp_names(reply: &crate::protocol::Reply) -> Vec<String> {
 async fn mcp_rows_list_the_configured_servers_sorted_case_insensitively() {
     // Given a config holding two servers whose names differ in case.
     let h = harness_with_mcp(&[
-        ("echo", "jinn luau serve a.lua"),
+        ("echo", "jinn lua serve a.lua"),
         ("Browser", "jinn mcp browser"),
     ]);
 
@@ -4427,7 +4427,7 @@ async fn mcp_rows_list_the_configured_servers_sorted_case_insensitively() {
 #[tokio::test]
 async fn mcp_rows_carry_the_launch_summary_as_the_description() {
     // Given a config holding one server.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
 
     // When the page asks for the MCP modal's rows.
     let reply = dispatch(
@@ -4443,7 +4443,7 @@ async fn mcp_rows_carry_the_launch_summary_as_the_description() {
     let [ServerMsg::McpRows(body)] = reply.frames.as_slice() else {
         unreachable!("one mcp_rows frame expected: {reply:?}");
     };
-    assert_eq!(body.rows[0].description, "jinn luau serve a.lua");
+    assert_eq!(body.rows[0].description, "jinn lua serve a.lua");
 }
 
 #[rstest::rstest]
@@ -4471,7 +4471,7 @@ async fn mcp_rows_with_no_configured_servers_answer_no_rows() {
 async fn mcp_rows_match_the_shared_filter() {
     // Given a config holding two servers.
     let h = harness_with_mcp(&[
-        ("echo", "jinn luau serve a.lua"),
+        ("echo", "jinn lua serve a.lua"),
         ("weather", "weather-server"),
     ]);
 
@@ -4494,7 +4494,7 @@ async fn mcp_rows_match_the_shared_filter() {
 async fn mcp_rows_mark_a_disabled_server_off_whatever_the_cell_reports() {
     // Given a config holding one server the session has not enabled, whose
     // runtime cell reports a connection still running.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
     let session_id = active_id(&h.state);
     h.handle.mcp_runtime_cell().update(|runtime| {
         runtime.set_status(
@@ -4526,7 +4526,7 @@ async fn mcp_rows_mark_a_disabled_server_off_whatever_the_cell_reports() {
 async fn mcp_rows_mark_an_enabled_server_running_when_the_cell_says_so() {
     // Given a config holding one server the session enabled, whose runtime
     // cell reports the connection running.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
     let session_id = active_id(&h.state);
     h.state
         .write()
@@ -4563,7 +4563,7 @@ async fn mcp_rows_mark_an_enabled_server_running_when_the_cell_says_so() {
 async fn mcp_rows_read_a_singletons_status_for_any_session() {
     // Given a config holding one singleton-like server the session enabled,
     // whose runtime cell reports it running under the singleton bucket.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
     h.state
         .write()
         .session
@@ -4594,7 +4594,7 @@ async fn mcp_rows_read_a_singletons_status_for_any_session() {
 #[tokio::test]
 async fn toggling_a_disabled_server_enables_it() {
     // Given a config holding one server the session has not enabled.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
 
     // When the page toggles it.
     say(
@@ -4620,7 +4620,7 @@ async fn toggling_a_disabled_server_enables_it() {
 #[tokio::test]
 async fn toggling_an_enabled_server_disables_it() {
     // Given a config holding one server the session already enabled.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
     h.state
         .write()
         .session
@@ -4652,7 +4652,7 @@ async fn toggling_an_enabled_server_disables_it() {
 async fn toggling_a_server_publishes_the_full_desired_set() {
     // Given a config holding two servers, one already enabled.
     let h = harness_with_mcp(&[
-        ("echo", "jinn luau serve a.lua"),
+        ("echo", "jinn lua serve a.lua"),
         ("weather", "weather-server"),
     ]);
     h.state
@@ -4683,7 +4683,7 @@ async fn toggling_a_server_publishes_the_full_desired_set() {
 #[tokio::test]
 async fn toggling_a_server_publishes_nothing_else() {
     // Given a config holding one server.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
 
     // When the page toggles it.
     say(
@@ -4702,7 +4702,7 @@ async fn toggling_a_server_publishes_nothing_else() {
 #[tokio::test]
 async fn toggling_an_unknown_server_is_refused() {
     // Given a config holding one server.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
 
     // When the page toggles a server the config does not hold.
     let reply = dispatch(
@@ -4736,7 +4736,7 @@ async fn toggling_an_unknown_server_is_refused() {
 async fn a_runtime_store_pushes_rows_in_the_last_asked_filter() {
     // Given a config holding one server the session enabled, whose modal
     // last asked for rows under a filter, and a connected page.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
     h.state
         .write()
         .session
@@ -4779,7 +4779,7 @@ async fn a_runtime_store_pushes_rows_in_the_last_asked_filter() {
 #[tokio::test]
 async fn a_runtime_store_for_a_session_with_no_mcp_modal_pushes_nothing() {
     // Given a config holding one server, and a page whose modal never asked.
-    let h = harness_with_mcp(&[("echo", "jinn luau serve a.lua")]);
+    let h = harness_with_mcp(&[("echo", "jinn lua serve a.lua")]);
     let (_id, mut inbox, _connection) = h.handle.register();
 
     // When the stored event is handled.

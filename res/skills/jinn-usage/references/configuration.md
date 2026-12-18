@@ -7,17 +7,17 @@ accept the offer; that choice is theirs.
 
 ## File map
 
-| File             | Location                               | Contents                                                                                                                                                                                                                                                       |
-| ---------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jinn.toml`      | `~/.config/jinn/jinn.toml`             | User preferences: tools/skills defaults, session lifecycles, projects, MCP servers, handoff compaction, auto-prune, stream rules, web search, Discord, interactive terminal, remote surface, canvas/applets binds, web UI bind, shell paths, session retention, message hooks |
-| `providers.toml` | `~/.config/jinn/providers.toml`        | Providers, API keys, base URLs, per-model metadata                                                                                                                                                                                                             |
-| themes           | `~/.config/jinn/themes/*.toml`         | Color themes (picked with `<leader>sh`)                                                                                                                                                                                                                        |
-| system templates | `~/.config/jinn/system-templates/*.j2` | System templates: the shape of the system prompt (`+++` frontmatter + minijinja)                                                                                                                                                                               |
-| personas         | `~/.config/jinn/personas/*.md`         | Persona templates (markdown + TOML frontmatter)                                                                                                                                                                                                                |
-| prompts          | `~/.config/jinn/prompts/*.md`          | Prompt templates (`#name` tokens in input)                                                                                                                                                                                                                     |
-| skills           | `~/.agents/skills/*/SKILL.md`          | Agent skills (project `.agents/skills/` override same-named globals)                                                                                                                                                                                           |
-| sessions         | `~/.local/share/jinn/sessions.db`      | SQLite: sessions, history, search index (leave it to jinn)                                                                                                                                                                                                     |
-| `state.toml`     | `~/.local/state/jinn/state.toml`       | Machine-managed picks and UI state: last model, reasoning effort, decision model, system template seed, web theme. Written by pickers, never by hand; no key here is documented as a setting.                                                                  |
+| File               | Location                                 | Contents                                                                                                                                                                                                                                                                        |
+| ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jinn.toml`        | `~/.config/jinn/jinn.toml`               | User preferences: tools/skills defaults, session lifecycles, projects, MCP servers, handoff compaction, auto-prune, stream rules, web search, Discord, interactive terminal, remote surface, canvas/applets binds, web UI bind, shell paths, session retention, message hooks   |
+| `providers.toml`   | `~/.config/jinn/providers.toml`          | Providers, API keys, base URLs, per-model metadata                                                                                                                                                                                                                              |
+| themes             | `~/.config/jinn/themes/*.toml`           | Color themes (picked with `<leader>sh`)                                                                                                                                                                                                                                         |
+| system templates   | `~/.config/jinn/system-templates/*.j2`   | System templates: the shape of the system prompt (`+++` frontmatter + minijinja)                                                                                                                                                                                                |
+| personas           | `~/.config/jinn/personas/*.md`           | Persona templates (markdown + TOML frontmatter)                                                                                                                                                                                                                                 |
+| prompts            | `~/.config/jinn/prompts/*.md`            | Prompt templates (`#name` tokens in input)                                                                                                                                                                                                                                      |
+| skills             | `~/.agents/skills/*/SKILL.md`            | Agent skills (project `.agents/skills/` override same-named globals)                                                                                                                                                                                                            |
+| sessions           | `~/.local/share/jinn/sessions.db`        | SQLite: sessions, history, search index (leave it to jinn)                                                                                                                                                                                                                      |
+| `state.toml`       | `~/.local/state/jinn/state.toml`         | Machine-managed picks and UI state: last model, reasoning effort, decision model, system template seed, web theme. Written by pickers, never by hand; no key here is documented as a setting.                                                                                   |
 
 `jinn.toml` is auto-created with a fully commented default on first run.
 Your comments survive every save: jinn patches documents in place.
@@ -30,11 +30,11 @@ reads the rest of the file.
 `stream_rules.toml` reload when saved. A reloaded value takes effect on
 one of three schedules:
 
-| Category | What it covers | When the edit takes effect |
+| Category                  | What it covers                                                                                                                                                                                                                                                                                                                                                                                                                                          | When the edit takes effect                                                                                                                                                                                                                  |
 | --- | --- | --- |
-| **Re-read at next use** | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]` | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value |
-| **Deferred update** | `[canvas]`, `[applets]`, `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml` | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens |
-| **New session only** | `[tools].tool_filter`, `[skills].skill_filter`, the session's enabled-MCP set (`auto_enable = true`) | in sessions created after the edit: existing sessions keep their picker/session configuration, which is the point. A session's pickers (`<leader>st` / `<leader>sk` / `<leader>sM`) are that session's control |
+| **Re-read at next use**   | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]`   | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value                                                                                                                    |
+| **Deferred update**       | `[canvas]`, `[applets]`, `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml`                                                                                                                                                                                        | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens   |
+| **New session only**      | `[tools].tool_filter`, `[skills].skill_filter`, the session's enabled-MCP set (`auto_enable = true`)                                                                                                                                                                                                                                                                                                                                                    | in sessions created after the edit: existing sessions keep their picker/session configuration, which is the point. A session's pickers (`<leader>st` / `<leader>sk` / `<leader>sM`) are that session's control                              |
 
 A malformed or invalid edit is refused: the previous values stay in
 effect, and the refusal appears in the chat log and on the config
@@ -508,12 +508,12 @@ drops it; the model resumes with a clean context.
 
 `scopes` decides which streams the rule is tested against:
 
-| Scope token       | Matches                            |
-| ----------------- | ---------------------------------- |
-| `text`            | assistant prose                    |
-| `thinking`        | reasoning output                   |
-| `tool`            | any tool's serialized arguments    |
-| `tool:bash`       | `bash` calls' serialized arguments  |
+| Scope token         | Matches                               |
+| ------------------- | ------------------------------------- |
+| `text`              | assistant prose                       |
+| `thinking`          | reasoning output                      |
+| `tool`              | any tool's serialized arguments       |
+| `tool:bash`         | `bash` calls' serialized arguments    |
 
 Omit `scopes` or leave it empty to test prose, reasoning, and tool
 arguments alike. Prefer a narrow scope when the rule is about one medium:
@@ -614,7 +614,7 @@ platform install paths; branded Google Chrome preferred, Chromium
 fallback). A set path that fails to resolve refuses the **daemon start**
 and leaves jinn's launch alone; every tool call's error names the
 configured path. Resolution happens once at daemon startup, whichever
-client (MCP tool, luau script, `jinn browser start`) triggered it.
+client (MCP tool, lua script, `jinn browser start`) triggered it.
 `jinn browser status` shows the resolved binary and
 `jinn browser restart` applies an edit. Feature guide: the Browser
 section of `mcp-servers.md`.
@@ -637,7 +637,7 @@ sent; off with no entry):
 ```toml
 [[hooks]]
 event = "user_prompt_submit"        # the only event today
-command = "jinn luau run ~/.config/jinn/hooks/load-jinn-usage.luau"
+command = "jinn lua run ~/.config/jinn/hooks/load-jinn-usage.lua"
 timeout_secs = 30                   # default 30; 0 disables the limit
 ```
 

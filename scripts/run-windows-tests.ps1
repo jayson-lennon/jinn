@@ -217,7 +217,7 @@ foreach ($suite in $suites) {
     # RedirectStandardInput with the write end closed immediately: the
     # suite sees EOF at once. Redirecting alone is not enough — the parent
     # holds the pipe open for writing, so a test that reads stdin to the
-    # end (jinn luau's jinn.stdio.read) blocks forever inside CreateProcess's
+    # end (jinn lua's jinn.stdio.read) blocks forever inside CreateProcess's
     # wake; only an explicit Close() delivers the EOF.
     $psi.RedirectStandardInput = $true
     $psi.WorkingDirectory = $repo

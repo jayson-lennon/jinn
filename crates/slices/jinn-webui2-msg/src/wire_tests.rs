@@ -148,11 +148,11 @@ fn tool_row(name: &str) -> ToolRowBody {
 fn mcp_row(name: &str) -> McpRowBody {
     McpRowBody {
         name: name.to_owned(),
-        description: "jinn luau serve x.lua".to_owned(),
+        description: "jinn lua serve x.lua".to_owned(),
         enabled: true,
         badge: McpBadgeBody::Running,
         name_runs: matched_name_runs(name),
-        description_runs: plain_runs("jinn luau serve x.lua"),
+        description_runs: plain_runs("jinn lua serve x.lua"),
     }
 }
 

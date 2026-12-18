@@ -1,7 +1,7 @@
 //! The hamburger menu's MCP servers item: the modal it opens over the
 //! `[mcp.<name>]` entries in `jinn.toml`, the toggle that commits at
 //! once, and the badge that reaches `running` on its own. The staged
-//! server is a scratch echo tool served over stdio by `jinn luau serve`.
+//! server is a scratch echo tool served over stdio by `jinn lua serve`.
 
 import {
   expect,
@@ -48,7 +48,7 @@ test.with({ mcp: true })("the server's row carries its launch summary", async ({
 
   // Then the row shows the summary: the binary's path and its args.
   await expect(row.locator(".picker-description")).toContainText(
-    "luau serve",
+    "lua serve",
   );
 });
 

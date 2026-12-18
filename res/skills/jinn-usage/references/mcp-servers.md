@@ -173,7 +173,7 @@ re-snapshot before measuring or clicking.
 
 The Chrome window is owned by a separate **browser daemon** (`jinn
 browser daemon`). The first tool call auto-starts it, and it outlives
-jinn restarts. Every jinn instance and `jinn.browser` luau script on
+jinn restarts. Every jinn instance and `jinn.browser` lua script on
 the machine shares the same window and tabs. `jinn browser status|stop|restart` manage it directly. Tab ids from before a Chrome
 crash are gone (`unknown tab`); the daemon relaunches on the next
 command and `list_tabs` shows the new state.
@@ -190,7 +190,7 @@ normal user window.
 ### Lua MCP servers
 
 Any plain Lua file can be an MCP server: point a `[mcp.x]` entry at
-`jinn luau serve` and the script's `jinn.tool` registrations become the
+`jinn lua serve` and the script's `jinn.tool` registrations become the
 server's tools. It configures like any other server: same token
 expansion, same picker toggle, same `<c-r>` restart. Save reusable
 scripts under the universal scripts directory,
@@ -202,13 +202,13 @@ for scripts pinned to one session's tree:
 ```toml
 [mcp.foomart]
 command = "<jinn>"
-args = ["luau", "serve", "<scripts>/foomart.lua"]
+args = ["lua", "serve", "<scripts>/foomart.lua"]
 auto_enable = false
 ```
 
 The script, the `jinn.tool` signature, and the serve-mode rules (per-call
 budget, poison-after-wedge, stderr as the log channel) are documented in
-`luau.md` under "Serving MCP tools from Lua". Diagnostics a tool `print`s
+`lua.md` under "Serving MCP tools from Lua". Diagnostics a tool `print`s
 land in the captured stderr tail this reference's `<c-t>` preview shows.
 
 ## Enable for a session

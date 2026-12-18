@@ -436,7 +436,7 @@ mod tests {
             dir.path
                 .join("_static.md")
                 .expect("temp root joins a bare name"),
-            "jinn carries its own Luau runtime.",
+            "jinn carries its own Lua runtime.",
         )
         .expect("write static resource");
 

@@ -28,7 +28,7 @@ use crate::common::services::Services;
 /// The sentence for a decision call with no model anywhere: the chat path's
 /// help sentence, adapted to name the decision picker.
 ///
-/// Every no-model path — the route, the Luau capability, the tool — answers
+/// Every no-model path — the route, the Lua capability, the tool — answers
 /// with this one wording, so a user is taught the one way to fix it
 /// wherever they meet the error.
 pub const NO_MODEL_SENTENCE: &str = "No decision model is picked. To get started:\n\

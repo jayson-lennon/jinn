@@ -27,16 +27,16 @@ yours.** Walk the routing table in order, stop at the first fit.
 
 ## The routing table
 
-| The user wants…                      | Use                | Why not something else                                  |
-| ------------------------------------ | ------------------ | -------------------------------------------------------- |
-| the model to call a new tool/API     | **MCP server**     | Only surface that adds executable capability             |
-| the agent to follow a methodology    | **Skill**          | Instructions + optional bundled scripts, run via `bash`  |
-| a reusable instruction I type myself | **Prompt**         | Expands from `#name` in the chat input                   |
-| the agent's personality/approach     | **Persona**        | Replaces the system prompt's identity block              |
-| colors / visual appearance           | **Theme**          | TOML color theme, `<leader>sh` picker                    |
-| a repeatable task pipeline           | **Workflow**       | Steps as editable markdown; bots for concurrency (`workflows.md`) |
-| a page or visual the user keeps      | **Canvas / applet** | Agent-built HTML, live reload; applets persist (`canvas.md`) |
-| a _jinn feature_ (new keybind, pane) | **None: a PR**    | Jinn's own code. See "Part of jinn itself" below.       |
+| The user wants…                        | Use                   | Why not something else                                              |
+| -------------------------------------- | --------------------- | ------------------------------------------------------------------- |
+| the model to call a new tool/API       | **MCP server**        | Only surface that adds executable capability                        |
+| the agent to follow a methodology      | **Skill**             | Instructions + optional bundled scripts, run via `bash`             |
+| a reusable instruction I type myself   | **Prompt**            | Expands from `#name` in the chat input                              |
+| the agent's personality/approach       | **Persona**           | Replaces the system prompt's identity block                         |
+| colors / visual appearance             | **Theme**             | TOML color theme, `<leader>sh` picker                               |
+| a repeatable task pipeline             | **Workflow**          | Steps as editable markdown; bots for concurrency (`workflows.md`)   |
+| a page or visual the user keeps        | **Canvas / applet**   | Agent-built HTML, live reload; applets persist (`canvas.md`)        |
+| a _jinn feature_ (new keybind, pane)   | **None: a PR**        | Jinn's own code. See "Part of jinn itself" below.                   |
 
 MCP is the most-used surface. Most of what people imagine a plugin system
 for (a Jira integration, a video editor, a database client, web search, an
@@ -149,8 +149,8 @@ args = ["-y", "@acme/video-editor-mcp"]
 ```
 
 **The fastest route for a jinn-only tool is Lua**: one plain Lua file with
-`jinn.tool` registrations, served by the `jinn luau serve` subcommand.
-It needs neither SDK, build step, nor node. See `luau.md` under "Serving MCP tools from
+`jinn.tool` registrations, served by the `jinn lua serve` subcommand.
+It needs neither SDK, build step, nor node. See `lua.md` under "Serving MCP tools from
 Lua". The TypeScript route above stays the choice when the server must also
 work with other MCP clients or needs npm dependencies.
 
@@ -291,11 +291,11 @@ persona section). The builtin personas and writing guidance live in
 
 ### Persona vs. prompt vs. skill
 
-|          | Persona                | Prompt                 | Skill                       |
-| -------- | ---------------------- | ---------------------- | --------------------------- |
-| Scope    | whole session          | one send               | on demand, any turn         |
-| Replaced | identity block         | expands inline         | adds capability             |
-| Fits     | "how the agent thinks" | "instructions I reuse" | "a procedure worth keeping" |
+|            | Persona                  | Prompt                   | Skill                         |
+| ---------- | ------------------------ | ------------------------ | ----------------------------- |
+| Scope      | whole session            | one send                 | on demand, any turn           |
+| Replaced   | identity block           | expands inline           | adds capability               |
+| Fits       | "how the agent thinks"   | "instructions I reuse"   | "a procedure worth keeping"   |
 
 A persona rides in context for the whole session; a skill keeps its
 description in context and loads its body on demand; a prompt's text
@@ -407,17 +407,17 @@ workflows and `canvas-export.md` the standalone export.
 
 ## Installation summary
 
-| Surface  | Location                          | Install        | An edit takes effect        |
-| -------- | --------------------------------- | -------------- | ---------------------------- |
-| MCP      | `~/.config/jinn/jinn.toml`        | config edit    | at once (an edited entry reconnects that server; `auto_enable` stamps new sessions) |
-| Skill    | `~/.agents/skills/<n>/`           | copy directory | at once (`<c-r>` rescan) |
-| Prompt   | `~/.config/jinn/prompts/*.md`     | write file     | at once (re-read at next use) |
-| Static system section | `~/.config/jinn/prompts/_static.md` | write file (bundled with the `# jinn` Luau blurb; delete or empty it to silence) | at once (re-scanned with the prompts, rendered on the next turn) |
-| Persona  | `~/.config/jinn/personas/*.md`    | write file     | at once (re-read at next use) |
-| Theme    | `~/.config/jinn/themes/*.toml`    | write file     | at once (re-read at next use) |
-| Workflow | `~/.config/jinn/workflows/<n>/`   | ask jinn, or write the files | at once (`<c-r>` rescan) |
-| Canvas artifact | anywhere writable          | the `canvas` tool serves it | live reload on every save |
-| Applet   | `~/.local/share/jinn/applets/<id>/` | copy directory + register in `applets.json` | picker rescans on open |
+| Surface                 | Location                              | Install                                                                           | An edit takes effect                                                                  |
+| ----------------------- | ------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| MCP                     | `~/.config/jinn/jinn.toml`            | config edit                                                                       | at once (an edited entry reconnects that server; `auto_enable` stamps new sessions)   |
+| Skill                   | `~/.agents/skills/<n>/`               | copy directory                                                                    | at once (`<c-r>` rescan)                                                              |
+| Prompt                  | `~/.config/jinn/prompts/*.md`         | write file                                                                        | at once (re-read at next use)                                                         |
+| Static system section   | `~/.config/jinn/prompts/_static.md`   | write file (bundled with the `# jinn` Lua blurb; delete or empty it to silence)   | at once (re-scanned with the prompts, rendered on the next turn)                      |
+| Persona                 | `~/.config/jinn/personas/*.md`        | write file                                                                        | at once (re-read at next use)                                                         |
+| Theme                   | `~/.config/jinn/themes/*.toml`        | write file                                                                        | at once (re-read at next use)                                                         |
+| Workflow                | `~/.config/jinn/workflows/<n>/`       | ask jinn, or write the files                                                      | at once (`<c-r>` rescan)                                                              |
+| Canvas artifact         | anywhere writable                     | the `canvas` tool serves it                                                       | live reload on every save                                                             |
+| Applet                  | `~/.local/share/jinn/applets/<id>/`   | copy directory + register in `applets.json`                                       | picker rescans on open                                                                |
 
 ---
 

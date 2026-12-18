@@ -11,7 +11,7 @@
 //! is optional, not essential to a jinn launch).
 //!
 //! The daemon resolves this section once, at its own startup, no matter
-//! which client spawned it (the bundled MCP server, a luau script, or
+//! which client spawned it (the bundled MCP server, a lua script, or
 //! `jinn browser start`) — a config edit applies at the next daemon
 //! start (`jinn browser restart`).
 //!
