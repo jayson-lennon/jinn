@@ -24,6 +24,13 @@
 //!
 //! The scheduler is a pure function of (now, dirty, animating, last slot) so
 //! the timing rules are unit-testable without a terminal or a thread.
+//!
+//! The TUI's poll thread reads the terminal by a blocking poll, which no
+//! ring can interrupt, so it learns of a ring only when its poll times out.
+//! [`DrawSchedule::poll_timeout`] is how long that poll may block: until the
+//! next draw slot when a frame is owed or a spinner turns, and otherwise no
+//! longer than [`IDLE_POLL_CAP`], so a background write repaints within one
+//! cap while an idle jinn still draws nothing.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -37,6 +44,16 @@ use tokio::sync::Notify;
 /// event. Input bypasses this: a keystroke renders on the message, not the
 /// slot.
 pub const DRAW_SLOT: Duration = Duration::from_millis(33);
+
+/// The longest the TUI's poll thread blocks on the terminal when nothing is
+/// owed and nothing animates.
+///
+/// A blocking poll cannot be woken by a ring or by `stop`, so this is the
+/// most an idle screen can lag behind a background state write, and the
+/// longest a suspend waits for the poll thread to let go of the terminal.
+/// It bounds only the *check*: a wake that finds nothing owed sends no
+/// frame, so an idle jinn still draws nothing however often it wakes.
+pub const IDLE_POLL_CAP: Duration = Duration::from_millis(100);
 
 /// The doorbell a mark rings: one `Notify` every parked consumer listens on.
 static WAKE: Notify = Notify::const_new();
@@ -288,6 +305,21 @@ impl DrawSchedule {
     pub fn next_wake(&self, now: Instant, animating: bool) -> Option<Instant> {
         (self.held || animating).then(|| self.last_frame.map_or(now, |t| (t + DRAW_SLOT).max(now)))
     }
+
+    /// How long a blocking terminal poll may sleep from `now` before the
+    /// schedule must be asked again.
+    ///
+    /// The earlier of the next wake, when one is owed, and [`IDLE_POLL_CAP`].
+    /// A wake already due is a zero timeout, so the caller re-decides at
+    /// once rather than after the cap. Always finite: a poll with no timeout
+    /// would never notice a ring, so an idle screen would not repaint for a
+    /// background write until the next keypress.
+    #[must_use]
+    pub fn poll_timeout(&self, now: Instant, animating: bool) -> Duration {
+        self.next_wake(now, animating).map_or(IDLE_POLL_CAP, |at| {
+            at.saturating_duration_since(now).min(IDLE_POLL_CAP)
+        })
+    }
 }
 
 impl Default for DrawSchedule {
@@ -422,6 +454,66 @@ mod tests {
 
         // Then it draws immediately rather than after a slot.
         assert_eq!(wake, Wake::Redraw);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_idle_poll_blocks_for_the_cap() {
+        // Given a schedule with nothing held and nothing animating.
+        let now = Instant::now();
+        let schedule = DrawSchedule::new();
+
+        // When asking how long the poll may block.
+        let timeout = schedule.poll_timeout(now, false);
+
+        // Then it is the cap: no shorter, so an idle jinn wakes least.
+        assert_eq!(timeout, IDLE_POLL_CAP);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_held_frame_shortens_the_poll_to_its_slot() {
+        // Given a frame just drawn and a write landing inside its slot.
+        let now = Instant::now();
+        let mut schedule = schedule_from(now);
+        let inside = now + DRAW_SLOT / 2;
+        let _ = schedule.decide(inside, true, false);
+
+        // When asking how long the poll may block from inside the slot.
+        let timeout = schedule.poll_timeout(inside, false);
+
+        // Then it ends exactly at the slot, so the held frame is not late.
+        assert_eq!(timeout, now + DRAW_SLOT - inside);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_due_wake_is_a_zero_poll() {
+        // Given a frame held past the end of its slot, as after a long frame.
+        let now = Instant::now();
+        let mut schedule = schedule_from(now);
+        let _ = schedule.decide(now + DRAW_SLOT / 2, true, false);
+        let late = now + 3 * DRAW_SLOT;
+
+        // When asking how long the poll may block.
+        let timeout = schedule.poll_timeout(late, false);
+
+        // Then not at all: the owed frame is decided now, not after the cap.
+        assert_eq!(timeout, Duration::ZERO);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_spinner_poll_never_exceeds_the_cap() {
+        // Given a fresh schedule with a spinner on screen and no frame sent.
+        let now = Instant::now();
+        let schedule = DrawSchedule::new();
+
+        // When asking how long the poll may block.
+        let timeout = schedule.poll_timeout(now, true);
+
+        // Then a wake due now is a zero poll rather than the cap.
+        assert_eq!(timeout, Duration::ZERO);
     }
 
     #[rstest::rstest]
