@@ -2,7 +2,11 @@
 
 ## (development)
 
-- `n` keybind now opens sessions in `jinn` CWD.
+## 2026-12-18 v1.46.0
+
+- `n` keybind now opens sessions in `jinn` (application) CWD instead of the previously used CWD.
+- Pasting and arrow key movements now cause the TUI to re-render.
+  - A bug introduced in v1.45.0 caused these events to skip TUI redraws and the application appeared frozen until a visible key was pressed.
 
 ## 2026-12-15 v1.45.1
 
