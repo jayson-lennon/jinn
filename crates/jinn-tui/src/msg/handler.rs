@@ -4,27 +4,32 @@
 //! for the main loop and a dedicated OS thread that forwards crossterm
 //! events and schedules redraws.
 //!
-//! The thread has no timer. It blocks on exactly three things — a terminal
-//! event, a redraw ring (a state write or cell update somewhere), or
-//! `stop` — and wakes for nothing else. A spinner on screen is the one
-//! exception: while one turns, the thread sleeps one spinner interval at a
-//! time, a one-shot re-armed each frame, never a loop. An idle jinn's poll
-//! thread never wakes.
+//! The thread reads the terminal by *blocking* `crossterm::event::poll`, on
+//! its own thread, outside any async runtime. The poll's timeout is the
+//! only thing that decides when the thread looks at the redraw rings: a
+//! blocking poll cannot be interrupted by one, because crossterm's waker is
+//! crate-private and reachable only through `EventStream`. So each poll
+//! sleeps until the next draw slot when a frame is owed or a spinner turns,
+//! and otherwise no longer than [`IDLE_POLL_CAP`], and on every return asks
+//! the [`DrawSchedule`] whether a frame is owed. An idle jinn wakes four
+//! times a second to read an empty ring log and sends nothing.
 //!
-//! It runs on its own current-thread tokio runtime so terminal input never
-//! competes with the main runtime's work; crossterm's `EventStream` does its
-//! own blocking on a thread of its own, so the two never contend.
+//! The async `EventStream` was tried and is the reason this is blocking: it
+//! hands its waker to a crossterm thread, and a `select!` that returns by
+//! another branch drops the future while that thread still holds the waker.
+//! The stream then never re-posts itself, and the next keystroke wakes
+//! nobody — an idle jinn dropped keys and pastes until something else
+//! happened to redraw.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crossterm::event::Event;
 use derive_more::Debug;
-use futures::{FutureExt, Stream, StreamExt};
 use jinn_kernel::State;
 use jinn_slices::redraw::DrawSchedule;
 use kanal::Receiver;
-use tokio::sync::Notify;
 
 use super::{Msg, MsgSender};
 
@@ -91,9 +96,9 @@ impl MsgHandler {
     /// schedules redraws.
     ///
     /// The thread runs until the returned [`EventThreadGuard`] is dropped or
-    /// [`EventThreadGuard::stop`] is called. It owns a current-thread tokio
-    /// runtime, so terminal input is never starved by the main runtime's
-    /// work.
+    /// [`EventThreadGuard::stop`] is called. It owns no runtime: the poll
+    /// blocks on the terminal, and the schedule is pure arithmetic, so
+    /// nothing here needs an executor.
     ///
     /// # Panics
     ///
@@ -101,7 +106,7 @@ impl MsgHandler {
     #[expect(clippy::expect_used, reason = "thread spawn failure is fatal")]
     pub fn start_event_thread(&self, state: State) -> EventThreadGuard {
         let sender = self.sender();
-        let stop = Arc::new(Notify::const_new());
+        let stop = Arc::new(AtomicBool::new(false));
         let stop_in_thread = Arc::clone(&stop);
 
         let handle = std::thread::Builder::new()
@@ -128,18 +133,25 @@ impl Default for MsgHandler {
 pub struct EventThreadGuard {
     /// Join handle for the event poll thread.
     handle: Option<std::thread::JoinHandle<()>>,
-    /// The bell that tells the thread to stop: rung, not polled.
-    stop: Arc<Notify>,
+    /// The flag that tells the thread to stop.
+    ///
+    /// A flag rather than a bell because there is nothing to ring: the
+    /// thread's one blocking call is the terminal poll, which no bell can
+    /// interrupt. It reads the flag each time that poll returns.
+    stop: Arc<AtomicBool>,
 }
 
 impl EventThreadGuard {
     /// Signals the event thread to stop and waits for it to finish.
     ///
-    /// Rung rather than polled: the thread blocks indefinitely between
-    /// events, so a flag it sampled would need a timer to notice. A bell
-    /// is one of the three things it is already waiting on.
+    /// The thread is inside a blocking terminal poll when this is called, and
+    /// that poll cannot be interrupted; the flag is read when the poll
+    /// returns, which the [`IDLE_POLL_CAP`] bounds — so this returns within
+    /// one cap. The join is what makes the return mean "stopped", so a
+    /// caller that restarts the thread right after — the suspend path —
+    /// never has two readers on the terminal.
     pub fn stop(&mut self) {
-        self.stop.notify_waiters();
+        self.stop.store(true, Ordering::Release);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -193,28 +205,6 @@ fn coalesce_paste(initial: String, pending: &[Event]) -> (String, &[Event]) {
     (full, remaining)
 }
 
-/// The kind of stream crossterm's terminal events arrive on: each item a
-/// read result, so a read error is an event the loop sees and logs.
-type EventItem = std::io::Result<Event>;
-
-/// Non-blocking drain of every event the stream has ready *right now*.
-///
-/// Used to gather follow-on paste chunks (and any interleaved non-paste
-/// event) into one batch so a paste action can be coalesced before it
-/// crosses the message channel. Stops at the first `Pending` without
-/// consuming it: the event the stream is still waiting for stays the
-/// stream's to deliver.
-fn drain_ready_events<S>(stream: &mut S) -> Vec<Event>
-where
-    S: Stream<Item = EventItem> + Unpin,
-{
-    let mut events = Vec::new();
-    while let Some(Some(Ok(evt))) = stream.next().now_or_never() {
-        events.push(evt);
-    }
-    events
-}
-
 /// Whether the poll loop drops `evt` instead of forwarding it.
 ///
 /// Pointer motion with no button held is the one terminal event that
@@ -233,17 +223,66 @@ fn is_pointer_motion(evt: &Event) -> bool {
     )
 }
 
-/// Forwards a crossterm event read by the poll loop, coalescing pastes.
+/// Where the poll loop reads terminal events from.
+///
+/// One method, so the loop is the same code in production and in a test:
+/// production blocks on the terminal, a test hands back the events it
+/// arranged. The loop owns the timeout, the schedule, and the ring log, so
+/// what a test observes is the loop and not a stand-in for it.
+trait PollSource {
+    /// Blocks until a terminal event is available or `timeout` elapses.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the terminal could not be read; the loop logs
+    /// it and polls again.
+    fn poll(&mut self, timeout: Duration) -> std::io::Result<bool>;
+
+    /// Reads the event a `poll` that returned `true` announced.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the event could not be read.
+    fn read(&mut self) -> std::io::Result<Event>;
+
+    /// Drains every event already buffered, without waiting.
+    ///
+    /// A paste arrives in chunks and the terminal may have delivered several
+    /// by the time the first is read; gathering them here is what lets the
+    /// loop emit one paste instead of one per chunk.
+    fn drain_ready(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        while self.poll(Duration::ZERO).unwrap_or(false) {
+            match self.read() {
+                Ok(evt) => events.push(evt),
+                Err(_) => break,
+            }
+        }
+        events
+    }
+}
+
+/// The production source: crossterm's blocking poll, on the calling thread.
+struct CrosstermSource;
+
+impl PollSource for CrosstermSource {
+    fn poll(&mut self, timeout: Duration) -> std::io::Result<bool> {
+        crossterm::event::poll(timeout)
+    }
+
+    fn read(&mut self) -> std::io::Result<Event> {
+        crossterm::event::read()
+    }
+}
+
+/// Forwards a terminal event read by the poll loop, coalescing pastes.
 ///
 /// A `Paste` event triggers a non-blocking drain of any immediately-following
 /// chunks; the merged text is emitted as a single [`Msg::Input(Event::Paste(_))`].
 /// Any trailing non-paste event consumed by the drain is re-emitted in order.
 /// Non-paste events forward unchanged, except pointer motion, which
 /// [`is_pointer_motion`] drops.
-fn forward_read_event<S>(sender: &MsgSender, stream: &mut S, evt: Event)
-where
-    S: Stream<Item = EventItem> + Unpin,
-{
+fn forward_read_event(source: &mut dyn PollSource, sender: &MsgSender, evt: Event) {
     if is_pointer_motion(&evt) {
         return;
     }
@@ -253,7 +292,7 @@ where
         return;
     };
 
-    let drained = drain_ready_events(stream);
+    let drained = source.drain_ready();
     let (full, remaining) = coalesce_paste(initial, &drained);
 
     sender.send(Msg::Input(Event::Paste(full)));
@@ -263,144 +302,78 @@ where
     }
 }
 
-/// What woke the poll loop.
-#[derive(Debug, PartialEq, Eq)]
-enum Woken {
-    /// A terminal event arrived; already forwarded.
-    Input,
-    /// A redraw ring landed for one of the TUI's targets, and this is how
-    /// many `wait` took on the way out — the loop must spend them, since
-    /// the log no longer holds them.
-    Dirty(u64),
-    /// A spinner's slot elapsed.
-    Slot,
-    /// `stop` was rung.
-    Stop,
+/// Whether `stop` has been set.
+///
+/// Read each time the terminal poll returns, never blocked on: a blocking
+/// poll has nothing to ring, so `stop` is noticed within one poll timeout.
+fn stop_rung(stop: &AtomicBool) -> bool {
+    stop.load(Ordering::Acquire)
 }
 
 /// Runs the event poll loop on a dedicated OS thread.
 ///
-/// There is no timer. The loop blocks on a `select!` over exactly four
-/// futures — crossterm's `EventStream`, the redraw rings for this `State`
-/// and the chrome, `stop`, and (only while a spinner turns on screen or a
-/// frame is held for the slot's end) a one-shot sleep. Each wake asks
-/// [`DrawSchedule::decide`] whether a frame is owed and sends a
-/// [`Msg::Redraw`] only when it is. An idle jinn's poll thread never
-/// wakes: the `select!` has no timer branch and nothing rings.
-///
-/// Runs on its own current-thread tokio runtime, so terminal input never
-/// competes with the main runtime's work. crossterm's `EventStream` blocks
-/// on a thread of its own and wakes the stream's waker, so the two never
-/// contend for this thread.
-#[expect(
-    clippy::expect_used,
-    reason = "a runtime that fails to build has no recovery on this thread"
-)]
-fn run_event_poll(sender: &MsgSender, state: &State, stop: &Notify) {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .expect("the poll thread's runtime builds");
-    runtime.block_on(poll_loop(
+/// Blocks on the terminal for at most one poll timeout at a time, forwarding
+/// what it reads, and on every return asks the schedule whether a frame is
+/// owed. Returns when `stop` is noticed at a poll's return.
+fn run_event_poll(sender: &MsgSender, state: &State, stop: &AtomicBool) {
+    poll_loop(
         sender,
         state,
         stop,
-        crossterm::event::EventStream::new(),
+        &mut CrosstermSource,
         &jinn_slices::redraw::tui_targets(state.id()),
-    ));
+    );
 }
 
-/// The poll loop body: decide, then block, until `stop` rings.
+/// The poll loop body: decide, then block on the terminal, until `stop`.
 ///
-/// Generic over the input stream so a test drives it with a stream that
-/// never yields (or yields on the test's terms) — crossterm's own needs a
-/// terminal. Returns the number of frames it sent, so a test can assert an
-/// idle loop sent none.
-async fn poll_loop<S>(
+/// Each pass takes the pending rings, asks [`DrawSchedule::decide`] whether
+/// they owe a frame, and sends a [`Msg::Redraw`] only when they do. It then
+/// blocks on the source for the schedule's next timeout, so a frame held for
+/// the slot's end is drawn on time and an idle loop wakes only at the cap.
+/// A terminal event is forwarded and the pass repeats at once: input is
+/// never held behind a timeout.
+///
+/// A poll that errors is not retried in a hot loop: the pass sleeps briefly
+/// first, so a terminal that has gone away costs no CPU.
+fn poll_loop(
     sender: &MsgSender,
     state: &State,
-    stop: &Notify,
-    stream: S,
+    stop: &AtomicBool,
+    source: &mut dyn PollSource,
     targets: &[jinn_slices::redraw::Target],
-) -> u64
-where
-    S: Stream<Item = EventItem> + Unpin,
-{
-    let mut stream = stream;
+) -> u64 {
     let mut schedule = DrawSchedule::new();
     let mut frames = 0;
-    let mut carried = 0;
 
-    loop {
+    while !stop_rung(stop) {
         let now = Instant::now();
         let animating = jinn_kernel::common::render_ctx::screen_is_animating(&state.read());
-        // A mark that landed while the loop was awake sits in this loop's
-        // ring log — the TUI's own `State` and the chrome — never elsewhere.
-        // The rings `wait` took on its way out are spent here too: the log
-        // no longer has them.
-        let pending = (carried + jinn_slices::redraw::take_rings(targets)) > 0;
-        carried = 0;
+        // A mark that landed while the loop was blocked in its poll sits in
+        // the ring log — the TUI's own `State` and the chrome — and is spent
+        // here, so a ring is one frame however many wakes pass before it.
+        let pending = jinn_slices::redraw::take_rings(targets) > 0;
 
         if schedule.decide(now, pending, animating).redraws() {
             sender.send(Msg::Redraw);
             frames += 1;
         }
 
-        let wake_at = schedule.next_wake(now, animating);
-        match wait(sender, &mut stream, targets, stop, wake_at).await {
-            Woken::Stop => return frames,
-            Woken::Dirty(n) => carried = n,
-            _ => {}
-        }
-    }
-}
-
-/// Blocks until one of the four wake sources fires, forwarding any input.
-async fn wait<S>(
-    sender: &MsgSender,
-    stream: &mut S,
-    targets: &[jinn_slices::redraw::Target],
-    stop: &Notify,
-    wake_at: Option<Instant>,
-) -> Woken
-where
-    S: Stream<Item = EventItem> + Unpin,
-{
-    let rings = jinn_slices::redraw::wait_for_writes(targets);
-    let stopped = stop.notified();
-    let input = stream.next();
-    tokio::pin!(rings, stopped, input);
-
-    // Built per call, and pending forever when nothing is armed, so an
-    // idle jinn has no timer at all — and a sleep that lost a prior
-    // `select!` is never reused.
-    let sleep = async {
-        match wake_at {
-            Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
-            None => std::future::pending().await,
-        }
-    };
-    tokio::pin!(sleep);
-
-    tokio::select! {
-        biased;
-        () = &mut stopped => Woken::Stop,
-        result = &mut input => {
-            match result {
-                Some(Ok(evt)) => {
-                    forward_read_event(sender, stream, evt);
-                    Woken::Input
-                }
-                Some(Err(e)) => {
-                    tracing::error!(err = ?e, "crossterm event read error");
-                    Woken::Input
-                }
-                None => Woken::Stop,
+        let timeout = schedule.poll_timeout(now, animating);
+        match source.poll(timeout) {
+            Ok(true) => match source.read() {
+                Ok(evt) => forward_read_event(source, sender, evt),
+                Err(e) => tracing::error!(err = ?e, "crossterm event read error"),
+            },
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!(err = ?e, "crossterm event poll error");
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
-        n = &mut rings => Woken::Dirty(n),
-        () = &mut sleep => Woken::Slot,
     }
+
+    frames
 }
 
 #[cfg(test)]
@@ -412,6 +385,7 @@ mod tests {
         reason = "test code, panics are acceptable"
     )]
     use super::*;
+    use jinn_slices::redraw::IDLE_POLL_CAP;
 
     #[rstest::rstest]
     fn msg_handler_send_recv() {
@@ -536,36 +510,136 @@ mod tests {
         assert_eq!(remaining, []);
     }
 
+    /// A terminal event source a test scripts.
+    ///
+    /// Records every timeout the loop asked for, hands back queued events in
+    /// order, and reports a timeout once the queue is empty. The loop is
+    /// synchronous, so the source is also where a test ends it: after
+    /// `stop_after` polls it sets the stop flag itself, and the loop returns
+    /// on that pass rather than spinning forever on an empty queue.
+    struct ScriptedSource {
+        /// Events handed back one per `poll` that returns `true`.
+        queue: std::collections::VecDeque<Event>,
+        /// Every timeout the loop passed to `poll`, in order.
+        timeouts: Arc<std::sync::Mutex<Vec<Duration>>>,
+        /// After this many polls, set the stop flag so the loop ends.
+        stop_after: u32,
+        /// The flag to set when `stop_after` polls have happened.
+        stop: Arc<AtomicBool>,
+        /// How many polls have happened so far.
+        polls: u32,
+    }
+
+    impl ScriptedSource {
+        /// A source with `events` queued, ending the loop after `stop_after`
+        /// polls by setting `stop`.
+        fn new(
+            events: impl IntoIterator<Item = Event>,
+            stop_after: u32,
+            stop: Arc<AtomicBool>,
+            timeouts: Arc<std::sync::Mutex<Vec<Duration>>>,
+        ) -> Self {
+            Self {
+                queue: events.into_iter().collect(),
+                timeouts,
+                stop_after,
+                stop,
+                polls: 0,
+            }
+        }
+
+        /// The timeouts the loop asked for.
+        fn asked(timeouts: &std::sync::Mutex<Vec<Duration>>) -> Vec<Duration> {
+            timeouts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl PollSource for ScriptedSource {
+        fn poll(&mut self, timeout: Duration) -> std::io::Result<bool> {
+            // Recovering rather than unwrapping: this returns `Result`, and
+            // a poisoned log is a test's own earlier failure, already told.
+            self.timeouts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(timeout);
+            self.polls += 1;
+            if self.polls >= self.stop_after {
+                self.stop.store(true, Ordering::Release);
+            }
+            Ok(self.queue.pop_front().is_some_and(|evt| {
+                self.queue.push_front(evt);
+                true
+            }))
+        }
+
+        fn read(&mut self) -> std::io::Result<Event> {
+            self.queue
+                .pop_front()
+                .ok_or_else(|| std::io::Error::other("no event to read"))
+        }
+    }
+
+    /// A loop test's fixed parts: a channel, an idle `State`, a stop flag,
+    /// the TUI's ring targets with no ring pending, and a timeouts log.
+    struct LoopRig {
+        handler: MsgHandler,
+        state: State,
+        stop: Arc<AtomicBool>,
+        targets: Vec<jinn_slices::redraw::Target>,
+        timeouts: Arc<std::sync::Mutex<Vec<Duration>>>,
+    }
+
+    impl LoopRig {
+        /// A rig over an idle `State` with the ring log taken for its targets.
+        fn idle() -> Self {
+            let state = State::new(jinn_kernel::AppState::default());
+            let targets = jinn_slices::redraw::tui_targets(state.id()).to_vec();
+            let _ = jinn_slices::redraw::take_rings(&targets);
+            Self {
+                handler: MsgHandler::new(),
+                state,
+                stop: Arc::new(AtomicBool::new(false)),
+                targets,
+                timeouts: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }
+        }
+
+        /// Runs the loop over `source` on this rig's thread, to completion.
+        fn run(&self, source: &mut dyn PollSource) -> u64 {
+            poll_loop(
+                &self.handler.sender(),
+                &self.state,
+                &self.stop,
+                source,
+                &self.targets,
+            )
+        }
+    }
+
     /// A pointer-motion event is dropped before it reaches the channel.
     ///
-    /// Driven through the real poll loop over a finite stream, so the loop
-    /// ends on its own when the input is exhausted; what the channel holds
-    /// afterwards is exactly what the loop forwarded.
+    /// Driven through the real poll loop over a scripted source, so what the
+    /// channel holds afterwards is exactly what the loop forwarded.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn pointer_motion_is_not_forwarded() {
+    fn pointer_motion_is_not_forwarded() {
         // Given a poll loop fed one pointer-motion event.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        let stop = Notify::const_new();
-        let targets = [jinn_slices::redraw::Target::State(state.id())];
-        let _ = jinn_slices::redraw::take_rings(&targets);
-        let motion = mouse_event(crossterm::event::MouseEventKind::Moved);
+        let rig = LoopRig::idle();
+        let mut source = ScriptedSource::new(
+            [mouse_event(crossterm::event::MouseEventKind::Moved)],
+            2,
+            Arc::clone(&rig.stop),
+            Arc::clone(&rig.timeouts),
+        );
 
-        // When the loop runs to the end of its input.
-        poll_loop(
-            &sender,
-            &state,
-            &stop,
-            futures::stream::iter([Ok(motion)]),
-            &targets,
-        )
-        .await;
+        // When the loop runs to its stop.
+        rig.run(&mut source);
 
         // Then nothing was forwarded and no frame was asked for.
         assert!(
-            handler.try_recv().is_none(),
+            rig.handler.try_recv().is_none(),
             "pointer motion must not cross the channel"
         );
     }
@@ -573,30 +647,23 @@ mod tests {
     /// A scroll event still crosses the channel, so dropping motion did not
     /// take the rest of the mouse with it.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn scroll_is_forwarded() {
+    fn scroll_is_forwarded() {
         // Given a poll loop fed one scroll-down event.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        let stop = Notify::const_new();
-        let targets = [jinn_slices::redraw::Target::State(state.id())];
-        let _ = jinn_slices::redraw::take_rings(&targets);
+        let rig = LoopRig::idle();
         let scroll = mouse_event(crossterm::event::MouseEventKind::ScrollDown);
+        let mut source = ScriptedSource::new(
+            [scroll.clone()],
+            2,
+            Arc::clone(&rig.stop),
+            Arc::clone(&rig.timeouts),
+        );
 
-        // When the loop runs to the end of its input.
-        poll_loop(
-            &sender,
-            &state,
-            &stop,
-            futures::stream::iter([Ok(scroll.clone())]),
-            &targets,
-        )
-        .await;
+        // When the loop runs to its stop.
+        rig.run(&mut source);
 
         // Then the scroll event was forwarded as input.
         assert!(
-            matches!(handler.try_recv(), Some(Msg::Input(evt)) if evt == scroll),
+            matches!(rig.handler.try_recv(), Some(Msg::Input(evt)) if evt == scroll),
             "a scroll must cross the channel as input"
         );
     }
@@ -604,33 +671,29 @@ mod tests {
     /// Pointer motion that trails a paste is dropped too, while the key
     /// after it still arrives.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn pointer_motion_trailing_a_paste_is_not_forwarded() {
+    fn pointer_motion_trailing_a_paste_is_not_forwarded() {
         // Given a poll loop fed a paste, then pointer motion, then a key.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        let stop = Notify::const_new();
-        let targets = [jinn_slices::redraw::Target::State(state.id())];
-        let _ = jinn_slices::redraw::take_rings(&targets);
-        let events = [
-            Ok(paste("hello")),
-            Ok(mouse_event(crossterm::event::MouseEventKind::Moved)),
-            Ok(key_event()),
-        ];
+        let rig = LoopRig::idle();
+        let mut source = ScriptedSource::new(
+            [
+                paste("hello"),
+                mouse_event(crossterm::event::MouseEventKind::Moved),
+                key_event(),
+            ],
+            4,
+            Arc::clone(&rig.stop),
+            Arc::clone(&rig.timeouts),
+        );
 
-        // When the loop runs to the end of its input.
-        poll_loop(
-            &sender,
-            &state,
-            &stop,
-            futures::stream::iter(events),
-            &targets,
-        )
-        .await;
+        // When the loop runs to its stop.
+        rig.run(&mut source);
 
         // Then the paste and the key were forwarded and the motion was not.
-        let forwarded = [handler.try_recv(), handler.try_recv(), handler.try_recv()];
+        let forwarded = [
+            rig.handler.try_recv(),
+            rig.handler.try_recv(),
+            rig.handler.try_recv(),
+        ];
         assert!(
             matches!(
                 &forwarded,
@@ -644,135 +707,347 @@ mod tests {
         );
     }
 
-    /// The poll loop parked on an idle state sends nothing and never
-    /// wakes on its own.
-    ///
-    /// The loop's own source of time is gone: with no input, no ring and no
-    /// spinner there is no timer to fire. Driven for a few draw slots, it
-    /// must send no frame — the whole point of the task. The loop is
-    /// cancelled rather than stopped so the test need not touch crossterm's
-    /// stream; what matters is that nothing arrived.
+    /// A keystroke is forwarded the moment the poll returns it, with no ring
+    /// pending and no frame owed — the case an idle jinn used to drop.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn an_idle_poll_loop_sends_no_frames() {
-        // Given a channel, an idle state, and an un-rung stop.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        let stop = Notify::const_new();
-        let _ = jinn_slices::redraw::take_rings(&jinn_slices::redraw::tui_targets(state.id()));
+    fn a_key_from_an_idle_loop_is_forwarded_without_a_frame() {
+        // Given an idle loop with nothing owed and one key queued.
+        let rig = LoopRig::idle();
+        let key = key_event();
+        let mut source = ScriptedSource::new(
+            [key.clone()],
+            2,
+            Arc::clone(&rig.stop),
+            Arc::clone(&rig.timeouts),
+        );
 
-        // When the loop runs for several slots with nothing to wake it.
-        let loop_task = tokio::spawn(async move {
-            let targets = [jinn_slices::redraw::Target::State(state.id())];
-            poll_loop(&sender, &state, &stop, futures::stream::pending(), &targets).await
-        });
-        tokio::time::sleep(jinn_slices::redraw::DRAW_SLOT * 4).await;
-        loop_task.abort();
+        // When the loop runs to its stop.
+        let frames = rig.run(&mut source);
 
-        // Then no frame was sent.
+        // Then the key crossed the channel as input, and nothing else did.
+        assert_eq!(frames, 0, "an idle loop owes no frame for a key");
         assert!(
-            handler.try_recv().is_none(),
-            "an idle poll loop must send nothing"
+            matches!(rig.handler.try_recv(), Some(Msg::Input(evt)) if evt == key),
+            "the key must cross the channel as input"
+        );
+        assert!(rig.handler.try_recv().is_none(), "nothing else may follow");
+    }
+
+    /// A paste is forwarded the moment the poll returns it, coalesced, with
+    /// no ring pending and no frame owed.
+    #[rstest::rstest]
+    fn a_paste_from_an_idle_loop_is_forwarded_as_one_message() {
+        // Given an idle loop with nothing owed and a paste in two chunks.
+        let rig = LoopRig::idle();
+        let mut source = ScriptedSource::new(
+            [paste("hello "), paste("world")],
+            3,
+            Arc::clone(&rig.stop),
+            Arc::clone(&rig.timeouts),
+        );
+
+        // When the loop runs to its stop.
+        let frames = rig.run(&mut source);
+
+        // Then one coalesced paste crossed the channel, and nothing else.
+        assert_eq!(frames, 0, "an idle loop owes no frame for a paste");
+        let forwarded = [rig.handler.try_recv(), rig.handler.try_recv()];
+        assert!(
+            matches!(
+                &forwarded,
+                [Some(Msg::Input(Event::Paste(text))), None] if text == "hello world"
+            ),
+            "the chunks must arrive as one paste and nothing else: {forwarded:?}"
         );
     }
 
-    /// A ring wakes the loop and sends exactly one frame.
+    /// The poll loop parked on an idle state sends nothing, however many
+    /// times it wakes.
+    ///
+    /// Woken eight times — two seconds at the cap — with no input, no ring
+    /// and no spinner, it must send no frame: the whole point of the
+    /// event-driven loop, and the bound the blocking poll may not regress.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn a_ring_wakes_the_loop_and_sends_one_frame() {
-        // Given a parked loop.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        let state_for_task = state.clone();
-        let stop = Notify::const_new();
-        let _ = jinn_slices::redraw::take_rings(&jinn_slices::redraw::tui_targets(state.id()));
-        let loop_task = tokio::spawn(async move {
-            let targets = [jinn_slices::redraw::Target::State(state_for_task.id())];
-            poll_loop(
-                &sender,
-                &state_for_task,
-                &stop,
-                futures::stream::pending(),
-                &targets,
-            )
-            .await
-        });
-        tokio::time::sleep(jinn_slices::redraw::DRAW_SLOT).await;
+    fn an_idle_poll_loop_sends_no_frames() {
+        // Given a loop over an idle state with an empty ring log.
+        let rig = LoopRig::idle();
+        let mut source =
+            ScriptedSource::new([], 8, Arc::clone(&rig.stop), Arc::clone(&rig.timeouts));
 
-        // When a state write lands — one ring, through the real path.
-        drop(state.write());
+        // When the loop wakes eight times with nothing to wake it.
+        let frames = rig.run(&mut source);
 
-        // Then a frame arrives within a slot, and only one.
-        let arrived = tokio::time::timeout(jinn_slices::redraw::DRAW_SLOT, async {
-            while handler.try_recv().is_none() {
-                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-            }
-        })
-        .await;
-        assert!(arrived.is_ok(), "a ring must wake the loop within a slot");
-        tokio::time::sleep(jinn_slices::redraw::DRAW_SLOT * 2).await;
-        loop_task.abort();
-        assert!(handler.try_recv().is_none(), "one ring must be one frame");
+        // Then no frame was sent, and the channel holds nothing at all.
+        assert_eq!(frames, 0, "an idle poll loop must send nothing");
+        assert!(rig.handler.try_recv().is_none());
     }
 
-    /// `stop` ends the loop at once, with nothing else pending.
+    /// An idle loop blocks for the cap and no longer, so a background write
+    /// is noticed within one.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn stop_ends_the_loop_at_once() {
-        // Given a parked loop.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        let stop = Arc::new(Notify::const_new());
-        let stop_for_task = Arc::clone(&stop);
-        let loop_task = tokio::spawn(async move {
-            let targets = [jinn_slices::redraw::Target::State(state.id())];
-            poll_loop(
-                &sender,
-                &state,
-                &stop_for_task,
-                futures::stream::pending(),
-                &targets,
-            )
-            .await
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    fn an_idle_poll_blocks_for_the_cap() {
+        // Given a loop over an idle state with an empty ring log.
+        let rig = LoopRig::idle();
+        let mut source =
+            ScriptedSource::new([], 3, Arc::clone(&rig.stop), Arc::clone(&rig.timeouts));
 
-        // When stop is rung.
-        stop.notify_waiters();
+        // When the loop wakes three times with nothing to wake it.
+        rig.run(&mut source);
 
-        // Then the loop returns within the stop budget.
-        let joined = tokio::time::timeout(std::time::Duration::from_millis(100), loop_task).await;
-        assert!(joined.is_ok(), "stop must end the loop within 100ms");
+        // Then every poll it asked for was exactly the cap.
+        let asked = ScriptedSource::asked(&rig.timeouts);
+        assert!(
+            !asked.is_empty() && asked.iter().all(|t| *t == IDLE_POLL_CAP),
+            "an idle poll must block for the cap: {asked:?}"
+        );
+    }
+
+    /// A source that marks a ring from inside chosen polls: a write landing
+    /// while the loop is blocked on the terminal, which is the only way a
+    /// background write can arrive.
+    struct RingingSource {
+        /// The scripted source this wraps.
+        inner: ScriptedSource,
+        /// The `State` the ring names.
+        target: jinn_slices::redraw::StateId,
+        /// The poll numbers (1-based) that mark a ring.
+        rings_on: Vec<u32>,
+        /// How many polls have happened so far.
+        polls: u32,
+    }
+
+    impl RingingSource {
+        /// A source that marks one ring inside its first poll.
+        fn once(inner: ScriptedSource, target: jinn_slices::redraw::StateId) -> Self {
+            Self::on_polls(inner, target, &[1])
+        }
+
+        /// A source that marks a ring inside each of `polls` (1-based).
+        fn on_polls(
+            inner: ScriptedSource,
+            target: jinn_slices::redraw::StateId,
+            polls: &[u32],
+        ) -> Self {
+            Self {
+                inner,
+                target,
+                rings_on: polls.to_vec(),
+                polls: 0,
+            }
+        }
+    }
+
+    impl PollSource for RingingSource {
+        fn poll(&mut self, timeout: Duration) -> std::io::Result<bool> {
+            let ready = self.inner.poll(timeout)?;
+            self.polls += 1;
+            if self.rings_on.contains(&self.polls) {
+                jinn_slices::redraw::mark_dirty_from(jinn_slices::redraw::Target::State(
+                    self.target,
+                ));
+            }
+            Ok(ready)
+        }
+
+        fn read(&mut self) -> std::io::Result<Event> {
+            self.inner.read()
+        }
+    }
+
+    /// A ring that lands while the loop is blocked sends exactly one frame
+    /// when the poll next returns — the lag the cap exists to bound.
+    #[rstest::rstest]
+    fn a_ring_landing_while_blocked_sends_one_frame() {
+        // Given an idle loop whose source marks a ring inside its first poll.
+        let rig = LoopRig::idle();
+        let mut source = RingingSource::once(
+            ScriptedSource::new([], 3, Arc::clone(&rig.stop), Arc::clone(&rig.timeouts)),
+            rig.state.id(),
+        );
+
+        // When the loop runs to its stop: the ring lands in poll one, is
+        // read on pass two, and pass three finds it spent.
+        let frames = rig.run(&mut source);
+
+        // Then exactly one frame was sent for the one ring.
+        assert_eq!(frames, 1, "one ring is one frame");
+        assert_eq!(rig.handler.drain_count(), 1, "one Redraw crosses");
     }
 
     /// A spinner on screen drives one frame per slot without any ring.
+    ///
+    /// The schedule is wall-clock, so this source waits out each timeout it
+    /// is asked for, as the real terminal poll does: four slots of real
+    /// time, and the frames that went out across them are counted.
     #[rstest::rstest]
-    #[tokio::test]
-    async fn a_spinner_drives_a_frame_per_slot() {
+    fn a_spinner_drives_a_frame_per_slot() {
         // Given a loop over a state whose session is working.
-        let handler = MsgHandler::new();
-        let sender = handler.sender();
-        let state = State::new(jinn_kernel::AppState::default());
-        state.write().active_session_mut().rewind_for_retry();
-        let stop = Notify::const_new();
-        let loop_task = tokio::spawn(async move {
-            let targets = [jinn_slices::redraw::Target::State(state.id())];
-            poll_loop(&sender, &state, &stop, futures::stream::pending(), &targets).await
-        });
+        let rig = LoopRig::idle();
+        rig.state.write().active_session_mut().rewind_for_retry();
+        let _ = jinn_slices::redraw::take_rings(&rig.targets);
 
-        // When three slots pass.
-        tokio::time::sleep(jinn_slices::redraw::DRAW_SLOT * 3).await;
-        loop_task.abort();
+        // When the loop runs for four real slots.
+        let started = Instant::now();
+        let mut source = SleepingSource {
+            stop_after: 4,
+            stop: Arc::clone(&rig.stop),
+            polls: 0,
+        };
+        let frames = rig.run(&mut source);
+        let elapsed = started.elapsed();
 
-        // Then frames arrived — at least two, and no more than one per
-        // slot plus the first, which goes out at once.
-        let frames = handler.drain_count();
+        // Then at least one frame went out per slot that passed, and no more
+        // than one per pass — the first goes out at once, before any sleep.
+        let slots = (elapsed.as_millis() / jinn_slices::redraw::DRAW_SLOT.as_millis()) as u64;
         assert!(
-            (2..=4).contains(&frames),
-            "a spinner must draw once per slot: {frames} frames in three slots"
+            frames >= slots,
+            "a spinner must draw once per slot: {frames} frames in {elapsed:?}"
+        );
+        assert!(frames <= 5, "a spinner must not outpace the slot: {frames}");
+    }
+
+    /// A source that sleeps out every timeout it is asked for, as the real
+    /// terminal poll does, and stops the loop after `stop_after` polls.
+    struct SleepingSource {
+        /// After this many polls, set the stop flag so the loop ends.
+        stop_after: u32,
+        /// The flag to set when `stop_after` polls have happened.
+        stop: Arc<AtomicBool>,
+        /// How many polls have happened so far.
+        polls: u32,
+    }
+
+    impl PollSource for SleepingSource {
+        fn poll(&mut self, timeout: Duration) -> std::io::Result<bool> {
+            self.polls += 1;
+            if self.polls > self.stop_after {
+                self.stop.store(true, Ordering::Release);
+                return Ok(false);
+            }
+            std::thread::sleep(timeout);
+            Ok(false)
+        }
+
+        fn read(&mut self) -> std::io::Result<Event> {
+            Err(std::io::Error::other("nothing to read"))
+        }
+    }
+
+    /// A write that lands inside a draw slot is held and drawn at the slot's
+    /// end, with no further wake: the poll asks to be woken exactly then.
+    ///
+    /// This is the one case where the blocking poll, not a ring, is what
+    /// makes the frame happen — nothing else will wake the thread — so the
+    /// timeout it asked for is what the test checks.
+    #[rstest::rstest]
+    fn a_write_inside_a_slot_is_held_until_the_slot_ends() {
+        // Given a loop that sends a frame for a first ring, then takes a
+        // second ring at once — inside the frame's slot, as a burst would.
+        let rig = LoopRig::idle();
+        let mut source = RingingSource::on_polls(
+            ScriptedSource::new([], 4, Arc::clone(&rig.stop), Arc::clone(&rig.timeouts)),
+            rig.state.id(),
+            &[1, 2],
+        );
+
+        // When the loop runs: frame on pass two, second ring taken on pass
+        // three inside the slot, debt held.
+        rig.run(&mut source);
+
+        // Then the poll after the held write asked for the slot's end, not
+        // the cap, so the held frame is not a quarter second late.
+        let after_held = ScriptedSource::asked(&rig.timeouts)[2];
+        assert!(
+            after_held <= jinn_slices::redraw::DRAW_SLOT && after_held != Duration::ZERO,
+            "the poll after a held write must wait for the slot, not the cap: {after_held:?}"
+        );
+    }
+
+    /// `stop` ends the loop at the next poll return, so within one cap.
+    #[rstest::rstest]
+    fn stop_ends_the_loop_at_the_next_poll() {
+        // Given a loop over an idle state that is told to stop on its
+        // second poll.
+        let rig = LoopRig::idle();
+        let mut source =
+            ScriptedSource::new([], 2, Arc::clone(&rig.stop), Arc::clone(&rig.timeouts));
+
+        // When the loop runs to its stop.
+        let frames = rig.run(&mut source);
+
+        // Then it returned after exactly two polls, sending nothing.
+        assert_eq!(frames, 0);
+        assert_eq!(
+            ScriptedSource::asked(&rig.timeouts).len(),
+            2,
+            "stop must end the loop at the poll that reads it"
+        );
+    }
+
+    /// The production thread stops within one cap of `stop` being called.
+    ///
+    /// The real loop is inside a blocking terminal poll when `stop` is
+    /// called, and that poll cannot be interrupted; this is the bound the
+    /// cap exists to give. A real terminal is not needed: the thread polls
+    /// a tty that never delivers, which is the worst case.
+    #[rstest::rstest]
+    fn the_event_thread_stops_within_one_cap() {
+        // Given a started event thread with nothing to read.
+        let handler = MsgHandler::new();
+        let state = State::new(jinn_kernel::AppState::default());
+        let mut guard = handler.start_event_thread(state);
+
+        // When stopping it.
+        let started = Instant::now();
+        guard.stop();
+
+        // Then it returned within one cap and a little slack.
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed <= IDLE_POLL_CAP + Duration::from_millis(150),
+            "stop must return within one cap: {elapsed:?}"
+        );
+    }
+
+    /// A poll error is not a hot loop: the loop sleeps before polling again.
+    #[rstest::rstest]
+    fn a_poll_error_costs_a_pause_not_a_spin() {
+        // Given a source whose first poll errors, then stops the loop.
+        struct ErroringSource {
+            polls: u32,
+            stop: Arc<AtomicBool>,
+            slept: Arc<AtomicBool>,
+        }
+        impl PollSource for ErroringSource {
+            fn poll(&mut self, _timeout: Duration) -> std::io::Result<bool> {
+                self.polls += 1;
+                if self.polls >= 2 {
+                    self.stop.store(true, Ordering::Release);
+                    self.slept.store(true, Ordering::Release);
+                }
+                Err(std::io::Error::other("the terminal is gone"))
+            }
+            fn read(&mut self) -> std::io::Result<Event> {
+                Err(std::io::Error::other("nothing to read"))
+            }
+        }
+        let rig = LoopRig::idle();
+        let slept = Arc::new(AtomicBool::new(false));
+        let mut source = ErroringSource {
+            polls: 0,
+            stop: Arc::clone(&rig.stop),
+            slept: Arc::clone(&slept),
+        };
+
+        // When the loop runs over it.
+        let started = Instant::now();
+
+        // Then the two erroring polls took at least one pause between them.
+        rig.run(&mut source);
+        assert!(slept.load(Ordering::Acquire));
+        assert!(
+            started.elapsed() >= Duration::from_millis(50),
+            "a poll error must pause before the next poll"
         );
     }
 

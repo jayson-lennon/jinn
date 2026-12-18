@@ -265,6 +265,116 @@ async fn scroll_still_dismisses_an_armed_cancel_prompt() {
 }
 
 // -----------------------------------------------------------------------------
+// Input from an idle app: a paste or an arrow key lands and redraws
+// -----------------------------------------------------------------------------
+//
+// The bug these guard: a paste or an arrow key into a completely idle app
+// was dropped before it reached the handler, so the screen looked hung. The
+// app here is idle by construction — no session working, no frame owed — and
+// the message goes through the whole production path: `handle_msg`, the
+// keymap over the box's real route rows, the kernel's intent handler, the
+// input buffer.
+
+/// An app focused on the input box, with the box's rows and hook bound into
+/// its keymap the way composition binds them, and nothing owed.
+async fn idle_app_in_the_input_box() -> TuiApp {
+    let services = jinn_kernel::Services::new_fake().await;
+    let routes = services.key_routes.clone();
+    jinn_chat_input::routes::attach_all(&routes);
+    let mut keymap = keymap::init();
+    crate::keymap_gen::bind_route_rows(&routes, &mut keymap);
+
+    let state = jinn_kernel::AppState::default_with_scope_focus();
+    state.frontend.scope_push(jinn_slices::FocusScope::Input);
+    let mut app = TuiApp::test_builder()
+        .services(services)
+        .state(state)
+        .build()
+        .await;
+    app.which_key = WhichKeyInstance::new(keymap, Scope::Input);
+    app
+}
+
+/// The composing text in the app's active input box.
+fn input_text(app: &TuiApp) -> String {
+    app.core
+        .state
+        .read()
+        .active_session()
+        .with_input(|i| i.text().to_owned(), String::new)
+}
+
+/// Where the cursor sits in the composing text, in graphemes.
+fn input_cursor(app: &TuiApp) -> usize {
+    app.core
+        .state
+        .read()
+        .active_session()
+        .with_input(jinn_chat_input_msg::ChatInputBoxState::cursor_pos, || 0)
+}
+
+/// A key event as the terminal reports a press of `key`, unmodified.
+fn key_input(key: crossterm::event::KeyCode) -> Msg {
+    Msg::Input(crossterm::event::Event::Key(
+        crossterm::event::KeyEvent::new(key, crossterm::event::KeyModifiers::NONE),
+    ))
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_paste_into_an_idle_app_lands_in_the_input_box() {
+    // Given an idle app focused on an empty input box.
+    let mut app = idle_app_in_the_input_box().await;
+    assert_eq!(input_text(&app), "");
+
+    // When a bracketed paste arrives.
+    app.handle_msg(Msg::Input(crossterm::event::Event::Paste(
+        "pasted text".to_owned(),
+    )));
+
+    // Then the text is in the box.
+    assert_eq!(input_text(&app), "pasted text");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_arrow_key_into_an_idle_app_moves_the_cursor() {
+    // Given an idle app whose input box holds text, cursor at the end.
+    let mut app = idle_app_in_the_input_box().await;
+    app.core
+        .state
+        .write()
+        .active_session()
+        .update_input(|i| i.replace_all("abc".to_owned()));
+    let before = input_cursor(&app);
+
+    // When the left arrow arrives.
+    app.handle_msg(key_input(crossterm::event::KeyCode::Left));
+
+    // Then the cursor moved left, and the text is unchanged.
+    assert_eq!(input_cursor(&app), before - 1);
+    assert_eq!(input_text(&app), "abc");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn input_into_an_idle_app_owes_a_frame() {
+    // Given an idle app focused on the input box, with no ring pending.
+    let mut app = idle_app_in_the_input_box().await;
+    let targets = jinn_slices::redraw::tui_targets(app.core.state.id());
+    let _ = jinn_slices::redraw::take_rings(&targets);
+
+    // When a bracketed paste arrives.
+    app.handle_msg(Msg::Input(crossterm::event::Event::Paste("x".to_owned())));
+
+    // Then the write it made rang the doorbell, so a frame is owed.
+    assert!(
+        jinn_slices::redraw::take_rings(&targets) > 0,
+        "a paste's write must mark the screen stale"
+    );
+}
+
+// -----------------------------------------------------------------------------
 // Keymap tests for the task-list zoom picker (sidebar `s` binding)
 // -----------------------------------------------------------------------------
 //

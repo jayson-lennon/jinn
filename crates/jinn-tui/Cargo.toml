@@ -27,7 +27,6 @@ crossterm = { workspace = true }
 derive_more = { workspace = true }
 dialoguer = { workspace = true }
 error-stack = { workspace = true }
-futures = { workspace = true }
 kanal = { workspace = true }
 marked-path = { workspace = true }
 parking_lot = { workspace = true }

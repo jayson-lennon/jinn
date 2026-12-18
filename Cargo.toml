@@ -429,7 +429,7 @@ ratatui = { version = "0.30.1", default-features = false, features = [
 # default-features = false drops `chafa-dyn` (a pkg-config + system-libchafa
 # dependency that breaks the `cargo xwin` Windows cross-check) and
 # `image-defaults` (this workspace already controls the `image` feature set).
-crossterm = { version = "0.29", features = ["event-stream"] }
+crossterm = { version = "0.29" }
 ratatui-image = { version = "11", default-features = false, features = [
     "crossterm",
 ] }
