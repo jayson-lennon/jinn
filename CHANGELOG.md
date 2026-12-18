@@ -3,6 +3,7 @@
 ## (development)
 
 - (dev) No longer leak test data into /tmp
+- Replaced Luau with Lua
 
 ## 2026-12-18 v1.46.0
 
