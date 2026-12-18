@@ -11,7 +11,7 @@
 //! crate-private and reachable only through `EventStream`. So each poll
 //! sleeps until the next draw slot when a frame is owed or a spinner turns,
 //! and otherwise no longer than [`IDLE_POLL_CAP`], and on every return asks
-//! the [`DrawSchedule`] whether a frame is owed. An idle jinn wakes four
+//! the [`DrawSchedule`] whether a frame is owed. An idle jinn wakes ten
 //! times a second to read an empty ring log and sends nothing.
 //!
 //! The async `EventStream` was tried and is the reason this is blocking: it
@@ -955,7 +955,7 @@ mod tests {
         rig.run(&mut source);
 
         // Then the poll after the held write asked for the slot's end, not
-        // the cap, so the held frame is not a quarter second late.
+        // the cap, so the held frame is not a whole cap late.
         let after_held = ScriptedSource::asked(&rig.timeouts)[2];
         assert!(
             after_held <= jinn_slices::redraw::DRAW_SLOT && after_held != Duration::ZERO,

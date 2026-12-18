@@ -48,11 +48,12 @@ pub const DRAW_SLOT: Duration = Duration::from_millis(33);
 /// The longest the TUI's poll thread blocks on the terminal when nothing is
 /// owed and nothing animates.
 ///
-/// A blocking poll cannot be woken by a ring, so this is the most an idle
-/// screen can lag behind a background state write. It bounds only the
-/// *check*: a wake that finds nothing owed sends no frame, so an idle jinn
-/// still draws nothing however often it wakes.
-pub const IDLE_POLL_CAP: Duration = Duration::from_millis(250);
+/// A blocking poll cannot be woken by a ring or by `stop`, so this is the
+/// most an idle screen can lag behind a background state write, and the
+/// longest a suspend waits for the poll thread to let go of the terminal.
+/// It bounds only the *check*: a wake that finds nothing owed sends no
+/// frame, so an idle jinn still draws nothing however often it wakes.
+pub const IDLE_POLL_CAP: Duration = Duration::from_millis(100);
 
 /// The doorbell a mark rings: one `Notify` every parked consumer listens on.
 static WAKE: Notify = Notify::const_new();

@@ -1718,5 +1718,5 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slices) The project slice has no add-directory popup. BECAUSE: its only opener bound a scope that no longer exists.
 - (ui) The TUI poll thread reads input by blocking `crossterm::event::poll`, never through `EventStream`. BECAUSE: a dropped `select!` future stranded `EventStream`'s waker, and an idle jinn dropped keys and pastes.
 - (ui) A blocking poll cannot be interrupted, so a redraw ring is noticed at the poll's next timeout. BECAUSE: crossterm's `Waker` is crate-private, reachable only through `EventStream`.
-- (ui) An idle poll wakes no more than four times a second and sends nothing when it finds no ring. BECAUSE: a background write must repaint within a quarter second without costing idle frames.
+- (ui) An idle poll wakes no more than ten times a second and sends nothing when it finds no ring. BECAUSE: a suspend waits on the poll, and a quarter second was a visible delay.
 - (ui) `EventThreadGuard::stop` is noticed at the poll's next timeout, bounded by the idle poll cap. BECAUSE: a blocking poll has no bell to hear.
