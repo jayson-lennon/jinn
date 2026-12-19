@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-18 v1.47.0
+
 - (dev) No longer leak test data into /tmp
 - Replaced Luau with Lua
 - Add "copy message" option to message kebab menus in webui
