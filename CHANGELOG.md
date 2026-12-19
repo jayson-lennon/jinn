@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-18 v1.47.1
+
 - Remove `settle_time_ms` from `interactive_term` tool.
 - Add `wait_secs` to `interactive_term` tool.
 
