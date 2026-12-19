@@ -7,7 +7,9 @@
 //!   - `spawn` needs a `command`, and a missing one is rejected,
 //!   - an unknown `action` fails before the coordinator is asked anything,
 //!   - `max_duration_secs` is refused for every action before any PTY write,
-//!   - the working directory, settle cap, and spawn size reach the handle.
+//!   - `wait_secs` holds the call, ends early on exit or takeover, and never
+//!     applies to `kill`,
+//!   - the tool's schema and guidance describe the wait and nothing else.
 //!
 //! Paths that need the real coordinator are covered by the actor tests in
 //! `jinn-term::interactive_term_actor` (spawn, respawn-kill, realtime
@@ -343,17 +345,29 @@ fn schema_requires_action_and_enumerates_the_four_values() {
 }
 
 #[rstest::rstest]
-fn schema_offers_settle_time_ms_and_omits_max_duration_secs() {
+fn schema_offers_wait_secs_as_a_number() {
+    // Given the interactive_term definition.
+    let def = crate::interactive_term::definition();
+
+    // When reading the `wait_secs` property.
+    let props = schema_properties(&def);
+    let prop = props.get("wait_secs").expect("wait_secs offered");
+
+    // Then it is a number.
+    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
+}
+
+#[rstest::rstest]
+fn schema_offers_neither_max_duration_secs_nor_settle_time_ms() {
     // Given the interactive_term definition.
     let def = crate::interactive_term::definition();
 
     // When reading its schema properties.
     let props = schema_properties(&def);
 
-    // Then settle_time_ms is offered as a number and max_duration_secs is not.
-    let prop = props.get("settle_time_ms").expect("settle_time_ms offered");
-    assert_eq!(prop.get("type").and_then(|t| t.as_str()), Some("number"));
+    // Then neither time parameter the tool used to carry is offered.
     assert!(props.get("max_duration_secs").is_none());
+    assert!(props.get("settle_time_ms").is_none());
 }
 
 #[rstest::rstest]
@@ -376,14 +390,63 @@ fn schema_offers_no_session_id() {
 type SendInput = (Option<String>, Vec<String>, bool);
 
 /// A stub [`jinn_term_msg::TermHandle`] recording the asks it receives.
+///
+/// Two knobs let tests shape a call's timing: `liveness_script` is the
+/// answers the liveness ask returns in order (the last one repeats), and
+/// `screen_delay` is how long a spawn or send ask takes before replying.
 #[derive(Debug, Clone, Default)]
 struct FakeTermHandle {
     spawns: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    /// The settle cap each spawn was asked with, in ask order.
-    spawn_max_waits: std::sync::Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
     /// The `(text, keys, enter)` each send received, in ask order.
     sends: std::sync::Arc<std::sync::Mutex<Vec<SendInput>>>,
     kills: std::sync::Arc<std::sync::Mutex<Vec<SessionId>>>,
+    liveness_asks: std::sync::Arc<std::sync::Mutex<Vec<SessionId>>>,
+    liveness_script: std::sync::Arc<std::sync::Mutex<Vec<jinn_term_msg::TermLivenessOutcome>>>,
+    screen_delay: std::time::Duration,
+    /// The exit every screen-carrying reply reports, when a test wants one.
+    exited: Option<jinn_term_msg::TermExitInfo>,
+    /// Whether every spawn is refused, as a missing binary would be.
+    fail_spawn: bool,
+}
+
+impl FakeTermHandle {
+    /// A handle that keeps every terminal running.
+    fn running() -> Self {
+        Self::default()
+    }
+
+    /// A handle that answers each liveness ask from `script` in order.
+    fn liveness_script(
+        script: impl IntoIterator<Item = jinn_term_msg::TermLivenessOutcome>,
+    ) -> Self {
+        Self {
+            liveness_script: std::sync::Arc::new(std::sync::Mutex::new(
+                script.into_iter().collect(),
+            )),
+            ..Self::default()
+        }
+    }
+
+    async fn settle_screen(&self) {
+        tokio::time::sleep(self.screen_delay).await;
+    }
+
+    fn screen(&self) -> jinn_term_msg::TermScreen {
+        jinn_term_msg::TermScreen {
+            screen: "fake screen".to_owned(),
+            exited: self.exited.clone(),
+        }
+    }
+
+    /// The next scripted liveness answer, or `Running` with no script.
+    fn next_liveness(&self) -> jinn_term_msg::TermLivenessOutcome {
+        let mut script = self.liveness_script.lock().unwrap();
+        if script.len() > 1 {
+            script.remove(0)
+        } else {
+            script.first().copied().unwrap_or_default()
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -394,15 +457,16 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
         command: String,
         _cwd: MarkedPathBuf<Absolute>,
         _size: (u16, u16),
-        max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SpawnTermOutcome, jinn_term_msg::TermAskError> {
-        self.spawns.lock().unwrap().push(command);
-        self.spawn_max_waits.lock().unwrap().push(max_wait);
+        self.spawns.lock().unwrap().push(command.clone());
+        self.settle_screen().await;
+        if self.fail_spawn {
+            return Ok(jinn_term_msg::SpawnTermOutcome::Failed(format!(
+                "No such file or directory (os error 2): `{command}`"
+            )));
+        }
         Ok(jinn_term_msg::SpawnTermOutcome::Started {
-            screen: jinn_term_msg::TermScreen {
-                screen: "fake screen".to_owned(),
-                exited: None,
-            },
+            screen: self.screen(),
             killed_previous: None,
         })
     }
@@ -413,10 +477,10 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
         text: Option<String>,
         keys: Vec<String>,
         enter: bool,
-        _max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SendTermOutcome, jinn_term_msg::TermAskError> {
         self.sends.lock().unwrap().push((text, keys, enter));
-        Ok(jinn_term_msg::SendTermOutcome::UserHasControl)
+        self.settle_screen().await;
+        Ok(jinn_term_msg::SendTermOutcome::Sent(self.screen()))
     }
 
     async fn kill_term(
@@ -432,6 +496,14 @@ impl jinn_term_msg::TermHandle for FakeTermHandle {
                 signal: None,
             },
         })
+    }
+
+    async fn term_liveness(
+        &self,
+        chat_session_id: SessionId,
+    ) -> Result<jinn_term_msg::TermLivenessOutcome, jinn_term_msg::TermAskError> {
+        self.liveness_asks.lock().unwrap().push(chat_session_id);
+        Ok(self.next_liveness())
     }
 
     fn name(&self) -> &'static str {
@@ -623,7 +695,7 @@ async fn refusal_message_is_the_approved_text() {
     // Then the notice is the approved wording, verbatim.
     assert_eq!(
         result.content,
-        "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. If you want to wait for the interactive session, use a bash sleep in your next tool call"
+        "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. To let the program run before reading its screen, pass wait_secs."
     );
 }
 
@@ -692,70 +764,402 @@ async fn has_max_duration_secs_ignores_malformed_json() {
 }
 
 // ---------------------------------------------------------------------------
-// `settle_time_ms` — the per-call settle cap, the only time parameter.
+// `wait_secs` — how long a call lets the program run first.
 // ---------------------------------------------------------------------------
 
 #[rstest::rstest]
-#[case(r#"{"settle_time_ms": 1200}"#, Some(1200))]
-#[case(r#"{"settle_time_ms": 0}"#, None)]
+#[case(r#"{"wait_secs": 120}"#, Some(120))]
+#[case(r#"{"wait_secs": 0}"#, None)]
 #[case(r#"{"command": "vim"}"#, None)]
 #[case(r#"{"max_duration_secs": 30}"#, None)]
 #[case(r#"{"timeout": 30}"#, None)]
-#[case(r#"{"settle_time_ms": 12.5}"#, None)]
+#[case(r#"{"wait_secs": 12.5}"#, None)]
 #[case("not json", None)]
-fn settle_time_ms_reads_only_a_positive_whole_number(
-    #[case] raw: &str,
-    #[case] expected: Option<u64>,
-) {
+fn wait_secs_reads_only_a_positive_whole_number(#[case] raw: &str, #[case] expected: Option<u64>) {
     // Given tool-call arguments in each shape.
-    // When reading the settle cap.
-    let got = super::interactive_term::parse::settle_time_ms(raw);
+    // When reading the wait.
+    let got =
+        super::interactive_term::parse::wait_secs(raw).map(super::interactive_term::WaitSecs::secs);
 
-    // Then only a positive whole number under settle_time_ms is a cap.
+    // Then only a positive whole number under wait_secs is a wait.
     assert_eq!(got, expected, "arguments: {raw}");
 }
 
+/// A tool context carrying `handle`, rooted at `dir`.
+fn ctx_with_handle(
+    dir: &jinn_testutil::JinnTempDir,
+    handle: FakeTermHandle,
+) -> (ToolContext, SessionId) {
+    let session = SessionId::new();
+    let mut ctx = ctx_with(Some(session.clone()), &dir.path, &dir.path);
+    ctx.interactive_term = Some(std::sync::Arc::new(handle));
+    (ctx, session)
+}
+
+/// How long executing `call` took.
+async fn timed_execute(
+    call: ToolCall,
+    ctx: ToolContext,
+) -> (jinn_core_types::tool_types::ToolResult, std::time::Duration) {
+    let started = std::time::Instant::now();
+    let result = execute(call, ctx).await;
+    (result, started.elapsed())
+}
+
 #[rstest::rstest]
+#[case("spawn")]
+#[case("send")]
+#[case("snapshot")]
 #[tokio::test]
-async fn settle_time_ms_value_reaches_the_handle_as_max_wait() {
-    // Given a spawn call asking for a 1200 ms settle.
+async fn wait_secs_holds_the_call_for_the_stated_time(#[case] action: &str) {
+    // Given a running terminal and a call asking to wait 1 second.
+    // wall-clock-under-test: the hold is the subject, so the call's
+    // duration is the observable.
     let dir = jinn_testutil::tempdir();
-    let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
+    let (ctx, _session) = ctx_with_handle(&dir, FakeTermHandle::running());
     let call = action_call(
-        "spawn",
-        &serde_json::json!({ "command": "htop", "settle_time_ms": 1200 }),
+        action,
+        &serde_json::json!({ "command": "htop", "wait_secs": 1 }),
     );
 
-    // When the spawn action executes against a recording handle.
-    let fake = FakeTermHandle::default();
-    let mut ctx = ctx;
-    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
-    let _ = execute(call, ctx).await;
+    // When the call runs.
+    let (result, elapsed) = timed_execute(call, ctx).await;
 
-    // Then the handle was asked with that cap.
-    assert_eq!(
-        fake.spawn_max_waits.lock().unwrap().as_slice(),
-        [std::time::Duration::from_millis(1200)]
+    // Then it returned a screen no earlier than the stated time.
+    assert!(result.success, "{}", result.content);
+    assert!(
+        elapsed >= std::time::Duration::from_secs(1),
+        "{action} with wait_secs 1 returned after {elapsed:?}"
     );
 }
 
 #[rstest::rstest]
 #[tokio::test]
-async fn settle_time_ms_default_comes_from_config() {
-    // Given a context whose config sets a non-default [term] settle cap and a
-    // call with no settle_time_ms.
+async fn wait_secs_returns_the_settled_screen() {
+    // Given a running terminal whose screen ask takes a moment, and a
+    // snapshot asking to wait.
     let dir = jinn_testutil::tempdir();
-    let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    ctx.config = jinn_config::testutil::config_layer("[term]\nsettle_max_wait_ms = 7000\n");
-    let fake = FakeTermHandle::default();
-    ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
+    let mut fake = FakeTermHandle::running();
+    fake.screen_delay = std::time::Duration::from_millis(120);
+    let (ctx, _session) = ctx_with_handle(&dir, fake);
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 1 }));
 
-    // When the spawn action executes.
-    let _ = execute(spawn_call("htop"), ctx).await;
+    // When the snapshot runs.
+    let (result, _elapsed) = timed_execute(call, ctx).await;
 
-    // Then the handle was asked with the configured default.
+    // Then the result is the screen the settle produced.
+    assert!(result.content.contains("fake screen"), "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn wait_ends_early_when_the_program_exits() {
+    // Given a terminal that reports itself exited on the first liveness
+    // check, and a snapshot asking to wait 30 seconds.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::liveness_script([jinn_term_msg::TermLivenessOutcome::Exited]);
+    let (ctx, _session) = ctx_with_handle(&dir, fake);
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 30 }));
+
+    // When the snapshot runs.
+    // wall-clock-under-test: the early return is the subject.
+    let (result, elapsed) = timed_execute(call, ctx).await;
+
+    // Then it returned well before the stated time.
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "an exited program must end the wait early, returned after {elapsed:?}"
+    );
+    assert!(result.success, "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn wait_ends_early_when_the_user_takes_control() {
+    // Given a terminal that reports the user holding control on the first
+    // liveness check, and a snapshot asking to wait 30 seconds.
+    let dir = jinn_testutil::tempdir();
+    let fake =
+        FakeTermHandle::liveness_script([jinn_term_msg::TermLivenessOutcome::UserHasControl]);
+    let (ctx, _session) = ctx_with_handle(&dir, fake);
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 30 }));
+
+    // When the snapshot runs.
+    // wall-clock-under-test: the early return is the subject.
+    let (result, elapsed) = timed_execute(call, ctx).await;
+
+    // Then it returned well before the stated time.
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "a takeover must end the wait early, returned after {elapsed:?}"
+    );
+    // And it still returned a screen.
+    assert!(result.success, "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_exited_programs_wait_result_carries_the_exit_summary() {
+    // Given a terminal that reports itself exited, whose screen replies
+    // carry an exit code, and a snapshot asking to wait.
+    let dir = jinn_testutil::tempdir();
+    let mut fake = FakeTermHandle::liveness_script([jinn_term_msg::TermLivenessOutcome::Exited]);
+    fake.exited = Some(jinn_term_msg::TermExitInfo {
+        code: 3,
+        signal: None,
+    });
+    let (ctx, _session) = ctx_with_handle(&dir, fake);
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 30 }));
+
+    // When the snapshot runs.
+    let (result, _elapsed) = timed_execute(call, ctx).await;
+
+    // Then the result names the exit code.
+    assert!(
+        result.content.contains("exited with code 3"),
+        "{}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn kill_ignores_wait_secs() {
+    // Given a kill call that also carries a wait.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::running();
+    let (ctx, _session) = ctx_with_handle(&dir, fake.clone());
+    let call = action_call("kill", &serde_json::json!({ "wait_secs": 30 }));
+
+    // When the kill runs.
+    // wall-clock-under-test: the kill must not wait at all.
+    let (result, elapsed) = timed_execute(call, ctx).await;
+
+    // Then it returned at once, and the kill succeeded.
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "kill must not wait, returned after {elapsed:?}"
+    );
+    assert!(result.success, "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_call_without_wait_secs_takes_the_screen_at_once() {
+    // Given a running terminal and a snapshot with no wait.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::running();
+    let (ctx, _session) = ctx_with_handle(&dir, fake.clone());
+    let call = bare_call("snapshot");
+
+    // When the snapshot runs.
+    // wall-clock-under-test: the absence of a hold is the subject.
+    let (result, elapsed) = timed_execute(call, ctx).await;
+
+    // Then it returned at once and never polled the terminal's liveness.
+    assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
+    assert!(fake.liveness_asks.lock().unwrap().is_empty());
+    assert!(result.success, "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn settle_time_ms_no_longer_lengthens_a_call() {
+    // Given a running terminal and a snapshot carrying the removed
+    // `settle_time_ms` name.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::running();
+    let (ctx, _session) = ctx_with_handle(&dir, fake);
+    let call = action_call("snapshot", &serde_json::json!({ "settle_time_ms": 60000 }));
+
+    // When the snapshot runs.
+    // wall-clock-under-test: the old name must not act as a wait.
+    let (result, elapsed) = timed_execute(call, ctx).await;
+
+    // Then it returned at once, as a call with no wait does.
+    assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
+    assert!(result.success, "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_screen_is_not_asked_for_until_the_wait_ends() {
+    // Given a terminal that keeps reporting itself running, and a snapshot
+    // asking to wait.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::running();
+    let (ctx, _session) = ctx_with_handle(&dir, fake.clone());
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 1 }));
+
+    // When the snapshot has been running for a fraction of the wait.
+    let running = tokio::spawn(execute(call, ctx));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let sends_mid_wait = fake.sends.lock().unwrap().len();
+    let _ = running.await;
+
+    // Then no screen had been asked for yet: the wait runs before the ask,
+    // so nothing is holding the terminal actor while the call waits.
     assert_eq!(
-        fake.spawn_max_waits.lock().unwrap().as_slice(),
-        [std::time::Duration::from_millis(7000)]
+        sends_mid_wait, 0,
+        "the screen ask must not be sent until the wait ends"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn spawn_starts_the_program_before_the_wait_runs() {
+    // Given a terminal that keeps reporting itself running, and a spawn
+    // asking to wait.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::running();
+    let (ctx, _session) = ctx_with_handle(&dir, fake.clone());
+    let call = action_call(
+        "spawn",
+        &serde_json::json!({ "command": "htop", "wait_secs": 1 }),
+    );
+
+    // When the spawn has been running for a fraction of the wait.
+    let running = tokio::spawn(execute(call, ctx));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let spawns_mid_wait = fake.spawns.lock().unwrap().len();
+    let sends_mid_wait = fake.sends.lock().unwrap().len();
+    let result = running.await.expect("spawn joins");
+
+    // Then the program was already started, so the wait is time it has
+    // been running; and no screen was asked for until the wait ended.
+    assert_eq!(spawns_mid_wait, 1, "spawn must start before waiting");
+    assert_eq!(sends_mid_wait, 0, "the screen must wait for the wait");
+    assert!(result.success, "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_spawn_that_fails_to_start_is_reported_without_waiting() {
+    // Given a terminal that keeps reporting itself running, and a spawn of
+    // a command the coordinator refuses.
+    let dir = jinn_testutil::tempdir();
+    let mut fake = FakeTermHandle::running();
+    fake.fail_spawn = true;
+    let (ctx, _session) = ctx_with_handle(&dir, fake);
+    let call = action_call(
+        "spawn",
+        &serde_json::json!({ "command": "no-such-binary", "wait_secs": 30 }),
+    );
+
+    // When the spawn runs.
+    // wall-clock-under-test: the early failure is the subject.
+    let (result, elapsed) = timed_execute(call, ctx).await;
+
+    // Then the failure is reported at once, naming the command.
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "a failed start must not sit through the wait, returned after {elapsed:?}"
+    );
+    assert!(!result.success);
+    assert!(
+        result.content.contains("no-such-binary"),
+        "{}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_wait_polls_the_terminals_liveness() {
+    // Given a terminal that keeps reporting itself running, and a snapshot
+    // asking to wait.
+    let dir = jinn_testutil::tempdir();
+    let fake = FakeTermHandle::running();
+    let (ctx, _session) = ctx_with_handle(&dir, fake.clone());
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 1 }));
+
+    // When the snapshot runs.
+    let _ = execute(call, ctx).await;
+
+    // Then the terminal's liveness was polled more than once during it.
+    let polls = fake.liveness_asks.lock().unwrap().len();
+    assert!(polls >= 2, "expected repeated liveness polls, got {polls}");
+}
+
+// ---------------------------------------------------------------------------
+// The tool's text describes the wait and names no other way to wait.
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+fn guidance_names_wait_secs_as_the_way_to_let_a_program_run() {
+    // Given the tool's guidelines.
+    // When reading them.
+    let guidelines = crate::interactive_term::definition()
+        .prompt_guidelines
+        .join("\n");
+
+    // Then the wait is named as the way to let a program run.
+    assert!(guidelines.contains("pass `wait_secs`"), "{guidelines}");
+}
+
+#[rstest::rstest]
+fn no_tool_text_tells_the_agent_to_sleep_in_bash() {
+    // Given every string the tool shows the model: its description,
+    // guidelines, parameter descriptions, and the notices it can return.
+    let def = crate::interactive_term::definition();
+    let texts = [
+        def.description.clone(),
+        def.prompt_guidelines.join("\n"),
+        def.parameters.to_string(),
+        super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE.to_owned(),
+        super::interactive_term::usage_footer(),
+    ];
+
+    // When reading them for the old advice.
+    // Then none sends the agent to `bash` to wait: no "bash sleep", and the
+    // only mention of sleeping in bash is the sentence that replaces it.
+    for text in &texts {
+        assert!(!text.contains("bash sleep"), "{text}");
+        assert!(!text.contains("sleep in `bash`"), "{text}");
+    }
+}
+
+#[rstest::rstest]
+fn no_tool_text_names_settle_time_ms() {
+    // Given every string the tool shows the model.
+    let def = crate::interactive_term::definition();
+    let texts = [
+        def.description.clone(),
+        def.prompt_guidelines.join("\n"),
+        def.parameters.to_string(),
+        super::interactive_term::parse::MAX_DURATION_NOT_APPLICABLE.to_owned(),
+        super::interactive_term::usage_footer(),
+    ];
+
+    // When reading them for the removed parameter.
+    // Then none names it.
+    for text in &texts {
+        assert!(!text.contains("settle_time_ms"), "{text}");
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn wait_publishes_heartbeats_to_the_recording_bus() {
+    // Given a recording bus, a stream context, and a snapshot asking to
+    // wait long enough for several heartbeat ticks.
+    let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
+    let dir = jinn_testutil::tempdir();
+    let (mut ctx, session) = ctx_with_handle(&dir, FakeTermHandle::running());
+    ctx.bus = Some(bus);
+    ctx.session_id = Some(session);
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 3 }));
+
+    // When the snapshot runs.
+    // wall-clock-under-test: the heartbeat cadence over the wait is the
+    // subject.
+    let _ = execute(call, ctx).await;
+
+    // Then the watchdog saw the call as live throughout the wait.
+    let beats = audit.of_type::<jinn_tools_msg::ToolExecutionOutput>();
+    assert!(
+        beats.len() >= 2,
+        "expected heartbeats during a 3s wait, got {}",
+        beats.len()
     );
 }

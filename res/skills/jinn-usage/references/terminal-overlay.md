@@ -61,6 +61,9 @@ arrives with your question.
 
 - **Long-running programs.** Start a dev server or watch process through the
   agent; it stays alive across turns. Glance with `<M-t>` any time.
+- **Waiting on a program.** The agent passes `wait_secs` to let it run before
+  reading the screen again, so one call starts a job and comes back to it. The
+  wait ends early if the program exits or you take control.
 - **Interactive auth / TUI apps.** Let the agent launch it. Take control to
   type passwords or drive vim, hand back when done.
 - **Screen as context.** Press `I` to inject the current screen, or ask the

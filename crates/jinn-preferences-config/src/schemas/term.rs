@@ -20,7 +20,7 @@ pub const DEFAULT_CONTROL_TOGGLE_KEY: &str = "<c-g>";
 /// The default quiet window (ms of silence before a send call returns).
 pub const DEFAULT_SETTLE_QUIET_MS: u64 = 400;
 
-/// The default hard cap (ms bounding any single settle wait).
+/// The default cap (ms bounding any single settle wait).
 pub const DEFAULT_SETTLE_MAX_WAIT_MS: u64 = 3000;
 
 fn default_control_toggle_key() -> String {
@@ -53,9 +53,9 @@ pub struct InteractiveTermPrefs {
     /// Milliseconds of output silence before a blocking call returns.
     #[serde(default = "default_settle_quiet_ms")]
     pub settle_quiet_ms: u64,
-    /// Default cap (ms) on a single settle wait, for programs that never stop
-    /// repainting (htop, btop). Applied when a tool call supplies no
-    /// `settle_time_ms`; a call's own value is honored with no ceiling.
+    /// Cap (ms) on a single settle wait, for programs that never stop
+    /// repainting (htop, btop). Bounds every tool call; a call that wants the
+    /// program to run longer passes `wait_secs` instead.
     #[serde(default = "default_settle_max_wait_ms")]
     pub settle_max_wait_ms: u64,
 }

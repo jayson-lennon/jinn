@@ -765,11 +765,10 @@ control_toggle_key = "<c-g>"
 # > this long before a terminal screenshot is sent back to the agent.
 settle_quiet_ms = 400
 
-# > After an agent sends a keystroke, the default maximum amount of time to
-# > wait until sending a terminal screenshot back to the agent. This covers
-# > cases with stuff like `htop` that may update more frequently than the
-# > settle_quiet_ms. A tool call that passes `settle_time_ms` uses its own
-# > value instead, with no ceiling.
+# > The maximum amount of time to wait before sending a terminal screenshot
+# > back to the agent. This covers cases with stuff like `htop` that may
+# > update more frequently than the settle_quiet_ms. It bounds every tool
+# > call; letting a program run longer is the call's `wait_secs`.
 settle_max_wait_ms = 3000
 
 # ###########################################################################

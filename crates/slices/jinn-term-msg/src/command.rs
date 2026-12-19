@@ -46,8 +46,6 @@ pub struct SpawnTerm {
     pub cwd: MarkedPathBuf<Absolute>,
     /// Requested pty size (rows, cols).
     pub size: (u16, u16),
-    /// How long to wait for output to settle before replying.
-    pub max_wait: std::time::Duration,
 }
 
 /// Outcome of a [`SpawnTerm`] request.
@@ -86,8 +84,6 @@ pub struct SendTermInput {
     pub keys: Vec<String>,
     /// Whether to press enter after text/keys.
     pub enter: bool,
-    /// How long to wait for output to settle before replying.
-    pub max_wait: std::time::Duration,
 }
 
 /// Outcome of a [`SendTermInput`] request.
@@ -127,6 +123,29 @@ pub enum KillTermOutcome {
     },
     /// The session id is unknown.
     UnknownSession,
+}
+
+/// Ask whether a chat session's terminal is still running.
+///
+/// Answered from the coordinator's own map, with no settle wait, so it is
+/// cheap to poll while a caller lets a program run on its own.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Ask whether a chat session's terminal is still running.")]
+pub struct TermLiveness {
+    /// The chat session whose terminal is asked about.
+    pub chat_session_id: SessionId,
+}
+
+/// Outcome of a [`TermLiveness`] ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TermLivenessOutcome {
+    /// The program is running and the agent may still send it input.
+    #[default]
+    Running,
+    /// The program is running, but the user holds control of the terminal.
+    UserHasControl,
+    /// The program exited, or this session never had a terminal.
+    Exited,
 }
 
 impl BusMessage for SendTermKey {}
@@ -230,6 +249,39 @@ impl trouper::envelope::PayloadValue for SendTermOutcome {
 impl BusMessage for KillTerm {}
 
 impl BusMessage for KillTermOutcome {}
+
+impl BusMessage for TermLiveness {}
+
+impl BusMessage for TermLivenessOutcome {}
+
+impl trouper::schema::Schema for TermLivenessOutcome {
+    fn schema_def() -> trouper::schema::SchemaDef {
+        trouper::schema::SchemaDef {
+            name: "TermLivenessOutcome".to_owned(),
+            kind: trouper::schema::SchemaKind::Event,
+            fields: vec![],
+            description: Some("Reply payload for the liveness ask.".to_owned()),
+        }
+    }
+}
+
+impl trouper::envelope::PayloadValue for TermLivenessOutcome {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn field(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn to_json_bytes(&self) -> Arc<[u8]> {
+        trouper::envelope::payload_value_json_bytes(self)
+    }
+
+    fn clone_value(&self) -> Box<dyn trouper::envelope::PayloadValue> {
+        Box::new(*self)
+    }
+}
 
 impl trouper::schema::Schema for KillTermOutcome {
     fn schema_def() -> trouper::schema::SchemaDef {
