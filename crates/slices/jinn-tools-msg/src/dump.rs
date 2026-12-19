@@ -19,6 +19,16 @@
 //! `full_content` (what clipboard yank, audit popups, and storage already
 //! read), and the metadata records the fact via
 //! [`TruncatedBy::DumpedToDisk`](jinn_core_types::tool_types::TruncatedBy::DumpedToDisk).
+//!
+//! Two tools produce a dump themselves instead of handing a finished result
+//! to [`apply_dump`], because their in-context result is lossy by
+//! construction and a dump of it would lose the output the dump exists to
+//! keep: `bash` discards the head of a long output to bound memory, and
+//! `session_fetch` elides each entry before rendering. Such a tool writes
+//! every byte itself while it runs and then builds its stub with
+//! [`stub_result`], so the model reads the file's real size. The dispatcher
+//! skips [`apply_dump`] for a tool that owns its dump — a second pass would
+//! overwrite the complete file with the truncated window.
 
 use std::path::Path;
 
@@ -127,6 +137,11 @@ pub fn classify_dump_argument(arguments: &str) -> DumpDecision {
 /// An ineligible or failed dump leaves the result untouched and returns
 /// [`DumpApplied::NotApplied`] — a disk error must never surface as a tool
 /// error to the model.
+///
+/// Only for a tool whose finished result *is* its whole output. A tool that
+/// owns its dump (`bash`, `session_fetch`) writes the file itself while it
+/// runs and stamps its own stub with [`stub_result`]; running this on its
+/// result would overwrite the complete file with the truncated window.
 pub fn apply_dump(
     result: &mut ToolResult,
     dump_path: &str,
@@ -161,15 +176,15 @@ pub fn apply_dump(
     }
 
     let preview = head_preview(&original, preview_bytes);
-    result.content = stub_content(target.as_path(), original.len(), &preview);
     result.full_content = Some(original.clone());
-    result.truncation = Some(TruncationMeta {
-        truncated_by: TruncatedBy::DumpedToDisk,
-        total_lines: original.split('\n').count(),
-        total_bytes: original.len(),
-        output_lines: result.content.split('\n').count(),
-        output_bytes: result.content.len(),
-    });
+    stub_result(
+        result,
+        target.as_path(),
+        original.len(),
+        original.split('\n').count(),
+        &preview,
+        PreviewSide::Head,
+    );
     tracing::debug!(
         path = %target.as_path().display(),
         bytes = original.len(),
@@ -181,12 +196,11 @@ pub fn apply_dump(
 /// Resolve the dump path the way every tool path resolves: absolute as-is,
 /// relative joined onto `cwd`. Purely lexical — no canonicalization.
 ///
-/// # Errors
-///
-/// A path that resolves non-absolute (only possible for a malformed absolute
-/// form on Windows) returns [`DumpApplied::NotApplied`] — the dump degrades
-/// to a no-op rather than guessing at a path spelling.
-fn resolve_dump_path(dump_path: &str, cwd: &Path) -> Option<MarkedPathBuf<Absolute>> {
+/// Returns `None` for a path that resolves non-absolute (only possible for a
+/// malformed absolute form on Windows): the dump degrades to a no-op rather
+/// than guessing at a path spelling.
+#[must_use]
+pub fn resolve_dump_path(dump_path: &str, cwd: &Path) -> Option<MarkedPathBuf<Absolute>> {
     let path = Path::new(dump_path);
     if path.is_absolute() {
         MarkedPathBuf::<Absolute>::new(path).ok()
@@ -224,11 +238,225 @@ fn write_original(target: &MarkedPathBuf<Absolute>, original: &str) -> DumpAppli
     DumpApplied::Dumped
 }
 
+/// A dump file a tool writes itself while it runs.
+///
+/// Created by [`DumpFile::create`] with its parent directories made first.
+/// Nothing is written to `result` until [`DumpFile::commit`] builds the
+/// stub, and any failure — or a dropped, uncommitted file — leaves the
+/// model with the tool's ordinary result and removes the file: a tool that
+/// owned a dump must never publish half a file under a stub claiming a
+/// whole one.
+#[derive(Debug)]
+pub struct DumpFile {
+    target: MarkedPathBuf<Absolute>,
+    file: Option<std::fs::File>,
+    bytes: usize,
+    lines: usize,
+    /// Set once any write or count failed, so `commit` can refuse.
+    failed: bool,
+}
+
+impl DumpFile {
+    /// Open `dump_path` (resolved against `cwd`) for writing, creating
+    /// missing parent directories.
+    ///
+    /// Returns `None` when the path cannot be resolved, a parent cannot be
+    /// created, or the file cannot be written — the tool then runs exactly
+    /// as if no dump was requested, and the reason is logged.
+    #[must_use]
+    pub fn create(dump_path: &str, cwd: &Path) -> Option<Self> {
+        let target = resolve_dump_path(dump_path, cwd)?;
+        let path = target.as_path();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            tracing::warn!(
+                %error,
+                parent = %parent.display(),
+                "dump_to_path: could not create parent directory; result left in context"
+            );
+            return None;
+        }
+        let file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    path = %path.display(),
+                    "dump_to_path: could not open dump file; result left in context"
+                );
+                return None;
+            }
+        };
+        Some(Self {
+            target,
+            file: Some(file),
+            bytes: 0,
+            lines: 0,
+            failed: false,
+        })
+    }
+
+    /// Append one piece of the output, counting bytes and newlines.
+    ///
+    /// A failed write is recorded and logged once; the tool keeps running
+    /// and its in-context result is unaffected.
+    pub fn write(&mut self, chunk: &[u8]) {
+        if self.failed {
+            return;
+        }
+        let Some(file) = self.file.as_mut() else {
+            return;
+        };
+        if let Err(error) = std::io::Write::write_all(file, chunk) {
+            tracing::warn!(
+                %error,
+                path = %self.target.as_path().display(),
+                "dump_to_path: could not write dump file; result left in context"
+            );
+            self.failed = true;
+            return;
+        }
+        self.bytes += chunk.len();
+        self.lines += newline_count(chunk);
+    }
+
+    /// Replace `result` with the pointer stub for the file written.
+    ///
+    /// `preview` is drawn from the tool's own in-context text, so the stub
+    /// shows the same end of the output the tool already shows. Returns
+    /// [`DumpApplied::Dumped`] once the stub is in place, or
+    /// [`DumpApplied::NotApplied`] — with the result untouched and the file
+    /// removed — when a write failed or nothing was written.
+    pub fn commit(
+        mut self,
+        result: &mut ToolResult,
+        preview: &str,
+        preview_bytes: usize,
+        side: PreviewSide,
+    ) -> DumpApplied {
+        // Flush before the stub quotes the file's size: buffered pages not
+        // yet on disk still count, and the figure must be the file's.
+        if let Some(file) = self.file.as_mut()
+            && let Err(error) = std::io::Write::flush(file)
+            && !self.failed
+        {
+            tracing::warn!(
+                %error,
+                path = %self.target.as_path().display(),
+                "dump_to_path: could not flush dump file; result left in context"
+            );
+            self.failed = true;
+        }
+        if self.failed || self.bytes == 0 {
+            self.discard();
+            return DumpApplied::NotApplied;
+        }
+        let preview = match side {
+            PreviewSide::Head => head_preview(preview, preview_bytes),
+            PreviewSide::Tail => tail_preview(preview, preview_bytes),
+        };
+        // Committed: the file is complete, so `Drop` must leave it alone.
+        self.file = None;
+        stub_result(
+            result,
+            self.target.as_path(),
+            self.bytes,
+            self.lines,
+            &preview,
+            side,
+        );
+        DumpApplied::Dumped
+    }
+
+    /// Remove the file, closing it first.
+    fn discard(&mut self) {
+        self.file = None;
+        if let Err(error) = std::fs::remove_file(self.target.as_path())
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                %error,
+                path = %self.target.as_path().display(),
+                "dump_to_path: could not remove an incomplete dump file"
+            );
+        }
+    }
+
+    /// The resolved path the file was created at.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        self.target.as_path()
+    }
+}
+
+impl Drop for DumpFile {
+    fn drop(&mut self) {
+        // An uncommitted file is an abandoned dump (the tool failed, was
+        // cancelled, or never reached `commit`): take it off disk so no
+        // half file outlives the call that asked for it.
+        if self.file.is_some() {
+            self.discard();
+        }
+    }
+}
+
+/// Write one complete dump in a single call.
+///
+/// For a tool whose whole output is in hand at once: creates the file,
+/// writes `body`, and stamps the stub. The tool's in-context text is left
+/// exactly as built. Returns [`DumpApplied::NotApplied`] — result untouched,
+/// no file left behind — when the path cannot be resolved, the file cannot
+/// be written, or `body` is empty.
+pub fn write_whole_dump(
+    result: &mut ToolResult,
+    dump_path: &str,
+    cwd: &Path,
+    body: &str,
+    preview: &str,
+    preview_bytes: usize,
+    side: PreviewSide,
+) -> DumpApplied {
+    let Some(mut file) = DumpFile::create(dump_path, cwd) else {
+        return DumpApplied::NotApplied;
+    };
+    file.write(body.as_bytes());
+    file.commit(result, preview, preview_bytes, side)
+}
+
+/// Which end of the original a stub's preview shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSide {
+    /// The first bytes of the original — what a reader opening the file sees.
+    Head,
+    /// The last bytes of the original — where a command's errors and final
+    /// results sit, and the side the tool's in-context result already shows.
+    Tail,
+}
+
+/// Count the newlines in `chunk`, the line count the file gains from it.
+///
+/// Chunks are single output lines, so the scan is over a short slice; the
+/// `bytecount` crate's SIMD path would be a dependency bought for nothing.
+#[expect(
+    clippy::naive_bytecount,
+    reason = "chunks are single lines, too short to profit from SIMD counting"
+)]
+fn newline_count(chunk: &[u8]) -> usize {
+    chunk.iter().filter(|b| **b == b'\n').count()
+}
+
 /// The first `max_bytes` of `content`, cut at a char boundary.
 ///
 /// A cut preview ends with `…` so the model can tell the head from the
 /// whole. Content within the limit is returned whole, unmarked.
-fn head_preview(content: &str, max_bytes: usize) -> String {
+#[must_use]
+pub fn head_preview(content: &str, max_bytes: usize) -> String {
     if content.len() <= max_bytes {
         return content.to_owned();
     }
@@ -239,15 +467,70 @@ fn head_preview(content: &str, max_bytes: usize) -> String {
     format!("{}…", content.get(..end).unwrap_or_default())
 }
 
+/// The last `max_bytes` of `content`, cut at a char boundary.
+///
+/// A cut preview opens with `…` so the model can tell the tail from the
+/// whole. Content within the limit is returned whole, unmarked.
+#[must_use]
+pub fn tail_preview(content: &str, max_bytes: usize) -> String {
+    if content.len() <= max_bytes {
+        return content.to_owned();
+    }
+    let mut start = content.len() - max_bytes;
+    while !content.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("…{}", content.get(start..).unwrap_or_default())
+}
+
 /// The in-context stub: pointer naming the file and its size, then the preview.
-fn stub_content(target: &Path, total_bytes: usize, preview: &str) -> String {
+///
+/// `side` picks the one word that says which end of the file the preview is.
+fn stub_content(target: &Path, total_bytes: usize, preview: &str, side: PreviewSide) -> String {
+    let which = match side {
+        PreviewSide::Head => "First",
+        PreviewSide::Tail => "Last",
+    };
     format!(
-        "[Tool result written to {} ({}). First {} bytes of the content:]\n\n{}",
+        "[Tool result written to {} ({}). {which} {} bytes of the content:]\n\n{}",
         target.display(),
         format_size(total_bytes),
         preview.len(),
         preview
     )
+}
+
+/// Replace a finished tool result with a pointer stub for a dump the tool
+/// wrote itself.
+///
+/// The mirror of [`apply_dump`] for a tool that owns its dump: the file is
+/// already on disk, so this only stamps the result. `total_bytes` is the
+/// file's size — never the in-context window's — and `total_lines` its line
+/// count; the stub names that size and carries `preview` from `side` of the
+/// file. The in-context text (`content`, or a window already parked in
+/// `full_content`) is left exactly as the tool built it, and `total_lines`
+/// counts the file's lines.
+pub fn stub_result(
+    result: &mut ToolResult,
+    target: &Path,
+    total_bytes: usize,
+    total_lines: usize,
+    preview: &str,
+    side: PreviewSide,
+) {
+    result.content = stub_content(target, total_bytes, preview, side);
+    result.truncation = Some(TruncationMeta {
+        truncated_by: TruncatedBy::DumpedToDisk,
+        total_lines,
+        total_bytes,
+        output_lines: result.content.split('\n').count(),
+        output_bytes: result.content.len(),
+    });
+    tracing::debug!(
+        path = %target.display(),
+        bytes = total_bytes,
+        "tool result dumped to disk by its tool; stub published in its place"
+    );
 }
 
 /// Format a byte count as a human-readable size string.
@@ -654,6 +937,247 @@ mod tests {
         // Then the path comes back untrimmed — trim only served the
         // boolean check, and path resolution semantics are unchanged.
         assert_eq!(decision, DumpDecision::Dump(" out/page.md ".to_owned()));
+    }
+
+    /// The bytes a tail preview keeps when cut: `max_bytes` plus the one
+    /// leading ellipsis.
+    const ELLIPSIS: usize = "…".len();
+
+    #[rstest::rstest]
+    fn tail_preview_keeps_the_last_bytes_with_a_leading_ellipsis() {
+        // Given content longer than the limit.
+        let content = "0123456789";
+
+        // When taking a tail preview of four bytes.
+        let preview = tail_preview(content, 4);
+
+        // Then the last four bytes arrive behind an ellipsis.
+        assert_eq!(preview, "…6789");
+    }
+
+    #[rstest::rstest]
+    fn tail_preview_returns_short_content_whole_and_unmarked() {
+        // Given content within the limit.
+        // When taking a tail preview.
+        let preview = tail_preview("short", 2048);
+
+        // Then it is the content, with no ellipsis.
+        assert_eq!(preview, "short");
+    }
+
+    #[rstest::rstest]
+    fn tail_preview_cuts_at_a_char_boundary() {
+        // Given multi-byte content longer than the limit: 3 bytes per char.
+        let content = "あ".repeat(1000);
+
+        // When taking a tail preview of 100 bytes.
+        let preview = tail_preview(&content, 100);
+
+        // Then the preview is valid UTF-8 within the cut, opening with an
+        // ellipsis, and it is a suffix of the content.
+        let body = preview
+            .strip_prefix('…')
+            .expect("cut preview opens with an ellipsis");
+        assert!(preview.len() <= 100 + ELLIPSIS);
+        assert!(content.ends_with(body));
+    }
+
+    #[rstest::rstest]
+    fn dump_file_commits_a_stub_naming_the_written_file() {
+        // Given a dump file with two lines written and a finished result.
+        let dir = tempdir();
+        let mut file = DumpFile::create("out/log.txt", dir.path.as_path()).expect("dump file");
+        file.write(b"first line\nsecond line\n");
+        let mut result = text_result("the in-context window");
+
+        // When committing against the result.
+        let applied = file.commit(
+            &mut result,
+            "the in-context window",
+            2048,
+            PreviewSide::Tail,
+        );
+
+        // Then the stub names the path and the file's size, the metadata
+        // describes the file, and the file is on disk.
+        assert_eq!(applied, DumpApplied::Dumped);
+        assert!(result.content.contains(&native("out/log.txt")));
+        assert!(result.content.contains("(23B)"), "{}", result.content);
+        assert!(result.content.contains("Last 21 bytes of the content"));
+        let meta = result.truncation.expect("dump meta");
+        assert_eq!(meta.truncated_by, TruncatedBy::DumpedToDisk);
+        assert_eq!(meta.total_bytes, 23);
+        assert_eq!(meta.total_lines, 2);
+        assert_eq!(
+            std::fs::read(dir.path.as_path().join("out/log.txt")).expect("file"),
+            b"first line\nsecond line\n"
+        );
+    }
+
+    #[rstest::rstest]
+    fn dump_file_commit_leaves_in_context_text_out_of_the_way() {
+        // Given a committed dump over a result that already carried a
+        // truncated window in full_content.
+        let dir = tempdir();
+        let mut file = DumpFile::create("out.txt", dir.path.as_path()).expect("dump file");
+        file.write(b"whole output");
+        let mut result = text_result("window");
+        result.full_content = Some("window".to_owned());
+
+        // When committing.
+        file.commit(&mut result, "window", 2048, PreviewSide::Tail);
+
+        // Then the stub replaced `content` and the window is still parked
+        // in `full_content`, untouched.
+        assert!(result.content.starts_with("[Tool result written to"));
+        assert_eq!(result.full_content.as_deref(), Some("window"));
+    }
+
+    #[rstest::rstest]
+    fn an_uncommitted_dump_file_is_removed_on_drop() {
+        // Given a dump file with bytes written but never committed.
+        let dir = tempdir();
+        let target = dir.path.as_path().join("abandoned.txt");
+        let path = target.to_string_lossy().into_owned();
+        {
+            let mut file = DumpFile::create(&path, dir.path.as_path()).expect("dump file");
+            file.write(b"partial output");
+        }
+
+        // When the file goes out of scope uncommitted.
+        // Then nothing is left on disk.
+        assert!(!target.exists());
+    }
+
+    #[rstest::rstest]
+    fn a_committed_dump_file_survives_the_end_of_its_scope() {
+        // Given a dump file committed inside an inner scope.
+        let dir = tempdir();
+        let target = dir.path.as_path().join("kept.txt");
+        let path = target.to_string_lossy().into_owned();
+        let mut result = text_result("window");
+        {
+            let mut file = DumpFile::create(&path, dir.path.as_path()).expect("dump file");
+            file.write(b"whole output");
+            file.commit(&mut result, "window", 2048, PreviewSide::Tail);
+        }
+
+        // When the file handle leaves scope.
+        // Then the file is still on disk with its contents.
+        assert_eq!(
+            std::fs::read(&target).expect("file survives"),
+            b"whole output"
+        );
+    }
+
+    #[rstest::rstest]
+    fn an_empty_dump_file_is_not_committed() {
+        // Given a dump file nothing was written to.
+        let dir = tempdir();
+        let file = DumpFile::create("empty.txt", dir.path.as_path()).expect("dump file");
+        let mut result = text_result("nothing");
+
+        // When committing.
+        let applied = file.commit(&mut result, "nothing", 2048, PreviewSide::Tail);
+
+        // Then no stub is published, the result is untouched, and the empty
+        // file is removed.
+        assert_eq!(applied, DumpApplied::NotApplied);
+        assert_eq!(result.content, "nothing");
+        assert!(!dir.path.as_path().join("empty.txt").exists());
+    }
+
+    #[rstest::rstest]
+    fn dump_file_create_fails_when_the_parent_is_a_file() {
+        // Given a path whose parent is an existing file.
+        let dir = tempdir();
+        let occupied = dir.path.as_path().join("occupied.txt");
+        std::fs::write(&occupied, "not a directory").expect("seed file");
+
+        // When creating the dump file under it.
+        let file = DumpFile::create(
+            &occupied.join("sub.md").to_string_lossy(),
+            dir.path.as_path(),
+        );
+
+        // Then creation is refused.
+        assert!(file.is_none());
+    }
+
+    #[rstest::rstest]
+    fn dump_file_overwrites_a_file_left_at_the_path() {
+        // Given a stale file at the dump path.
+        let dir = tempdir();
+        let target = dir.path.as_path().join("out.txt");
+        std::fs::write(&target, "stale contents that must go").expect("stale file");
+
+        // When creating the dump file at the same path, writing one byte,
+        // and committing.
+        let mut result = text_result("window");
+        DumpFile::create("out.txt", dir.path.as_path())
+            .expect("dump file")
+            .write(b"x");
+        let applied = {
+            let mut file = DumpFile::create("out.txt", dir.path.as_path()).expect("dump file");
+            file.write(b"x");
+            file.commit(&mut result, "window", 2048, PreviewSide::Tail)
+        };
+
+        // Then the committed file is the new one-byte file, not the stale one.
+        assert_eq!(applied, DumpApplied::Dumped);
+        assert_eq!(std::fs::read(&target).expect("file"), b"x");
+        assert_eq!(result.truncation.expect("meta").total_bytes, 1);
+    }
+
+    #[rstest::rstest]
+    fn write_whole_dump_writes_the_body_and_stubs_the_result() {
+        // Given a complete body and a finished result.
+        let dir = tempdir();
+        let mut result = text_result("the in-context window");
+
+        // When writing the whole dump.
+        let applied = write_whole_dump(
+            &mut result,
+            "notes/window.md",
+            dir.path.as_path(),
+            "first\nsecond\nthird\n",
+            "the in-context window",
+            2048,
+            PreviewSide::Head,
+        );
+
+        // Then the file holds the body whole and the stub names its size.
+        assert_eq!(applied, DumpApplied::Dumped);
+        assert_eq!(
+            std::fs::read_to_string(dir.path.as_path().join("notes/window.md")).expect("file"),
+            "first\nsecond\nthird\n"
+        );
+        assert!(result.content.contains("(19B)"), "{}", result.content);
+        assert!(result.content.contains("First 21 bytes"));
+        assert_eq!(result.truncation.expect("meta").total_lines, 3);
+    }
+
+    #[rstest::rstest]
+    fn write_whole_dump_with_an_empty_body_leaves_the_result_alone() {
+        // Given an empty body.
+        let dir = tempdir();
+        let mut result = text_result("window");
+
+        // When writing the whole dump.
+        let applied = write_whole_dump(
+            &mut result,
+            "out.md",
+            dir.path.as_path(),
+            "",
+            "window",
+            2048,
+            PreviewSide::Head,
+        );
+
+        // Then nothing is written and the result is untouched.
+        assert_eq!(applied, DumpApplied::NotApplied);
+        assert_eq!(result.content, "window");
+        assert!(!dir.path.as_path().join("out.md").exists());
     }
 
     #[rstest::rstest]

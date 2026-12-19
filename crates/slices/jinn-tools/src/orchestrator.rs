@@ -1305,6 +1305,10 @@ pub(crate) fn extract_max_duration(arguments: &str) -> Option<u64> {
 /// whose dump argument is a true/false spelling is rejected before the tool
 /// runs, with [`DUMP_CORRECTION`] as the failure result — the corrective
 /// message is the whole result, never an annotation on real work.
+///
+/// A tool in [`OWNS_ITS_DUMP`] is exempt from the intercept: it writes the
+/// dump itself while it runs, because its finished result is already lossy
+/// and a dump of that result would lose the output the dump exists to keep.
 async fn run_builtin_with_timeout(
     tool_call: ToolCall,
     tool_ctx: ToolContext,
@@ -1319,6 +1323,8 @@ async fn run_builtin_with_timeout(
     let cwd = tool_ctx.cwd.clone();
     let call_id = tool_call.id.clone();
     let call_name = tool_call.name.clone();
+    // Read before `call_name` can be moved into the timeout arm.
+    let owns_dump = owns_its_dump(&call_name);
     let effective = match extract_max_duration(&tool_call.arguments) {
         Some(0) => None,
         Some(secs) => Some(std::time::Duration::from_secs(secs)),
@@ -1343,10 +1349,28 @@ async fn run_builtin_with_timeout(
         },
         None => execute_fn(tool_call, tool_ctx).await,
     };
-    if let DumpDecision::Dump(dump_path) = dump {
+    if let DumpDecision::Dump(dump_path) = dump
+        && !owns_dump
+    {
         apply_dump(&mut result, &dump_path, cwd.as_path(), DUMP_PREVIEW_BYTES);
     }
     result
+}
+
+/// The built-in tools that write their own `dump_to_path` file.
+///
+/// Each of these discards part of its output before the result exists —
+/// `bash` drops the head of a long output to bound memory, and
+/// `session_fetch` elides every entry — so a dump taken from the finished
+/// result would be incomplete while claiming to be whole. They write every
+/// byte to the file themselves and stamp their own stub; running
+/// [`apply_dump`] on their result would overwrite the complete file with
+/// the truncated window.
+const OWNS_ITS_DUMP: [&str; 2] = ["bash", "session_fetch"];
+
+/// Whether `tool_name` writes its own `dump_to_path` file.
+fn owns_its_dump(tool_name: &str) -> bool {
+    OWNS_ITS_DUMP.contains(&tool_name)
 }
 
 #[cfg(test)]
@@ -1608,6 +1632,23 @@ mod timeout_tests {
         assert!(result.content.contains("max_duration_secs"));
     }
 
+    /// A tool standing in for one that owns its dump: it returns an
+    /// already-stubbed result, as `bash` and `session_fetch` do.
+    fn stubbed_execute(_call: ToolCall, _ctx: ToolContext) -> BoxedToolFuture {
+        Box::pin(async move {
+            ToolResult {
+                tool_call_id: "call_1".into(),
+                name: "bash".to_owned(),
+                content: "[Tool result written by the tool]".to_owned(),
+                success: true,
+                full_content: None,
+                truncation: None,
+                pin_position: None,
+                attachments: Vec::new(),
+            }
+        })
+    }
+
     #[rstest::rstest]
     #[tokio::test]
     async fn dump_to_path_call_writes_file_and_stubs_result() {
@@ -1670,6 +1711,33 @@ mod timeout_tests {
         assert_eq!(result.content, "done");
         assert!(result.truncation.is_none());
         assert!(result.full_content.is_none());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_dump_written_by_the_tool_is_not_overwritten_by_the_intercept() {
+        // Given a tool in `OWNS_ITS_DUMP`-like position: one that returns a
+        // result already stubbed for a dump it wrote itself, which is larger
+        // than the in-context window it reports. The intercept must leave it
+        // alone, or the complete file would be replaced by the window.
+        let dir = jinn_testutil::tempdir();
+        let mut call = make_call();
+        call.name = "bash".to_owned();
+        call.arguments = r#"{"dump_to_path":"page.md"}"#.to_owned();
+        std::fs::write(
+            dir.path.as_path().join("page.md"),
+            "every byte the command wrote\n",
+        )
+        .expect("seed the tool-written dump");
+
+        // When the wrapper runs a tool returning a stubbed result.
+        let result = run_builtin_with_timeout(call, empty_ctx(&dir.path), stubbed_execute).await;
+
+        // Then the file is still the tool's own and the stub is unchanged.
+        let written = std::fs::read_to_string(dir.path.as_path().join("page.md"))
+            .expect("dump file still there");
+        assert_eq!(written, "every byte the command wrote\n");
+        assert_eq!(result.content, "[Tool result written by the tool]");
     }
 
     #[rstest::rstest]

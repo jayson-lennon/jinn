@@ -10,8 +10,13 @@ use crate::tool_types::failed_result;
 use jinn_core_types::SessionId;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
 use jinn_session_store_msg::TranscriptWindow;
+use jinn_tools_msg::dump::{
+    DUMP_PREVIEW_BYTES, DumpDecision, PreviewSide, classify_dump_argument, write_whole_dump,
+};
 
 use std::fmt::Write as _;
+
+use marked_path::MarkedPathAccess as _;
 
 use super::BoxedToolFuture;
 
@@ -231,8 +236,34 @@ fn resolve_session(
         .ok_or(SessionFetchError::NoCurrentSession.into())
 }
 
+/// How each entry's text is rendered in a transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryText {
+    /// The in-context rendering: whitespace collapsed, long entries elided
+    /// to a head with a note.
+    Elided,
+    /// The dump rendering: the entry's whole text, exactly as stored.
+    Whole,
+}
+
 /// Renders a fetched window as transcript text.
+///
+/// Each line is `#ordinal (id) kind[flag]: text`. With [`EntryText::Elided`]
+/// an entry longer than [`MAX_ENTRY_CHARS`] is cut to a single-spaced head
+/// and followed by an elision note; with [`EntryText::Whole`] the text is
+/// written as stored, newlines and all, so the frame's first line names the
+/// entry and the lines after it are the entry itself.
 fn format_window(window: &TranscriptWindow) -> String {
+    format_window_with(window, EntryText::Elided)
+}
+
+/// Renders a fetched window for a dump: every entry, whole.
+fn format_window_whole(window: &TranscriptWindow) -> String {
+    format_window_with(window, EntryText::Whole)
+}
+
+/// Renders a window under either text rendering; see [`format_window`].
+fn format_window_with(window: &TranscriptWindow, rendering: EntryText) -> String {
     let title = window.title.as_deref().unwrap_or("Untitled Session");
     let first = window.entries.first().map_or(0, |e| e.ordinal);
     let last = window.entries.last().map_or(0, |e| e.ordinal);
@@ -264,7 +295,10 @@ fn format_window(window: &TranscriptWindow) -> String {
             ""
         };
         let text = item.entry.text();
-        let (rendered, note) = elide_entry_text(&text);
+        let (rendered, note) = match rendering {
+            EntryText::Elided => elide_entry_text(&text),
+            EntryText::Whole => (text, None),
+        };
         // `#N`, not `[N]`: a bare integer in brackets is the one value a
         // reader might paste into `entry_id`, and `#` reads as a display
         // label rather than a value. The id is printed alongside so the
@@ -387,7 +421,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
         let truncation_result =
             jinn_tools_msg::truncation::truncate_head(&full_content, max_lines, max_bytes);
 
-        ToolResult {
+        let mut result = ToolResult {
             tool_call_id,
             name: tool_name,
             content: truncation_result.content,
@@ -396,7 +430,29 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             truncation: truncation_result.meta,
             pin_position: None,
             attachments: Vec::new(),
+        };
+
+        // A requested dump is written from the entries themselves, not from
+        // the result: the result elided each entry and then clipped the
+        // window, so a dump of it would be a dump of the losses. The stub's
+        // preview is the head of the in-context window, the end a reader
+        // of the transcript starts at.
+        if let DumpDecision::Dump(dump_path) = classify_dump_argument(&args_str) {
+            let in_context = result
+                .full_content
+                .clone()
+                .unwrap_or_else(|| result.content.clone());
+            write_whole_dump(
+                &mut result,
+                &dump_path,
+                ctx.cwd.as_path(),
+                &format_window_whole(&window),
+                &in_context,
+                DUMP_PREVIEW_BYTES,
+                PreviewSide::Head,
+            );
         }
+        result
     })
 }
 
