@@ -352,17 +352,38 @@ async fn publish_startup_signals(
 ///
 /// Asks route through the system at the coordinator's static path with the
 /// mandatory trouper timeout: the settle wait inside the actor already
-/// bounds by `max_wait`, so the outer timeout adds a margin for the round
-/// trip (`ask_timeout + SPAWN_ASK_MARGIN` pattern).
+/// bounds by the configured `[term] settle_max_wait_ms`, so the outer
+/// timeout is that cap plus a margin for the round trip. The cap is read
+/// live per ask, so a configured cap above any fixed bound is still honored.
 #[derive(Debug, Clone)]
 pub struct ActorTermHandle {
     system: trouper::system::ActorSystem,
     path: trouper::actor::ActorPath,
+    /// The configuration layer the settle cap is read from.
+    config: jinn_config::ConfigLayer,
 }
 
 impl ActorTermHandle {
-    pub fn new(system: trouper::system::ActorSystem, path: trouper::actor::ActorPath) -> Self {
-        Self { system, path }
+    pub fn new(
+        system: trouper::system::ActorSystem,
+        path: trouper::actor::ActorPath,
+        config: jinn_config::ConfigLayer,
+    ) -> Self {
+        Self {
+            system,
+            path,
+            config,
+        }
+    }
+
+    /// The trouper timeout for an ask that settles: the configured cap plus
+    /// a margin for the round trip.
+    fn settling_ask_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.config
+                .read::<jinn_preferences_config::schemas::term::InteractiveTermPrefs>()
+                .settle_max_wait_ms,
+        ) + SETTLING_ASK_MARGIN
     }
 }
 
@@ -374,18 +395,16 @@ impl jinn_term_msg::TermHandle for ActorTermHandle {
         command: String,
         cwd: MarkedPathBuf<Absolute>,
         size: (u16, u16),
-        max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SpawnTermOutcome, jinn_term_msg::TermAskError> {
         let msg = jinn_term_msg::SpawnTerm {
             chat_session_id,
             command,
             cwd,
             size,
-            max_wait,
         };
         let reply = self
             .system
-            .ask(self.path.clone(), msg, TERM_ASK_TIMEOUT)
+            .ask(self.path.clone(), msg, self.settling_ask_timeout())
             .await;
         decode_reply::<jinn_term_msg::SpawnTermOutcome>(reply)
     }
@@ -396,18 +415,16 @@ impl jinn_term_msg::TermHandle for ActorTermHandle {
         text: Option<String>,
         keys: Vec<String>,
         enter: bool,
-        max_wait: std::time::Duration,
     ) -> Result<jinn_term_msg::SendTermOutcome, jinn_term_msg::TermAskError> {
         let msg = jinn_term_msg::SendTermInput {
             chat_session_id,
             text,
             keys,
             enter,
-            max_wait,
         };
         let reply = self
             .system
-            .ask(self.path.clone(), msg, TERM_ASK_TIMEOUT)
+            .ask(self.path.clone(), msg, self.settling_ask_timeout())
             .await;
         decode_reply::<jinn_term_msg::SendTermOutcome>(reply)
     }
@@ -427,15 +444,38 @@ impl jinn_term_msg::TermHandle for ActorTermHandle {
         decode_reply::<jinn_term_msg::KillTermOutcome>(reply)
     }
 
+    async fn term_liveness(
+        &self,
+        chat_session_id: jinn_core_types::SessionId,
+    ) -> Result<jinn_term_msg::TermLivenessOutcome, jinn_term_msg::TermAskError> {
+        let reply = self
+            .system
+            .ask(
+                self.path.clone(),
+                jinn_term_msg::TermLiveness { chat_session_id },
+                LIVENESS_ASK_TIMEOUT,
+            )
+            .await;
+        decode_reply::<jinn_term_msg::TermLivenessOutcome>(reply)
+    }
+
     fn name(&self) -> &'static str {
         "term-coordinator"
     }
 }
 
-/// Outer bound for term asks: the settle wait inside the actor bounds by
-/// the message's `max_wait`, so this covers the whole round trip with a
-/// margin (the `ask_timeout + SPAWN_ASK_MARGIN` pattern).
+/// Outer bound for the kill ask: killing does not settle, so it keeps a
+/// flat bound covering the round trip and the exit poll.
 const TERM_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// Outer bound for the liveness ask: answered from the actor's own map, so
+/// only the round trip and a settle already in flight ahead of it can delay
+/// the reply.
+const LIVENESS_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Margin added to the configured settle cap for an ask that settles, so
+/// the round trip never outlives its own bound.
+const SETTLING_ASK_MARGIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Decodes a trouper ask reply into the typed outcome, mapping transport
 /// failure to the domain-level [`jinn_term_msg::TermAskError`].

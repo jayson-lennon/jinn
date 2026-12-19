@@ -7,7 +7,7 @@
 
 use jinn_core_types::SessionId;
 
-use crate::command::{KillTermOutcome, SendTermOutcome, SpawnTermOutcome};
+use crate::command::{KillTermOutcome, SendTermOutcome, SpawnTermOutcome, TermLivenessOutcome};
 use marked_path::{Absolute, MarkedPathBuf};
 
 /// The error surface of a failed term ask (mailbox closed, timed out).
@@ -25,7 +25,6 @@ pub trait TermHandle: Send + Sync {
         command: String,
         cwd: MarkedPathBuf<Absolute>,
         size: (u16, u16),
-        max_wait: std::time::Duration,
     ) -> Result<SpawnTermOutcome, TermAskError>;
 
     /// Sends input to the chat session's terminal and waits for settle.
@@ -35,11 +34,17 @@ pub trait TermHandle: Send + Sync {
         text: Option<String>,
         keys: Vec<String>,
         enter: bool,
-        max_wait: std::time::Duration,
     ) -> Result<SendTermOutcome, TermAskError>;
 
     /// Kills the chat session's terminal (idempotent).
     async fn kill_term(&self, chat_session_id: SessionId) -> Result<KillTermOutcome, TermAskError>;
+
+    /// Asks whether the chat session's terminal is still running. Carries no
+    /// settle wait, so a caller can poll it while letting a program run.
+    async fn term_liveness(
+        &self,
+        chat_session_id: SessionId,
+    ) -> Result<TermLivenessOutcome, TermAskError>;
 
     /// The handle's debug name.
     fn name(&self) -> &'static str;

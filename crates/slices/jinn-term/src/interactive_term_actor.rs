@@ -17,14 +17,20 @@
 //! settles (spawn/send) never touch the receiver: they watch the screen
 //! version counter, so a settle and the screen task cannot race the pump.
 //!
+//! **The actor never waits longer than a settle.** Letting a program run on
+//! its own is the caller's job: a long wait inside a handler would hold this
+//! one mailbox, and with it every other session's terminal. A caller that
+//! wants to wait polls the cheap [`TermLiveness`] ask instead, and every ask
+//! it sends settles under the configured `[term] settle_max_wait_ms`.
+//!
 //! The `interactive_term` tool `ask`s this actor directly (request/reply,
 //! mirroring the `restart_mcp_server` tool) for each of its actions —
 //! `spawn`, `send`, `snapshot`, and `kill`; no bus eavesdropping, no
 //! ordering race.
 //!
 //! The **settle decision** lives here: after a spawn or send, the ask waits
-//! until the screen has been quiet for the quiet window or the hard cap was
-//! hit (see `settle` for the decision logic). Control flips (user takeover)
+//! until the screen has been quiet for the quiet window or the configured
+//! cap was hit (see `settle` for the decision logic). Control flips (user takeover)
 //! are checked via the shared [`TermControls`] registry on every settle poll
 //! — mailbox messages are processed sequentially, so a mid-drain takeover
 //! could never be seen through the mailbox; the registry closes that gap.
@@ -48,7 +54,7 @@ use jinn_kernel::common::services::bus_service::BusService;
 use jinn_preferences_config::schemas::term::InteractiveTermPrefs;
 use jinn_term_msg::command::{
     ControlHolder, KillTerm, KillTermOutcome, ResizeTerm, SendTermInput, SendTermKey,
-    SendTermOutcome, SpawnTerm, SpawnTermOutcome, TermScreen,
+    SendTermOutcome, SpawnTerm, SpawnTermOutcome, TermLiveness, TermLivenessOutcome, TermScreen,
 };
 use jinn_term_msg::event::TermScreenUpdated;
 use jinn_term_msg::settle::should_settle;
@@ -137,26 +143,14 @@ impl InteractiveTermActor {
         Duration::from_millis(self.config.read::<InteractiveTermPrefs>().settle_quiet_ms)
     }
 
-    /// The configured default settle cap, read live.
-    ///
-    /// Used only when an ask arrives without a cap of its own; a caller's
-    /// value is honored as-is, with no ceiling.
-    fn settle_default_cap(&self) -> Duration {
+    /// The cap on one settle wait, read live: the longest a call blocks
+    /// when the screen keeps changing the whole time.
+    fn settle_cap(&self) -> Duration {
         Duration::from_millis(
             self.config
                 .read::<InteractiveTermPrefs>()
                 .settle_max_wait_ms,
         )
-    }
-
-    /// The cap for one settle wait: the ask's own, or the configured default
-    /// when the ask carries none.
-    fn settle_cap_for(&self, asked: Duration) -> Duration {
-        if asked.is_zero() {
-            self.settle_default_cap()
-        } else {
-            asked
-        }
     }
 }
 
@@ -219,6 +213,7 @@ impl InteractiveTermActor {
             .handles::<SpawnTerm>()
             .handles::<SendTermInput>()
             .handles::<KillTerm>()
+            .handles::<TermLiveness>()
             .handles::<SendTermKey>()
             .handles::<ResizeTerm>()
             // Teardown sub: a closed chat session takes its terminal with
@@ -230,6 +225,7 @@ impl InteractiveTermActor {
             .emits::<SpawnTermOutcome>()
             .emits::<SendTermOutcome>()
             .emits::<KillTermOutcome>()
+            .emits::<TermLivenessOutcome>()
             .mailbox(64, trouper::inbox::OverloadPolicy::Block)
             .start();
         (path, controls)
@@ -353,7 +349,7 @@ impl InteractiveTermActor {
             &self.controls,
             &msg.chat_session_id,
             self.settle_quiet(),
-            self.settle_cap_for(msg.max_wait),
+            self.settle_cap(),
         )
         .await;
 
@@ -479,7 +475,7 @@ impl InteractiveTermActor {
             &self.controls,
             &chat,
             self.settle_quiet(),
-            self.settle_cap_for(msg.max_wait),
+            self.settle_cap(),
         )
         .await;
 
@@ -499,6 +495,23 @@ impl InteractiveTermActor {
             screen,
             exited: self.sessions.get(&chat).and_then(|s| s.exited.clone()),
         })
+    }
+
+    /// Whether `chat`'s terminal is running, held by the user, or gone.
+    ///
+    /// Read straight from the actor's own map and the control registry, so
+    /// the answer costs no settle and no screen capture.
+    fn term_liveness(&self, chat: &jinn_core_types::SessionId) -> TermLivenessOutcome {
+        let Some(session) = self.sessions.get(chat) else {
+            return TermLivenessOutcome::Exited;
+        };
+        if session.exited.is_some() {
+            TermLivenessOutcome::Exited
+        } else if self.controls.holder_for(chat) == ControlHolder::User {
+            TermLivenessOutcome::UserHasControl
+        } else {
+            TermLivenessOutcome::Running
+        }
     }
 
     /// Handles [`KillTerm`].
@@ -563,6 +576,12 @@ impl MsgHandler<KillTerm> for InteractiveTermActor {
     async fn handle(&mut self, msg: &KillTerm, ctx: &mut MsgCtx<'_>) {
         let reply = self.handle_kill(msg).await;
         ctx.reply(reply);
+    }
+}
+
+impl MsgHandler<TermLiveness> for InteractiveTermActor {
+    async fn handle(&mut self, msg: &TermLiveness, ctx: &mut MsgCtx<'_>) {
+        ctx.reply(self.term_liveness(&msg.chat_session_id));
     }
 }
 
@@ -983,7 +1002,6 @@ mod tests {
                 .map(|cwd| MarkedPathBuf::<Absolute>::new(cwd).expect("process cwd is absolute"))
                 .expect("process cwd is readable"),
             size: (24, 80),
-            max_wait: Duration::from_secs(3),
         }
     }
 
@@ -993,7 +1011,6 @@ mod tests {
             text: None,
             keys: vec![],
             enter: false,
-            max_wait: Duration::from_secs(3),
         }
     }
 
@@ -1447,8 +1464,7 @@ mod tests {
         // control, a fresh ask still shows the waiting screen, not
         // "got-input".
         controls.set(&chat, ControlHolder::Agent);
-        let mut sync = send_msg(chat);
-        sync.max_wait = Duration::from_millis(600);
+        let sync = send_msg(chat);
         let SendTermOutcome::Sent(screen) = actor.ask::<_, SendTermOutcome>(sync).await else {
             panic!("expected Sent after release");
         };
@@ -1482,7 +1498,7 @@ mod tests {
             let controls = TermControls::default();
             // A quiet window longer than the trickle's tick gap but shorter than
             // the ask's own cap, so the SCREEN never goes quiet: the send's
-            // settle can only end at the ask's `max_wait` (3s) or at the
+            // settle can only end at the configured cap (3s) or at the
             // takeover. That is what makes the refusal's PROMPTNESS the
             // observable — without the in-settle takeover abort the ask would
             // run to its cap, and a prompt refusal would not be prompt.
@@ -2495,19 +2511,19 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // The ask's own settle cap is honored; the configured cap is only the
-    // default for an ask that carries none.
+    // The configured cap is the only bound on a settle, and a liveness ask
+    // answers from the actor's own map without settling.
     // -----------------------------------------------------------------------
 
-    /// A program that repaints every `gap_ms`, so the screen never stays
-    /// quiet for a 400 ms window; the only way a settle ends is its cap.
+    /// A program that repaints every 100 ms, so the screen never stays
+    /// quiet for a 150 ms window; the only way a settle ends is its cap.
     const TRICKLE: &str = "for i in $(seq 1 100); do echo tick-$i; sleep 0.1; done; cat";
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn ask_cap_above_config_default_is_honored() {
+    async fn never_quiet_screen_settles_at_the_configured_cap() {
         // Given a coordinator whose configured cap is 300 ms, and an ask
-        // carrying a 1500 ms cap against a program that never goes quiet.
+        // against a program that never goes quiet.
         // wall-clock-under-test: the cap is the subject, so the ask's
         // duration is the observable.
         let harness = TestHarness::new().await;
@@ -2519,72 +2535,221 @@ mod tests {
             Duration::from_millis(300),
         )
         .await;
-        let mut msg = spawn_msg(chat, TRICKLE);
-        msg.max_wait = Duration::from_millis(1500);
 
         // When the ask runs.
         let started = Instant::now();
-        let _: SpawnTermOutcome = actor.ask::<_, SpawnTermOutcome>(msg).await;
+        let _: SpawnTermOutcome = actor
+            .ask::<_, SpawnTermOutcome>(spawn_msg(chat, TRICKLE))
+            .await;
         let elapsed = started.elapsed();
 
-        // Then the ask lasted at least the asked cap, not the configured one.
-        assert!(
-            elapsed >= Duration::from_millis(1500),
-            "ask should honor its 1500ms cap over the 300ms config, lasted {elapsed:?}"
-        );
-    }
-
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn ask_with_zero_max_wait_uses_config_default() {
-        // Given a coordinator whose configured cap is 300 ms, and an ask
-        // carrying no cap (zero) against a program that never goes quiet.
-        // wall-clock-under-test: as above.
-        let harness = TestHarness::new().await;
-        let chat = jinn_core_types::SessionId::new();
-        let (actor, _state) = spawn_coordinator_with_windows(
-            &harness,
-            TermControls::default(),
-            QUIET,
-            Duration::from_millis(300),
-        )
-        .await;
-        let mut msg = spawn_msg(chat, TRICKLE);
-        msg.max_wait = Duration::ZERO;
-
-        // When the ask runs.
-        let started = Instant::now();
-        let _: SpawnTermOutcome = actor.ask::<_, SpawnTermOutcome>(msg).await;
-        let elapsed = started.elapsed();
-
-        // Then the ask ended at about the configured cap, well under a second.
+        // Then the ask lasted about the configured cap.
         assert!(
             elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(1),
-            "zero cap should fall back to the 300ms config, lasted {elapsed:?}"
+            "the settle should end at the 300ms configured cap, lasted {elapsed:?}"
         );
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn quiet_screen_still_settles_before_cap() {
-        // Given a coordinator and an ask carrying a generous 5 s cap against
-        // a program that prints once and goes idle.
+    async fn quiet_screen_settles_before_cap() {
+        // Given a coordinator and an ask against a program that prints once
+        // and goes idle.
         // wall-clock-under-test: the early return is the subject.
         let harness = TestHarness::new().await;
         let chat = jinn_core_types::SessionId::new();
         let (actor, _state) = spawn_coordinator(&harness, TermControls::default()).await;
-        let mut msg = spawn_msg(chat, "echo once; cat");
-        msg.max_wait = Duration::from_secs(5);
 
         // When the ask runs.
         let started = Instant::now();
-        let _: SpawnTermOutcome = actor.ask::<_, SpawnTermOutcome>(msg).await;
+        let _: SpawnTermOutcome = actor
+            .ask::<_, SpawnTermOutcome>(spawn_msg(chat, "echo once; cat"))
+            .await;
         let elapsed = started.elapsed();
 
         // Then the ask returned on the quiet window, long before the cap.
         assert!(
-            elapsed < Duration::from_secs(2),
-            "quiet screen should settle before the 5s cap, lasted {elapsed:?}"
+            elapsed < Duration::from_secs(1),
+            "quiet screen should settle before the 2s cap, lasted {elapsed:?}"
         );
+    }
+
+    /// The liveness answer for `chat`, as the actor reports it right now.
+    async fn liveness(
+        actor: &TermAskClient,
+        chat: &jinn_core_types::SessionId,
+    ) -> TermLivenessOutcome {
+        actor
+            .ask::<_, TermLivenessOutcome>(TermLiveness {
+                chat_session_id: chat.clone(),
+            })
+            .await
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn liveness_reports_running_for_a_live_terminal() {
+        // Given a coordinator with a program that waits for input.
+        let harness = TestHarness::new().await;
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator(&harness, TermControls::default()).await;
+        let _: SpawnTermOutcome = actor
+            .ask::<_, SpawnTermOutcome>(spawn_msg(chat.clone(), "cat"))
+            .await;
+
+        // When asking the terminal's liveness.
+        let outcome = liveness(&actor, &chat).await;
+
+        // Then it is running.
+        assert_eq!(outcome, TermLivenessOutcome::Running);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn liveness_reports_exited_for_a_session_without_a_terminal() {
+        // Given a coordinator that was never asked to spawn anything.
+        let harness = TestHarness::new().await;
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator(&harness, TermControls::default()).await;
+
+        // When asking the liveness of the session's terminal.
+        let outcome = liveness(&actor, &chat).await;
+
+        // Then it is reported as gone.
+        assert_eq!(outcome, TermLivenessOutcome::Exited);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn liveness_reports_exited_after_the_program_ends() {
+        // Given a coordinator whose program has already exited.
+        let harness = TestHarness::new().await;
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator(&harness, TermControls::default()).await;
+        let _: SpawnTermOutcome = actor
+            .ask::<_, SpawnTermOutcome>(spawn_msg(chat.clone(), "exit 7"))
+            .await;
+
+        // When asking the terminal's liveness.
+        let outcome = liveness(&actor, &chat).await;
+
+        // Then it is reported as gone.
+        assert_eq!(outcome, TermLivenessOutcome::Exited);
+    }
+
+    /// Starts a settle on `chat`'s terminal that cannot end before the
+    /// configured cap, and waits until the actor is provably inside it: the
+    /// program repaints faster than the quiet window, so only the cap can end
+    /// the settle.
+    async fn settle_in_flight(
+        actor: &TermAskClient,
+        state: &jinn_kernel::common::state::State,
+        chat: &jinn_core_types::SessionId,
+    ) -> tokio::task::JoinHandle<SpawnTermOutcome> {
+        let ask = {
+            let actor = actor.clone();
+            let msg = spawn_msg(chat.clone(), TRICKLE);
+            tokio::spawn(async move { actor.ask::<_, SpawnTermOutcome>(msg).await })
+        };
+        // The program's first line can only reach the mirror once the actor
+        // is inside the spawn's settle, so seeing it proves the settle runs.
+        assert!(
+            mirror_shows(state, chat, "tick-1", Duration::from_secs(10)).await,
+            "the program never drew, so the settle never started"
+        );
+        ask
+    }
+
+    // The actor's one mailbox serves every session, so an ask that arrives
+    // while a settle is running waits for it. That is bounded, and that is
+    // the whole reason a long wait never runs inside the actor: a settle is
+    // the longest thing that can hold the mailbox, and the configured cap is
+    // its only bound.
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_ask_behind_a_settle_waits_no_longer_than_the_configured_cap() {
+        // Given one coordinator whose settle on chat_a's terminal runs to a
+        // 1 s cap, and a second live terminal in chat_b.
+        // wall-clock-under-test: the bound on the queued ask is the subject.
+        let harness = TestHarness::new().await;
+        let chat_a = jinn_core_types::SessionId::new();
+        let chat_b = jinn_core_types::SessionId::new();
+        let (actor, state) = spawn_coordinator_with_windows(
+            &harness,
+            TermControls::default(),
+            QUIET,
+            Duration::from_secs(1),
+        )
+        .await;
+        let settle = settle_in_flight(&actor, &state, &chat_a).await;
+        spawn_cat(&actor, &chat_b).await;
+
+        // When chat_b's terminal is killed while that settle is still running.
+        let started = Instant::now();
+        let killed = actor
+            .ask::<_, KillTermOutcome>(KillTerm {
+                chat_session_id: chat_b.clone(),
+            })
+            .await;
+        let elapsed = started.elapsed();
+
+        // Then the kill was answered, within a small multiple of the cap.
+        assert!(
+            matches!(killed, KillTermOutcome::Killed { .. }),
+            "chat_b's kill must be answered, got {killed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "an ask behind a settle must be bounded by the cap, waited {elapsed:?}"
+        );
+        let _ = settle.await;
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_settle_holding_the_mailbox_ends_at_the_configured_cap() {
+        // Given one coordinator whose settle on chat_a's terminal runs to a
+        // 1 s cap.
+        // wall-clock-under-test: the cap is the subject.
+        let harness = TestHarness::new().await;
+        let chat_a = jinn_core_types::SessionId::new();
+        let (actor, state) = spawn_coordinator_with_windows(
+            &harness,
+            TermControls::default(),
+            QUIET,
+            Duration::from_secs(1),
+        )
+        .await;
+        let started = Instant::now();
+        let settle = settle_in_flight(&actor, &state, &chat_a).await;
+        let _ = settle.await;
+        let elapsed = started.elapsed();
+
+        // Then the settle ended at about the cap, not later.
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "the settle holding the mailbox must end at its cap, lasted {elapsed:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn liveness_reports_the_user_holding_control() {
+        // Given a coordinator with a live terminal the user has taken over.
+        let harness = TestHarness::new().await;
+        let controls = TermControls::default();
+        let chat = jinn_core_types::SessionId::new();
+        let (actor, _state) = spawn_coordinator_with_state(&harness, controls.clone()).await;
+        let _: SpawnTermOutcome = actor
+            .ask::<_, SpawnTermOutcome>(spawn_msg(chat.clone(), "cat"))
+            .await;
+        controls.set(&chat, ControlHolder::User);
+
+        // When asking the terminal's liveness.
+        let outcome = liveness(&actor, &chat).await;
+
+        // Then the answer names the user's control.
+        assert_eq!(outcome, TermLivenessOutcome::UserHasControl);
     }
 }

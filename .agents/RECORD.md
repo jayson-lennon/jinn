@@ -1645,8 +1645,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) The jinn-usage skill lists session endpoint routing as TUI-only. BECAUSE: a TUI habit that differs on the web is what the TUI-only list exists for.
 - (skills) The jinn-usage skill names the two row markers in ui-map.md.
 - (tools) The interactive-terminal tools are self-managed, so the dispatcher never times or kills their calls. BECAUSE: a program is meant to outlive its calls, and a killed call orphans the session silently.
-- (tools) A call to an interactive-terminal tool carrying `max_duration_secs` fails before execution with a notice that these sessions run until killed. BECAUSE: the name is advertised for every tool, so agents passed it to wait, and nothing else stops them.
+- (tools) A call to an interactive-terminal tool carrying `max_duration_secs` fails before execution with a notice naming `wait_secs`. BECAUSE: the name is advertised for every tool, so agents passed it to wait, and nothing else stops them.
 - (tools) The interactive-terminal tools ignore `dump_to_path`. BECAUSE: a rendered screen is small and the model can write it to disk itself.
+- (tools) The `interactive_term` wait parameter is `wait_secs`, accepted by `spawn`, `send`, and `snapshot`. BECAUSE: waiting for a program is a primary use of the tool, and a tool-owned wait has no kill behind it.
+- (tools) `interactive_term` has no `settle_time_ms`. BECAUSE: agents read it as a wait, and it returns in half a second unless the screen redraws.
+- (tools) An `interactive_term` wait runs in the tool's own task, never in the terminal actor's mailbox. BECAUSE: a wait in the mailbox would delay every other session's terminal calls.
+- (tools) An `interactive_term` wait ends early on user takeover or program exit. BECAUSE: a crash at ten seconds must not hold a nine-minute wait.
+- (tools) The terminal actor's one mailbox is held by any settle in flight, for at most `[term] settle_max_wait_ms`. BECAUSE: messages are handled one at a time, so a longer wait there would stall every session's terminal.
 - (pickers) Model, persona, decision, reasoning, and endpoint pickers share one confirm rule: plain sets the session value, modified seeds and sets session. BECAUSE: one gesture meaning means a habit learned once transfers.
 - (pickers) Every picker row marks seed with a star and session with a circle in two fixed columns. BECAUSE: one glyph vocabulary lets a user read any picker without learning its markers.
 - (session) A new session's persona comes from the seed persona, not the active session's. BECAUSE: inheriting the active session made every per-session persona tweak the next session's start.

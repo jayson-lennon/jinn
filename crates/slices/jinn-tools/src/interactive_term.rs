@@ -14,8 +14,16 @@
 //!
 //! Every action is **blocking** in the sense that it asks the term actor (via
 //! [`jinn_term_msg::TermHandle`]) and waits for the screen to settle (quiet
-//! window capped at `max_wait`). The program itself outlives every call; the
-//! session persists in the coordinator between calls.
+//! window capped by `[term] settle_max_wait_ms`). The program itself outlives
+//! every call; the session persists in the coordinator between calls.
+//!
+//! **Letting a program run is `wait_secs`.** A call carrying it holds for
+//! that long before its screen is taken, so one call does the
+//! start-it-and-come-back-later job. The wait runs here, in the tool's own
+//! task, never inside the terminal actor: the actor serves every session's
+//! terminal from one mailbox, and a long wait there would hold them all.
+//! While it waits the tool polls the terminal's liveness, so a program that
+//! exits or a user who takes control ends the wait early.
 //!
 //! Every action targets the **calling chat session's** terminal — there is no
 //! model-facing terminal id and no cross-session addressing. An agent input
@@ -32,12 +40,12 @@ use futures::FutureExt;
 use crate::tool_types::ToolContext;
 use jinn_core_types::ToolCallId;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
-use jinn_preferences_config::schemas::term::InteractiveTermPrefs;
-use jinn_term_msg::TermExitInfo;
 use jinn_term_msg::command::{
-    KillTermOutcome, KilledPrevious, SendTermOutcome, SpawnTermOutcome, TermScreen,
+    KillTermOutcome, KilledPrevious, SendTermOutcome, SpawnTermOutcome, TermLivenessOutcome,
+    TermScreen,
 };
 use jinn_term_msg::{DEFAULT_PTY_SIZE, TermHandle};
+use jinn_term_msg::{TermAskError, TermExitInfo};
 
 use super::BoxedToolFuture;
 use jinn_tools_msg::notices::USER_HAS_CONTROL_NOTICE;
@@ -110,8 +118,8 @@ pub(crate) mod parse {
     /// agent reaches for it here to make the call wait. An interactive
     /// program is meant to outlive its calls; nothing is killed at any
     /// limit, so the argument cannot apply. The notice says so and names the
-    /// right tool for waiting.
-    pub const MAX_DURATION_NOT_APPLICABLE: &str = "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. If you want to wait for the interactive session, use a bash sleep in your next tool call";
+    /// argument that does wait.
+    pub const MAX_DURATION_NOT_APPLICABLE: &str = "Interactive sessions run indefinitely until manually terminated; max_duration_secs does not apply. To let the program run before reading its screen, pass wait_secs.";
 
     /// Whether a tool call's arguments carry the reserved `max_duration_secs`
     /// key, whatever its value.
@@ -126,19 +134,20 @@ pub(crate) mod parse {
         v.get("max_duration_secs").is_some()
     }
 
-    /// The per-call settle cap from `settle_time_ms`, when the call supplies
-    /// a usable one.
+    /// How long the call lets the program run before its screen is taken,
+    /// from `wait_secs`, when the call supplies a usable one.
     ///
     /// Returns `None` when the key is absent, is `0`, is not a whole number,
-    /// or the JSON is malformed — each means "use the configured default".
-    /// Only this key is read: `max_duration_secs` and the legacy `timeout`
-    /// are kill-timer names on other tools and never reach a settle wait.
+    /// or the JSON is malformed — each means "take the screen now". Only
+    /// this key is read: `max_duration_secs` and the legacy `timeout` are
+    /// kill-timer names on other tools and never lengthen a call.
     #[must_use]
-    pub fn settle_time_ms(raw: &str) -> Option<u64> {
+    pub fn wait_secs(raw: &str) -> Option<super::WaitSecs> {
         let v: Value = serde_json::from_str(raw).ok()?;
-        v.get("settle_time_ms")
+        v.get("wait_secs")
             .and_then(Value::as_u64)
-            .filter(|ms| *ms > 0)
+            .filter(|secs| *secs > 0)
+            .map(super::WaitSecs)
     }
 
     /// Extracts a string field from the tool-call JSON.
@@ -177,22 +186,6 @@ pub(crate) mod parse {
     }
 }
 
-/// Defensive margin over the settle cap for the spawn and send asks.
-const ASK_MARGIN: Duration = Duration::from_secs(5);
-
-/// Defensive outer bound on the kill ask. Killing is not a settle wait, so it
-/// keeps its own flat bound rather than the settle cap's margin.
-const KILL_ASK_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The settle cap a call gets when it supplies no `settle_time_ms`: the
-/// configured `[term] settle_max_wait_ms`, so one setting governs the default.
-///
-/// Read live from the context's config layer; an absent section falls back to
-/// the schema's default (3000 ms).
-pub(crate) fn default_settle_ms(ctx: &ToolContext) -> u64 {
-    ctx.config.read::<InteractiveTermPrefs>().settle_max_wait_ms
-}
-
 /// Returns the tool definition for the `interactive_term` built-in tool.
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
@@ -201,7 +194,9 @@ pub fn definition() -> ToolDefinition {
             pseudo-terminal. `action` selects the operation. `spawn` starts `command` (replacing \
             this session's previous terminal, which is killed and reported) and returns the \
             settled screen. `send` types `text`, presses `keys`, or both, and returns the settled \
-            screen. `snapshot` writes nothing and returns the current screen. `kill` terminates the \
+            screen. `snapshot` writes nothing and returns the current screen. `wait_secs` on any of \
+            those three lets the program run that long first, ending early if it exits. `kill` \
+            terminates the \
             whole process group and returns the final screen, a transcript tail, and the exit \
             code — safe on an already-exited terminal. Every action BLOCKS until the screen output \
             settles (quiet window, capped) and returns the rendered screen, not raw bytes. The \
@@ -216,7 +211,8 @@ pub fn definition() -> ToolDefinition {
             r#"Prefer `bash` for one-shot commands; use this only when the program runs for a long time, needs a full-screen TUI, cursor addressing, or incremental input.
 Do NOT add shell redirections, pipes, or grep to the `command` (e.g. "htop | grep foo" or "psql > out.txt") — the tool returns the rendered SCREEN, so piped/redirected output is silently lost. Run the command bare; filter nothing.
 After typing text with `send`, include "enter": true or the keys entry "enter" — text alone does not submit.
-Snapshot the terminal at any time with `action: "snapshot"`: it writes nothing and returns the current screen, useful for polling progress.
+To let a program run and come back to it later, pass `wait_secs` (for example on a `snapshot`): the call holds that long, less if the program exits or the user takes control, then returns the screen. Use it instead of sleeping in `bash`.
+Snapshot the terminal at any time with `action: "snapshot"`: it writes nothing and returns the current screen.
 The user may take over the terminal from the TUI. If a call reports the user has control, stop and wait — the screen will be delivered to you when they hand it back.
 Kill the session with `action: "kill"` when finished so no processes are left running; a repeat kill is safe and returns the recorded final state."#
                 .to_owned(),
@@ -246,9 +242,9 @@ Kill the session with `action: "kill"` when finished so no processes are left ru
                     "type": "boolean",
                     "description": "For `send`: press enter after the text/keys (optional, default false)"
                 },
-                "settle_time_ms": {
+                "wait_secs": {
                     "type": "number",
-                    "description": "The screen is returned when its output settles (stops changing), or when this many milliseconds have elapsed, whichever comes first. This is NOT a way to sleep and wait. It exists so frequently-redrawing programs (like htop or a game) still return a readable screen, and so a slow-starting program can be given longer to draw. Raise it for slow starts; omit it or pass 0 for the default of 3000 (configured by [term] settle_max_wait_ms)."
+                    "description": "How many seconds to let the program run before this call takes its screen. Use it to wait for a long-running program and read its progress in one call. The wait ends early if the program exits (the result then carries the exit code)."
                 }
             },
             "required": ["action"]
@@ -266,7 +262,9 @@ struct Prepared {
     /// Present for `spawn` only.
     command: Option<String>,
     coordinator: std::sync::Arc<dyn TermHandle>,
-    max_wait: Duration,
+    /// How long the call lets the program run first; `None` takes the screen
+    /// as soon as it settles.
+    wait: Option<WaitSecs>,
     /// `send` input; empty for every other action.
     text: Option<String>,
     keys: Vec<String>,
@@ -292,7 +290,7 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             chat_session_id,
             command,
             coordinator,
-            max_wait,
+            wait,
             text,
             keys,
             enter,
@@ -301,10 +299,18 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             bus,
             stream_ctx,
         } = prepared;
+
+        // One heartbeat covers the whole call, so a wait and the settle
+        // after it read as one live tool call to the stall watchdog.
+        let call = Call {
+            tool_call_id: &tool_call_id,
+            tool_name: &tool_name,
+            coordinator: &coordinator,
+            bus,
+            stream_ctx,
+        };
         match action {
-            Action::Kill => {
-                kill_action(&tool_call_id, &tool_name, &coordinator, chat_session_id).await
-            }
+            Action::Kill => call.kill(chat_session_id).await,
             Action::Spawn => {
                 // `prepare` rejects a spawn without a command, so this is Some.
                 let Some(command) = command else {
@@ -314,38 +320,10 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
                         "missing required `command` argument for `action: \"spawn\"`",
                     );
                 };
-                spawn_action(
-                    &tool_call_id,
-                    &tool_name,
-                    &coordinator,
-                    SpawnArgs {
-                        chat_session_id,
-                        command,
-                        cwd,
-                        size,
-                        max_wait,
-                        bus,
-                        stream_ctx,
-                    },
-                )
-                .await
+                call.spawn(chat_session_id, command, cwd, size, wait).await
             }
             Action::Send | Action::Snapshot => {
-                send_action(
-                    &tool_call_id,
-                    &tool_name,
-                    &coordinator,
-                    SendArgs {
-                        chat_session_id,
-                        text,
-                        keys,
-                        enter,
-                        max_wait,
-                        bus,
-                        stream_ctx,
-                    },
-                )
-                .await
+                call.send(chat_session_id, text, keys, enter, wait).await
             }
         }
     }
@@ -422,11 +400,12 @@ fn prepare(call: ToolCall, ctx: ToolContext) -> Result<Prepared, Box<ToolResult>
         )));
     };
 
-    // Settle cap: the call's `settle_time_ms`, else the configured default.
-    let max_wait = parse::settle_time_ms(&call.arguments).map_or_else(
-        || Duration::from_millis(default_settle_ms(&ctx)),
-        Duration::from_millis,
-    );
+    // `kill` ends a program, so letting it run first is never what the
+    // caller meant; the other three take a wait.
+    let wait = match action {
+        Action::Kill => None,
+        _ => parse::wait_secs(&call.arguments),
+    };
 
     // Input for `send`; `snapshot` and the rest send nothing.
     let (text, keys, enter) = if action == Action::Send {
@@ -439,8 +418,9 @@ fn prepare(call: ToolCall, ctx: ToolContext) -> Result<Prepared, Box<ToolResult>
         (None, Vec::new(), false)
     };
 
-    // Stream context so the settle wait emits deltas attributed to this tool
-    // call (watchdog keepalive). `kill` does not settle and does not beat.
+    // Stream context so the wait and the settle emit deltas attributed to
+    // this tool call (watchdog keepalive). `kill` neither waits nor settles,
+    // and does not beat.
     let stream_ctx = match action {
         Action::Spawn | Action::Send | Action::Snapshot => {
             ctx.session_id.clone().map(|session_id| StreamCtx {
@@ -459,7 +439,7 @@ fn prepare(call: ToolCall, ctx: ToolContext) -> Result<Prepared, Box<ToolResult>
         chat_session_id,
         command,
         coordinator,
-        max_wait,
+        wait,
         text,
         keys,
         enter,
@@ -487,230 +467,334 @@ fn spawn_size(ctx: &ToolContext) -> (u16, u16) {
         .unwrap_or(DEFAULT_PTY_SIZE)
 }
 
-/// The spawn ask's inputs, grouped so the action body stays readable.
-struct SpawnArgs {
-    chat_session_id: jinn_core_types::SessionId,
-    command: String,
-    cwd: marked_path::MarkedPathBuf<marked_path::Absolute>,
-    size: (u16, u16),
-    max_wait: Duration,
+/// How long a call lets the program run before taking its screen.
+///
+/// Whole seconds, as the schema's `wait_secs` names them; a wrapped type so a
+/// seconds value cannot be handed to an API that takes a [`Duration`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WaitSecs(u64);
+
+impl WaitSecs {
+    /// The wait in whole seconds, as the schema names them.
+    #[must_use]
+    pub fn secs(self) -> u64 {
+        self.0
+    }
+
+    /// The wait as a duration.
+    #[must_use]
+    fn duration(self) -> Duration {
+        Duration::from_secs(self.0)
+    }
+}
+
+/// How often a wait checks the terminal, so an exit or a takeover ends it
+/// within this much rather than at the wait's full length.
+const WAIT_POLL: Duration = Duration::from_millis(250);
+
+/// Everything one tool call shares across its actions: the identities the
+/// result carries, the coordinator, and the heartbeat's destinations.
+struct Call<'a> {
+    tool_call_id: &'a ToolCallId,
+    tool_name: &'a str,
+    coordinator: &'a std::sync::Arc<dyn TermHandle>,
     bus: Option<jinn_kernel::common::services::bus_service::BusService>,
     stream_ctx: Option<StreamCtx>,
 }
 
-/// Runs `action: spawn`: asks the coordinator to start the command, then
-/// formats the settled screen.
-async fn spawn_action(
-    tool_call_id: &ToolCallId,
-    tool_name: &str,
-    coordinator: &std::sync::Arc<dyn TermHandle>,
-    args: SpawnArgs,
-) -> ToolResult {
-    let ask_timeout = args.max_wait + ASK_MARGIN;
-    let ask_fut = coordinator.spawn_term(
-        args.chat_session_id,
-        args.command.clone(),
-        args.cwd,
-        args.size,
-        args.max_wait,
-    );
-    let replied = with_keepalive(args.bus, args.stream_ctx, ask_timeout, ask_fut).await;
-
-    // `None` = the defensive outer bound elapsed without a reply.
-    let Some(replied) = replied else {
-        return failure_result(
-            tool_call_id,
-            tool_name,
-            &format!(
-                "interactive_term timed out after {ask_timeout:?} with no reply from the coordinator."
-            ),
-        );
-    };
-
-    let replied = match replied {
-        Ok(replied) => replied,
-        Err(_send_err) => {
-            return failure_result(
-                tool_call_id,
-                tool_name,
-                "interactive-term coordinator is unreachable (mailbox failure).",
-            );
+impl Call<'_> {
+    /// Runs `action: spawn`.
+    ///
+    /// The program is started first, under the ordinary settle: there is
+    /// nothing to poll before it exists, and a command that fails to start
+    /// is reported at once instead of after the wait. A wait then lets it
+    /// run, and a second ask takes the screen it reached.
+    async fn spawn(
+        &self,
+        chat_session_id: jinn_core_types::SessionId,
+        command: String,
+        cwd: marked_path::MarkedPathBuf<marked_path::Absolute>,
+        size: (u16, u16),
+        wait: Option<WaitSecs>,
+    ) -> ToolResult {
+        let started = self
+            .under_heartbeat(self.coordinator.spawn_term(
+                chat_session_id.clone(),
+                command.clone(),
+                cwd,
+                size,
+            ))
+            .await;
+        let started = match started {
+            AskOutcome::Replied(started) => started,
+            AskOutcome::Unreachable => return self.failure(COORDINATOR_UNREACHABLE),
+            AskOutcome::TimedOut => return self.failure(&format!(
+                "interactive_term timed out with no reply from the coordinator while spawning `{command}`."
+            )),
+        };
+        match started {
+            Err(_) => return self.failure(COORDINATOR_UNREACHABLE),
+            Ok(SpawnTermOutcome::Failed(msg)) => {
+                return self.failure(&format!("failed to spawn `{command}`: {msg}"));
+            }
+            Ok(SpawnTermOutcome::Started { .. }) => {}
         }
-    };
-
-    match replied {
-        SpawnTermOutcome::Started {
-            screen,
-            killed_previous,
-        } => success_result(
-            tool_call_id,
-            tool_name,
-            &screen.screen,
-            screen.exited.as_ref(),
-            killed_previous.as_ref(),
-        ),
-        SpawnTermOutcome::Failed(msg) => failure_result(
-            tool_call_id,
-            tool_name,
-            &format!("failed to spawn `{}`: {msg}", args.command),
-        ),
+        self.wait_then_screen(chat_session_id, None, Vec::new(), false, wait)
+            .await
     }
-}
 
-/// The send/snapshot ask's inputs.
-struct SendArgs {
-    chat_session_id: jinn_core_types::SessionId,
-    text: Option<String>,
-    keys: Vec<String>,
-    enter: bool,
-    max_wait: Duration,
-    bus: Option<jinn_kernel::common::services::bus_service::BusService>,
-    stream_ctx: Option<StreamCtx>,
-}
-
-/// Runs `action: send` or `action: snapshot`. A snapshot is a send with no
-/// input, so it writes nothing to the PTY and only settles the screen.
-async fn send_action(
-    tool_call_id: &ToolCallId,
-    tool_name: &str,
-    coordinator: &std::sync::Arc<dyn TermHandle>,
-    args: SendArgs,
-) -> ToolResult {
-    let ask_timeout = args.max_wait + ASK_MARGIN;
-    let ask_fut = coordinator.send_input(
-        args.chat_session_id,
-        args.text,
-        args.keys,
-        args.enter,
-        args.max_wait,
-    );
-    let replied = with_keepalive(args.bus, args.stream_ctx, ask_timeout, ask_fut).await;
-
-    // `None` = the defensive outer bound elapsed without a reply.
-    let Some(replied) = replied else {
-        return failure_result(
-            tool_call_id,
-            tool_name,
-            &format!(
-                "interactive_term timed out after {ask_timeout:?} with no reply from the coordinator."
-            ),
-        );
-    };
-
-    let replied = match replied {
-        Ok(replied) => replied,
-        Err(_send_err) => {
-            return failure_result(
-                tool_call_id,
-                tool_name,
-                "interactive-term coordinator is unreachable (mailbox failure).",
-            );
-        }
-    };
-
-    match replied {
-        SendTermOutcome::Sent(screen) => success_result(
-            tool_call_id,
-            tool_name,
-            &screen.screen,
-            screen.exited.as_ref(),
-            None,
-        ),
-        SendTermOutcome::UserHasControl => {
-            failure_result(tool_call_id, tool_name, USER_HAS_CONTROL_NOTICE)
-        }
-        SendTermOutcome::UnknownSession => failure_result(
-            tool_call_id,
-            tool_name,
-            "no live terminal for this session — spawn one with interactive_term.",
-        ),
-        SendTermOutcome::Exited(screen) => format_exited(tool_call_id, tool_name, &screen),
+    /// Runs `action: send`, or `action: snapshot` when it carries no input.
+    async fn send(
+        &self,
+        chat_session_id: jinn_core_types::SessionId,
+        text: Option<String>,
+        keys: Vec<String>,
+        enter: bool,
+        wait: Option<WaitSecs>,
+    ) -> ToolResult {
+        self.wait_then_screen(chat_session_id, text, keys, enter, wait)
+            .await
     }
-}
 
-/// Runs `action: kill`: terminates the process group and reports the final
-/// state. No heartbeat — killing does not settle, and it is bounded flatly.
-async fn kill_action(
-    tool_call_id: &ToolCallId,
-    tool_name: &str,
-    coordinator: &std::sync::Arc<dyn TermHandle>,
-    chat_session_id: jinn_core_types::SessionId,
-) -> ToolResult {
-    let outcome =
-        tokio::time::timeout(KILL_ASK_TIMEOUT, coordinator.kill_term(chat_session_id)).await;
-
-    let replied = match outcome {
-        Ok(Ok(replied)) => replied,
-        Ok(Err(_send_err)) => {
-            return failure_result(
-                tool_call_id,
-                tool_name,
-                "interactive-term coordinator is unreachable (mailbox failure).",
-            );
-        }
-        Err(_) => {
-            return failure_result(
-                tool_call_id,
-                tool_name,
-                "interactive_term timed out with no reply from the coordinator.",
-            );
-        }
-    };
-
-    match replied {
-        KillTermOutcome::Killed {
-            screen,
-            transcript_tail,
-            exited,
-        } => {
-            let body = {
-                let mut body = format!(
-                    "Session terminated ({summary}).\n\n\
-                     == FINAL SCREEN ==\n{screen}\n",
-                    summary = exited.summary(),
-                );
-                if !transcript_tail.trim().is_empty() {
-                    body.push_str("\n== TRANSCRIPT TAIL ==\n");
-                    body.push_str(&transcript_tail);
-                    body.push('\n');
+    /// Lets the program run for `wait`, then takes the settled screen.
+    ///
+    /// The wait ends early once the terminal is no longer the agent's to
+    /// read — the program exited, or the user took control — and the screen
+    /// ask that follows reports which: an exit summary, or the wait notice.
+    async fn wait_then_screen(
+        &self,
+        chat_session_id: jinn_core_types::SessionId,
+        text: Option<String>,
+        keys: Vec<String>,
+        enter: bool,
+        wait: Option<WaitSecs>,
+    ) -> ToolResult {
+        let asked = self
+            .under_heartbeat(async {
+                if let Some(wait) = wait {
+                    self.wait_for_term(&chat_session_id, wait).await;
                 }
-                body.push_str("\nSession closed. Spawn a new one with interactive_term if needed.");
-                body
-            };
-            ToolResult {
-                tool_call_id: tool_call_id.clone(),
-                name: tool_name.to_owned(),
-                content: body,
-                success: true,
-                full_content: None,
-                truncation: None,
-                pin_position: None,
-                attachments: Vec::new(),
+                self.coordinator
+                    .send_input(chat_session_id.clone(), text, keys, enter)
+                    .await
+            })
+            .await;
+        match asked {
+            AskOutcome::Unreachable | AskOutcome::Replied(Err(_)) => {
+                self.failure(COORDINATOR_UNREACHABLE)
+            }
+            AskOutcome::TimedOut => {
+                self.failure("interactive_term timed out with no reply from the coordinator.")
+            }
+            AskOutcome::Replied(Ok(SendTermOutcome::Sent(screen))) => self.screen(&screen, None),
+            AskOutcome::Replied(Ok(SendTermOutcome::UserHasControl)) => {
+                self.failure(USER_HAS_CONTROL_NOTICE)
+            }
+            AskOutcome::Replied(Ok(SendTermOutcome::UnknownSession)) => {
+                self.failure(NO_LIVE_TERMINAL)
+            }
+            AskOutcome::Replied(Ok(SendTermOutcome::Exited(screen))) => {
+                let mut result = self.screen(&screen, None);
+                result.content = format!(
+                    "The session has already {}.\n\n{}",
+                    exit_summary(screen.exited.as_ref()),
+                    result.content
+                );
+                result
             }
         }
-        KillTermOutcome::UnknownSession => failure_result(
-            tool_call_id,
-            tool_name,
-            "no live terminal for this session — spawn one with interactive_term.",
-        ),
+    }
+
+    /// Holds for `wait`, checking the terminal between short sleeps so an
+    /// exit or a takeover ends the hold early.
+    ///
+    /// A liveness poll that cannot be answered is not fatal: the screen ask
+    /// after the wait reports the terminal's real state, so the hold simply
+    /// runs its full length.
+    async fn wait_for_term(&self, chat: &jinn_core_types::SessionId, wait: WaitSecs) {
+        let deadline = tokio::time::Instant::now() + wait.duration();
+        while let Some(left) = deadline.checked_duration_since(tokio::time::Instant::now()) {
+            tokio::time::sleep(left.min(WAIT_POLL)).await;
+            let polled = self
+                .coordinator
+                .term_liveness(chat.clone())
+                .await
+                .is_ok_and(|liveness| liveness == TermLivenessOutcome::Running);
+            if !polled {
+                break;
+            }
+        }
+    }
+
+    /// Runs `action: kill`: terminates the process group and reports the
+    /// final state. No wait applies and no heartbeat — killing neither waits
+    /// nor settles, and it is bounded flatly.
+    async fn kill(&self, chat_session_id: jinn_core_types::SessionId) -> ToolResult {
+        let outcome = tokio::time::timeout(
+            KILL_ASK_TIMEOUT,
+            self.coordinator.kill_term(chat_session_id),
+        )
+        .await;
+
+        let replied = match outcome {
+            Ok(Ok(replied)) => replied,
+            Ok(Err(_send_err)) => return self.failure(COORDINATOR_UNREACHABLE),
+            Err(_) => {
+                return self
+                    .failure("interactive_term timed out with no reply from the coordinator.");
+            }
+        };
+
+        match replied {
+            KillTermOutcome::Killed {
+                screen,
+                transcript_tail,
+                exited,
+            } => {
+                let body = {
+                    let mut body = format!(
+                        "Session terminated ({summary}).\n\n\
+                         == FINAL SCREEN ==\n{screen}\n",
+                        summary = exited.summary(),
+                    );
+                    if !transcript_tail.trim().is_empty() {
+                        body.push_str("\n== TRANSCRIPT TAIL ==\n");
+                        body.push_str(&transcript_tail);
+                        body.push('\n');
+                    }
+                    body.push_str(
+                        "\nSession closed. Spawn a new one with interactive_term if needed.",
+                    );
+                    body
+                };
+                ToolResult {
+                    tool_call_id: self.tool_call_id.clone(),
+                    name: self.tool_name.to_owned(),
+                    content: body,
+                    success: true,
+                    full_content: None,
+                    truncation: None,
+                    pin_position: None,
+                    attachments: Vec::new(),
+                }
+            }
+            KillTermOutcome::UnknownSession => self.failure(NO_LIVE_TERMINAL),
+        }
+    }
+
+    /// Formats a settled screen as this call's success result.
+    fn screen(&self, screen: &TermScreen, killed_previous: Option<&KilledPrevious>) -> ToolResult {
+        success_result(
+            self.tool_call_id,
+            self.tool_name,
+            &screen.screen,
+            screen.exited.as_ref(),
+            killed_previous,
+        )
+    }
+
+    /// Builds this call's failure result.
+    fn failure(&self, msg: &str) -> ToolResult {
+        failure_result(self.tool_call_id, self.tool_name, msg)
+    }
+
+    /// Runs one coordinator ask under the call's heartbeat, with the settle
+    /// already accounted for inside the actor.
+    async fn under_heartbeat<F, T>(&self, ask: F) -> AskOutcome<T>
+    where
+        F: std::future::Future<Output = Result<T, TermAskError>>,
+    {
+        under_heartbeat(
+            self.bus.clone(),
+            self.stream_ctx.clone(),
+            SETTLING_ASK_TIMEOUT,
+            ask,
+        )
+        .await
     }
 }
 
-/// Formats the already-exited send outcome: exit summary ahead of the screen.
-fn format_exited(tool_call_id: &ToolCallId, tool_name: &str, screen: &TermScreen) -> ToolResult {
-    let code = screen
-        .exited
-        .as_ref()
-        .map_or_else(|| "exited".to_owned(), TermExitInfo::summary);
-    let mut result = success_result(
-        tool_call_id,
-        tool_name,
-        &screen.screen,
-        screen.exited.as_ref(),
-        None,
-    );
-    result.content = format!("The session has already {code}.\n\n{}", result.content);
-    result
+/// How a coordinator ask under the heartbeat concluded.
+enum AskOutcome<T> {
+    /// The coordinator replied.
+    Replied(Result<T, TermAskError>),
+    /// The coordinator's mailbox is closed.
+    Unreachable,
+    /// The defensive outer bound elapsed without a reply.
+    TimedOut,
+}
+
+/// The outer bound on one settling ask at the tool: the settle is bounded by
+/// the configured `[term] settle_max_wait_ms` inside the actor, and the
+/// transport below adds its own margin from the same setting, so this is the
+/// last-resort bound for a coordinator that has stopped replying altogether.
+const SETTLING_ASK_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// Defensive outer bound on the kill ask. Killing is not a settle wait, so it
+/// keeps its own flat bound.
+const KILL_ASK_TIMEOUT: Duration = Duration::from_secs(10);
+
+const COORDINATOR_UNREACHABLE: &str =
+    "interactive-term coordinator is unreachable (mailbox failure).";
+const NO_LIVE_TERMINAL: &str =
+    "no live terminal for this session — spawn one with interactive_term.";
+
+/// The exit line for an already-exited session, as the result's lead.
+fn exit_summary(exited: Option<&TermExitInfo>) -> String {
+    exited.map_or_else(|| "exited".to_owned(), TermExitInfo::summary)
+}
+/// Runs `ask`, publishing a heartbeat [`ToolExecutionOutput`] every second
+/// so the stall watchdog sees the interactive call as active.
+///
+/// This is the tool-layer counterpart of the bash tool's output streaming:
+/// the keepalive must originate where `tool_call_id` lives (the tool), not in
+/// the coordinator actor. The pacer is aborted when the ask completes, and a
+/// call with no bus or no stream context simply runs the ask bare.
+async fn under_heartbeat<T, F>(
+    bus: Option<jinn_kernel::common::services::bus_service::BusService>,
+    stream_ctx: Option<StreamCtx>,
+    ask_timeout: Duration,
+    ask: F,
+) -> AskOutcome<T>
+where
+    F: std::future::Future<Output = Result<T, TermAskError>>,
+{
+    let pacer = heartbeat_pacer(bus, stream_ctx);
+    let result = tokio::time::timeout(ask_timeout, ask).await;
+    if let Some(pacer) = &pacer {
+        pacer.abort();
+    }
+    match result {
+        Ok(Ok(replied)) => AskOutcome::Replied(Ok(replied)),
+        Ok(Err(_)) => AskOutcome::Unreachable,
+        Err(_) => AskOutcome::TimedOut,
+    }
+}
+
+/// Spawns the heartbeat task, when there is somewhere for it to publish.
+fn heartbeat_pacer(
+    bus: Option<jinn_kernel::common::services::bus_service::BusService>,
+    stream_ctx: Option<StreamCtx>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    bus.zip(stream_ctx).map(|(bus, ctx)| {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // First tick fires immediately; skip it (the call just started).
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                bus.publish(jinn_tools_msg::ToolExecutionOutput {
+                    session_id: ctx.session_id.clone(),
+                    turn: ctx.turn,
+                    tool_call_id: ctx.tool_call_id.clone(),
+                    output: "…".to_owned(),
+                    kind: jinn_tools_msg::ToolOutputKind::Normal,
+                })
+                .await;
+            }
+        })
+    })
 }
 
 /// Builds a success [`ToolResult`] with the screen, exit info, and usage hints.
@@ -747,9 +831,9 @@ pub(crate) fn success_result(
 
 /// The usage footer appended to every spawn/send/snapshot result.
 pub(crate) fn usage_footer() -> String {
-    "USAGE: send input with `action: \"send\"`; kill with `action: \"kill\"`. Take a snapshot \
-     anytime with `action: \"snapshot\"` — do not pipe or redirect output, the rendered screen \
-     IS the result."
+    "USAGE: send input with `action: \"send\"`; kill with `action: \"kill\"`. To let the program \
+     run and check it later, snapshot with `wait_secs`. Take a snapshot anytime with `action: \
+     \"snapshot\"` — do not pipe or redirect output, the rendered screen IS the result."
         .to_owned()
 }
 
@@ -765,48 +849,6 @@ pub(crate) fn failure_result(tool_call_id: &ToolCallId, tool_name: &str, msg: &s
         pin_position: None,
         attachments: Vec::new(),
     }
-}
-
-/// Runs `ask_fut`, publishing a heartbeat [`ToolExecutionOutput`] every
-/// second so the stall watchdog sees the interactive call as active.
-///
-/// This is the tool-layer counterpart of the bash tool's output streaming:
-/// the keepalive must originate where `tool_call_id` lives (the tool), not in
-/// the coordinator actor. The pacer is aborted when the ask completes.
-/// Returns `None` when the ask exceeded `ask_timeout`.
-pub(crate) async fn with_keepalive<F, T>(
-    bus: Option<jinn_kernel::common::services::bus_service::BusService>,
-    stream_ctx: Option<StreamCtx>,
-    ask_timeout: Duration,
-    ask_fut: F,
-) -> Option<T>
-where
-    F: std::future::Future<Output = T>,
-{
-    let pacer = bus.zip(stream_ctx).map(|(bus, ctx)| {
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(1));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // First tick fires immediately; skip it (the call just started).
-            tick.tick().await;
-            loop {
-                tick.tick().await;
-                bus.publish(jinn_tools_msg::ToolExecutionOutput {
-                    session_id: ctx.session_id.clone(),
-                    turn: ctx.turn,
-                    tool_call_id: ctx.tool_call_id.clone(),
-                    output: "…".to_owned(),
-                    kind: jinn_tools_msg::ToolOutputKind::Normal,
-                })
-                .await;
-            }
-        })
-    });
-    let result = tokio::time::timeout(ask_timeout, ask_fut).await;
-    if let Some(pacer) = &pacer {
-        pacer.abort();
-    }
-    result.ok()
 }
 
 #[cfg(test)]
@@ -825,20 +867,23 @@ mod tests {
             tool_call_id: "call-1".into(),
         });
 
-        // When wrapping an ask that takes longer than two heartbeat ticks.
-        let result = super::with_keepalive(
+        // When running an ask that takes longer than two heartbeat ticks.
+        let result = super::under_heartbeat(
             Some(bus),
             ctx,
             Duration::from_secs(10),
             // wall-clock-under-test: the heartbeat interval is the subject —
             // the test asserts that heartbeats were published over a span
             // of real time.
-            tokio::time::sleep(Duration::from_millis(2500)),
+            async {
+                tokio::time::sleep(Duration::from_millis(2500)).await;
+                Ok::<(), super::TermAskError>(())
+            },
         )
         .await;
 
-        // Then the ask result passes through.
-        assert!(result.is_some());
+        // Then the ask's reply passes through.
+        assert!(matches!(result, super::AskOutcome::Replied(Ok(()))));
         // And the watchdog saw at least two heartbeat outputs.
         let beats = audit.of_type::<jinn_tools_msg::ToolExecutionOutput>();
         assert!(
@@ -854,19 +899,22 @@ mod tests {
         // Given a recording bus and no stream context (no chat session).
         let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
 
-        // When wrapping the same long ask.
-        let result = super::with_keepalive(
+        // When running the same long ask.
+        let result = super::under_heartbeat(
             Some(bus),
             None,
             Duration::from_secs(10),
             // wall-clock-under-test: as above — the span over which no
             // heartbeat should appear is the subject.
-            tokio::time::sleep(Duration::from_millis(1500)),
+            async {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                Ok::<(), super::TermAskError>(())
+            },
         )
         .await;
 
-        // Then the ask result passes through.
-        assert!(result.is_some());
+        // Then the ask's reply passes through.
+        assert!(matches!(result, super::AskOutcome::Replied(Ok(()))));
         // And no heartbeat was published.
         assert!(
             audit
@@ -914,6 +962,7 @@ mod guidance_tests {
     #[case("text alone does not submit")]
     #[case("`action: \"kill\"`")]
     #[case("the user has control, stop and wait")]
+    #[case("pass `wait_secs`")]
     fn guidelines_hold_every_rule(#[case] rule: &str) {
         // Given the tool's definition.
         // When reading the guidelines.

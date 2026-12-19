@@ -435,6 +435,7 @@ async fn activate_system_actors(
         crate::actor_wiring::ActorTermHandle::new(
             ctx.services().trouper_system.clone(),
             term_coordinator_path,
+            ctx.services().config.clone(),
         ),
     ));
     let _ = jinn_term_msg::TERM_CONTROLS.set(term_controls);

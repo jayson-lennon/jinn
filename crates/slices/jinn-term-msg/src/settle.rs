@@ -1,25 +1,11 @@
 //! Output settle detection: when a terminal's output has stopped changing
 //! long enough that the agent can act on it.
+//!
+//! Pure decision functions only. The two windows themselves — how long the
+//! screen must be unchanged, and how long a settle may run when it never is
+//! — are the `[term]` section's, read live by the coordinator.
 
 use std::time::Duration;
-
-/// Default quiet window: no output for this long ⇒ treat as settled.
-pub const DEFAULT_QUIET_MS: u64 = 400;
-
-/// Default hard cap on the settle wait, even with continuous output.
-pub const DEFAULT_MAX_WAIT_MS: u64 = 3000;
-
-/// A `Duration` for the default quiet window.
-#[must_use]
-pub fn default_quiet() -> Duration {
-    Duration::from_millis(DEFAULT_QUIET_MS)
-}
-
-/// A `Duration` for the default settle cap.
-#[must_use]
-pub fn default_max_wait() -> Duration {
-    Duration::from_millis(DEFAULT_MAX_WAIT_MS)
-}
 
 /// Whether the settle condition is met.
 ///
