@@ -7,7 +7,7 @@
     reason = "test code"
 )]
 
-use marked_path::{Absolute, MarkedPathBuf};
+use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
 use std::sync::Mutex;
 
 use error_stack::Report;
@@ -545,6 +545,178 @@ async fn outer_truncated_result_carries_full_content() {
         !result.content.contains("#80 ("),
         "clipped content does not"
     );
+}
+
+/// A tail read carrying `dump_to_path`.
+async fn run_dump(ctx: ToolContext, args: serde_json::Value, path: &str) -> ToolResult {
+    let mut args = args;
+    args["dump_to_path"] = serde_json::Value::String(path.to_owned());
+    run(ctx, args).await
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dump_file_holds_an_entries_whole_text_with_its_newlines() {
+    // Given an entry far longer than the per-entry cap, with real newlines
+    // and runs of spaces the in-context rendering collapses.
+    let body = (1..=600)
+        .map(|i| format!("paragraph {i}   with   gaps"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let window = window(vec![entry(7, ChatEntry::assistant(body.clone()))]);
+    let id = window.entries[0].entry.id.clone();
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::with_window(window), &dir.path);
+
+    // When fetching with a dump path.
+    let result = run_dump(ctx, serde_json::json!({ "limit": 1 }), "dump/transcript.md").await;
+
+    // Then the file holds the entry's whole text, verbatim, behind its
+    // frame line — every paragraph, each on its own line.
+    assert!(result.success, "{}", result.content);
+    let written = std::fs::read_to_string(dir.path.as_path().join("dump/transcript.md"))
+        .expect("dump file written");
+    assert!(
+        written.contains(&format!("#7 ({id}) assistant: paragraph 1   with   gaps\n")),
+        "{written}"
+    );
+    assert!(
+        written.contains("paragraph 600   with   gaps\n"),
+        "{written}"
+    );
+    assert!(
+        written.contains("paragraph 300   with   gaps\nparagraph 301   with   gaps"),
+        "{written}"
+    );
+    assert!(!written.contains("[entry truncated"), "{written}");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dump_file_holds_every_entry_when_the_window_exceeds_the_outer_caps() {
+    // Given a window far past the outer line cap.
+    let entries: Vec<TranscriptEntry> = (1..=80)
+        .map(|i| entry(i, ChatEntry::user(format!("entry number {i} here"))))
+        .collect();
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::with_window(window(entries)), &dir.path);
+    let mut ctx = ctx;
+    ctx.max_output_lines = Some(10);
+
+    // When fetching with a dump path.
+    let result = run_dump(ctx, serde_json::json!({ "limit": 80 }), "dump/all.md").await;
+
+    // Then the dump file holds the last entry the in-context window
+    // clipped away, and the result is a stub.
+    assert!(result.success, "{}", result.content);
+    let written =
+        std::fs::read_to_string(dir.path.as_path().join("dump/all.md")).expect("dump file written");
+    assert!(written.contains("#80 ("), "{written}");
+    assert!(written.contains("#10 ("), "{written}");
+    assert!(
+        result.content.starts_with("[Tool result written to"),
+        "{}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dump_stub_reports_the_file_size_and_shows_the_head() {
+    // Given a window whose first entry is short and whose later entries
+    // are long.
+    let entries: Vec<TranscriptEntry> = (1..=40)
+        .map(|i| {
+            let text = if i == 1 {
+                "the first entry".to_owned()
+            } else {
+                format!("entry {i} {}", "x".repeat(500))
+            };
+            entry(i, ChatEntry::assistant(text))
+        })
+        .collect();
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::with_window(window(entries)), &dir.path);
+
+    // When fetching with a dump path.
+    let result = run_dump(ctx, serde_json::json!({ "limit": 40 }), "w.md").await;
+
+    // Then the stub's size is the file's real size on disk, and its
+    // preview opens with the window's first entry.
+    let size = std::fs::metadata(dir.path.as_path().join("w.md"))
+        .expect("dump file")
+        .len() as usize;
+    let meta = result.truncation.expect("dump meta");
+    assert_eq!(
+        meta.truncated_by,
+        jinn_core_types::tool_types::TruncatedBy::DumpedToDisk
+    );
+    assert_eq!(meta.total_bytes, size);
+    assert!(
+        result.content.contains("the first entry"),
+        "{}",
+        result.content
+    );
+    assert!(result.content.contains("First"), "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn in_context_result_is_identical_with_and_without_a_dump() {
+    // Given one long window, fetched once with a dump path and once
+    // without.
+    let entries: Vec<TranscriptEntry> = (1..=30)
+        .map(|i| {
+            entry(
+                i,
+                ChatEntry::assistant(format!("entry {i} {}", "word ".repeat(900))),
+            )
+        })
+        .collect();
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::with_window(window(entries)), &dir.path);
+    let mut ctx = ctx;
+    ctx.max_output_lines = Some(12);
+
+    // When fetching both.
+    let without = run(ctx.clone(), serde_json::json!({ "limit": 30 })).await;
+    let with = run_dump(ctx, serde_json::json!({ "limit": 30 }), "w.md").await;
+
+    // Then the stub's preview body is the undumped result's in-context
+    // window — the same elided entries, clipped at the same line — cut to
+    // the preview's own byte budget.
+    assert_eq!(without.success, with.success);
+    assert!(
+        with.content.starts_with("[Tool result written to"),
+        "{}",
+        with.content
+    );
+    let preview_body = with
+        .content
+        .split("of the content:]\n\n")
+        .nth(1)
+        .expect("stub carries a preview body");
+    let expected = jinn_tools_msg::dump::head_preview(&without.content, 2048);
+    assert_eq!(
+        preview_body.trim_end(),
+        expected.trim_end(),
+        "the stub's preview must be the undumped in-context window's head"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_failed_fetch_leaves_no_dump_file() {
+    // Given a stub store that returns no window, so the fetch fails.
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::default(), &dir.path);
+
+    // When fetching with a dump path.
+    let result = run_dump(ctx, serde_json::json!({ "limit": 5 }), "none.md").await;
+
+    // Then the failure is the result and no file remains.
+    assert!(!result.success);
+    assert!(!dir.path.as_path().join("none.md").exists());
 }
 
 #[rstest::rstest]

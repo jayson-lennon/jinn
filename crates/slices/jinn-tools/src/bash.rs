@@ -8,6 +8,7 @@
 use tokio::sync::mpsc;
 
 use std::fmt::Write as _;
+use std::mem;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -20,13 +21,16 @@ use jinn_kernel::common::process_kill::kill_process_tree;
 use jinn_kernel::common::services::bus_service::BusService;
 use jinn_tools_msg::{ToolExecutionOutput, ToolExecutionStarted, ToolOutputKind};
 
+use jinn_tools_msg::dump::{
+    DUMP_PREVIEW_BYTES, DumpDecision, DumpFile, PreviewSide, classify_dump_argument,
+};
 use jinn_tools_msg::truncation::{format_size, resolve_limits, truncate_tail};
 
 #[cfg(test)]
 use jinn_tools_msg::truncation::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
 
 use super::BoxedToolFuture;
-use marked_path::{Absolute, MarkedPathBuf};
+use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
 
 /// RAII guard that kills the entire process group when dropped.
 ///
@@ -283,17 +287,61 @@ fn format_exit_result(
 /// Designed for merging stdout and stderr from a child process into a single
 /// stream. The spawned task exits when the reader reaches EOF or the channel
 /// is closed.
-fn spawn_line_reader<R>(reader: R, tx: mpsc::UnboundedSender<String>) -> tokio::task::JoinHandle<()>
+///
+/// A line read from a child's output: its raw bytes without the terminator,
+/// and the terminator the command actually wrote — `""` for a final line
+/// with no newline, `"\n"`, or `"\r\n"`. The in-context accumulator
+/// always joins lines with `\n`; the dump file gets the terminator back, so
+/// the file is byte-exact.
+type RawLine = (Vec<u8>, &'static [u8]);
+
+/// Reads lines from an async buffered reader and sends them through an mpsc channel.
+///
+/// Designed for merging stdout and stderr from a child process into a single
+/// stream. The spawned task exits when the reader reaches EOF or the channel
+/// is closed.
+///
+/// Each message is one line's bytes and the terminator it ended with,
+/// split exactly as `BufRead::lines` splits them (a `\r` before the `\n`
+/// belongs to the terminator, not to the line). The receiver decodes the
+/// bytes for the in-context accumulator and writes bytes and terminator to a
+/// `dump_to_path` file as the command wrote them.
+fn spawn_line_reader<R>(
+    reader: R,
+    tx: mpsc::UnboundedSender<RawLine>,
+) -> tokio::task::JoinHandle<()>
 where
     R: tokio::io::AsyncBufRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         use tokio::io::AsyncBufReadExt;
-        let mut lines = reader.lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = reader;
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            // `Ok(0)` is EOF; a read error ends the stream as `lines()` would.
+            match reader.read_until(b'\n', &mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let crlf = buf.ends_with(b"\r\n");
+            let terminated = crlf || buf.ends_with(b"\n");
+            // Strip the terminator the line actually ended with, so the
+            // bytes left are the line's content and nothing else.
+            if crlf {
+                buf.pop();
+            }
+            if terminated {
+                buf.pop();
+            }
+            let terminator: &'static [u8] = match (terminated, crlf) {
+                (true, true) => b"\r\n",
+                (true, false) => b"\n",
+                (false, _) => b"",
+            };
             // Unbounded sender never blocks; send() fails only when all
             // receivers have been dropped (cancellation).
-            if tx.send(line).is_err() {
+            if tx.send((mem::take(&mut buf), terminator)).is_err() {
                 break;
             }
         }
@@ -369,6 +417,10 @@ impl StreamingBatcher {
 ///
 /// Lines are appended to `accumulated` and streamed via [`emit_stream_event`].
 /// Large outputs are truncated in-place when they exceed `2 * MAX_BYTES`.
+///
+/// A `dump` file, when the call asked for one, takes every line's raw bytes
+/// as they arrive, before the accumulator's cut can touch them; that cut is
+/// what bounds memory, and the file is what keeps the output whole.
 async fn read_child_output_and_wait(
     child: &mut tokio::process::Child,
     stdout: tokio::process::ChildStdout,
@@ -377,6 +429,7 @@ async fn read_child_output_and_wait(
     target: StreamTarget<'_>,
     tool_call_id: &ToolCallId,
     limits: (usize, usize),
+    dump: &mut Option<DumpFile>,
 ) -> Result<std::process::ExitStatus, std::io::Error> {
     // WHY tokio::sync::mpsc HERE, NOT kanal:
     // kanal's `ReceiveStream` used inside `tokio::select!` has a known
@@ -387,7 +440,7 @@ async fn read_child_output_and_wait(
     // `tokio::mpsc::UnboundedReceiver::recv()` is cancel-safe inside
     // `select!`, so a mid-stream drop is safe. Do not "consistency-clean" this
     // back to kanal.
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<RawLine>();
 
     let stdout_handle = spawn_line_reader(tokio::io::BufReader::new(stdout), tx.clone());
     let stderr_handle = spawn_line_reader(tokio::io::BufReader::new(stderr), tx);
@@ -402,7 +455,21 @@ async fn read_child_output_and_wait(
             // lose a message or corrupt state. `None` means all senders were
             // dropped (both readers finished).
             line = rx.recv() => match line {
-                Some(line) => {
+                Some((raw, terminator)) => {
+                    // The dump file is written first and from the raw bytes
+                    // with their own terminator: it must never see the
+                    // accumulator's cut, and it must not depend on the line
+                    // decoding.
+                    if let Some(dump) = dump.as_mut() {
+                        dump.write(&raw);
+                        dump.write(terminator);
+                    }
+                    // The in-context accumulator takes a decoded line, and a
+                    // line that does not decode ends the in-context stream
+                    // exactly as `BufRead::lines` did.
+                    let Ok(line) = String::from_utf8(raw) else {
+                        break;
+                    };
                     batcher.push_line(&line, accumulated);
                     if batcher.should_flush() {
                         batcher.flush(target, tool_call_id).await;
@@ -541,6 +608,8 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
 
         let cwd = ctx.cwd.clone();
 
+        let mut dump = open_requested_dump(&call.arguments, &cwd);
+
         // Emit ToolExecutionStarted if we have a bus and session_id.
         emit_stream_event(
             ctx.bus.as_ref(),
@@ -601,27 +670,69 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             session_id: ctx.session_id.as_ref(),
             turn: ctx.turn,
         };
-        let read_fut = read_child_output_and_wait(
-            &mut child,
-            stdout,
-            stderr,
-            &mut accumulated,
-            target,
-            &call.id,
-            (max_lines, max_bytes),
-        );
+        let exit_result: Result<std::process::ExitStatus, std::io::Error> =
+            read_child_output_and_wait(
+                &mut child,
+                stdout,
+                stderr,
+                &mut accumulated,
+                target,
+                &call.id,
+                (max_lines, max_bytes),
+                &mut dump,
+            )
+            .await;
 
-        let exit_result: Result<std::process::ExitStatus, std::io::Error> = read_fut.await;
-
-        format_exit_result(
+        let mut result = format_exit_result(
             &exit_result,
             &accumulated,
             call.id,
             call.name,
             max_lines,
             max_bytes,
-        )
+        );
+        commit_successful_dump(dump, &mut result);
+        result
     })
+}
+
+/// Open the dump file a call's reserved `dump_to_path` argument asks for,
+/// or `None` when it asks for none.
+///
+/// Called before the command spawns, so the first byte has somewhere to go.
+/// A path that cannot be opened leaves the dump unrequested: the call runs
+/// on exactly as if none was asked.
+fn open_requested_dump(arguments: &str, cwd: &MarkedPathBuf<Absolute>) -> Option<DumpFile> {
+    match classify_dump_argument(arguments) {
+        DumpDecision::Dump(path) => DumpFile::create(&path, cwd.as_path()),
+        _ => None,
+    }
+}
+
+/// Stamp the pointer stub for a dump the command wrote, when there is one
+/// and the command succeeded.
+///
+/// Only a successful command's output is dumped, as on every path: a
+/// failure's narrative is the result, and the uncommitted `DumpFile` taken
+/// here takes its file with it. The preview is the tail of the result's own
+/// in-context text — the window `format_exit_result` cut, without its
+/// "Showing lines" notice and not the looser streaming accumulator — so the
+/// stub shows exactly what the model would have read without the dump.
+fn commit_successful_dump(dump: Option<DumpFile>, result: &mut ToolResult) {
+    let Some(dump) = dump else {
+        return;
+    };
+    if !result.success {
+        // Dropped uncommitted: the partial file is removed.
+        return;
+    }
+    let in_context = result
+        .content
+        .split("\n\n[Showing lines")
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    dump.commit(result, &in_context, DUMP_PREVIEW_BYTES, PreviewSide::Tail);
 }
 
 #[cfg(test)]
@@ -634,7 +745,6 @@ mod tests {
         reason = "test code"
     )]
     use super::*;
-    use marked_path::MarkedPathAccess;
 
     /// A context whose cwd is a real, existing scratch directory owned by the
     /// calling test. Windows CreateProcess rejects a current_dir that does not
@@ -1701,6 +1811,218 @@ mod tests {
         // When checking if it should flush.
         // Then it returns false (len == threshold, not > threshold).
         assert!(!batcher.should_flush());
+    }
+
+    /// A call whose arguments carry `dump_to_path`.
+    fn dump_call(id: &str, command: &str, path: &str) -> ToolCall {
+        ToolCall {
+            id: ToolCallId::from(id),
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command, "dump_to_path": path }).to_string(),
+        }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn dump_file_holds_the_whole_output_when_the_in_context_window_cut() {
+        jinn_testutil::shell_required();
+
+        // Given a command printing well past twice the byte limit, with a
+        // recognisable first and last line.
+        let dir = jinn_testutil::tempdir();
+        let mut ctx = test_ctx(&dir.path);
+        ctx.max_output_bytes = Some(1024);
+        let command = "echo FIRST-LINE; seq 1 2000; echo LAST-LINE";
+
+        // When executing with a dump path.
+        let result = execute(dump_call("call_dump", command, "out/log.txt"), ctx).await;
+
+        // Then the dump file holds the first line, so the head the
+        // in-context window discarded is on disk.
+        assert!(result.success, "{}", result.content);
+        let written = std::fs::read_to_string(dir.path.as_path().join("out/log.txt"))
+            .expect("dump file written");
+        assert!(written.starts_with("FIRST-LINE\n"), "{written}");
+        // And the last line, so nothing was dropped at the tail either.
+        assert!(written.ends_with("LAST-LINE\n"), "{written}");
+        // And the in-context result is the stub, not the output.
+        assert!(
+            result.content.starts_with("[Tool result written to"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn dump_file_is_byte_exact_across_termination_styles() {
+        jinn_testutil::shell_required();
+
+        // Given a command writing a CRLF line, an unterminated last line,
+        // and non-UTF-8 bytes, with a dump path under directories that do
+        // not exist yet.
+        let dir = jinn_testutil::tempdir();
+        let ctx = test_ctx(&dir.path);
+        let command = "printf 'a\r\nb\nc\n'; printf 'tail \\377\\376'";
+
+        // When executing with a dump path.
+        let result = execute(dump_call("call_bytes", command, "deep/dir/raw.bin"), ctx).await;
+
+        // Then the file holds exactly the bytes the command wrote: the CRLF
+        // pair kept, and the last line left without the newline it never had.
+        let written =
+            std::fs::read(dir.path.as_path().join("deep/dir/raw.bin")).expect("dump file written");
+        assert_eq!(written, b"a\r\nb\nc\ntail \xff\xfe");
+        // And the command's exit status is the result's, undecodable bytes
+        // notwithstanding.
+        assert!(result.success);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn dump_stub_reports_the_file_size_and_shows_the_tail() {
+        jinn_testutil::shell_required();
+
+        // Given a command whose output exceeds the preview, and tight caps.
+        let dir = jinn_testutil::tempdir();
+        let mut ctx = test_ctx(&dir.path);
+        ctx.max_output_bytes = Some(1024);
+        let command = "echo HEAD-MARKER; seq 1 2000; echo TAIL-MARKER";
+
+        // When executing with a dump path.
+        let result = execute(dump_call("call_tail", command, "log.txt"), ctx).await;
+
+        // Then the stub's size is the file's real size on disk.
+        let size = std::fs::metadata(dir.path.as_path().join("log.txt"))
+            .expect("dump file")
+            .len() as usize;
+        let meta = result.truncation.expect("dump meta");
+        assert_eq!(
+            meta.truncated_by,
+            jinn_core_types::tool_types::TruncatedBy::DumpedToDisk
+        );
+        assert_eq!(meta.total_bytes, size);
+        // And its preview is the tail of the output: the last marker is in
+        // it and the first one is not.
+        assert!(result.content.contains("TAIL-MARKER"), "{}", result.content);
+        assert!(
+            !result.content.contains("HEAD-MARKER"),
+            "{}",
+            result.content
+        );
+        assert!(result.content.contains("Last"), "{}", result.content);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn in_context_output_is_identical_with_and_without_a_dump() {
+        jinn_testutil::shell_required();
+
+        // Given one command, run once with a dump path and once without.
+        let dir = jinn_testutil::tempdir();
+        let mut ctx = test_ctx(&dir.path);
+        ctx.max_output_bytes = Some(1024);
+        let command = "echo HEAD-MARKER; seq 1 2000; echo TAIL-MARKER";
+        let plain = ToolCall {
+            id: ToolCallId::from("call_plain"),
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command }).to_string(),
+        };
+
+        // When executing both.
+        let without = execute(plain, ctx.clone()).await;
+        let with = execute(dump_call("call_dump", command, "log.txt"), ctx).await;
+
+        // Then the stub's preview body is the undumped run's whole output:
+        // the same accumulator fed both, and the dump changed nothing the
+        // model would otherwise have read.
+        assert_eq!(without.success, with.success);
+        assert!(
+            with.content.starts_with("[Tool result written to"),
+            "{}",
+            with.content
+        );
+        let preview_body = with
+            .content
+            .split("of the content:]\n\n")
+            .nth(1)
+            .expect("stub carries a preview body");
+        let plain_output = without
+            .content
+            .split("[Showing lines")
+            .next()
+            .expect("split yields the output before the notice");
+        assert_eq!(
+            preview_body.trim_end(),
+            plain_output.trim_end(),
+            "the stub's preview must be the undumped window"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_failing_command_leaves_no_dump_file() {
+        jinn_testutil::shell_required();
+
+        // Given a command that prints and then exits non-zero.
+        let dir = jinn_testutil::tempdir();
+        let ctx = test_ctx(&dir.path);
+        let target = dir.path.as_path().join("failed.txt");
+
+        // When executing with a dump path.
+        let result = execute(
+            dump_call("call_fail", "echo some output; exit 3", "failed.txt"),
+            ctx,
+        )
+        .await;
+
+        // Then the failure narrative is the result and no file remains.
+        assert!(!result.success);
+        assert!(result.content.contains("Command exited with code 3"));
+        assert!(!target.exists());
+        assert!(result.truncation.is_none());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_empty_output_leaves_no_dump_file() {
+        jinn_testutil::shell_required();
+
+        // Given a command that prints nothing.
+        let dir = jinn_testutil::tempdir();
+        let ctx = test_ctx(&dir.path);
+        let target = dir.path.as_path().join("empty.txt");
+
+        // When executing with a dump path.
+        let result = execute(dump_call("call_empty", "true", "empty.txt"), ctx).await;
+
+        // Then the result is an ordinary empty success and no file remains.
+        assert!(result.success);
+        assert_eq!(result.content, "");
+        assert!(!target.exists());
+        assert!(result.truncation.is_none());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_dump_path_that_cannot_open_leaves_the_ordinary_result() {
+        jinn_testutil::shell_required();
+
+        // Given a dump path whose parent is an existing file.
+        let dir = jinn_testutil::tempdir();
+        let occupied = dir.path.as_path().join("occupied");
+        std::fs::write(&occupied, "not a directory").expect("seed file");
+        let ctx = test_ctx(&dir.path);
+        let path = occupied.join("log.txt").to_string_lossy().into_owned();
+
+        // When executing with that dump path.
+        let result = execute(dump_call("call_blocked", "echo hello", &path), ctx).await;
+
+        // Then the call succeeds with the ordinary in-context output and no
+        // stub is published.
+        assert!(result.success);
+        assert_eq!(result.content, "hello\n");
+        assert!(result.truncation.is_none());
     }
 
     #[rstest::rstest]

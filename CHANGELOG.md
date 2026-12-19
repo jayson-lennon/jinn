@@ -5,6 +5,7 @@
 - (dev) No longer leak test data into /tmp
 - Replaced Luau with Lua
 - Add "copy message" option to message kebab menus in webui
+- `dump_to_path` tool call flag now works on `bash` and `session_fetch`
 
 ## 2026-12-18 v1.46.0
 

@@ -91,12 +91,15 @@ fn a_map_input_makes_every_field_required() {
     // Then both fields are properties and both are required.
     let schema = registration.borrow().tools()[0].input_schema.clone();
     assert_eq!(schema["type"], "object");
-    let required: Vec<&str> = schema["required"]
+    // `pairs` on a Lua table yields keys in no fixed order, so the claim is
+    // about membership, never about sequence.
+    let mut required: Vec<&str> = schema["required"]
         .as_array()
         .expect("required array")
         .iter()
         .map(|v| v.as_str().expect("string"))
         .collect();
+    required.sort_unstable();
     assert_eq!(required, ["times", "who"]);
     assert!(schema["properties"]["who"].get("type").is_some());
     assert!(schema["properties"]["times"].get("type").is_some());
