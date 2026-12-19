@@ -48,6 +48,8 @@ export interface EntryMenuProps {
   send: (msg: ClientMsg) => void;
   /** Raises the loading overlay for a fork of the session `source`. */
   beginFork: (source: string | null) => void;
+  /** Copies the named entry's text to the clipboard and shows the outcome. */
+  copy: (envelope: EntryEnvelope) => void;
 }
 
 /**
@@ -173,6 +175,22 @@ export function TranscriptEntry(props: {
               ref={fitPopup}
               onClick={(e) => e.stopPropagation()}
             >
+              {/* First, and the browser's own: the text is already on the
+                  page, so the server is asked nothing. The entry is handed
+                  over before the popup closes, since closing unmounts the
+                  popup and its handlers with it. */}
+              <button
+                type="button"
+                class="entry-menu-item"
+                role="menuitem"
+                data-testid="entry-menu-copy"
+                onClick={() => {
+                  props.menu.copy(envelope());
+                  props.menu.toggle(id());
+                }}
+              >
+                Copy message
+              </button>
               <button
                 type="button"
                 class="entry-menu-item"
