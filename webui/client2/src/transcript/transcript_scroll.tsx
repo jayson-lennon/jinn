@@ -13,6 +13,7 @@ import type { JSX } from '@solidjs/web';
 import type { ClientMsg, EntryEnvelope } from '../protocol/protocol';
 import type { ClientStore } from '../store/store';
 import { beginFork } from '../overlays/session_load';
+import { copyMessage } from '../app/copy_message';
 import { clearJump } from '../dash/dash';
 import { closeFullscreen } from '../app/fullscreen';
 import { TranscriptEntry, useEntryMenuDismiss } from './transcript';
@@ -211,6 +212,7 @@ export function Transcript(props: { store: ClientStore; send: (msg: ClientMsg) =
                 toggle: toggleMenu,
                 send: props.send,
                 beginFork: (source) => beginFork(props.store, source),
+                copy: (envelope) => void copyMessage(props.store, envelope, props.store.state.sessionId),
               }}
               thinking={{ isOpen: thinkingOpen, toggle: toggleThinkingEntry }}
             />

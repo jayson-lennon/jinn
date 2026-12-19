@@ -330,6 +330,12 @@ every width, so it works on a phone. It opens the popup with the things
 you can do to that one entry. `Esc`, a click outside, or picking an item
 closes it. The last entry's popup opens upward, clear of the composer.
 
+- **Copy message** — puts that entry's text on the clipboard, the same
+    text the TUI's `y` copies: a message as you wrote it or the model sent
+    it, markdown marks included; a tool call's raw arguments; a tool
+    result's output without the tool's name in front, in full when it was
+    truncated. A toast confirms the copy; it works over an http LAN too,
+    like **copy session id**.
 - **Pin / Unpin** — pins the entry at its relative position, the same
   pin the TUI's `p` sets, and the entry shows a 📌 on its left edge.
   Pinned, the item reads **Unpin**. A pin takes the whole tool loop:
@@ -655,7 +661,8 @@ UI, say it is TUI-only and name the surface that has it.
   per-entry audit popup.** The TUI's `r` reset, isolate, and audit keys
   do them, and its pin keys set top or bottom position. The web's entry
   `⋮` carries a two-way **Exclude from context / Include in context**
-  toggle and **Pin** at the relative position.
+  toggle and **Pin** at the relative position. The web's entry `⋮`
+  carries **Copy message** too, for the TUI's `y`.
 - **Steer mode.** The TUI's `<s-enter>` steers a running turn. On the
   web a send while working queues; to steer, cancel and send.
 - **Routing a session through an OpenRouter endpoint.** The TUI's endpoint
