@@ -2,6 +2,10 @@
 
 ## (development)
 
+- `jinn.http.request`'s `body`, `jinn.fs.read`, and `jinn.stdio.read` return the raw bytes instead of lossy UTF-8, so a script can download an image or read a binary file without corrupting it.
+  - Previously every byte that was not valid UTF-8 became U+FFFD, which turned a downloaded PNG into a file that could not be opened. Scripts that decode JSON from `res.body` are unaffected.
+  - The request `body` a script sends, and `jinn.fs.write`, accept raw bytes as well.
+
 ## 2026-12-18 v1.48.0
 
 - Remove `settle_time_ms` from `interactive_term` tool.

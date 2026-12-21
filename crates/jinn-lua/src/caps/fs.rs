@@ -30,20 +30,21 @@ pub fn inject(lua: &Lua, jinn: &Table, caps: &Rc<Caps>) -> mlua::Result<()> {
     let read_caps = Rc::clone(caps);
     family.raw_set(
         "read",
-        lua.create_function(move |_lua, path: String| {
+        lua.create_function(move |lua, path: String| {
             let resolved = read_caps.resolve_path(&path);
             let bytes = std::fs::read(resolved.as_path())
                 .map_err(|error| mlua::Error::runtime(format!("cannot read `{path}`: {error}")))?;
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
+            lua.create_string(bytes)
         })?,
     )?;
 
     let write_caps = Rc::clone(caps);
     family.raw_set(
         "write",
-        lua.create_function(move |_lua, (path, contents): (String, String)| {
+        lua.create_function(move |_lua, (path, contents): (String, mlua::LuaString)| {
             let resolved = write_caps.resolve_path(&path);
-            std::fs::write(resolved.as_path(), contents.as_bytes())
+            let bytes = contents.as_bytes();
+            std::fs::write(resolved.as_path(), &bytes)
                 .map_err(|error| mlua::Error::runtime(format!("cannot write `{path}`: {error}")))?;
             Ok(())
         })?,
@@ -153,6 +154,59 @@ mod tests {
 
         // Then the content round-trips.
         assert_eq!(content, "hello jinn");
+    }
+
+    /// Bytes no UTF-8 decoder accepts: `89` alone, then `FF`, then a
+    /// truncated multibyte sequence. A lossy read would replace each with
+    /// `EF BF BD` and the file would come back longer and different.
+    const NOT_UTF8: &[u8] = b"\x89PNG\xff\xe2\x82";
+
+    #[rstest::rstest]
+    #[test]
+    fn read_returns_a_non_utf8_file_byte_for_byte() {
+        // Given a VM with the fs family and a file holding non-UTF-8 bytes.
+        let (lua, caps, _dir) = fs_vm();
+        std::fs::write(caps.resolve_path("image.bin").as_path(), NOT_UTF8).expect("seed");
+        let read: mlua::Function = lua
+            .globals()
+            .get::<mlua::Table>("fs")
+            .expect("fs")
+            .get("read")
+            .expect("read");
+
+        // When reading it back.
+        let content: mlua::LuaString = read.call("image.bin").expect("reads");
+
+        // Then every byte survives.
+        assert_eq!(&*content.as_bytes(), NOT_UTF8);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn write_then_read_roundtrips_a_non_utf8_string() {
+        // Given a VM with the fs family and the bytes as a Lua string.
+        let (lua, _caps, _dir) = fs_vm();
+        let write: mlua::Function = lua
+            .globals()
+            .get::<mlua::Table>("fs")
+            .expect("fs")
+            .get("write")
+            .expect("write");
+        let read: mlua::Function = lua
+            .globals()
+            .get::<mlua::Table>("fs")
+            .expect("fs")
+            .get("read")
+            .expect("read");
+
+        // When writing the raw string and reading it back.
+        write
+            .call::<()>(("round.bin", lua.create_string(NOT_UTF8).expect("string")))
+            .expect("writes");
+        let content: mlua::LuaString = read.call("round.bin").expect("reads");
+
+        // Then the round trip is exact.
+        assert_eq!(&*content.as_bytes(), NOT_UTF8);
     }
 
     #[rstest::rstest]

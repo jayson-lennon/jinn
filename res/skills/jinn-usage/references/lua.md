@@ -57,7 +57,7 @@ below is an index.
 | stdio     | `read()` (stdin to EOF), `eprint(s)` (stderr); `print` goes to stdout                                            |
 | fs        | `read/write/exists/list_dir/remove(path)` — relative paths resolve against the process cwd                       |
 | env       | `get(name)` (absent → nil), `set(name, value)`                                                                   |
-| http      | `request{url, method, headers, body, timeout}` → `{status, headers, body}`                                       |
+| http      | `request{url, method, headers, body, timeout}` → `{status, headers, body}` — `body` is raw bytes                 |
 | llm       | `request{model, prompt, <knobs>}` → `{text, session_id}` — one provider request through the launching instance   |
 | session   | `export{session_id, path?}` → `{path}` — one session written to a file on the launching instance                 |
 | proc      | `run{program, args, current_dir}` → `{status, stdout, stderr}` — no shell involved                               |
@@ -272,6 +272,23 @@ check — is exactly what `jinn.llm` folds in, so reach for `http` only
 when you want to see the wire. A request carries a per-request
 `timeout` (seconds, default 120, `0` to disable), independent of the
 script deadline.
+
+**`res.body` is raw bytes.** Lua strings are 8-bit clean, so an image,
+an archive, or any other non-text body arrives exactly as the server
+sent it — no replacement characters, no re-encoding. A download is one
+request and one `io.open` in `"wb"` mode:
+
+```lua
+local res = jinn.http.request{ url = "https://example.com/cat.png" }
+if res.status ~= 200 then jinn.stdio.eprint("status " .. res.status) return 1 end
+local f = assert(io.open("cat.png", "wb"))   -- "wb" writes the bytes as they are
+f:write(res.body)
+f:close()
+```
+
+A JSON body is text, so `jinn.json.decode(res.body)` is unchanged. Handing
+`decode` bytes that are not UTF-8 raises `cannot decode JSON: the input
+is not UTF-8 text`.
 
 ### From a bare terminal
 
@@ -516,8 +533,12 @@ Serve-mode rules:
   semantics), so absent fields simply don't serialize. The same bite hits
   served tool results: a handler assigning `nil` into its returned table
   drops that key from the structured content.
-- **Non-UTF-8 files.** `jinn.fs.read` returns bytes as an 8-bit-clean Lua
-  string; `jinn.proc.run` output is lossily converted to UTF-8.
+- **Binary is bytes, not text.** `res.body`, `jinn.fs.read`, and
+  `jinn.stdio.read` return the raw bytes as an 8-bit-clean Lua string, so
+  a file or a download round-trips byte for byte through `io.open(…,
+  "wb")` or `jinn.fs.write`. `jinn.proc.run` output is the one lossy
+  path: a child's `stdout`/`stderr` are converted to UTF-8, and every
+  byte that is not valid UTF-8 becomes U+FFFD.
 - **`jinn lua check` is a syntax gate.** It checks syntax alone.
 - **A `/run` script needs `--timeout 0`.** The default 30-second budget
   kills a script holding an HTTP connection open for a turn. The server's

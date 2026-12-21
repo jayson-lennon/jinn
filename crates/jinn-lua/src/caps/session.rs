@@ -21,7 +21,7 @@ use mlua::{Lua, Table, Value};
 use serde_json::Value as Json;
 
 use super::Caps;
-use super::http::run_request;
+use super::http::{body_as_text, run_request};
 
 /// The route's own wait budget on the instance side, so the client's
 /// timeout covers the whole of it with a margin, the way `jinn.llm.request`'s
@@ -84,7 +84,7 @@ fn run_session_export(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Resu
 
     let response = run_request(lua, caps, &http_request)?;
     let status: u64 = response.get("status")?;
-    let text: String = response.get("body")?;
+    let text = body_as_text(&response)?;
     if status != 200 {
         return Err(mlua::Error::runtime(format!(
             "`POST /export` returned {status}: {}",
