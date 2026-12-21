@@ -271,9 +271,9 @@ export function Dash(props: {
 }
 
 /**
- * What the statistics section shows before the first frame lands: the dash
- * opens at once and the figures arrive within one tick, so the rows read as
- * unknown rather than delaying the open on a round trip.
+ * What the statistics section shows before the reply lands: the dash opens
+ * at once and the server answers the open with the figures, so the rows read
+ * as unknown for that one round trip rather than delaying the open on it.
  */
 function emptyStats(): SessionStats {
   return {

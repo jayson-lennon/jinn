@@ -8,8 +8,9 @@
 //!
 //! A scratch boot's session starts on a model whose window the catalog may
 //! or may not record, so a figure is asserted by its shape, never by a
-//! number. The figures land on the tick after the dash opens — the open
-//! clears the server's baseline, so the first tick pushes them.
+//! number. The figures land in the reply to the open itself, so a dash
+//! opened on the untouched boot session — no message sent, nothing written
+//! — is whole without waiting for a state write.
 
 import { createSession, entryMenu, expect, openDash, sel, sendAndWaitForEcho, test } from "./fixture.mjs";
 
@@ -56,9 +57,10 @@ test("the dash's context figure is the status bar's", async ({ page }) => {
 });
 
 test("the dash lists the session's statistics one per line", async ({ page }) => {
-  // Given the dash, open, with its figures landed.
+  // Given the untouched boot session, the dash opened, with its figures
+  // landed — in the reply to the open, with no message sent.
   await page.locator(sel.STATUS_CONTEXT).click();
-  await expect(statRow(page, "Model")).not.toHaveText("…", { timeout: 15_000 });
+  await expect(statRow(page, "Model")).not.toHaveText("…");
 
   // Then every figure the terminal status bar shows has its own row.
   for (const label of ["Model", "Context", "Tokens", "Cost", "Turns", "Working time", "Directory"]) {

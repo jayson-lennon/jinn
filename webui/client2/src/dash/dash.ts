@@ -4,10 +4,10 @@
 // Every row is the server's own. The figures are pre-formatted by the same
 // function the terminal status bar calls, the pin labels by the one the
 // terminal sidebar calls, so the page renders strings and computes nothing.
-// Only the statistics are gated on an open dash: the server pushes them
-// while any page has one open and a displayed value changed. The rows ride
-// their own events and land whether or not a dash is open, so the next open
-// paints at once.
+// Opening the dash is answered with every row: the server replies to
+// `dash_open` with the statistics, pins, tasks, and MCP servers together,
+// so an idle session's dash paints without a message. While the dash stays
+// open, a flush pushes a frame only when a displayed value changed.
 
 import type { ClientStore } from '../store/store';
 import { belongsToViewedSession } from '../store/store';
@@ -85,8 +85,8 @@ export function applyDashMcpRows(
 }
 
 /**
- * Opens the dash and tells the server, whose tick then pushes the statistics
- * when they change until the dash closes.
+ * Opens the dash and tells the server, whose reply carries its every row
+ * and whose flush pushes a frame from then on only when a value changes.
  */
 export function openDash(store: ClientStore, send: Send): void {
   if (store.state.dashOpen) return;

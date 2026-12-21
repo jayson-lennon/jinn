@@ -193,14 +193,14 @@ pub struct OutboundHandle {
     /// How many flushes the spawned actor has run. A test seam: "an idle
     /// actor never flushes" has no frame to observe, so the count is it.
     flushes: Arc<std::sync::atomic::AtomicU64>,
-    /// How many pages have a dash open, across every connection. The tick
-    /// pushes the dash's statistics only while this is above zero.
+    /// How many pages have a dash open, across every connection. The flush
+    /// pushes the dash's frames only while this is above zero.
     dash_open: Arc<Mutex<usize>>,
     /// The statistics each session's pages were last told while a dash was
     /// open, so the tick pushes a frame only when a displayed value changed.
     told_dash: Arc<Mutex<HashMap<SessionId, jinn_webui2_msg::SessionStatsBody>>>,
-    /// What each session's dash rows were last told as, so the tick can tell
-    /// a change from a steady state.
+    /// What each session's dash rows were last told as, so the flush can
+    /// tell a change from a steady state.
     told_dash_rows: Arc<Mutex<HashMap<SessionId, handlers::DashRows>>>,
     /// The sessions whose teardown command is running, so every session
     /// row built at any instant carries the right flag. Set by the teardown
@@ -330,10 +330,11 @@ impl OutboundHandle {
 
 mod handlers;
 
-/// The one place a snapshot about to be sent gains the status bar's figure.
-/// Production callers are the reply and the session-switch push; both need
-/// it, so it is exported outside the test gate.
-pub(crate) use handlers::with_status_figure;
+/// The handlers production code outside this module calls: the one place a
+/// snapshot about to be sent gains the status bar's figure (the reply and
+/// the session-switch push both need it), and the dash an opened dash is
+/// answered with.
+pub(crate) use handlers::{dash_frames, dash_row_frames, with_status_figure};
 
 #[cfg(test)]
 pub(crate) use handlers::{
@@ -618,9 +619,10 @@ impl OutboundHandle {
         &self.deps.services
     }
 
-    /// Records that a page opened a dash. The next tick pushes the session's
-    /// full statistics: the entry the tick would otherwise compare against is
-    /// dropped, so the first read while open is a push, not a baseline.
+    /// Records that a page opened a dash. The reply carries the session's
+    /// whole dash and seeds the baselines with it; dropping them here first
+    /// means a dash opened with no session in memory leaves no stale
+    /// baseline behind for the flush to compare against.
     pub fn dash_opened(&self, session_id: &SessionId) {
         // Two locks, never held at once: the count, then the baseline.
         let mut open = self.dash_open.lock();

@@ -8553,6 +8553,11 @@ fn one_stats(frames: &[ServerMsg]) -> Option<&jinn_webui2_msg::SessionStatsBody>
     })
 }
 
+/// The dash frames an opened dash was answered with.
+fn dash_open_frames(h: &Harness) -> Vec<ServerMsg> {
+    actions::dash_open(&h.handle).frames
+}
+
 #[rstest::rstest]
 #[test]
 fn dash_stats_are_not_pushed_while_no_dash_is_open() {
@@ -8570,18 +8575,16 @@ fn dash_stats_are_not_pushed_while_no_dash_is_open() {
 
 #[rstest::rstest]
 #[test]
-fn opening_a_dash_makes_the_next_tick_push_the_full_statistics() {
-    // Given a connected page whose dash opens.
+fn opening_a_dash_is_answered_with_the_statistics_for_the_active_session() {
+    // Given a session with one turn, idle, and nothing else written.
     let h = harness();
-    let (mut inbox, _connection) = dash_page(&h);
     push(&h.state, ChatEntry::user("hello"));
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
-    // Then the page receives every figure in one frame, for the active session.
-    let frames = drain(&mut inbox);
+    // Then the reply carries one statistics frame, for the active session,
+    // with the turn counted.
     let body = one_stats(&frames).expect("one session_stats frame");
     assert_eq!(body.session_id, active_id(&h.state));
     assert_eq!(body.turn_count, 1);
@@ -8589,21 +8592,109 @@ fn opening_a_dash_makes_the_next_tick_push_the_full_statistics() {
 
 #[rstest::rstest]
 #[test]
-fn a_decision_records_stats_frame_says_it_is_a_record() {
-    // Given a connected page whose dash opens, with a decision node active.
+fn opening_a_dash_is_answered_with_four_frames_in_the_dashs_draw_order() {
+    // Given a session in memory.
+    let h = harness();
+
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
+
+    // Then the reply is four frames in the dash's draw order, each naming
+    // the active session.
+    let tags: Vec<&str> = frames.iter().map(jinn_webui2_msg::server::tag_of).collect();
+    assert_eq!(
+        tags,
+        [
+            "session_stats",
+            "dash_pin_rows",
+            "dash_tasks",
+            "dash_mcp_rows"
+        ]
+    );
+    let session_id = active_id(&h.state);
+    for frame in &frames {
+        let named = match frame {
+            ServerMsg::SessionStats(body) => Some(&body.session_id),
+            ServerMsg::DashPinRows(body) => Some(&body.session_id),
+            ServerMsg::DashTasks(body) => Some(&body.session_id),
+            ServerMsg::DashMcpRows(body) => Some(&body.session_id),
+            _ => None,
+        };
+        assert_eq!(named, Some(&session_id), "every frame names the session");
+    }
+}
+
+#[rstest::rstest]
+#[test]
+fn the_flush_after_a_dash_opens_pushes_nothing_while_nothing_changed() {
+    // Given a connected page whose dash opened and was answered.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
+    let _ = actions::dash_open(&h.handle);
+    let _ = drain(&mut inbox);
+
+    // When a flush runs.
+    crate::outbound::flush(&h.handle);
+
+    // Then the page receives no dash frame: the reply already carried them.
+    let frames = drain(&mut inbox);
+    assert!(one_stats(&frames).is_none());
+    assert!(one_pin_rows(&frames).is_none());
+    assert!(one_tasks(&frames).is_none());
+    assert!(one_mcp_rows(&frames).is_none());
+}
+
+#[rstest::rstest]
+#[test]
+fn opening_a_dash_rings_no_redraw_bell() {
+    // Given a session in memory, with any pending bell taken.
+    let h = harness();
+    let state_id = h.state.id();
+    let targets = [jinn_slices::redraw::Target::State(state_id)];
+    let _ = jinn_slices::redraw::take_rings(&targets);
+
+    // When the dash opens.
+    let _ = actions::dash_open(&h.handle);
+
+    // Then the state's doorbell holds no ring: the reply read the state
+    // and wrote nothing, so no flush is armed on the dash's account.
+    assert_eq!(jinn_slices::redraw::take_rings(&targets), 0);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_dash_open_reaches_only_the_page_that_opened_it() {
+    // Given two connected pages, one of which opens a dash.
+    let h = harness();
+    let (mut asking, _asking_connection) = dash_page(&h);
+    let (_id, mut other, _other_connection) = h.handle.register();
+    let _ = drain(&mut other);
+    let reply = actions::dash_open(&h.handle);
+    assert_eq!(reply.frames.len(), 4);
+
+    // When the reply is delivered, and a flush runs.
+    crate::outbound::flush(&h.handle);
+
+    // Then the other page has received nothing — the reply is the asking
+    // page's, and the flush found the baselines seeded.
+    assert_eq!(drain(&mut other).len(), 0);
+    assert_eq!(drain(&mut asking).len(), 0);
+}
+
+#[rstest::rstest]
+#[test]
+fn a_decision_records_stats_frame_says_it_is_a_record() {
+    // Given a decision node active.
+    let h = harness();
     let node = decision_node(&active_id(&h.state));
     let node_id = node.session_id().clone();
     h.state.write().session.insert(node);
     h.state.write().session.set_active(node_id.clone());
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
     // Then the frame describes the node and says it is a record.
-    let frames = drain(&mut inbox);
     let body = one_stats(&frames).expect("one session_stats frame");
     assert_eq!(body.session_id, node_id);
     assert!(body.is_record);
@@ -8612,17 +8703,14 @@ fn a_decision_records_stats_frame_says_it_is_a_record() {
 #[rstest::rstest]
 #[test]
 fn a_chat_sessions_stats_frame_is_not_a_record() {
-    // Given a connected page whose dash opens, with a chat session active.
+    // Given a chat session active.
     let h = harness();
-    let (mut inbox, _connection) = dash_page(&h);
     push(&h.state, ChatEntry::user("hello"));
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
     // Then the frame says it is a conversation.
-    let frames = drain(&mut inbox);
     let body = one_stats(&frames).expect("one session_stats frame");
     assert!(!body.is_record);
 }
@@ -8634,10 +8722,9 @@ fn an_open_dash_is_pushed_again_only_when_a_figure_changed() {
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
     let _ = actions::dash_open(&h.handle);
-    crate::outbound::flush(&h.handle);
     let _ = drain(&mut inbox);
 
-    // When a tick runs and nothing about the session changed.
+    // When a flush runs and nothing about the session changed.
     crate::outbound::flush(&h.handle);
 
     // Then the page receives nothing.
@@ -8652,12 +8739,9 @@ fn a_working_time_the_session_accrued_is_pushed_to_an_open_dash() {
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
     let _ = actions::dash_open(&h.handle);
-    crate::outbound::flush(&h.handle);
-    let frames = drain(&mut inbox);
-    let first = one_stats(&frames).expect("a session_stats frame");
-    assert_eq!(first.working, "00:00:00");
+    let _ = drain(&mut inbox);
 
-    // When the session accrues an hour of working time, and a tick runs.
+    // When the session accrues an hour of working time, and a flush runs.
     let id = active_id(&h.state);
     let start = jiff::Timestamp::from_second(1_000_000).expect("a timestamp");
     let end = jiff::Timestamp::from_second(1_003_600).expect("a timestamp");
@@ -8683,10 +8767,9 @@ fn a_changed_figure_is_pushed_to_an_open_dash() {
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
     let _ = actions::dash_open(&h.handle);
-    crate::outbound::flush(&h.handle);
     let _ = drain(&mut inbox);
 
-    // When the session gains a turn and a tick runs.
+    // When the session gains a turn and a flush runs.
     push(&h.state, ChatEntry::user("one more"));
     crate::outbound::flush(&h.handle);
 
@@ -8708,9 +8791,10 @@ fn closing_a_dash_stops_the_pushes() {
     let (mut inbox, _connection) = dash_page(&h);
     let _ = actions::dash_open(&h.handle);
     let _ = actions::dash_close(&h.handle);
+    let _ = drain(&mut inbox);
     push(&h.state, ChatEntry::user("after the close"));
 
-    // When a tick runs.
+    // When a flush runs.
     crate::outbound::flush(&h.handle);
 
     // Then the page receives no statistics.
@@ -8721,16 +8805,13 @@ fn closing_a_dash_stops_the_pushes() {
 #[rstest::rstest]
 #[test]
 fn dash_stats_for_a_lone_session_carry_no_tree() {
-    // Given an open dash on a session with no children.
+    // Given a session with no children.
     let h = harness();
-    let (mut inbox, _connection) = dash_page(&h);
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
-    // Then the frame's tree is absent.
-    let frames = drain(&mut inbox);
+    // Then the statistics frame's tree is absent.
     assert!(
         one_stats(&frames)
             .expect("a session_stats frame")
@@ -9038,23 +9119,18 @@ fn one_mcp_rows(frames: &[ServerMsg]) -> Option<&jinn_webui2_msg::DashMcpRowsBod
 
 #[rstest::rstest]
 #[test]
-fn an_open_dash_pushes_the_session_pins_with_the_sidebar_labels() {
-    // Given a page whose dash opens, on a session that already has a user
-    // entry pinned to the top — a session the page is only now learning,
-    // not a pin toggled while it watched.
+fn opening_a_dash_is_answered_with_the_pins_in_the_sidebar_labels() {
+    // Given a session that already has a user entry pinned to the top.
     let h = harness();
-    let (mut inbox, _connection) = dash_page(&h);
     let mut pinned = ChatEntry::user("show me the weather");
     let id = pinned.id.clone();
     pinned.pin_position = Some(jinn_core_types::PinPosition::Top);
     push(&h.state, pinned);
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
-    // Then the page receives one pin row, labeled as the sidebar labels it.
-    let frames = drain(&mut inbox);
+    // Then the reply carries one pin row, labeled as the sidebar labels it.
     let body = one_pin_rows(&frames).expect("one dash_pin_rows frame");
     assert_eq!(body.rows.len(), 1);
     assert_eq!(body.rows[0].entry_id, id);
@@ -9063,11 +9139,9 @@ fn an_open_dash_pushes_the_session_pins_with_the_sidebar_labels() {
 
 #[rstest::rstest]
 #[test]
-fn a_task_list_the_session_already_holds_is_pushed_to_an_open_dash() {
-    // Given a page whose dash opens, on a session whose task list has two
-    // phases — written before the page ever saw the session.
+fn opening_a_dash_is_answered_with_the_task_list_the_session_holds() {
+    // Given a session whose task list has two phases.
     let h = harness();
-    let (mut inbox, _connection) = dash_page(&h);
     h.state
         .write()
         .session
@@ -9086,13 +9160,11 @@ fn a_task_list_the_session_already_holds_is_pushed_to_an_open_dash() {
                 tasks: vec![("release".to_owned(), jinn_tools_msg::TaskStatus::Pending)],
             },
         ]);
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
-    // Then the page receives both phases with their tasks, and the counts.
-    let frames = drain(&mut inbox);
+    // Then the reply carries both phases with their tasks, and the counts.
     let body = one_tasks(&frames).expect("one dash_tasks frame");
     assert_eq!(body.phases.len(), 2);
     assert_eq!(body.phases[0].tasks.len(), 2);
@@ -9102,9 +9174,8 @@ fn a_task_list_the_session_already_holds_is_pushed_to_an_open_dash() {
 
 #[rstest::rstest]
 #[test]
-fn dash_mcp_rows_list_the_enabled_servers_only() {
-    // Given two configured servers, one of them enabled for the session, and
-    // a page whose dash opens.
+fn a_dash_lists_the_enabled_mcp_servers_only() {
+    // Given two configured servers, one of them enabled for the session.
     let h = harness();
     seed_mcp_servers(
         h.handle.config(),
@@ -9117,14 +9188,11 @@ fn dash_mcp_rows_list_the_enabled_servers_only() {
         .session
         .active_session_mut()
         .set_enabled_mcp_servers(enabled);
-    let (mut inbox, _connection) = dash_page(&h);
-    let _ = actions::dash_open(&h.handle);
 
-    // When a tick runs.
-    crate::outbound::flush(&h.handle);
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
 
-    // Then the page receives one MCP row: the enabled server, with its badge.
-    let frames = drain(&mut inbox);
+    // Then the reply carries one MCP row: the enabled server, with its badge.
     let body = one_mcp_rows(&frames).expect("one dash_mcp_rows frame");
     assert_eq!(body.rows.len(), 1);
     assert_eq!(body.rows[0].name, "fs");
@@ -9137,10 +9205,9 @@ fn an_unchanged_dash_pushes_no_rows_on_the_next_tick() {
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
     let _ = actions::dash_open(&h.handle);
-    crate::outbound::flush(&h.handle);
     let _ = drain(&mut inbox);
 
-    // When a tick runs and no pin, task, or server changed.
+    // When a flush runs and no pin, task, or server changed.
     crate::outbound::flush(&h.handle);
 
     // Then the page receives no dash row frames.
@@ -9157,10 +9224,9 @@ fn a_changed_pin_set_is_pushed_to_an_open_dash() {
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
     let _ = actions::dash_open(&h.handle);
-    crate::outbound::flush(&h.handle);
     let _ = drain(&mut inbox);
 
-    // When an entry is pinned while the dash is open, and a tick runs.
+    // When an entry is pinned while the dash is open, and a flush runs.
     let mut pinned = ChatEntry::user("show me the weather");
     pinned.pin_position = Some(jinn_core_types::PinPosition::Top);
     push(&h.state, pinned);
