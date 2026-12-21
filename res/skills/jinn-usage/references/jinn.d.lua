@@ -136,10 +136,13 @@
 
 ---Every response is a table, non-200 included. Transport failure is the
 ---one thing that raises — see the contract on `jinn.http.request`.
+---`body` is the response's RAW BYTES as a Lua string, which is 8-bit
+---clean: an image, an archive, or any other non-text body arrives exactly
+---as sent. A text body is simply the text.
 ---@class HttpResponse
 ---@field status integer
 ---@field headers { [string]: string }
----@field body string
+---@field body string The raw bytes. `#res.body` is the byte count.
 
 ---A child process. No shell is involved: `program` is executed directly.
 ---@class ProcRequest
@@ -184,12 +187,16 @@
 ---```
 ---@class jinn.fs
 
----The file's contents. Raises `cannot read \`path\`: …` when absent.
+---The file's RAW BYTES as a Lua string — 8-bit clean, so a binary file
+---round-trips through `read` then `write` byte for byte. Raises
+---`cannot read \`path\`: …` when absent.
 ---@param path string
 ---@return string
 function jinn.fs.read(path) end
 
----Returns `true`. Raises `cannot write \`path\`: …`.
+---Returns `true`. Raises `cannot write \`path\`: …`. `content` is
+---written as its bytes, so a string from `jinn.fs.read` or `res.body`
+---lands on disk unaltered.
 ---@param path string
 ---@param content string
 ---@return boolean
@@ -236,7 +243,7 @@ function jinn.env.set(name, value) end
 ---```
 ---@class jinn.stdio
 
----Reads stdin to EOF. Raises `cannot read stdin: …` on an I/O error.
+---Reads stdin to EOF, as raw bytes. Raises `cannot read stdin: …` on an I/O error.
 ---@return string
 function jinn.stdio.read() end
 
@@ -305,6 +312,17 @@ function jinn.exit(code) end
 ---if not ok then jinn.stdio.eprint(tostring(res):match("^[^\n]*")) return 1 end
 ---if res.status ~= 200 then jinn.stdio.eprint(res.body) return 1 end
 ---print(jinn.json.decode(res.body).text)
+---```
+---
+---`res.body` is the raw bytes, so a download is one request and one
+---`io.open` in `"wb"` mode — the mode that writes bytes as they are.
+---
+---```lua
+---local res = jinn.http.request{ url = "https://example.com/cat.png" }
+---if res.status ~= 200 then jinn.stdio.eprint("status " .. res.status) return 1 end
+---local f = assert(io.open("cat.png", "wb"))   -- "wb": write the bytes, no newline translation
+---f:write(res.body)
+---f:close()
 ---```
 ---@class jinn.http
 

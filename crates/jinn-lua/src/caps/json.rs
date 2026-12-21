@@ -35,8 +35,18 @@ pub fn inject(lua: &Lua, jinn: &Table) -> mlua::Result<()> {
 
     family.raw_set(
         "decode",
-        lua.create_function(|lua, text: String| {
-            let parsed: serde_json::Value = serde_json::from_str(&text)
+        lua.create_function(|lua, text: mlua::LuaString| {
+            // A body arrives as raw bytes, and a reply that is not text is
+            // not JSON either. Name it as a decode failure with its own
+            // sentence, so the script reads why rather than a conversion
+            // error about Lua strings.
+            let bytes = text.as_bytes();
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                return Err(mlua::Error::runtime(
+                    "cannot decode JSON: the input is not UTF-8 text",
+                ));
+            };
+            let parsed: serde_json::Value = serde_json::from_str(text)
                 .map_err(|error| mlua::Error::runtime(format!("cannot decode JSON: {error}")))?;
             from_json(lua, &parsed)
         })?,
@@ -175,6 +185,31 @@ mod tests {
         let encode: mlua::Function = family.get("encode").expect("encode");
         let decode: mlua::Function = family.get("decode").expect("decode");
         (lua, encode, decode)
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn decode_of_non_utf8_input_raises_naming_text() {
+        // Given a Lua string that is not UTF-8 text.
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn).expect("injects");
+        let decode: mlua::Function = jinn
+            .get::<mlua::Table>("json")
+            .expect("json family")
+            .get("decode")
+            .expect("decode");
+        let bytes = lua.create_string(b"\x89PNG").expect("string");
+
+        // When decoding it.
+        let error = decode
+            .call::<mlua::Value>(bytes)
+            .expect_err("not text, not JSON");
+
+        // Then the error is the JSON sentence, not a string-conversion error.
+        let message = error.to_string();
+        assert!(message.contains("cannot decode JSON"), "got: {message}");
+        assert!(message.contains("not UTF-8"), "got: {message}");
     }
 
     #[rstest::rstest]

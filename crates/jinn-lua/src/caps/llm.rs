@@ -21,7 +21,7 @@ use mlua::{Lua, Table, Value};
 use serde_json::Value as Json;
 
 use super::Caps;
-use super::http::run_request;
+use super::http::{body_as_text, run_request};
 
 /// The `/run` turn's default hold budget on the instance side, mirrored
 /// from `RunRequest::effective_timeout_secs` so the client's own timeout
@@ -109,7 +109,7 @@ fn run_llm_decide(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<T
 
     let response = run_request(lua, caps, &http_request)?;
     let status: u64 = response.get("status")?;
-    let text: String = response.get("body")?;
+    let text = body_as_text(&response)?;
     if status != 200 {
         return Err(mlua::Error::runtime(format!(
             "`POST /decide` returned {status}: {}",
@@ -164,7 +164,7 @@ fn run_llm_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::Result<
 
     let response = run_request(lua, caps, &http_request)?;
     let status: u64 = response.get("status")?;
-    let text: String = response.get("body")?;
+    let text = body_as_text(&response)?;
     if status != 200 {
         return Err(mlua::Error::runtime(format!(
             "`POST /run` returned {status}: {}",

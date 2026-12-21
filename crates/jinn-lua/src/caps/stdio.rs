@@ -8,7 +8,8 @@
 //! The functions read and write through the context's [`StdinSource`] and
 //! `std::io::stderr` respectively, so tests can exercise them with a
 //! caller-owned byte source; production gets the same process streams the
-//! `jinn lua` process owns.
+//! `jinn lua` process owns. `read` hands back the bytes as a Lua string,
+//! unconverted — a pipe carrying any encoding reaches the script intact.
 
 use std::io::Write as _;
 
@@ -28,11 +29,11 @@ pub fn inject(lua: &Lua, jinn: &Table, caps: &Caps) -> mlua::Result<()> {
     let stdin = caps.stdin.clone();
     family.raw_set(
         "read",
-        lua.create_function(move |_lua, ()| {
+        lua.create_function(move |lua, ()| {
             let buffer = stdin
                 .read()
                 .map_err(|error| mlua::Error::runtime(format!("cannot read stdin: {error}")))?;
-            Ok(String::from_utf8_lossy(&buffer).into_owned())
+            lua.create_string(buffer)
         })?,
     )?;
 
@@ -62,7 +63,7 @@ mod tests {
     use crate::caps::StdinSource;
 
     /// A VM with the stdio family wired to the given stdin bytes.
-    fn stdio_vm(stdin: &str) -> Lua {
+    fn stdio_vm(stdin: impl Into<Vec<u8>>) -> Lua {
         crate::install_crypto_provider();
         let dir = jinn_testutil::tempdir();
         let caps = Caps::with_stdio(
@@ -70,7 +71,7 @@ mod tests {
             dir.path.clone(),
             None,
             reqwest::blocking::Client::new(),
-            StdinSource::from_bytes(stdin),
+            StdinSource::from_bytes(stdin.into()),
         );
         let lua = Lua::new();
         inject(&lua, &lua.globals(), &caps).expect("injects");
@@ -109,6 +110,19 @@ mod tests {
 
         // Then it returns them verbatim.
         assert_eq!(result.expect("reads"), "first\nsecond\n");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn read_returns_non_utf8_input_byte_for_byte() {
+        // Given a VM whose stdin carries bytes no UTF-8 decoder accepts.
+        let lua = stdio_vm(b"\x89PNG\xff");
+
+        // When calling read.
+        let result: mlua::Result<mlua::LuaString> = family_function(&lua, "read").call(());
+
+        // Then the bytes come back as they went in.
+        assert_eq!(&*result.expect("reads").as_bytes(), b"\x89PNG\xff");
     }
 
     #[rstest::rstest]

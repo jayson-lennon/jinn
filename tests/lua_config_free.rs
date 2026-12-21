@@ -130,6 +130,74 @@ fn run_executes_a_script_and_lands_its_exit_code() {
     drop(guard);
 }
 
+/// A listener that serves the same bytes for any request and answers 200.
+/// Returns the port it bound. mockito cannot serve a body it cannot
+/// compare as text, and the point here is bytes that are not text.
+fn png_server(body: &'static [u8]) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("png server binds");
+    let port = listener.local_addr().expect("png server addr").port();
+    std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                return;
+            };
+            // Drain the request head so the client is not reset mid-send.
+            let mut chunk = [0u8; 4096];
+            let _ = stream.read(&mut chunk);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let mut reply = head.into_bytes();
+            reply.extend_from_slice(body);
+            let _ = stream.write_all(&reply);
+        }
+    });
+    port
+}
+
+#[rstest::rstest]
+#[test]
+fn a_downloaded_image_reaches_the_disk_byte_for_byte() {
+    // Given a server answering every request with a PNG signature — the
+    // `89` is the byte a lossy conversion used to turn into `EF BF BD`.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    let port = png_server(PNG);
+    let (_guard, work) = work_dir();
+    std::fs::write(
+        join_work(&work, "download.lua"),
+        r#"
+local res = jinn.http.request{ url = "http://127.0.0.1:PORT/image.png" }
+if res.status ~= 200 then jinn.stdio.eprint("status " .. res.status) return 1 end
+local f = assert(io.open(jinn.args[1], "wb"))
+f:write(res.body)
+f:close()
+return 0
+"#
+        .replace("PORT", &port.to_string()),
+    )
+    .expect("write script");
+    let bin = jinn_bin();
+
+    // When the script fetches the image and writes the body to disk.
+    let output = run_lua(
+        bin.as_path(),
+        work.as_path(),
+        &["lua", "run", "download.lua", "--", "out.png"],
+    );
+
+    // Then the file on disk is the bytes the server sent, nothing else.
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let on_disk = std::fs::read(join_work(&work, "out.png")).expect("the script wrote the file");
+    assert_eq!(on_disk, PNG);
+}
+
 #[rstest::rstest]
 #[test]
 fn run_passes_post_separator_argv_through_jinn_args() {

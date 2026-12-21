@@ -8,7 +8,9 @@
 //! The request takes a table `{method?, url, headers?, body?}` and the
 //! response is a table `{status, headers, body}` — headers a name→value
 //! table (multi-value headers keep the last value, the ordinary scripting
-//! shape), body the raw bytes lossy-UTF8 converted.
+//! shape), body the response's raw bytes as a Lua string. Lua strings are
+//! 8-bit clean, so an image, an archive, or any other non-UTF-8 body
+//! reaches the script byte for byte; a text body is the text.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -54,7 +56,7 @@ pub(super) fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::
     let builder = builder
         .apply_timeout(request.get::<Option<u64>>("timeout")?)
         .apply_headers(request.get::<Option<Table>>("headers")?)
-        .apply_body(request.get::<Option<String>>("body")?);
+        .apply_body(request.get::<Option<mlua::LuaString>>("body")?);
 
     // The VM's deadline interrupt only fires between Lua instructions, so
     // it cannot reach this blocking call. It would fire on the very next
@@ -85,8 +87,21 @@ pub(super) fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::
     let result = lua.create_table()?;
     result.raw_set("status", mlua::Integer::from(status))?;
     result.raw_set("headers", headers)?;
-    result.raw_set("body", String::from_utf8_lossy(&body).into_owned())?;
+    result.raw_set("body", lua.create_string(body.as_ref())?)?;
     Ok(result)
+}
+
+/// The response's `body` as text, for the families that ride
+/// [`run_request`] and decode a JSON document from the reply.
+///
+/// The body is raw bytes, and a non-200 from a proxy or a misrouted port
+/// can be an HTML error page in any encoding. Those families put the body
+/// in an error message, never re-emit it, so one lossy conversion here
+/// keeps a stray byte from raising a conversion error over the status
+/// the script needs to see.
+pub(super) fn body_as_text(response: &Table) -> mlua::Result<String> {
+    let body: mlua::LuaString = response.get("body")?;
+    Ok(String::from_utf8_lossy(&body.as_bytes()).into_owned())
 }
 
 /// The url the request goes to. A bare path (`"/run"`) is the instance
@@ -151,7 +166,8 @@ trait RequestApplying {
     /// any other value is the budget in seconds for this one request.
     fn apply_timeout(self, timeout: Option<u64>) -> Self;
     fn apply_headers(self, headers: Option<Table>) -> Self;
-    fn apply_body(self, body: Option<String>) -> Self;
+    /// `body` is a Lua string, so a script may POST raw bytes as-is.
+    fn apply_body(self, body: Option<mlua::LuaString>) -> Self;
 }
 
 impl RequestApplying for reqwest::blocking::RequestBuilder {
@@ -179,9 +195,12 @@ impl RequestApplying for reqwest::blocking::RequestBuilder {
         builder
     }
 
-    fn apply_body(self, body: Option<String>) -> Self {
+    fn apply_body(self, body: Option<mlua::LuaString>) -> Self {
         match body {
-            Some(body) => self.body(body),
+            Some(body) => {
+                let bytes = body.as_bytes();
+                self.body(bytes.to_vec())
+            }
             None => self,
         }
     }
@@ -276,6 +295,132 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body, "jinn-http-body");
         mock.assert();
+    }
+
+    /// The eight bytes every PNG starts with: `89` is invalid UTF-8, so a
+    /// lossy conversion turns it into `EF BF BD` and the file is no longer
+    /// a PNG. Any body with a byte above `7F` would do; this is the one
+    /// that was actually ruined.
+    const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+    #[rstest::rstest]
+    #[test]
+    fn request_returns_the_body_byte_for_byte_when_it_is_not_utf8() {
+        // Given a mock server answering with a PNG signature.
+        install_crypto_provider();
+        let mut server = mockito::Server::new();
+        let mock = server
+            .mock("GET", "/image.png")
+            .with_status(200)
+            .with_body(PNG_SIGNATURE)
+            .create();
+        let (caps, _dir) = http_caps();
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When requesting the image.
+        let table = request_table(&lua, "GET", &format!("{}/image.png", server.url()));
+        let response: Table = request.call(table).expect("request runs");
+
+        // Then the body is the exact bytes, not a lossy conversion of them.
+        let body: mlua::LuaString = response.get("body").expect("body");
+        assert_eq!(&*body.as_bytes(), PNG_SIGNATURE);
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn request_sends_a_non_utf8_body_as_given() {
+        // Given a listener that answers 200 and hands back the bytes it
+        // received. mockito's matchers compare a body as text, so the
+        // byte-exact claim is checked against what the socket really got.
+        install_crypto_provider();
+        let (port, received) = capture_server();
+        let (caps, _dir) = http_caps();
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+
+        // When posting a body built from the raw bytes.
+        let table = request_table(&lua, "POST", &format!("http://127.0.0.1:{port}/upload"));
+        table
+            .raw_set(
+                "body",
+                lua.create_string(PNG_SIGNATURE).expect("body string"),
+            )
+            .expect("body set");
+        let response: Table = request.call(table).expect("request runs");
+        drop(response);
+
+        // Then the server saw the bytes unaltered.
+        let received = received.recv().expect("the server got the request");
+        assert_eq!(received, PNG_SIGNATURE);
+    }
+
+    /// A listener that reads one request (headers, then `content-length`
+    /// bytes of body), answers 200, and sends the body bytes back on the
+    /// channel. Returns the port it bound and the receiving end.
+    fn capture_server() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("capture binds");
+        let port = listener.local_addr().expect("capture addr").port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Read until the end of the headers, then the declared body.
+            let header_end = loop {
+                if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break at + 4;
+                }
+                let n = stream.read(&mut chunk).expect("read request");
+                assert!(n > 0, "connection closed before the headers ended");
+                buf.extend_from_slice(chunk.get(..n).expect("n is a read count"));
+            };
+            let head = String::from_utf8_lossy(
+                buf.get(..header_end)
+                    .expect("header_end is a position inside buf"),
+            )
+            .into_owned();
+            let len: usize = head
+                .lines()
+                .find_map(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    lower.strip_prefix("content-length:").map(str::to_owned)
+                })
+                .expect("a content-length header")
+                .trim()
+                .parse()
+                .expect("content-length is a number");
+            while buf.len() < header_end + len {
+                let n = stream.read(&mut chunk).expect("read body");
+                assert!(n > 0, "connection closed before the body ended");
+                buf.extend_from_slice(chunk.get(..n).expect("n is a read count"));
+            }
+            let body = buf
+                .get(header_end..header_end + len)
+                .expect("the body lies inside what was read")
+                .to_vec();
+            let _ = tx.send(body);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        });
+        (port, rx)
     }
 
     #[rstest::rstest]
