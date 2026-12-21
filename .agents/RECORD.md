@@ -1504,6 +1504,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (webui2) A tap anywhere in the MCP servers section opens the MCP picker.
 - (webui2) Web UI task list shows tasks under phases, highlights active phase, strikes through completed tasks. BECAUSE: The page fits inline tasks where the terminal sidebar defers them to the preview popup.
 - (webui2) A session switch closes an open web UI dash. BECAUSE: the dash describes one session, and closing keeps view state consistent across a switch.
+- (webui2) A `dash_open` request is answered with the dash's statistics, pins, tasks, and MCP rows. BECAUSE: the flush runs only after a state write, so an idle session's dash stayed blank.
+- (webui2) A `dash_open` reply seeds the flush's told baselines for the session. BECAUSE: an open dash with nothing changed must receive no frame.
+- (webui2) Opening a dash writes no state and rings no redraw bell. BECAUSE: the dash is view state, and a read that wrote would arm a flush.
 - (webui2) Tapping a pinned UI dash entry raises a full-screen "Navigating" overlay blocking input until reached. BECAUSE: A far-back pin can stream many pages, requiring progress feedback.
 - (webui2) The "Navigating" overlay's Cancel button closes the overlay and stops the server sending jump's pages. BECAUSE: A far-back pin can stream many pages, requiring a way out.
 - (webui2) A pin jump to a held entry sends no server data. BECAUSE: Re-sending a held page prepends a second copy of every entry.

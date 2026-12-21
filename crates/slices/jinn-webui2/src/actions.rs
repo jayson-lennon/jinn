@@ -42,7 +42,7 @@ use std::sync::{
 };
 
 use crate::{
-    outbound::{OutboundHandle, RowsKind},
+    outbound::{OutboundHandle, RowsKind, dash_frames, dash_row_frames},
     protocol::Reply,
     snapshot,
 };
@@ -161,13 +161,30 @@ fn refused_with(message: impl Into<String>) -> Reply {
     }))
 }
 
-/// A dash opened on the page. The statistics are not in the reply: they
-/// ride the outbound actor's next tick, so the push rule (and its
-/// "nothing while idle" guarantee) stays in one place.
+/// A dash opened on the page: answered with the dash whole — the session's
+/// statistics, pins, tasks, and enabled MCP servers.
+///
+/// The reply carries them because nothing else would. The flush that pushes
+/// a dash's frames while one is open runs only after a state write, and an
+/// idle session writes nothing: left to it, a dash opened on a blank session
+/// stayed blank until the user sent a message. The reply also seeds the
+/// flush's baselines with what it carried, so the flush stays silent until
+/// a displayed value changes. With no session in memory the reply is empty.
 pub(crate) fn dash_open(out: &OutboundHandle) -> Reply {
     let session_id = out.state().read().session.active_session_id().clone();
     out.dash_opened(&session_id);
-    Reply::default()
+    let Some(frames) = dash_frames(out, &session_id) else {
+        return Reply::none();
+    };
+    let mut reply = Reply {
+        frames: Vec::with_capacity(4),
+        cancel_flag: None,
+    };
+    reply
+        .frames
+        .push(ServerMsg::SessionStats(Box::new(frames.stats)));
+    reply.frames.extend(dash_row_frames(&frames.rows));
+    reply
 }
 
 /// The dash on the page closed.

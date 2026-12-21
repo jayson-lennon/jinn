@@ -33,9 +33,10 @@ pub enum ClientMsg {
         /// The oldest entry the page holds.
         before: ChatEntryId,
     },
-    /// A dash opened on the page. While any page has one open, the tick
-    /// pushes the statistics when they change; nothing is pushed while
-    /// none does.
+    /// A dash opened on the page. Answered with the active session's whole
+    /// dash: its statistics, pins, tasks, and enabled MCP servers. While any
+    /// page has one open, a flush pushes a dash frame only when a displayed
+    /// value changed; nothing is pushed while none does.
     DashOpen,
     /// The dash on the page closed.
     DashClose,
