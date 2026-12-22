@@ -1,0 +1,469 @@
+//! Tests for the continuation gate: fire shape, clear invariants, re-fire
+//! guard, and precedence over the handoff gate.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "test code"
+)]
+
+use crate::session_actor::SessionPersistenceActor;
+use crate::session_actor::handlers::handoff_dispatch::HandoffBoundary;
+use jinn_context_assembly_msg::ContextOverrideChanged;
+use jinn_core_types::ChangeSource;
+use jinn_core_types::ChatEntry;
+use jinn_core_types::ContextOverride;
+use jinn_core_types::PinPosition;
+use jinn_kernel::common::app_state::AppState;
+use jinn_kernel::protocol::ChatEntryKind;
+use jinn_preferences_config::schemas::ContinuationConfig;
+use jinn_preferences_config::schemas::HandoffCompactionConfig;
+use jinn_turn_dispatch_msg::QueueItem;
+
+/// Builds a recording-bus actor with continuation enabled at the given
+/// work-token trigger; handoff is enabled only when given a trigger.
+async fn continuation_actor(
+    trigger: usize,
+    handoff_trigger: Option<usize>,
+) -> (
+    SessionPersistenceActor,
+    jinn_kernel::common::services::BusAudit,
+) {
+    let (bus, audit) = jinn_kernel::common::services::BusService::new_recording();
+    let services = jinn_kernel::common::services::Services::new_fake_with_bus(bus.clone()).await;
+    services
+        .config
+        .put(&ContinuationConfig {
+            enabled: true,
+            workset_trigger_tokens: Some(trigger),
+        })
+        .expect("test config update");
+    services
+        .config
+        .put(&HandoffCompactionConfig {
+            enabled: handoff_trigger.is_some(),
+            workset_trigger_tokens: handoff_trigger,
+        })
+        .expect("test config update");
+    crate::session_actor::helpers::ensure_context_assembly(&services.trouper_system);
+
+    let state = jinn_kernel::common::state::State::new(AppState::default_with_scope_focus());
+    {
+        let session_id = state.read().session.active_session_id().clone();
+        let _ = services.turn_ledger.mint(
+            &session_id,
+            jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+        );
+    }
+    let actor = SessionPersistenceActor {
+        state,
+        services,
+        counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
+        token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
+        image_converter: crate::session_actor::helpers::test_image_converter(),
+        handoff_prompt: "recap prompt".to_owned(),
+        holds: crate::session_actor::hooks::Holds::default(),
+        hook_runner: std::sync::Arc::new(crate::session_actor::hooks::ProcessHookRunner::new(
+            "bash".to_owned(),
+        )),
+    };
+    (actor, audit)
+}
+
+fn set_context_size(
+    actor: &SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+    size: u32,
+) {
+    actor.state.with_session(|view| {
+        view.session
+            .map()
+            .get_or_create(session_id)
+            .set_context_sizes(size, 0);
+    });
+}
+
+/// Two plain entries around a top pin — the shape every test clears.
+fn seed_history(actor: &SessionPersistenceActor, session_id: &jinn_core_types::SessionId) {
+    let mut pinned = ChatEntry::user("pinned constraint");
+    pinned.pin_position = Some(PinPosition::Top);
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(session_id);
+        session.push_entry(ChatEntry::user("first question"));
+        session.push_entry(pinned);
+        session.push_entry(ChatEntry::assistant("an answer"));
+    });
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fire_pushes_marker_sets_flag_and_holds_the_replaced_request() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let held = QueueItem::UserMessage(Box::new(ChatEntry::user("the pending ask")));
+
+    // When the gate runs at an idle-direct boundary holding that request.
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, Some(held))
+        .await;
+
+    // Then a marker came back, the flag is set, the held entry waits at
+    // the queue front, and the loop-owed flag is not — this is not mid-loop.
+    let marker = marker.expect("gate should fire");
+    assert!(matches!(marker.kind, ChatEntryKind::Continuation { .. }));
+    let state = actor.state.read();
+    let session = state.session(&session_id);
+    assert!(session.is_continuation_pending());
+    assert!(!session.continuation_loop_owed());
+    assert_eq!(session.queue_len(), 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fire_leaves_only_the_pin_in_context_and_appends_the_marker() {
+    // Given a fire over three seeded entries.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    let before: Vec<_> = actor
+        .state
+        .read()
+        .session(&session_id)
+        .history()
+        .iter()
+        .map(|e| e.id.clone())
+        .collect();
+    set_context_size(&actor, &session_id, 700);
+
+    // When the gate runs.
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("gate should fire");
+
+    // Then nothing was removed, the marker is appended, and exactly the
+    // pin and the marker are in context.
+    let state = actor.state.read();
+    let history = state.session(&session_id).history();
+    assert_eq!(history.len(), before.len() + 1);
+    assert_eq!(
+        history[..before.len()]
+            .iter()
+            .map(|e| e.id.clone())
+            .collect::<Vec<_>>(),
+        before
+    );
+    assert_eq!(
+        history.last().map(|e| e.id.clone()),
+        Some(marker.id.clone())
+    );
+    let in_context: Vec<_> = history.iter().filter(|e| e.is_in_context()).collect();
+    assert_eq!(in_context.len(), 2, "the pin and the marker");
+    assert!(in_context[0].is_pinned());
+    assert_eq!(in_context[1].id, marker.id);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fire_excludes_under_the_continuation_worker() {
+    // Given a fire over three seeded entries.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("gate should fire");
+
+    // When reading each cleared entry's override and its latest change.
+    let state = actor.state.read();
+    let cleared: Vec<_> = state
+        .session(&session_id)
+        .history()
+        .iter()
+        .filter(|e| !e.is_pinned() && e.id != marker.id)
+        .collect();
+
+    // Then every one is excluded, and the exclude is worker-sourced —
+    // the pin > user > worker precedence depends on it.
+    assert_eq!(cleared.len(), 2);
+    for entry in cleared {
+        assert_eq!(entry.context_override(), ContextOverride::ForcedExclude);
+        assert!(
+            entry.context_history.iter().any(|event| matches!(
+                &event.source,
+                ChangeSource::Worker { name } if name == "continuation"
+            )),
+            "the exclude is worker-sourced"
+        );
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fire_invalidates_the_cached_size() {
+    // Given a fire whose pre-clear size pair was 700/0.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("gate should fire");
+
+    // When the size pair is read after the clear.
+    // Then it is gone — the gate reads no work size until an honest recalc.
+    assert_eq!(actor.state.read().session(&session_id).work_size(), None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn gate_passes_below_the_trigger() {
+    // Given a session reading 300 tokens against a 600-token trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 300);
+
+    // When the gate runs.
+    let fired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+
+    // Then nothing happened.
+    assert!(!fired);
+    let state = actor.state.read();
+    let session = state.session(&session_id);
+    assert!(!session.is_continuation_pending());
+    assert_eq!(session.history().len(), 3);
+    assert!(session.history().iter().all(ChatEntry::is_in_context));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn gate_passes_when_the_section_is_disabled() {
+    // Given a disabled continuation section and a session far past 600.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    actor
+        .services
+        .config
+        .put(&ContinuationConfig {
+            enabled: false,
+            workset_trigger_tokens: Some(600),
+        })
+        .expect("test config update");
+    set_context_size(&actor, &session_id, 9_000);
+
+    // When the gate runs.
+    let fired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+
+    // Then it passes — a disabled section observes nothing.
+    assert!(!fired);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn gate_refuses_a_second_fire_until_new_user_work_arrives() {
+    // Given one fire, then an honest recalc that still reads past the trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("first fire");
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&session_id);
+        session.end_continuation();
+        session.set_context_sizes(900, 0);
+    });
+
+    // When the gate runs again with no User or Intersession entry between.
+    let refired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+
+    // Then it refuses — a clear with nothing new would loop on the marker.
+    assert!(!refired);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_user_entry_since_the_fire_re_arms_the_gate() {
+    // Given one fire, a recalc past the trigger, and then a new user entry.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("first fire");
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&session_id);
+        session.end_continuation();
+        session.push_entry(ChatEntry::user("and another thing"));
+        session.set_context_sizes(900, 0);
+    });
+
+    // When the gate runs.
+    let fired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+
+    // Then it fires again — the new user work is what makes a clear meaningful.
+    assert!(fired);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn with_both_enabled_the_continuation_wins_and_the_handoff_yields() {
+    // Given both strategies enabled past their triggers.
+    let (actor, _audit) = continuation_actor(600, Some(600)).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When the continuation gate runs, then the handoff gate.
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await;
+    let nudge = actor.handoff_nudge_if_gated(&session_id, HandoffBoundary::IdleDirect, None);
+
+    // Then the continuation fired and the handoff yielded while it is in flight.
+    assert!(marker.is_some());
+    assert!(
+        nudge.is_none(),
+        "the handoff must yield to a pending continuation"
+    );
+    let state = actor.state.read();
+    let session = state.session(&session_id);
+    assert!(session.is_continuation_pending());
+    assert!(!session.is_handoff_pending());
+    assert!(
+        session
+            .history()
+            .iter()
+            .all(|e| !matches!(e.kind, ChatEntryKind::RuleInterrupt { .. })),
+        "no handoff nudge was pushed"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn mid_loop_fire_records_the_owed_continuation_and_holds_nothing() {
+    // Given a fire at a mid-loop boundary.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When the gate runs mid-loop with nothing held.
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::MidLoop, None)
+        .await;
+
+    // Then the loop-owed flag is set and the queue is untouched — this
+    // continuation itself is the dispatch that follows.
+    assert!(marker.is_some());
+    let state = actor.state.read();
+    let session = state.session(&session_id);
+    assert!(session.is_continuation_pending());
+    assert!(session.continuation_loop_owed());
+    assert_eq!(session.queue_len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_pending_continuation_passes_its_own_gate() {
+    // Given a fire already in flight and a size still far past the trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("first fire");
+    set_context_size(&actor, &session_id, 9_000);
+
+    // When the gate runs again while pending.
+    let refired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+
+    // Then the prompt's own dispatch does not re-trigger the gate, and
+    // exactly one marker exists.
+    assert!(!refired);
+    assert_eq!(
+        actor
+            .state
+            .read()
+            .session(&session_id)
+            .history()
+            .iter()
+            .filter(|e| matches!(e.kind, ChatEntryKind::Continuation { .. }))
+            .count(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fire_announces_every_cleared_entry_on_the_bus() {
+    // Given a fire over two plain entries and one pin.
+    let (actor, audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When the gate runs.
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("gate should fire");
+
+    // Then one override-changed event per cleared entry was published —
+    // the pin is not announced, because it did not change.
+    assert_eq!(audit.of_type::<ContextOverrideChanged>().len(), 2);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn marker_names_how_many_entries_the_clear_took() {
+    // Given a fire over two plain entries and one pin.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When the gate runs.
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("gate should fire");
+
+    // Then the marker's count is the number actually excluded.
+    let ChatEntryKind::Continuation {
+        entries_excluded, ..
+    } = marker.kind
+    else {
+        panic!("expected a continuation marker");
+    };
+    assert_eq!(entries_excluded, 2);
+}

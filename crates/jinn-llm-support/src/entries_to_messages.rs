@@ -25,6 +25,7 @@ use jinn_provider::LlmMessage;
 /// | Thinking | `LlmMessage::User` with `[Thinking]` prefix | Only when in context |
 /// | Transient | `LlmMessage::User` with `[Transient]` prefix | Only when in context |
 /// | Compaction | `LlmMessage::User` with summary | Always in context by default |
+/// | Continuation | `LlmMessage::User` with the prompt | The whole first request after a context clear |
 ///
 /// Tool-loop atomicity is enforced upstream by the history editor (write
 /// time): history mutations expand to whole tool loops, so this converter
@@ -213,7 +214,11 @@ pub fn entries_to_messages(entries: &[ChatEntry]) -> Vec<LlmMessage> {
             // Rule guidance is sent as a plain user turn, unprefixed: the body
             // is already the rendered `<system-interrupt>` block, so this is
             // byte-identical to the prompt shape the entry had as a `User`.
-            ChatEntryKind::RuleInterrupt { body, .. } => {
+            // The continuation prompt rides as a plain user turn too: after
+            // a context clear it is the whole first request, and it must
+            // reach the model unprefixed or the clear reads as a recap.
+            ChatEntryKind::RuleInterrupt { body, .. }
+            | ChatEntryKind::Continuation { body, .. } => {
                 messages.push(LlmMessage::User {
                     content: body.clone(),
                     attachments: Vec::new(),

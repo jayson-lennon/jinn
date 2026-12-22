@@ -24,6 +24,7 @@ const KIND_OF: Record<AnyTag, EntryKind> = {
   Annotation: 'annotation',
   RuleInterrupt: 'rule_interrupt',
   Intersession: 'intersession',
+  Continuation: 'continuation',
 };
 
 /** An envelope whose kind name follows its map's own tag. */
@@ -214,4 +215,13 @@ describe('needsFullOutput', () => {
     // Then it is not.
     expect(needsFullOutput(envelope)).toBe(false);
   });
+  it('a continuation marker copies the prompt the model received', () => {
+    // Given a continuation marker whose clear took 12 entries out of context.
+    const envelope = entry({ Continuation: { body: 'Continue session x.', entries_excluded: 12 } });
+
+    // When reading its copy text.
+    // Then the prompt is copied, not the count.
+    expect(copyTextFor(envelope)).toBe('Continue session x.');
+  });
+
 });

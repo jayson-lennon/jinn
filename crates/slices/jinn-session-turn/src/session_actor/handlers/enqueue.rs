@@ -196,20 +196,35 @@ impl SessionPersistenceActor {
 
         match action {
             EnqueueAction::DispatchDirectly => {
-                // Handoff gate: every model-request boundary passes
-                // through here. A fire swaps this entry for the nudge —
-                // the user entry waits at the queue front and
-                // re-dispatches through the ordinary idle drain after
-                // the fold. The nudge dispatches as an ordinary fresh
-                // turn below.
-                let handoff_entry = self.handoff_nudge_if_gated(
-                    &payload.session_id,
-                    HandoffBoundary::IdleDirect,
-                    Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                        entry.clone(),
-                    ))),
-                );
-                let entry = handoff_entry.unwrap_or(entry);
+                // Context-continuation gate, then handoff gate: every
+                // model-request boundary passes through here, and the
+                // continuation is evaluated first — with both enabled the
+                // clear wins. Either fire swaps this entry for its marker;
+                // the user entry waits at the queue front and re-dispatches
+                // through the ordinary idle drain after the fired strategy
+                // settles. The marker dispatches as an ordinary fresh turn
+                // below.
+                let continuation_entry = self
+                    .continuation_marker_if_gated(
+                        &payload.session_id,
+                        HandoffBoundary::IdleDirect,
+                        Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+                            entry.clone(),
+                        ))),
+                    )
+                    .await;
+                let handoff_entry = if continuation_entry.is_some() {
+                    None
+                } else {
+                    self.handoff_nudge_if_gated(
+                        &payload.session_id,
+                        HandoffBoundary::IdleDirect,
+                        Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+                            entry.clone(),
+                        ))),
+                    )
+                };
+                let entry = continuation_entry.or(handoff_entry).unwrap_or(entry);
                 // Admission before the entry lands: a user message mints a
                 // fresh turn (`FreshTurn`), so the only refusal is a cancel
                 // drain in progress — in which case history stays untouched
@@ -511,14 +526,28 @@ impl SessionPersistenceActor {
         // fire can hold it at the queue front (its UI role survives the
         // fold) and dispatch the nudge as an ordinary fresh turn instead.
         let marker = ChatEntry::system("\u{21bb} session resumed");
-        let handoff_entry = self.handoff_nudge_if_gated(
-            &payload.session_id,
-            HandoffBoundary::IdleDirect,
-            Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                marker.clone(),
-            ))),
-        );
-        let marker = handoff_entry.unwrap_or(marker);
+        // Continuation first, then handoff — see the user-message path.
+        let continuation_entry = self
+            .continuation_marker_if_gated(
+                &payload.session_id,
+                HandoffBoundary::IdleDirect,
+                Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+                    marker.clone(),
+                ))),
+            )
+            .await;
+        let handoff_entry = if continuation_entry.is_some() {
+            None
+        } else {
+            self.handoff_nudge_if_gated(
+                &payload.session_id,
+                HandoffBoundary::IdleDirect,
+                Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+                    marker.clone(),
+                ))),
+            )
+        };
+        let marker = continuation_entry.or(handoff_entry).unwrap_or(marker);
 
         // Admission first: a resume is a fresh turn (a turn the cancel
         // killed stays dead), so `FreshTurn`. Refused → the marker never

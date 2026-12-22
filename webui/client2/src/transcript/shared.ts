@@ -23,6 +23,7 @@ const TAG: { [K in EntryKind]: keyof EntryKindMap[K] } = {
   annotation: 'Annotation',
   rule_interrupt: 'RuleInterrupt',
   intersession: 'Intersession',
+  continuation: 'Continuation',
 };
 
 /**

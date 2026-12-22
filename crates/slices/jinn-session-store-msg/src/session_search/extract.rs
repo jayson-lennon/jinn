@@ -57,7 +57,8 @@ pub fn extract_searchable(kind: &ChatEntryKind) -> Option<(SearchableRole, Strin
         | ChatEntryKind::Thinking(_)
         | ChatEntryKind::Transient(_)
         | ChatEntryKind::Annotation { .. }
-        | ChatEntryKind::RuleInterrupt { .. } => return None,
+        | ChatEntryKind::RuleInterrupt { .. }
+        | ChatEntryKind::Continuation { .. } => return None,
     };
     Some((role, body))
 }

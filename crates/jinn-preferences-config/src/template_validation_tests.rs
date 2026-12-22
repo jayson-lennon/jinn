@@ -147,6 +147,7 @@ const OWNED_KEYS: &[&str] = &[
     "skills",
     "context_curation.compaction",
     "context_curation.handoff_compaction",
+    "context_curation.continuation",
     "provider.request_retry",
     "provider.web_search",
     "ui.cwd_selector",

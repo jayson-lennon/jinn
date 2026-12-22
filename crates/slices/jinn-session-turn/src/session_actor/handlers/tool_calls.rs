@@ -523,18 +523,32 @@ impl SessionPersistenceActor {
 
         self.apply_pending_mutations_and_steering(session_id).await;
 
-        // Handoff gate: a tool-loop continuation is a model-request
-        // boundary like any other. A fire converts this continuation into
-        // the recap turn — same continuation machinery (ledger join via
+        // Context-continuation gate first, then the handoff gate: a
+        // tool-loop continuation is a model-request boundary like any
+        // other, and with both strategies enabled the clear wins. The
+        // continuation clears in place and pushes its marker; nothing is
+        // held, because this continuation itself is the dispatch that
+        // follows. The handoff fire converts this continuation into the
+        // recap turn — same continuation machinery (ledger join via
         // `assemble_and_send_continuation`), nudge entry pushed ahead of
         // it so the recap is authored with the just-completed call+result
         // pair in-frame, and the boundary recorded so the recap's success
         // routes back into this loop within the same turn.
-        if let Some(nudge) = self.handoff_nudge_if_gated(
-            session_id,
-            super::handoff_dispatch::HandoffBoundary::MidLoop,
-            None,
-        ) {
+        let continued = self
+            .continuation_marker_if_gated(
+                session_id,
+                super::handoff_dispatch::HandoffBoundary::MidLoop,
+                None,
+            )
+            .await
+            .is_some();
+        if !continued
+            && let Some(nudge) = self.handoff_nudge_if_gated(
+                session_id,
+                super::handoff_dispatch::HandoffBoundary::MidLoop,
+                None,
+            )
+        {
             self.state.with_session(|view| {
                 view.session
                     .map()

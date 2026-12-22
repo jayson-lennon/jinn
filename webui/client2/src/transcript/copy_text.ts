@@ -62,6 +62,8 @@ export function copyTextFor(envelope: EntryEnvelope): string {
     }
     case 'rule_interrupt':
       return `${str(field(inner, 'rule'))}: ${stripAnsi(parseInterruptBody(str(field(inner, 'body'))).text)}`;
+    case 'continuation':
+      return stripAnsi(str(field(inner, 'body')));
   }
 }
 

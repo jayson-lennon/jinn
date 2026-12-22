@@ -32,7 +32,7 @@ one of three schedules:
 
 | Category                  | What it covers                                                                                                                                                                                                                                                                                                                                                                                                                                          | When the edit takes effect                                                                                                                                                                                                                  |
 | --- | --- | --- |
-| **Re-read at next use**   | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]`   | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value                                                                                                                    |
+| **Re-read at next use**   | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.continuation]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]`   | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value                                                                                                                    |
 | **Deferred update**       | `[canvas]`, `[applets]`, `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml`                                                                                                                                                                                        | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens   |
 | **New session only**      | `[tools].tool_filter`, `[skills].skill_filter`, the session's enabled-MCP set (`auto_enable = true`)                                                                                                                                                                                                                                                                                                                                                    | in sessions created after the edit: existing sessions keep their picker/session configuration, which is the point. A session's pickers (`<leader>st` / `<leader>sk` / `<leader>sM`) are that session's control                              |
 
@@ -300,6 +300,21 @@ auto_enable = true
 enabled = true
 workset_trigger_tokens = 230000   # work tokens that trigger the handoff; must stay ABOVE the accumulation threshold below
 ```
+
+**Context continuation** (the alternative to summarizing — clear the
+context and let the model read its own transcript back; opt-in via
+`[context_curation.continuation]` `enabled = true`):
+
+```toml
+[context_curation.continuation]
+enabled = true
+workset_trigger_tokens = 230000   # same measure as the handoff, same rule: ABOVE the accumulation threshold below
+```
+
+Independent of handoff compaction: either, neither, or both may be on.
+With both on, continuation fires and the handoff waits for your next
+message. The prompt is the editable `_continuation.md` in your prompts
+dir.
 
 **Auto-prune** (context trimming workers; each has `enabled` + `min_age` and
 its own thresholds):

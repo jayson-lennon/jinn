@@ -16,27 +16,57 @@ use std::sync::Arc;
 
 use jinn_config::{ConfigLayer, ConfigSectionError, Configurable as _, SectionCheck};
 
-use crate::schemas::{AutoPruneConfig, HandoffCompactionConfig};
+use crate::schemas::{AutoPruneConfig, ContinuationConfig, HandoffCompactionConfig};
 
 /// The umbrella table both checked sections live under.
 const CONTEXT_CURATION_KEY: &str = "context_curation";
 
-/// Fails when enabled handoff compaction fires at or below the pruner
+/// Fails when an enabled compaction strategy fires at or below the pruner
 /// accumulation threshold — the configuration that silently disables
 /// every auto-pruner.
 ///
-/// Handoff compaction folds the context at every model-request boundary
-/// once its accumulated work reaches the trigger; the pruners' buffered
-/// mutations flush only when the accumulation threshold is crossed.
-/// A trigger at or below the threshold means the fold always wins the
-/// race, so the pruners never accumulate enough to flush and their
-/// prunes never reach the model.
+/// Both strategies clear context at a model-request boundary once its
+/// accumulated work reaches their trigger; the pruners' buffered mutations
+/// flush only when the accumulation threshold is crossed. A trigger at or
+/// below the threshold means the clear always wins the race, so the pruners
+/// never accumulate enough to flush and their prunes never reach the model.
 ///
-/// Per the schema's own contract, the check applies **only when the
-/// handoff is enabled and a trigger is set** —
-/// [`HandoffCompactionConfig::resolve_trigger`] returning `Some` is the
-/// whole precondition. A disabled or unconfigured handoff is inert: it
-/// races nothing, so any threshold is fine.
+/// Per each schema's own contract, the check applies **only when the
+/// strategy is enabled and a trigger is set** — the `resolve_trigger`
+/// returning `Some` is the whole precondition. A disabled or unconfigured
+/// strategy is inert: it races nothing, so any threshold is fine.
+///
+/// `key` names the offending section in the error, and `strategy` is the
+/// word the guidance message uses for the trigger's owner.
+///
+/// # Errors
+///
+/// Returns [`ConfigSectionError::Invalid`] carrying the guidance
+/// message when the trigger meets or passes the threshold.
+pub fn check_pruner_headroom_for(
+    key: &'static str,
+    strategy: &'static str,
+    trigger: Option<u32>,
+    accumulation_threshold_tokens: u32,
+) -> Result<(), ConfigSectionError> {
+    let Some(trigger) = trigger else {
+        return Ok(());
+    };
+    if trigger <= accumulation_threshold_tokens {
+        return Err(ConfigSectionError::Invalid {
+            key,
+            detail: format!(
+                "context pruners are disabled if the {strategy} trigger is less than \
+                 accumulation threshold (workset_trigger_tokens = {trigger}, \
+                 accumulation_threshold_tokens = {accumulation_threshold_tokens})"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Fails when enabled handoff compaction fires at or below the pruner
+/// accumulation threshold. See [`check_pruner_headroom_for`].
 ///
 /// # Errors
 ///
@@ -46,24 +76,38 @@ pub fn check_pruner_headroom(
     handoff: &HandoffCompactionConfig,
     accumulation_threshold_tokens: u32,
 ) -> Result<(), ConfigSectionError> {
-    let Some(trigger) = handoff.resolve_trigger() else {
-        return Ok(());
-    };
-    if trigger <= accumulation_threshold_tokens {
-        return Err(ConfigSectionError::Invalid {
-            key: HandoffCompactionConfig::KEY,
-            detail: format!(
-                "context pruners are disabled if handoff compaction trigger is less than \
-                 accumulation threshold (workset_trigger_tokens = {trigger}, \
-                 accumulation_threshold_tokens = {accumulation_threshold_tokens})"
-            ),
-        });
-    }
-    Ok(())
+    check_pruner_headroom_for(
+        HandoffCompactionConfig::KEY,
+        "handoff compaction",
+        handoff.resolve_trigger(),
+        accumulation_threshold_tokens,
+    )
 }
 
-/// The raw check registered on the layer: reads both sections out of the
-/// `context_curation` umbrella table, absent children defaulting.
+/// Fails when enabled context continuation fires at or below the pruner
+/// accumulation threshold. See [`check_pruner_headroom_for`].
+///
+/// # Errors
+///
+/// Returns [`ConfigSectionError::Invalid`] carrying the guidance
+/// message when the trigger meets or passes the threshold.
+pub fn check_continuation_pruner_headroom(
+    continuation: &ContinuationConfig,
+    accumulation_threshold_tokens: u32,
+) -> Result<(), ConfigSectionError> {
+    check_pruner_headroom_for(
+        ContinuationConfig::KEY,
+        "continuation",
+        continuation.resolve_trigger(),
+        accumulation_threshold_tokens,
+    )
+}
+
+/// The raw check registered on the layer: reads the three sections out of
+/// the `context_curation` umbrella table, absent children defaulting.
+///
+/// Handoff is checked before continuation, so a user who mis-sizes both is
+/// told about the one nearest the top of the shipped file first.
 ///
 /// Registered after [`AutoPruneConfig`] in
 /// [`crate::registration::register_all_sections`], so a malformed
@@ -76,11 +120,16 @@ pub fn pruner_headroom_check() -> SectionCheck {
             Some(child) => HandoffCompactionConfig::from_table(&child)?,
             None => HandoffCompactionConfig::default(),
         };
+        let continuation = match child_section(table, ContinuationConfig::KEY)? {
+            Some(child) => ContinuationConfig::from_table(&child)?,
+            None => ContinuationConfig::default(),
+        };
         let auto_prune = match child_section(table, AutoPruneConfig::KEY)? {
             Some(child) => AutoPruneConfig::from_table(&child)?,
             None => AutoPruneConfig::default(),
         };
-        check_pruner_headroom(&handoff, auto_prune.accumulation_threshold_tokens)
+        check_pruner_headroom(&handoff, auto_prune.accumulation_threshold_tokens)?;
+        check_continuation_pruner_headroom(&continuation, auto_prune.accumulation_threshold_tokens)
     })
 }
 
@@ -282,5 +331,79 @@ mod tests {
 
         // Then the configuration as a whole validates.
         assert!(result.is_ok(), "headroom below the trigger is healthy");
+    }
+
+    fn continuation(enabled: bool, trigger: Option<u32>) -> ContinuationConfig {
+        ContinuationConfig {
+            enabled,
+            workset_trigger_tokens: trigger
+                .map(|tokens| usize::try_from(tokens).unwrap_or(usize::MAX)),
+        }
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn continuation_check_passes_when_disabled() {
+        // Given a disabled continuation with a trigger that would violate.
+        let config = continuation(false, Some(100_000));
+
+        // When checking headroom against the default threshold.
+        let result = check_continuation_pruner_headroom(&config, 150_000);
+
+        // Then the check passes — a disabled continuation is inert.
+        assert!(result.is_ok(), "a disabled continuation races nothing");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn continuation_check_rejects_a_trigger_below_the_threshold() {
+        // Given an enabled continuation with a trigger under the threshold.
+        let config = continuation(true, Some(100_000));
+
+        // When checking headroom.
+        let result = check_continuation_pruner_headroom(&config, 150_000);
+
+        // Then the failure names the continuation section.
+        let Err(ConfigSectionError::Invalid { key, detail }) = result else {
+            panic!("expected the cross-section check to reject");
+        };
+        assert_eq!(key, ContinuationConfig::KEY);
+        assert!(detail.contains("continuation"), "names its owner: {detail}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn raw_check_rejects_an_enabled_continuation_below_the_threshold() {
+        // Given an umbrella with a healthy handoff and a violating continuation.
+        let table = umbrella(
+            "[context_curation.handoff_compaction]\nenabled = true\nworkset_trigger_tokens = 300000\n\n[context_curation.continuation]\nenabled = true\nworkset_trigger_tokens = 100000\n",
+        );
+
+        // When the raw check runs on it.
+        let result = pruner_headroom_check()(&table);
+
+        // Then the continuation's violation is reported under its own key.
+        let Err(ConfigSectionError::Invalid { key, .. }) = result else {
+            panic!("expected the continuation trigger to be rejected");
+        };
+        assert_eq!(key, ContinuationConfig::KEY);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn raw_check_reports_the_handoff_violation_first() {
+        // Given an umbrella where both strategies violate.
+        let table = umbrella(
+            "[context_curation.continuation]\nenabled = true\nworkset_trigger_tokens = 100000\n\n[context_curation.handoff_compaction]\nenabled = true\nworkset_trigger_tokens = 100000\n",
+        );
+
+        // When the raw check runs on it.
+        let result = pruner_headroom_check()(&table);
+
+        // Then the handoff's key is reported — the check order is fixed.
+        let Err(ConfigSectionError::Invalid { key, .. }) = result else {
+            panic!("expected both triggers to be rejected");
+        };
+        assert_eq!(key, HandoffCompactionConfig::KEY);
     }
 }

@@ -77,7 +77,8 @@ impl ChatEntry {
             | ChatEntryKind::Thinking(t)
             | ChatEntryKind::Transient(t)
             | ChatEntryKind::Compaction { summary: t, .. } => Some(t.as_str()),
-            ChatEntryKind::RuleInterrupt { body, .. } => Some(body.as_str()),
+            ChatEntryKind::RuleInterrupt { body, .. }
+            | ChatEntryKind::Continuation { body, .. } => Some(body.as_str()),
             ChatEntryKind::Actor { text, .. } | ChatEntryKind::Intersession { text, .. } => {
                 Some(text.as_str())
             }
@@ -235,6 +236,33 @@ impl ChatEntry {
                 source_name,
                 target_session,
                 text: text.into(),
+            },
+            pin_position: None,
+            context_override: ContextOverride::Default,
+            context_history: Vec::new(),
+            token_count: None,
+            model_used: None,
+            model_requested: None,
+        }
+    }
+
+    /// Create the continuation marker: the context was cleared and this
+    /// prompt asked the model to continue the session.
+    ///
+    /// Reaches the model as a plain user turn — the continuation prompt is
+    /// the whole first request after the clear — and renders as its own
+    /// block so the user can see where context was cleared.
+    #[must_use]
+    pub fn continuation<S>(body: S, entries_excluded: usize) -> Self
+    where
+        S: Into<String>,
+    {
+        Self {
+            id: ChatEntryId::new(),
+            timing: crate::entry_timing::EntryTiming::instant_now(),
+            kind: ChatEntryKind::Continuation {
+                body: body.into(),
+                entries_excluded,
             },
             pin_position: None,
             context_override: ContextOverride::Default,

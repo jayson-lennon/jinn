@@ -14,8 +14,8 @@
 use jinn_config::ConfigLayer;
 
 use crate::schemas::{
-    AppletsConfig, AutoPruneConfig, BrowserConfig, CanvasConfig, ChatLogConfig, CwdSelectorConfig,
-    DictationConfig, DiscordConfig, FuzzyToolCallWatchdogConfig, GraphicsConfig,
+    AppletsConfig, AutoPruneConfig, BrowserConfig, CanvasConfig, ChatLogConfig, ContinuationConfig,
+    CwdSelectorConfig, DictationConfig, DiscordConfig, FuzzyToolCallWatchdogConfig, GraphicsConfig,
     HandoffCompactionConfig, InteractiveTermPrefs, MaintenanceConfig, McpServersConfig,
     MinimapConfig, ProviderErrorWatchdogConfig, RemoteConfig, RepeatToolCallWatchdogConfig,
     RequestRetryConfig, ShellConfig, SkillsConfig, StallWatchdogConfig, StreamRuleWatchdogConfig,
@@ -62,6 +62,7 @@ pub fn register_all_sections(config: &ConfigLayer) {
     config.register::<BrowserConfig>();
     config.register::<RemoteConfig>();
     config.register::<HandoffCompactionConfig>();
+    config.register::<ContinuationConfig>();
     config.register::<RequestRetryConfig>();
     config.register::<WebSearchConfig>();
     config.register::<CwdSelectorConfig>();

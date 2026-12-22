@@ -1,0 +1,15 @@
+/* ---- context continuation ---- */
+/* The harness cleared the context here and asked the model to continue
+   the session: a warning-tinted block like a rule interrupt's (the one
+   tint the theme gives harness-authored blocks), with the same yellow left
+   edge. Open by default — the reader scanning for where the model "forgot"
+   needs to see the clear without a click. */
+.continuation {
+  background: var(--warn-bg);
+  border-left: 3px solid var(--warn-border);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 6px 10px;
+}
+.continuation summary { cursor: pointer; color: var(--warn); }
+.continuation summary:hover { filter: brightness(1.15); }
+.continuation .entry-prose { margin-top: 6px; }

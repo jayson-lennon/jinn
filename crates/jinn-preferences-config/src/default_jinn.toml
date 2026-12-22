@@ -645,6 +645,23 @@ enabled = true
 # > auto-pruners because compaction will trigger before the auto-pruners do.
 workset_trigger_tokens = 300000
 
+# > Context continuation: the alternative to handoff compaction. At each
+# > model-request boundary whose accumulated work reaches
+# > `workset_trigger_tokens`, jinn clears the context — everything except
+# > pinned entries is excluded, nothing is deleted — and asks the model to
+# > continue the session by its id, gathering what it needs from the
+# > transcript with `session_fetch` and `session_search`. The whole history
+# > stays in the transcript for you to browse. Independent of handoff
+# > compaction: either, neither, or both may be enabled. With both enabled,
+# > continuation fires and handoff waits for the next user message.
+[context_curation.continuation]
+enabled = false
+
+# > The same work-token measure as handoff compaction, with the same
+# > requirement: keep this _above_
+# > context_curation.auto_prune.accumulation_threshold_tokens.
+workset_trigger_tokens = 300000
+
 # > Policy for retrying failed provider requests.
 [provider.request_retry]
 # > Retry the request this amount of times before aborting.

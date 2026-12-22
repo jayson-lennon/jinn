@@ -50,7 +50,8 @@ pub fn read_final_reply(history: &[ChatEntry]) -> Option<FinalReply> {
             | ChatEntryKind::Transient(_)
             | ChatEntryKind::Compaction { .. }
             | ChatEntryKind::Annotation { .. }
-            | ChatEntryKind::RuleInterrupt { .. } => {}
+            | ChatEntryKind::RuleInterrupt { .. }
+            | ChatEntryKind::Continuation { .. } => {}
         }
     }
     None

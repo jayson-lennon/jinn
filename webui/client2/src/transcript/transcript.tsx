@@ -16,6 +16,7 @@ import type { ClientMsg, EntryEnvelope, EntryKind } from '../protocol/protocol';
 import { ActorView } from './actor';
 import { AnnotationView } from './annotation';
 import { CompactionView } from './compaction';
+import { ContinuationView } from './continuation';
 import { IntersessionView } from './intersession';
 import { NoticeView } from './notice';
 import { ProseView } from './prose';
@@ -285,5 +286,7 @@ function Switch(props: {
       return <RuleInterruptView value={body(props.envelope())} entryId={props.envelope().entry.id} />;
     case 'intersession':
       return <IntersessionView value={body(props.envelope())} entryId={props.envelope().entry.id} />;
+    case 'continuation':
+      return <ContinuationView value={body(props.envelope())} entryId={props.envelope().entry.id} />;
   }
 }

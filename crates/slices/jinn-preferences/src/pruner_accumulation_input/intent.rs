@@ -11,8 +11,12 @@ use jinn_slices::route::{
 
 use super::state::PrunerAccumulationInputState;
 use jinn_preferences_config::ConfigLayer;
-use jinn_preferences_config::cross_checks::check_pruner_headroom;
-use jinn_preferences_config::schemas::{AutoPruneConfig, HandoffCompactionConfig};
+use jinn_preferences_config::cross_checks::{
+    check_continuation_pruner_headroom, check_pruner_headroom,
+};
+use jinn_preferences_config::schemas::{
+    AutoPruneConfig, ContinuationConfig, HandoffCompactionConfig,
+};
 
 /// The popup's dynamic input-capturing scope.
 #[must_use]
@@ -147,11 +151,12 @@ fn open_pruner_accumulation(ctx: &mut ActionCtx<'_>, cell: &PrunerCell) -> Route
 /// `[[context_curation.auto_prune]]` section.
 ///
 /// The candidate threshold is cross-checked against the live handoff
-/// compaction configuration before the write: a value at or below the
-/// handoff trigger would silently disable every auto-pruner, so the
-/// confirm refuses it and the popup stays open. The refusal is silent
-/// like the popup's other invalid-input confirmations — the visible
-/// value simply does not change.
+/// compaction and context continuation configurations before the write:
+/// a value at or below either enabled strategy's trigger would silently
+/// disable every auto-pruner, so the confirm refuses it and the popup
+/// stays open. The refusal is silent like the popup's other
+/// invalid-input confirmations — the visible value simply does not
+/// change.
 fn confirm_pruner_accumulation(ctx: &mut ActionCtx<'_>, cell: &PrunerCell) -> RouteResult {
     let raw = cell.read().text.input.trim().to_owned();
     if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -166,7 +171,10 @@ fn confirm_pruner_accumulation(ctx: &mut ActionCtx<'_>, cell: &PrunerCell) -> Ro
         .config
         .get::<HandoffCompactionConfig>()
         .unwrap_or_default();
-    if check_pruner_headroom(&handoff, threshold).is_err() {
+    let continuation = ctx.config.get::<ContinuationConfig>().unwrap_or_default();
+    if check_pruner_headroom(&handoff, threshold).is_err()
+        || check_continuation_pruner_headroom(&continuation, threshold).is_err()
+    {
         return RouteResult::empty();
     }
     set_accumulation_threshold(ctx.config, threshold);
@@ -355,6 +363,37 @@ mod tests {
         assert_eq!(
             auto_prune.accumulation_threshold_tokens, 170_000,
             "a threshold at or above the trigger must not be written"
+        );
+        // And the popup stays open, input intact.
+        assert!(result.scope_signal.is_none());
+        assert_eq!(cell.read().text.input, "200000");
+    }
+
+    #[rstest::rstest]
+    fn confirm_refuses_a_threshold_that_starves_the_pruners_under_continuation() {
+        // Given an enabled continuation trigger the candidate threshold
+        // would violate, with handoff left disabled.
+        let (slices, cell) = cell();
+        cell.update(|state| state.text.set("200000".to_owned()));
+        let mut state = state();
+        let config = jinn_config::testutil::config_layer(
+            "[context_curation.continuation]\nenabled = true\nworkset_trigger_tokens = 150000\n",
+        );
+        let mut ctx = ActionCtx {
+            state: &mut state,
+            slices: &slices,
+            config: &config,
+            key_bytes: Vec::new(),
+        };
+
+        // When confirmation runs.
+        let result = confirm_pruner_accumulation(&mut ctx, &cell);
+
+        // Then the write is refused: the section keeps its default.
+        let auto_prune = config.get::<AutoPruneConfig>().expect("section reads");
+        assert_eq!(
+            auto_prune.accumulation_threshold_tokens, 170_000,
+            "a threshold at or above the continuation trigger must not be written"
         );
         // And the popup stays open, input intact.
         assert!(result.scope_signal.is_none());

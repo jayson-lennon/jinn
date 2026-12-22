@@ -275,6 +275,7 @@ fn every_kind() -> Vec<EntryEnvelope> {
         ChatEntry::annotation(Vec::new()),
         ChatEntry::rule_interrupt("rule", "body"),
         literal(intersession),
+        ChatEntry::continuation("Continue session x.", 7),
     ]
     .iter()
     .map(EntryEnvelope::new)
@@ -1915,7 +1916,7 @@ fn client_variant_carries_its_snake_case_tag() {
 #[rstest]
 #[test]
 fn every_entry_kind_round_trips_inside_a_transcript_tail() {
-    // Given a transcript tail carrying all thirteen entry kinds.
+    // Given a transcript tail carrying all fourteen entry kinds.
     let session = SessionId::new();
     let sent = every_kind();
     let msg = ServerMsg::TranscriptTail(Box::new(TranscriptTailBody {
@@ -1956,7 +1957,7 @@ fn a_round_tripped_transient_entry_reads_back_as_a_system_entry() {
 #[rstest]
 #[test]
 fn every_entry_kind_serializes_as_the_frozen_persisted_map_tag() {
-    // Given all thirteen entry kinds.
+    // Given all fourteen entry kinds.
     let entries = every_kind();
 
     // When each is serialized on its own.
@@ -1991,6 +1992,7 @@ fn every_entry_kind_serializes_as_the_frozen_persisted_map_tag() {
             "Annotation",
             "RuleInterrupt",
             "Intersession",
+            "Continuation",
         ]
     );
 }
@@ -2007,7 +2009,7 @@ fn entry_envelope_names_every_kind_in_snake_case() {
         .map(|envelope| envelope.kind.as_str())
         .collect::<Vec<_>>();
 
-    // Then they are the thirteen snake_case names, in order.
+    // Then they are the fourteen snake_case names, in order.
     assert_eq!(
         names,
         [
@@ -2024,6 +2026,7 @@ fn entry_envelope_names_every_kind_in_snake_case() {
             "annotation",
             "rule_interrupt",
             "intersession",
+            "continuation",
         ]
     );
 }

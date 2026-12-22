@@ -90,7 +90,8 @@ impl super::super::SessionPersistenceActor {
     /// dispatches normally.
     ///
     /// A handoff already in flight always passes: the recap turn's own
-    /// dispatch must not re-trigger the gate.
+    /// dispatch must not re-trigger the gate. A continuation in flight
+    /// passes too — with both strategies enabled, the clear wins.
     pub(in crate::session_actor) fn handoff_nudge_if_gated(
         &self,
         session_id: &jinn_core_types::SessionId,
@@ -110,6 +111,12 @@ impl super::super::SessionPersistenceActor {
             let mut state = self.state.write();
             let session = state.session_mut_or_create(session_id);
             if session.is_handoff_pending() {
+                return None;
+            }
+            // A continuation in flight owns this boundary: with both
+            // strategies enabled the clear wins, and a recap of a context
+            // that was just cleared would have nothing to summarize.
+            if session.is_continuation_pending() {
                 return None;
             }
             (session.work_size(), session.persona_name().to_owned())
