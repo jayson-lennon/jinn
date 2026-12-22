@@ -288,7 +288,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (skills) `skill` tool loads project-local skills from discovered file paths and refuses disabled or nonexistent skills.
 - (skills) The skill picker caches rendered previews, so reopening and paging between skills is instant.
 - (storage) Sessions and chat history persist to SQLite database `sessions.db` in the data dir.
-- (storage) User-editable TOML files `providers.toml` and `jinn.toml` are written through comment-preserving `DocumentPatcher`, never via plain serialization.
+- (storage) User-editable TOML files `providers.toml` and `jinn.toml` are written through comment-preserving `DocumentPatcher`, never via plain serialization, except a first save to a path with no existing file. BECAUSE: the plain serializer wipes every comment, blank line, and field-ordering choice on every save.
+- (storage) A `providers.toml` save writes `model_info`, `aliases`, and `endpoint_defaults` only when the list has an entry. BECAUSE: an inline `key = []` collides with a user's `[[providers.<name>.model_info]]` block and makes the whole file unloadable.
+- (storage) A `providers.toml` save deletes an empty `model_info = []`, `aliases = []`, or `endpoint_defaults = []` line an earlier save left behind, and a header-form list emptied by that save. BECAUSE: the user chose silent repair on the next save over a manual edit.
+- (storage) A file with an inline entry-list key and a `[[…]]` header for the same key is invalid TOML, not a jinn bug. BECAUSE: the parser is right to refuse it, and the fix is to never write the inline form for an empty list.
 - (storage) `jinn.toml` holds slice-owned config sections and is auto-created if missing from comment-rich embedded template, written as bytes so comments survive.
 - (config) `--config` selects the `jinn.toml` path and redirects reads and writes per run.
 - (config) The config path resolves to the user's default location unless `--config` names a path.

@@ -46,7 +46,7 @@ pub struct ProvidersConfig {
     /// the TOML table name — `[providers.<name>]`.
     pub providers: BTreeMap<String, ProviderEntry>,
     /// User-defined aliases (short names → provider entries).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<AliasEntry>,
     /// The last-selected default provider (persisted across sessions).
     #[serde(default)]
@@ -54,7 +54,7 @@ pub struct ProvidersConfig {
     /// Seeded OpenRouter routing endpoints, keyed by full model id.
     /// Written by the endpoint picker; a model with no row auto-routes.
     /// See [`EndpointDefault`].
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub endpoint_defaults: Vec<EndpointDefault>,
 }
 
@@ -111,7 +111,7 @@ pub struct ProviderEntry {
     /// Per-model metadata overrides. Keys match ids in `models`;
     /// fields left unset fall back to the block-level values above.
     /// See [`ModelInfoEntry`].
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_info: Vec<ModelInfoEntry>,
 }
 
@@ -306,6 +306,61 @@ where
     }
 }
 
+/// Removes every entry list `config` has no rows for from `doc`.
+///
+/// A save used to write `key = []` for each entry list without a row, and
+/// that line turns a user's later `[[key]]` header into a duplicate-key
+/// error the parser refuses the whole file over. An empty list is no longer
+/// serialized, so the patcher never sees these keys and preserves whatever
+/// the document holds: a stale inline `key = []` from an earlier save, or a
+/// header-form list this save just emptied. Both are swept here, after the
+/// patch. A non-empty inline array at one of these paths is not a shape
+/// jinn writes, so it is left for the patcher to coerce.
+fn remove_stale_empty_entry_lists(config: &ProvidersConfig, doc: &mut toml_edit::Table) {
+    fn has_entry_list(table: &toml_edit::Table, key: &str) -> bool {
+        table.contains_key(key)
+    }
+
+    let root_keys = [
+        ("aliases", config.aliases.is_empty()),
+        ("endpoint_defaults", config.endpoint_defaults.is_empty()),
+    ];
+    for (key, empty) in root_keys {
+        if empty && has_entry_list(doc, key) {
+            doc.remove(key);
+        }
+    }
+
+    let Some(providers) = doc
+        .get_mut("providers")
+        .and_then(toml_edit::Item::as_table_mut)
+    else {
+        return;
+    };
+    let stale: Vec<String> = providers
+        .iter()
+        .filter(|(_, item)| {
+            item.as_table()
+                .is_some_and(|t| has_entry_list(t, "model_info"))
+        })
+        .filter(|(name, _)| {
+            config
+                .providers
+                .get(*name)
+                .is_none_or(|entry| entry.model_info.is_empty())
+        })
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    for name in stale {
+        if let Some(table) = providers
+            .get_mut(name.as_str())
+            .and_then(toml_edit::Item::as_table_mut)
+        {
+            table.remove("model_info");
+        }
+    }
+}
+
 /// Saves the config back to disk.
 ///
 /// When the file already exists it is patched in place through the
@@ -372,6 +427,7 @@ where
             .apply(&new_table, doc.as_table_mut())
             .change_context(ConfigError::Parse)
             .attach("failed to patch providers config document")?;
+        remove_stale_empty_entry_lists(config, doc.as_table_mut());
 
         std::fs::write(path, doc.to_string())
             .change_context(ConfigError::Io)
@@ -1452,7 +1508,8 @@ tag = "openai"
     }
 
     #[rstest::rstest]
-    fn save_config_removing_the_last_endpoint_default_leaves_an_empty_array() {
+    #[test]
+    fn save_config_removing_the_last_endpoint_default_leaves_no_key() {
         // Given a providers.toml with a single [[endpoint_defaults]] row.
         let original = r#"[providers.openrouter]
 backend = "openrouter"
@@ -1475,12 +1532,158 @@ tag = "openai"
         save_config_to(&config, &path).expect("save");
         let written = std::fs::read_to_string(&path).expect("read");
 
-        // Then the key is present and empty rather than vanished, so a second
-        // save does not oscillate between absent and re-added.
+        // Then the file carries no endpoint_defaults key at all.
         assert!(
-            written.contains("endpoint_defaults= []") || written.contains("endpoint_defaults = []"),
-            "expected an inline empty array, got:\n{written}"
+            !written.contains("endpoint_defaults"),
+            "expected no endpoint_defaults key, got:\n{written}"
         );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn save_config_writes_no_empty_entry_list_for_a_config_without_rows() {
+        // Given a providers.toml whose provider has no overrides and no seeds.
+        let original = r#"[providers.openrouter]
+backend = "openrouter"
+models = ["openai/gpt-oss-120b"]
+requires_key = true
+"#;
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("providers.toml")
+            .expect("temp root joins a bare name");
+        std::fs::write(&path, original).expect("write");
+
+        // When saving the config unchanged.
+        let config = load_config_from(&path).expect("load");
+        save_config_to(&config, &path).expect("save");
+        let written = std::fs::read_to_string(&path).expect("read");
+
+        // Then none of the three entry lists appears as an inline empty array.
+        assert!(
+            !written.contains("aliases = []")
+                && !written.contains("endpoint_defaults = []")
+                && !written.contains("model_info = []"),
+            "a save wrote an empty entry list:\n{written}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::aliases("aliases = []\n", "aliases")]
+    #[case::endpoint_defaults("endpoint_defaults = []\n", "endpoint_defaults")]
+    fn save_config_removes_a_stale_empty_root_entry_list(
+        #[case] stale_line: &str,
+        #[case] key: &str,
+    ) {
+        // Given a providers.toml carrying an empty inline list an earlier save wrote.
+        let original = format!(
+            "{stale_line}[providers.openrouter]\nbackend = \"openrouter\"\nmodels = [\"openai/gpt-oss-120b\"]\n"
+        );
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("providers.toml")
+            .expect("temp root joins a bare name");
+        std::fs::write(&path, &original).expect("write");
+
+        // When saving the config unchanged.
+        let config = load_config_from(&path).expect("load");
+        save_config_to(&config, &path).expect("save");
+        let written = std::fs::read_to_string(&path).expect("read");
+
+        // Then the stale line is gone.
+        assert!(!written.contains(key), "stale {key} survived:\n{written}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn save_config_removes_a_stale_empty_model_info_line() {
+        // Given a providers.toml carrying `model_info = []` under a provider with no overrides.
+        let original = r#"[providers.openrouter]
+backend = "openrouter"
+models = ["openai/gpt-oss-120b"]
+model_info = []
+requires_key = true
+"#;
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("providers.toml")
+            .expect("temp root joins a bare name");
+        std::fs::write(&path, original).expect("write");
+
+        // When saving the config unchanged.
+        let config = load_config_from(&path).expect("load");
+        save_config_to(&config, &path).expect("save");
+        let written = std::fs::read_to_string(&path).expect("read");
+
+        // Then the line is gone and the provider keeps its other keys.
+        assert!(
+            !written.contains("model_info"),
+            "stale model_info survived:\n{written}"
+        );
+        assert!(written.contains("requires_key = true"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn save_config_leaves_a_header_form_model_info_provider_untouched() {
+        // Given a providers.toml whose provider carries its overrides as [[...model_info]] blocks.
+        let original = r#"[providers.openrouter]
+backend = "openrouter"
+models = ["openai/gpt-oss-120b", "moonshotai/kimi-k3.1-pro"]
+requires_key = true
+
+[[providers.openrouter.model_info]]
+id = "moonshotai/kimi-k3.1-pro"
+context_length = 1000000
+input_modalities = ["text", "image", "video"]
+"#;
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("providers.toml")
+            .expect("temp root joins a bare name");
+        std::fs::write(&path, original).expect("write");
+
+        // When saving the config unchanged.
+        let config = load_config_from(&path).expect("load");
+        save_config_to(&config, &path).expect("save");
+        let written = std::fs::read_to_string(&path).expect("read");
+
+        // Then the file is byte-identical to what was loaded.
+        assert_eq!(written, original);
+    }
+
+    #[rstest::rstest]
+    #[case::with_rows(
+        "[providers.openrouter]\nbackend = \"openrouter\"\nmodels = [\"openai/gpt-oss-120b\"]\n\n[[providers.openrouter.model_info]]\nid = \"openai/gpt-oss-120b\"\ncontext_length = 128000\n"
+    )]
+    #[case::without_rows(
+        "[providers.openrouter]\nbackend = \"openrouter\"\nmodels = [\"openai/gpt-oss-120b\"]\n"
+    )]
+    #[case::with_stale_line(
+        "[providers.openrouter]\nbackend = \"openrouter\"\nmodels = [\"openai/gpt-oss-120b\"]\nmodel_info = []\n"
+    )]
+    fn save_config_twice_writes_identical_bytes(#[case] original: &str) {
+        // Given a providers.toml in each of the three shapes a save meets.
+        let dir = jinn_testutil::tempdir();
+        let path = dir
+            .path
+            .join("providers.toml")
+            .expect("temp root joins a bare name");
+        std::fs::write(&path, original).expect("write");
+
+        // When saving the same config twice.
+        let config = load_config_from(&path).expect("load");
+        save_config_to(&config, &path).expect("save 1");
+        let first = std::fs::read_to_string(&path).expect("read 1");
+        save_config_to(&config, &path).expect("save 2");
+        let second = std::fs::read_to_string(&path).expect("read 2");
+
+        // Then the two saves agree byte for byte.
+        assert_eq!(first, second);
     }
 
     #[rstest::rstest]
