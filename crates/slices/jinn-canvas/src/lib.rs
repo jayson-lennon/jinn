@@ -5,6 +5,9 @@
 //!
 //! The agent writes an artifact file with its ordinary file tools and
 //! serves it through the `canvas` tool, which asks this slice's actor.
+//! The artifact's directory is the root: every file under it serves at
+//! its root-relative path beside the artifact at `/`, so a page's
+//! sibling assets — an SVG, a data JSON, a texture — resolve.
 //! The server runs on the [`CanvasActor`]: dormant until the first
 //! serve, live until jinn exits — no detached process, no state file,
 //! no CLI surface.
@@ -13,7 +16,10 @@
 //!
 //! - [`vendor`] — the embedded `/vendor/` inventory and its manifest pin.
 //! - [`server`] — the axum listener: artifact route with reload-snippet
-//!   injection, vendor route, WebSocket route, health marker.
+//!   injection, vendor route, WebSocket route, health marker, and the
+//!   fallback that serves every file under the artifact's directory.
+//! - [`root_files`] — the served tree: request-path resolution with the
+//!   traversal and symlink guards, the directory listing, the MIME table.
 //! - [`watcher`] — the notify-based directory watcher driving reloads.
 //! - [`errors`] — the serve path's refusal vocabulary and fix sentences.
 //! - [`canvas_actor`] — the serving actor and the tool-facing handle.
@@ -25,6 +31,7 @@
 
 pub mod canvas_actor;
 pub mod errors;
+pub mod root_files;
 pub mod server;
 pub mod status;
 #[cfg(test)]
