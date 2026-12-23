@@ -6,6 +6,9 @@
   - Saving the file used to write an empty `model_info = []` line under every provider (plus `aliases = []` and `endpoint_defaults = []` at the top). A `[[...model_info]]` block then redefined the same key, and jinn refused to load the whole file with a "duplicate key" error.
   - Empty lists are no longer written, and the next save removes any `= []` lines an earlier save left behind.
 
+- Add "context continuation" management strategy.
+  - When hitting the context trigger limit, the session will be cleared (except pins) and the agent is instructed to continue the session via targeted searches and fetches.
+
 ## 2026-12-21 v1.49.1
 
 - (webui) Dashboard is now always populated regardless of session state.
