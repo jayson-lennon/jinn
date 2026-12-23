@@ -17,6 +17,7 @@ use jinn_cli::cli::Commands;
 use jinn_cli::cli::LuaCommands;
 use jinn_lua::Timeout;
 use jinn_lua::commands::CommandOutcome;
+use std::io::Write as _;
 
 /// The one script extension `jinn lua` accepts.
 const SCRIPT_EXTENSION: &str = "lua";
@@ -76,14 +77,18 @@ fn exit_flushing(code: i32) -> ! {
 }
 
 /// Prints a successful [`CommandOutcome`] and terminates with its status.
-#[expect(
-    clippy::print_stdout,
-    reason = "outcome lines are the subcommand's stdout contract"
-)]
+///
+/// A line is raw bytes and is written as it is, then one newline, so a
+/// string a script returned with a byte that is not UTF-8 reaches stdout
+/// as that byte rather than a replacement character.
 fn exit_printing(outcome: &CommandOutcome) -> ! {
+    let stdout = std::io::stdout();
+    let mut stdout = stdout.lock();
     for line in &outcome.lines {
-        println!("{line}");
+        let _ = stdout.write_all(line);
+        let _ = stdout.write_all(b"\n");
     }
+    drop(stdout);
     exit_flushing(outcome.status.0)
 }
 

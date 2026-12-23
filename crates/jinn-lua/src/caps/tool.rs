@@ -189,7 +189,14 @@ pub fn plain_run_error() -> mlua::Error {
 fn required_string(spec: &Table, key: &str) -> mlua::Result<String> {
     let value: Option<Value> = spec.get(key)?;
     match value {
-        Some(Value::String(s)) => Ok(s.to_string_lossy()),
+        // A name or description is text that crosses the MCP wire as
+        // JSON, so a byte that is not UTF-8 has nowhere to go; it raises
+        // here rather than being replaced.
+        Some(Value::String(s)) => s.to_str().map(|found| found.to_owned()).map_err(|error| {
+            mlua::Error::runtime(format!(
+                "jinn.tool spec field `{key}` is a string that is not UTF-8: {error}"
+            ))
+        }),
         Some(other) => Err(mlua::Error::runtime(format!(
             "jinn.tool spec field `{key}` must be a string, got {}",
             type_name(&other)
@@ -247,16 +254,30 @@ fn input_schema(input: Option<Table>, tool_name: &str) -> mlua::Result<serde_jso
                 type_name(&value)
             )));
         };
-        let type_name_str = type_name_value.to_string_lossy();
-        if !PRIMITIVE_TYPES.contains(&type_name_str.as_ref()) {
+        // One of six ASCII words; anything else is an unknown type name.
+        // The name is echoed back when it is UTF-8 — a typo like `sting`
+        // is the common case — and left out when it is not, since it has
+        // no spelling in an error message and is never replaced.
+        let Some(type_name_str) = type_name_value
+            .to_str()
+            .ok()
+            .filter(|found| PRIMITIVE_TYPES.contains(&found.as_ref()))
+        else {
+            let echoed = type_name_value.to_str().map_or_else(
+                |_| "an unknown type".to_owned(),
+                |found| format!("the unknown type `{found}`"),
+            );
             return Err(mlua::Error::runtime(format!(
-                "jinn.tool('{tool_name}') input field `{field}` names the unknown type \
-                 `{type_name_str}`; the map form accepts one of: {}",
+                "jinn.tool('{tool_name}') input field `{field}` names {echoed}; \
+                 the map form accepts one of: {}",
                 PRIMITIVE_TYPES.join(", ")
             )));
-        }
+        };
         let mut property = serde_json::Map::new();
-        property.insert("type".to_owned(), serde_json::Value::String(type_name_str));
+        property.insert(
+            "type".to_owned(),
+            serde_json::Value::String(type_name_str.to_owned()),
+        );
         properties_map.insert(field.clone(), serde_json::Value::Object(property));
         required.push(serde_json::Value::String(field));
     }

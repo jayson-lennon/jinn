@@ -35,6 +35,9 @@ pub mod commands;
 pub mod runtime;
 pub mod serve;
 
+#[cfg(test)]
+mod lossy_guard;
+
 use std::path::Path;
 
 use error_stack::Report;

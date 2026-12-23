@@ -128,8 +128,22 @@ pub fn inject(lua: &Lua, jinn: &Table, _caps: &Rc<Caps>) -> mlua::Result<()> {
     browser_fn!("screenshot", caps, |lua, client, arg| {
         let tab: String = required_field(arg, "tab")?;
         let path = client.screenshot(&tab).map_err(|e| to_lua(&e))?;
+        // The path is text the script will hand back to `jinn.fs`, so a
+        // path that is not UTF-8 cannot be spelled for it: it raises here
+        // rather than handing back a path that names no file.
+        let path = path.into_os_string().into_string().map_err(|error| {
+            // The error is the path itself, an `OsString` with no
+            // `Display`; its bytes are what the script needs to see.
+            #[expect(
+                clippy::unnecessary_debug_formatting,
+                reason = "OsString has no Display; Debug shows its bytes"
+            )]
+            {
+                mlua::Error::runtime(format!("the screenshot path is not UTF-8: {error:?}"))
+            }
+        })?;
         let result = lua.create_table()?;
-        result.raw_set("path", path.to_string_lossy().into_owned())?;
+        result.raw_set("path", path)?;
         Ok(mlua::Value::Table(result))
     });
     browser_fn!("wait", caps, |lua, client, arg| {

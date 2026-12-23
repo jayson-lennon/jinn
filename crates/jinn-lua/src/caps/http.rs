@@ -55,7 +55,7 @@ pub(super) fn run_request(lua: &Lua, caps: &Rc<Caps>, request: &Table) -> mlua::
     };
     let builder = builder
         .apply_timeout(request.get::<Option<u64>>("timeout")?)
-        .apply_headers(request.get::<Option<Table>>("headers")?)
+        .apply_headers(request.get::<Option<Table>>("headers")?)?
         .apply_body(request.get::<Option<mlua::LuaString>>("body")?);
 
     // The VM's deadline interrupt only fires between Lua instructions, so
@@ -165,7 +165,16 @@ trait RequestApplying {
     /// `None` is the default, `Some(0)` disables the client timeout, and
     /// any other value is the budget in seconds for this one request.
     fn apply_timeout(self, timeout: Option<u64>) -> Self;
-    fn apply_headers(self, headers: Option<Table>) -> Self;
+    /// Applies the script's headers, raising when a name or value is not
+    /// UTF-8 — an HTTP header is text on the wire, and dropping it, or
+    /// every header, would send a request the script did not write.
+    ///
+    /// # Errors
+    ///
+    /// Returns the string-conversion error from the offending header.
+    fn apply_headers(self, headers: Option<Table>) -> mlua::Result<Self>
+    where
+        Self: Sized;
     /// `body` is a Lua string, so a script may POST raw bytes as-is.
     fn apply_body(self, body: Option<mlua::LuaString>) -> Self;
 }
@@ -179,20 +188,23 @@ impl RequestApplying for reqwest::blocking::RequestBuilder {
         }
     }
 
-    fn apply_headers(self, headers: Option<Table>) -> Self {
+    fn apply_headers(self, headers: Option<Table>) -> mlua::Result<Self> {
         let Some(headers) = headers else {
-            return self;
+            return Ok(self);
         };
-        let Ok(pairs): mlua::Result<Vec<(String, String)>> =
-            headers.pairs::<String, String>().collect()
-        else {
-            return self;
-        };
+        let pairs: Vec<(String, String)> = headers
+            .pairs::<String, String>()
+            .collect::<mlua::Result<Vec<(String, String)>>>()
+            .map_err(|error| {
+                mlua::Error::runtime(format!(
+                    "cannot set the request headers: a header name or value is not UTF-8: {error}"
+                ))
+            })?;
         let mut builder = self;
         for (name, value) in pairs {
             builder = builder.header(name, value);
         }
-        builder
+        Ok(builder)
     }
 
     fn apply_body(self, body: Option<mlua::LuaString>) -> Self {
@@ -421,6 +433,41 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
         });
         (port, rx)
+    }
+
+    /// A Lua string no UTF-8 decoder accepts.
+    const NOT_UTF8: &[u8] = b"\x89PNG\xff";
+
+    #[rstest::rstest]
+    #[test]
+    fn request_with_a_non_utf8_header_value_raises_instead_of_dropping_the_headers() {
+        // Given a request carrying one valid header and one whose value is not UTF-8.
+        install_crypto_provider();
+        let (caps, _dir) = http_caps();
+        let lua = Lua::new();
+        let jinn = lua.create_table().expect("table");
+        inject(&lua, &jinn, &caps).expect("injects");
+        let request: mlua::Function = jinn
+            .get::<mlua::Table>("http")
+            .expect("http family")
+            .get("request")
+            .expect("request");
+        let table = request_table(&lua, "GET", "http://127.0.0.1:1/");
+        let headers = lua.create_table().expect("headers");
+        headers.raw_set("x-ok", "fine").expect("header");
+        headers
+            .raw_set("x-bad", lua.create_string(NOT_UTF8).expect("string"))
+            .expect("header");
+        table.raw_set("headers", headers).expect("headers set");
+
+        // When making the request.
+        let result: mlua::Result<Table> = request.call(table);
+
+        // Then it raises before anything is sent, rather than sending no headers.
+        let error = result.expect_err("a header that is not text raises");
+        let message = error.to_string();
+        assert!(message.contains("request headers"), "got: {message}");
+        assert!(message.contains("not UTF-8"), "got: {message}");
     }
 
     #[rstest::rstest]

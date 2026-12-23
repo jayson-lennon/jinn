@@ -533,12 +533,15 @@ Serve-mode rules:
   semantics), so absent fields simply don't serialize. The same bite hits
   served tool results: a handler assigning `nil` into its returned table
   drops that key from the structured content.
-- **Binary is bytes, not text.** `res.body`, `jinn.fs.read`, and
-  `jinn.stdio.read` return the raw bytes as an 8-bit-clean Lua string, so
-  a file or a download round-trips byte for byte through `io.open(…,
-  "wb")` or `jinn.fs.write`. `jinn.proc.run` output is the one lossy
-  path: a child's `stdout`/`stderr` are converted to UTF-8, and every
-  byte that is not valid UTF-8 becomes U+FFFD.
+- **Binary is bytes, not text.** `res.body`, `jinn.fs.read`,
+  `jinn.stdio.read`, and a child's `stdout`/`stderr` from
+  `jinn.proc.run` return the raw bytes as an 8-bit clean Lua string, so
+  a file, a download, or a child's output round-trips byte for byte
+  through `io.open(…, "wb")` or `jinn.fs.write`. `jinn.proc.run` also
+  takes `stdin` as raw bytes, written to the child and closed after the
+  last byte. Where a value must be text — a JSON or TOML string, an HTTP
+  header — a byte that is not UTF-8 raises, naming the key; nothing is
+  ever replaced.
 - **`jinn lua check` is a syntax gate.** It checks syntax alone.
 - **A `/run` script needs `--timeout 0`.** The default 30-second budget
   kills a script holding an HTTP connection open for a turn. The server's

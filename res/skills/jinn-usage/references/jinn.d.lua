@@ -130,7 +130,7 @@
 ---@class HttpRequest
 ---@field url string
 ---@field method? string Default `"GET"`.
----@field headers? { [string]: string } Applied on top of the automatic `X-Jinn-Session` header.
+---@field headers? { [string]: string } Applied on top of the automatic `X-Jinn-Session` header. A name or value that is not UTF-8 raises.
 ---@field body? string
 ---@field timeout? number Seconds for this one request: default 120, `0` disables the client timeout. Independent of the script-wide `--timeout`, which is extended by the wait and so counts only compute.
 
@@ -148,12 +148,13 @@
 ---@class ProcRequest
 ---@field program string
 ---@field args? string[] An array of strings; absent is `{}`. A non-array raises.
+---@field stdin? string Raw bytes written to the child's stdin, closed after the last byte. Absent leaves the child's stdin closed.
 ---@field current_dir? string The child's working directory. Absent is the script's own cwd.
 
 ---@class ProcResult
----@field status integer The child's exit code.
----@field stdout string
----@field stderr string
+---@field status integer The child's exit (0 success); `-1` when a signal killed it.
+---@field stdout string The child's stdout as RAW BYTES, exactly as it wrote them.
+---@field stderr string The child's stderr as RAW BYTES, exactly as it wrote them.
 
 ---The spec `jinn.tool` registers. `input` is a JSON-schema object —
 ---`{ type = "object", properties = { ... } }` — and a property is
@@ -259,17 +260,21 @@ function jinn.stdio.eprint(s) end
 ---local body = jinn.json.encode({ prompt = "hi", model = "m/m" })
 ---local reply = jinn.json.decode(res.body)
 ---```
+---Encodes a Lua value as JSON. A Lua string that is not UTF-8 raises,
+---naming the key or array index it sits under.
 ---@class jinn.json
 
 ---@param value any
 ---@return string
-function jinn.json.encode(value) end
+function jinn.json.encode(value))
 
 ---@param text string
 ---@return any
 function jinn.json.decode(text) end
 
 ---TOML. A table containing `nil` raises on encode — TOML has no null.
+---A Lua string that is not UTF-8 raises on encode, naming the key it
+---sits under, and a document that is not UTF-8 raises on decode.
 ---@class jinn.toml
 
 ---@param value any

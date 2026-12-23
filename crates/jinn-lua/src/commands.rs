@@ -1,6 +1,7 @@
 //! The `jinn lua` command implementations: run, eval, check, version.
 //!
-//! Each entry returns a [`CommandOutcome`]: the lines to print plus the
+//! Each entry returns a [`CommandOutcome`]: the lines to print (each a
+//! run of raw bytes, written to stdout as-is followed by one newline) plus the
 //! [`ExitStatus`] the caller terminates with. Nothing here exits the
 //! process — the root crate's `lua_cli` module owns flushing and
 //! `std::process::exit`, because a script runner must land its own
@@ -35,8 +36,11 @@ use crate::runtime::execute;
 /// What a lua subcommand produced: output lines and an exit code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutcome {
-    /// The lines to print to stdout, in order.
-    pub lines: Vec<String>,
+    /// The lines to print to stdout, in order. Each line is raw bytes:
+    /// the caller writes them unchanged and then one newline, so a string
+    /// a script returned with a byte that is not UTF-8 reaches the
+    /// terminal as that byte.
+    pub lines: Vec<Vec<u8>>,
     /// The exit code the process should terminate with.
     pub status: ExitStatus,
 }
@@ -53,7 +57,7 @@ impl CommandOutcome {
 
     /// A successful outcome printing one line.
     #[must_use]
-    pub fn one_line<L: Into<String>>(line: L) -> Self {
+    pub fn one_line<L: Into<Vec<u8>>>(line: L) -> Self {
         Self {
             lines: vec![line.into()],
             status: ExitStatus(0),
@@ -168,20 +172,23 @@ fn eval_with_budget(source: String, budget_secs: u64) -> Result<CommandOutcome, 
         });
     }
     let printed = match &value {
-        Value::Integer(code) => code.to_string(),
-        Value::Number(f) => f.to_string(),
-        Value::Boolean(b) => b.to_string(),
-        Value::String(s) => s.to_string_lossy(),
+        Value::Integer(code) => code.to_string().into_bytes(),
+        Value::Number(f) => f.to_string().into_bytes(),
+        Value::Boolean(b) => b.to_string().into_bytes(),
+        Value::String(s) => s.as_bytes().to_vec(),
         _ => {
             // Tables etc.: render through Lua's tostring so metatables apply.
-            let lua = &lua;
+            // tostring returns a Lua string, read here as bytes, so a
+            // table whose __tostring returns a non-UTF-8 string is printed
+            // as it is too.
             let function: mlua::Function = lua
                 .globals()
                 .get("tostring")
                 .map_err(|error| script_error(&chunk.name, budget_secs, error))?;
-            function
-                .call::<String>(value.clone())
-                .map_err(|error| script_error(&chunk.name, budget_secs, error))?
+            let rendered: mlua::LuaString = function
+                .call(value.clone())
+                .map_err(|error| script_error(&chunk.name, budget_secs, error))?;
+            rendered.as_bytes().to_vec()
         }
     };
     Ok(CommandOutcome {
@@ -215,15 +222,13 @@ pub fn check(
             .into_function()
         {
             failed = true;
-            lines.push(format!(
-                "{}:{}",
-                path.as_path().display(),
-                syntax_message(&error)
-            ));
+            lines.push(
+                format!("{}:{}", path.as_path().display(), syntax_message(&error)).into_bytes(),
+            );
         }
     }
     if !failed {
-        lines.push("ok".to_owned());
+        lines.push(b"ok".to_vec());
     }
     let status = i32::from(failed);
     Ok(CommandOutcome {
@@ -239,7 +244,7 @@ pub fn version(jinn_version: &str) -> CommandOutcome {
         .globals()
         .get::<String>("_VERSION")
         .unwrap_or_else(|_| "Lua (unknown)".to_owned());
-    CommandOutcome::one_line(format!("jinn {jinn_version} ({lua_version})"))
+    CommandOutcome::one_line(format!("jinn {jinn_version} ({lua_version})").into_bytes())
 }
 
 /// Maps a script execution error into the error vocabulary.
@@ -580,7 +585,7 @@ mod tests {
         let outcome = eval("return 5".to_owned(), Timeout::Default).expect("evaluates");
 
         // Then the line is the bare integer and the status carries it.
-        assert_eq!(outcome.lines, vec!["5"]);
+        assert_eq!(outcome.lines, vec![b"5".to_vec()]);
         assert_eq!(outcome.status, ExitStatus(5));
     }
 
@@ -593,7 +598,7 @@ mod tests {
         let outcome = eval("return 'hello'".to_owned(), Timeout::Default).expect("evaluates");
 
         // Then the line is the string and the status is success.
-        assert_eq!(outcome.lines, vec!["hello"]);
+        assert_eq!(outcome.lines, vec![b"hello".to_vec()]);
         assert_eq!(outcome.status, ExitStatus(0));
     }
 
@@ -639,7 +644,7 @@ mod tests {
         .expect("evaluates");
 
         // Then the decoded value comes back.
-        assert_eq!(outcome.lines, vec!["2"]);
+        assert_eq!(outcome.lines, vec![b"2".to_vec()]);
     }
 
     #[rstest::rstest]
@@ -670,10 +675,13 @@ mod tests {
 
         // Then the outcome is failure with a line-positioned diagnostic.
         assert_eq!(outcome.status, ExitStatus(1));
-        let diagnostic = outcome
-            .lines
-            .first()
-            .expect("the failure pushed one diagnostic");
+        let diagnostic = String::from_utf8_lossy(
+            outcome
+                .lines
+                .first()
+                .expect("the failure pushed one diagnostic"),
+        )
+        .into_owned();
         assert!(diagnostic.contains("bad.lua"), "got {diagnostic}");
         assert!(diagnostic.contains(":3:"), "got {diagnostic}");
     }
@@ -766,7 +774,8 @@ mod tests {
         let outcome = version(env!("CARGO_PKG_VERSION"));
 
         // Then it names both jinn and the Lua version.
-        let line = outcome.lines.first().expect("one version line");
+        let line =
+            String::from_utf8_lossy(outcome.lines.first().expect("one version line")).into_owned();
         assert!(line.contains("jinn "), "got {line}");
         assert!(line.contains("Lua 5.4"), "got {line}");
     }

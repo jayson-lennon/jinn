@@ -200,6 +200,29 @@ return 0
 
 #[rstest::rstest]
 #[test]
+fn eval_writes_a_non_utf8_string_result_as_its_bytes() {
+    // Given an eval that returns a string holding a byte that is not UTF-8.
+    let (_guard, work) = work_dir();
+    let bin = jinn_bin();
+
+    // When evaluating it.
+    let output = run_lua(
+        bin.as_path(),
+        work.as_path(),
+        &["lua", "--eval", "return \"\\255\""],
+    );
+
+    // Then stdout is that byte followed by the newline, not a replacement character.
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"\xff\n");
+}
+
+#[rstest::rstest]
+#[test]
 fn run_passes_post_separator_argv_through_jinn_args() {
     // Given a script that succeeds only if jinn.args carries the probe.
     let (guard, work) = work_dir();
