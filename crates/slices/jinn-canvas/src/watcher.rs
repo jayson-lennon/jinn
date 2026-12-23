@@ -1,10 +1,17 @@
 //! The notify-based directory watcher — what turns an edit into a reload.
 //!
-//! Watches the served file's parent directory (artifacts reference
-//! sibling assets, so any change out there counts), debounces bursts
-//! (editors write temp-file + rename, which lands as several events),
-//! and pushes one reload signal per settled change onto the broadcast
-//! channel the WebSocket route relays.
+//! Watches the served file's parent directory and everything under it
+//! (artifacts reference sibling assets at any depth, and the server
+//! serves them at any depth, so a change anywhere in the tree counts),
+//! debounces bursts (editors write temp-file + rename, which lands as
+//! several events), and pushes one reload signal per settled change
+//! onto the broadcast channel the WebSocket route relays.
+//!
+//! Symlinked directories are **not** followed: the server refuses a
+//! path that leaves the root through a link, and a link to a large
+//! outside tree (`node_modules`, a home directory) must not be walked
+//! either. `notify` follows links by default; the watcher is built with
+//! [`notify::Config::with_follow_symlinks`] off.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -66,18 +73,20 @@ pub fn establish(
     // channel hands events to the async loop without either side
     // blocking (`try_send` never parks, the loop always awaits).
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
-    let mut watcher =
-        notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+    let mut watcher = notify::RecommendedWatcher::new(
+        move |res: Result<notify::Event, notify::Error>| {
             // A dropped loop reads as shutdown; dropping the event is
             // then correct — nobody is left to reload.
             let _ = event_tx.send(res.map_err_into_stream_failure());
-        })
-        .change_context(WatcherError::Establish)
-        .attach(format!("watching {}", dir.display()))
-        .attach("failed to establish canvas directory watcher")?;
+        },
+        notify::Config::default().with_follow_symlinks(false),
+    )
+    .change_context(WatcherError::Establish)
+    .attach(format!("watching {}", dir.display()))
+    .attach("failed to establish canvas directory watcher")?;
 
     watcher
-        .watch(dir, notify::RecursiveMode::NonRecursive)
+        .watch(dir, notify::RecursiveMode::Recursive)
         .change_context(WatcherError::Establish)
         .attach(format!("watching {}", dir.display()))
         .attach("failed to bind canvas directory watcher")?;
@@ -280,5 +289,68 @@ mod tests {
         })
         .await
         .expect_err("reload arrived");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn nested_file_edit_triggers_a_reload() {
+        // Given a watched root holding the artifact and a nested data file.
+        let dir = jinn_testutil::temp::tempdir();
+        let nested = dir.path.join("data").expect("join");
+        std::fs::create_dir_all(nested.as_path()).expect("mkdir");
+        std::fs::write(nested.join("series.json").expect("join").as_path(), "[]")
+            .expect("seed nested");
+        let artifact = dir.path.join("chart.html").expect("join");
+        std::fs::write(artifact.as_path(), "<html></html>").expect("seed artifact");
+        let (reload_tx, mut reload_rx) = broadcast::channel(16);
+        spawn(artifact.as_path().parent().expect("has parent"), reload_tx)
+            .expect("watcher establishes");
+
+        // When a nested file changes.
+        atomic_write(nested.join("series.json").expect("join").as_path(), "[1]");
+
+        // Then a reload signal arrives — the watch covers the subtree.
+        tokio::time::timeout(Duration::from_millis(1500), reload_rx.recv())
+            .await
+            .expect("nested edit reloads")
+            .expect("broadcast live");
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn symlinked_directory_outside_the_root_is_not_watched() {
+        // Given a root holding a symlink to a directory outside it, with
+        // the link created before the watch is established.
+        let dir = jinn_testutil::temp::tempdir();
+        let outside = jinn_testutil::temp::tempdir();
+        std::os::unix::fs::symlink(
+            outside.path.as_path(),
+            dir.path.join("linked").expect("join").as_path(),
+        )
+        .expect("symlink");
+        let artifact = dir.path.join("chart.html").expect("join");
+        std::fs::write(artifact.as_path(), "<html></html>").expect("seed artifact");
+        let (reload_tx, mut reload_rx) = broadcast::channel(16);
+        let _watcher =
+            super::establish(artifact.as_path().parent().expect("has parent"), reload_tx)
+                .expect("watcher establishes");
+        // Let the initial walk settle so it cannot be mistaken for the edit.
+        tokio::time::sleep(DEBOUNCE * 2).await;
+        while reload_rx.try_recv().is_ok() {}
+
+        // When a file is written inside the linked (outside) directory.
+        std::fs::write(
+            outside.path.join("leak.txt").expect("join").as_path(),
+            "leak",
+        )
+        .expect("write outside");
+
+        // Then no reload arrives — the watcher did not follow the link.
+        let no_reload = tokio::time::timeout(DEBOUNCE * 6, reload_rx.recv()).await;
+        assert!(
+            no_reload.is_err(),
+            "a write through a symlinked directory must not reload"
+        );
     }
 }

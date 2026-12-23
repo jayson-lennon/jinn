@@ -3798,6 +3798,7 @@ dependencies = [
  "marked-path",
  "notify",
  "parking_lot",
+ "percent-encoding",
  "rstest",
  "serde",
  "serde_json",

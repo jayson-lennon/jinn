@@ -1101,7 +1101,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) The canvas actor publishes dashboard row status as `server offline` when idle.
 - (canvas) The canvas actor publishes dashboard row status as `http://<bind> (<path>)` when serving.
 - (canvas) A refused serve lands as an error-toned note on the canvas actor's dashboard row.
-- (canvas) Editing the served file or any file in its directory hot-reloads connected browsers over WebSocket.
+- (canvas) Editing any file at any depth under the served artifact's directory hot-reloads connected browsers over WebSocket. BECAUSE: the served tree is recursive, so the watch must cover the same depth.
+- (canvas) The served artifact's directory is the canvas root: every file under it serves at its root-relative path, un-injected. BECAUSE: sibling assets the page references must resolve at the URL the browser computes from `/`.
+- (canvas) `/ws`, `/healthz`, `/reload`, `/metrics`, and `/vendor/` are reserved routes that shadow same-named files for every method. BECAUSE: a file must never take over a control surface.
+- (canvas) A directory request lists that directory's entries; a path escaping the root is 404. BECAUSE: the user chose browsable directories, and the root is the exposure boundary.
 - (canvas) The watcher filters for write-shaped filesystem events so server file reads never cause reload loops.
 - (canvas) Charting, diagram, math, physics, widget JavaScript libraries are pre-gzipped in jinn binary, served from `/vendor/`, so canvas artifacts render offline.
 - (canvas) Server injects canvas reload script only into served artifact's HTML, never modifying on-disk artifact files.

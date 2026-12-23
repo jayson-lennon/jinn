@@ -30,6 +30,10 @@ marked-path = { workspace = true }
 futures = { workspace = true }
 async-trait = { workspace = true }
 trouper = { workspace = true }
+# Percent-decoding of root-relative request paths for the sibling-file
+# route: `Uri::path()` arrives still encoded, and an encoded `..` must be
+# seen as `..` before the traversal guard judges it.
+percent-encoding = "2"
 
 # Dev-time vendor fetcher (`just canvas-vendor-update`). Flate2 and sha2
 # exist only for the `vendor-fetch` feature so the shipped binary never
