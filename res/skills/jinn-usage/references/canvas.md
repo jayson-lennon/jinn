@@ -108,7 +108,8 @@ give feedback once it's on screen.
   `href="styles.css"`, `fetch('./data.json')`, `textures/wall.png` — each
   as the bytes on disk, typed by extension. Reference siblings with
   relative paths; a path the root does not hold is a 404. A URL that
-  names a directory (`/textures/`) returns a plain listing of its files.
+  names a directory (`/textures/`) returns a plain listing of its files;
+  the slashless form (`/textures`) redirects to it.
   Only the artifact at `/` gets live reload and click tracking: a
   sibling `.html` file serves as-is, without either.
 - **Do not name a file or directory `ws`, `healthz`, `reload`, `metrics`,

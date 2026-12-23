@@ -7,6 +7,14 @@
 //! injection. A request naming a directory lists that directory's
 //! entries; a request naming nothing under the root is a 404.
 //!
+//! A directory requested without its trailing slash (`/notes`) is a 301
+//! to the slashed form (`/notes/`). The listing's links are relative,
+//! and a browser resolves a relative link against the document's base:
+//! without the slash the base is the *parent* (`nested/` under `/notes`
+//! would resolve to `/nested/`), with it the base is the directory
+//! itself. The redirect is what makes every static file server's
+//! listings work; it is not cosmetic.
+//!
 //! Resolution is deliberately stricter than "join and hope":
 //!
 //! - The request path arrives percent-encoded and un-normalized
@@ -250,13 +258,22 @@ pub(crate) async fn serve_from_root(root: MarkedPathBuf<Absolute>, raw_path: Str
             },
             |bytes| file_response(&path, bytes),
         ),
-        Ok(Resolved::Directory(path)) => list_directory(&path).map_or_else(
-            |e| {
-                tracing::debug!("canvas directory listing failed for {raw_path}: {e}");
-                not_found(&raw_path)
-            },
-            html_response,
-        ),
+        Ok(Resolved::Directory(path)) => {
+            // A directory reached without its trailing slash redirects to
+            // the slashed URL so the listing's relative links resolve
+            // against the directory, not its parent. The root (`/`) and
+            // any already-slashed path serve the listing directly.
+            if !raw_path.ends_with('/') {
+                return redirect_to_directory(&raw_path);
+            }
+            list_directory(&path).map_or_else(
+                |e| {
+                    tracing::debug!("canvas directory listing failed for {raw_path}: {e}");
+                    not_found(&raw_path)
+                },
+                html_response,
+            )
+        }
         Err(refusal) => {
             match &refusal {
                 Refusal::Io(error) => {
@@ -284,6 +301,22 @@ fn file_response(path: &MarkedPathBuf<Absolute>, bytes: Vec<u8>) -> Response {
             HeaderValue::from_static(content_type_for(path.as_path())),
         )],
         bytes,
+    )
+        .into_response()
+}
+
+/// A 301 to the slashed form of a directory path, so relative links in
+/// its listing resolve against the directory. The `Location` carries the
+/// request path plus a slash, already percent-encoded as the client sent
+/// it; a browser follows it with a `GET`.
+fn redirect_to_directory(raw_path: &str) -> Response {
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [(
+            header::LOCATION,
+            HeaderValue::from_str(&format!("{raw_path}/"))
+                .unwrap_or_else(|_invalid| HeaderValue::from_static("/")),
+        )],
     )
         .into_response()
 }
@@ -412,6 +445,8 @@ mod tests {
     use std::path::Path;
 
     use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
+
+    use axum::http::{StatusCode, header};
 
     use super::{RESERVED_FIRST_SEGMENTS, Refusal, Resolved, content_type_for, resolve};
 
@@ -676,6 +711,39 @@ mod tests {
 
         // Then it is Missing — nothing is servable at its end.
         assert_eq!(refused, Refusal::Missing);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn directory_without_trailing_slash_redirects_to_the_slashed_form() {
+        // Given a root holding a subdirectory.
+        let fx = fixture();
+
+        // When requesting the directory without its trailing slash.
+        let response = super::serve_from_root(fx.root.clone(), "/textures".to_owned()).await;
+
+        // Then the answer is a 301 whose Location is the slashed path —
+        // the form a browser resolves relative links against correctly.
+        assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY);
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        assert_eq!(location, "/textures/");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn directory_with_trailing_slash_serves_the_listing_directly() {
+        // Given a root holding a subdirectory.
+        let fx = fixture();
+
+        // When requesting it with the trailing slash.
+        let response = super::serve_from_root(fx.root.clone(), "/textures/".to_owned()).await;
+
+        // Then the listing serves — no redirect for the canonical form.
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[rstest::rstest]

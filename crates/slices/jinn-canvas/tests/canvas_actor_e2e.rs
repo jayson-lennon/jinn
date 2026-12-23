@@ -1135,12 +1135,59 @@ async fn directory_listing_links_resolve_to_200() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn nested_directory_link_resolves_from_a_slashless_directory_url() {
+    // Given `notes/nested/deep.txt`, reached the way a user clicks: the
+    // first directory requested without its trailing slash.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let notes = fixture.dir.path.join("notes").expect("join");
+    std::fs::create_dir_all(notes.join("nested").expect("join").as_path()).expect("mkdir");
+    std::fs::write(
+        notes
+            .join("nested")
+            .expect("join")
+            .join("deep.txt")
+            .expect("join")
+            .as_path(),
+        "deep",
+    )
+    .expect("seed");
+
+    // When following `/notes` the way a browser does: take the redirect,
+    // then resolve the listing's `nested/` link against the slashed base.
+    let first = http_get(bind, "/notes").await;
+    assert_eq!(status_of(&first), 301, "{}", status_line(&first));
+    let location = String::from_utf8_lossy(&first)
+        .lines()
+        .find_map(|l| l.strip_prefix("location: "))
+        .unwrap_or("no location")
+        .trim()
+        .to_owned();
+    assert_eq!(location, "/notes/");
+    let listing = body_of(&http_get(bind, &location).await);
+    assert!(
+        listing.contains("<a href=\"nested/\">nested/</a>"),
+        "{listing}"
+    );
+
+    // Then the link resolves to `/notes/nested/` — not `/nested/` — and
+    // that page lists deep.txt, which serves.
+    let nested = http_get(bind, "/notes/nested/").await;
+    assert_eq!(status_of(&nested), 200, "{}", status_line(&nested));
+    assert!(body_of(&nested).contains("deep.txt"));
+    assert_eq!(
+        status_of(&http_get(bind, "/notes/nested/deep.txt").await),
+        200
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn empty_directory_lists_no_entries() {
     // Given a serving artifact whose root holds an empty directory.
     let (_fixture, bind, _artifact) = serving_tree().await;
 
-    // When requesting it.
-    let raw = http_get(bind, "/empty").await;
+    // When requesting it in its canonical, slashed form.
+    let raw = http_get(bind, "/empty/").await;
 
     // Then the listing has no items.
     assert_eq!(status_of(&raw), 200);
