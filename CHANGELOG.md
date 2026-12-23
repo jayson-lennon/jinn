@@ -2,6 +2,8 @@
 
 ## (development)
 
+- Canvas now hosts static files from the same directory as `index.html`.
+
 ## 2026-12-22 v1.50.0
 
 - `providers.toml` no longer breaks when a `[[providers.<name>.model_info]]` block is added.
