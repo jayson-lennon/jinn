@@ -629,48 +629,6 @@ command = "<jinn>"
 args = ["mcp", "smolvm", "--cwd", "<session_cwd>"]
 auto_enable = false
 
-# > Context curation: which strategy clears the context when accumulated work
-# > reaches its trigger. One of:
-# > - "handoff_compaction" (default) — the active session model writes a
-# >   handoff recap in-conversation, and the context folds to pins + recap.
-# > - "continuation" — the context is cleared outright (everything except
-# >   pinned entries is excluded, nothing is deleted) and the model continues
-# >   the session by its id, reading its own transcript back with tools.
-# >
-# > Both strategies are tuned below in their own sections; only the selected
-# > one is read. To switch, change this one line — your triggers stay where
-# > you set them.
-[context_curation]
-strategy = "handoff_compaction"
-
-# > Handoff compaction. At each model-request boundary whose accumulated work
-# > reaches `workset_trigger_tokens`, the active session model writes a
-# > handoff recap in-conversation.
-[context_curation.handoff_compaction]
-
-# > This much context must accumulate in the "working set". The working set
-# > does not include the assembled system prompt. So if your system prompt is
-# > 10k, and your `workset_trigger_tokens` is 50k, then compaction will trigger
-# > at 60k context usage.
-#
-# > This value should _always_ be higher than context_curation.auto_prune.accumulation_threshold_tokens.
-# > Setting this to a value _lower_ than the accumulation_threshold_tokens effectively disables all
-# > auto-pruners because compaction will trigger before the auto-pruners do.
-workset_trigger_tokens = 300000
-
-# > Context continuation. At each model-request boundary whose accumulated
-# > work reaches `workset_trigger_tokens`, jinn clears the context —
-# > everything except pinned entries is excluded, nothing is deleted — and
-# > asks the model to continue the session by its id, gathering what it
-# > needs from the transcript with `session_fetch` and `session_search`.
-# > The whole history stays in the transcript for you to browse.
-[context_curation.continuation]
-
-# > The same work-token measure as handoff compaction, with the same
-# > requirement: keep this _above_
-# > context_curation.auto_prune.accumulation_threshold_tokens.
-workset_trigger_tokens = 300000
-
 # > Policy for retrying failed provider requests.
 [provider.request_retry]
 # > Retry the request this amount of times before aborting.
@@ -964,6 +922,49 @@ skill_filter = { mode = "allow", names = [] }
 # ###########################################################################
 # Context curation
 # ###########################################################################
+#
+# > Context curation: which strategy clears the context when accumulated work
+# > reaches its trigger. One of:
+# > - "handoff_compaction" (default) — the active session model writes a
+# >   handoff recap in-conversation, and the context folds to pins + recap.
+# > - "continuation" — the context is cleared outright (everything except
+# >   pinned entries is excluded, nothing is deleted) and the model continues
+# >   the session by its id, reading its own transcript back with tools.
+# >
+# > Both strategies are tuned below in their own sections; only the selected
+# > one is read. To switch, change this one line — your triggers stay where
+# > you set them.
+[context_curation]
+strategy = "handoff_compaction"
+
+# > Handoff compaction. At each model-request boundary whose accumulated work
+# > reaches `workset_trigger_tokens`, the active session model writes a
+# > handoff recap in-conversation.
+[context_curation.handoff_compaction]
+
+# > This much context must accumulate in the "working set". The working set
+# > does not include the assembled system prompt. So if your system prompt is
+# > 10k, and your `workset_trigger_tokens` is 50k, then compaction will trigger
+# > at 60k context usage.
+#
+# > This value should _always_ be higher than context_curation.auto_prune.accumulation_threshold_tokens.
+# > Setting this to a value _lower_ than the accumulation_threshold_tokens effectively disables all
+# > auto-pruners because compaction will trigger before the auto-pruners do.
+workset_trigger_tokens = 300000
+
+# > Context continuation. At each model-request boundary whose accumulated
+# > work reaches `workset_trigger_tokens`, jinn clears the context —
+# > everything except pinned entries is excluded, nothing is deleted — and
+# > asks the model to continue the session by its id, gathering what it
+# > needs from the transcript with `session_fetch` and `session_search`.
+# > The whole history stays in the transcript for you to browse.
+[context_curation.continuation]
+
+# > The same work-token measure as handoff compaction, with the same
+# > requirement: keep this _above_
+# > context_curation.auto_prune.accumulation_threshold_tokens.
+workset_trigger_tokens = 300000
+
 
 [context_curation.auto_prune]
 # > When auto pruners run, their targeted chat entries are held in a queue

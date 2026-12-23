@@ -6,8 +6,18 @@
   - Saving the file used to write an empty `model_info = []` line under every provider (plus `aliases = []` and `endpoint_defaults = []` at the top). A `[[...model_info]]` block then redefined the same key, and jinn refused to load the whole file with a "duplicate key" error.
   - Empty lists are no longer written, and the next save removes any `= []` lines an earlier save left behind.
 
-- Add "context continuation" management strategy.
+- New context curation strategy: "context continuation".
   - When hitting the context trigger limit, the session will be cleared (except pins) and the agent is instructed to continue the session via targeted searches and fetches.
+  - Add new `strategy` key to `context_curation` configuration (`handoff_compaction` or `continuation`).
+  - `enabled` key on `handoff_compaction` table is now ignored.
+
+```toml
+[context_curation]
+strategy = "continuation"  # continuation | handoff_compecation
+
+[context_curation.continuation]
+workset_trigger_tokens = 300000
+```
 
 ## 2026-12-21 v1.49.1
 
