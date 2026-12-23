@@ -11,6 +11,19 @@
   - `jinn.http.request` no longer drops the whole header table when one header is not UTF-8; it raises instead.
   - `jinn lua --eval` writes a returned string's bytes to stdout unchanged.
 
+- New context curation strategy: "context continuation".
+  - When hitting the context trigger limit, the session will be cleared (except pins) and the agent is instructed to continue the session via targeted searches and fetches.
+  - Add new `strategy` key to `context_curation` configuration (`handoff_compaction` or `continuation`).
+  - `enabled` key on `handoff_compaction` table is now ignored.
+
+```toml
+[context_curation]
+strategy = "continuation"  # continuation | handoff_compecation
+
+[context_curation.continuation]
+workset_trigger_tokens = 300000
+```
+
 ## 2026-12-21 v1.49.1
 
 - (webui) Dashboard is now always populated regardless of session state.

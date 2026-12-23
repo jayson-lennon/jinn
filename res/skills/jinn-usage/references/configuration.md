@@ -32,7 +32,7 @@ one of three schedules:
 
 | Category                  | What it covers                                                                                                                                                                                                                                                                                                                                                                                                                                          | When the edit takes effect                                                                                                                                                                                                                  |
 | --- | --- | --- |
-| **Re-read at next use**   | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]`   | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value                                                                                                                    |
+| **Re-read at next use**   | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.continuation]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]`   | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value                                                                                                                    |
 | **Deferred update**       | `[canvas]`, `[applets]`, `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml`                                                                                                                                                                                        | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens   |
 | **New session only**      | `[tools].tool_filter`, `[skills].skill_filter`, the session's enabled-MCP set (`auto_enable = true`)                                                                                                                                                                                                                                                                                                                                                    | in sessions created after the edit: existing sessions keep their picker/session configuration, which is the point. A session's pickers (`<leader>st` / `<leader>sk` / `<leader>sM`) are that session's control                              |
 
@@ -291,15 +291,30 @@ args = ["@context7/mcp-server", "--stdio"]
 auto_enable = true
 ```
 
-**Handoff compaction** (the context summarizer; opt-in via
-`[context_curation.handoff_compaction]` `enabled = true` — see
-`context-management.md` for the full behavior):
+**Context curation strategy** — which of the two context-clearing
+strategies jinn uses. Both are tuned in their own sections below; only
+the selected one is read, so switching is a one-line edit and your
+triggers stay where you set them (see `context-management.md` for the
+full behavior of each):
 
 ```toml
+[context_curation]
+strategy = "handoff_compaction"   # "handoff_compaction" (default) | "continuation"
+
 [context_curation.handoff_compaction]
-enabled = true
 workset_trigger_tokens = 230000   # work tokens that trigger the handoff; must stay ABOVE the accumulation threshold below
+
+[context_curation.continuation]
+workset_trigger_tokens = 230000   # same measure as the handoff, same rule: ABOVE the accumulation threshold below
 ```
+
+`"handoff_compaction"` is the context summarizer: the session model
+writes a handoff recap when work reaches the trigger, and the context
+folds down to pins and the recap. `"continuation"` is the alternative:
+jinn clears the context outright and asks the model to continue the
+session by its id, reading its own transcript back with tools. Its
+prompt is the editable `_continuation.md` in your prompts dir. An
+absent `strategy` key reads as `"handoff_compaction"`.
 
 **Auto-prune** (context trimming workers; each has `enabled` + `min_age` and
 its own thresholds):

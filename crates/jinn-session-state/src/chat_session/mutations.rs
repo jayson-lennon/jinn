@@ -80,8 +80,8 @@ impl ChatSessionState {
     /// Returns the number of batches applied and the entry IDs whose
     /// `context_override` actually changed value during this drain.
     ///
-    /// A batch carrying a compaction-sourced mutation (the handoff fold or
-    /// the background compaction writer) invalidates the session's cached
+    /// A batch carrying a compaction-sourced mutation (the handoff fold,
+    /// the continuation clear, or the background compaction writer) invalidates the session's cached
     /// size pair and bumps the size generation: the cached total describes
     /// the pre-compaction history, so a gate or threshold read immediately
     /// after the fold would see the stale total and fire on the fresh,
@@ -223,6 +223,6 @@ fn is_compaction_sourced(mutation: &HistoryMutation) -> bool {
         HistoryMutation::SetContextOverride {
             source: ChangeSource::Worker { name },
             ..
-        } if name == "compaction" || name == "handoff-compaction"
+        } if name == "compaction" || name == "handoff-compaction" || name == "continuation"
     )
 }

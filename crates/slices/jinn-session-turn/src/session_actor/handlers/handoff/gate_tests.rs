@@ -22,7 +22,6 @@ fn jinn_config_test_layer() -> &'static jinn_config::ConfigLayer {
 
 fn enabled_config(workset_trigger_tokens: usize) -> HandoffCompactionConfig {
     HandoffCompactionConfig {
-        enabled: true,
         workset_trigger_tokens: Some(workset_trigger_tokens),
     }
 }
@@ -92,10 +91,9 @@ fn gate_passes_below_the_trigger() {
 
 #[rstest::rstest]
 fn gate_passes_without_a_configured_trigger() {
-    // Given an enabled config whose fire line was never set (a config
-    // from before the field existed, or a deliberately unconfigured one).
+    // Given a config whose fire line was never set (a config from before
+    // the field existed, or a deliberately unconfigured one).
     let config = HandoffCompactionConfig {
-        enabled: true,
         workset_trigger_tokens: None,
     };
 
@@ -281,7 +279,7 @@ fn config_layer_resolves_the_new_section_without_defaults_leaking() {
     // When reading the handoff section.
     let resolved = config.get::<HandoffCompactionConfig>();
 
-    // Then it resolves with defaults (disabled).
+    // Then it resolves with defaults (no fire line).
     let resolved = resolved.expect("section registered");
-    assert!(!resolved.enabled);
+    assert_eq!(resolved.workset_trigger_tokens, None);
 }

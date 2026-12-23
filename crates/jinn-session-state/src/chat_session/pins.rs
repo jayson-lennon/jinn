@@ -453,6 +453,9 @@ fn verbatim_prefix_and_content(kind: &ChatEntryKind) -> (&'static str, String) {
         | ChatEntryKind::ToolResult { .. } => ("", String::new()),
         // Rule guidance shows the rule that fired, not the guidance body.
         ChatEntryKind::RuleInterrupt { rule, .. } => ("\u{26a1} ", truncate_str(rule, 40)),
+        // The continuation marker is a harness line, not something to pin
+        // a summary of; the row names the clear.
+        ChatEntryKind::Continuation { .. } => ("\u{21bb} ", "context cleared".to_owned()),
         // Thinking entries are not shown in the pinned panel summary.
         ChatEntryKind::Thinking(text) => ("", truncate_str(text, 40)),
 

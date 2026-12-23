@@ -595,19 +595,17 @@ fn truncate_entry_text(entry: &mut jinn_core_types::ChatEntry, text: &str) {
             display.clone_from(&tail);
             expanded.clone_from(&tail);
         }
-        // A compaction summary and an annotation's citation titles have no single
-        // text field a bound could be written to. Both are far shorter than the
-        // bound by construction — a summary is capped when it is written and a
-        // citation list is a list of titles — so they are left as they are.
+        // Nothing to trim in any of these, each for its own reason: a
+        // compaction summary and an annotation's citation titles have no
+        // single text field a bound could be written to (and are far shorter
+        // than the bound by construction — a summary is capped when it is
+        // written and a citation list is a list of titles); rule guidance and
+        // the continuation prompt are short authored blocks bounded well
+        // under the preview limit.
         jinn_core_types::ChatEntryKind::Compaction { .. }
-        | jinn_core_types::ChatEntryKind::Annotation { .. } => {}
-        // Rule guidance is a short authored block, bounded well under the
-        // preview limit, so there is nothing to trim.
-        #[expect(
-            clippy::match_same_arms,
-            reason = "arms kept separate: each names a distinct entry kind with its own justification for needing no trim"
-        )]
-        jinn_core_types::ChatEntryKind::RuleInterrupt { .. } => {}
+        | jinn_core_types::ChatEntryKind::Annotation { .. }
+        | jinn_core_types::ChatEntryKind::RuleInterrupt { .. }
+        | jinn_core_types::ChatEntryKind::Continuation { .. } => {}
     }
 }
 

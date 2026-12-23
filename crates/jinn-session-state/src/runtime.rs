@@ -110,6 +110,22 @@ pub struct SessionCoreEphemeral {
     /// [`ChatSessionState::abandon_handoff`].
     #[serde(skip)]
     pub handoff_continuation_owed: bool,
+    /// A context continuation is in flight for this session: the gate
+    /// fired, every non-pinned entry was excluded, and the continuation
+    /// prompt was dispatched in place of the pending request. Cleared when
+    /// the continuation prompt's turn reaches a terminal outcome or the
+    /// cancel sweep retires it. Process-local: never persisted, so a
+    /// restart mid-continuation resumes with the gate simply re-firing at
+    /// the next boundary.
+    #[serde(skip)]
+    pub continuation_pending: bool,
+    /// The continuation replaced a mid-loop continuation: the prompt's
+    /// completion routes back into the live tool loop — the completion
+    /// routing acks `Continue` so no `Idle` or `TurnCompleted` lands
+    /// between the clear and the model's resumed work. Peeking only; cleared
+    /// with `continuation_pending`.
+    #[serde(skip)]
+    pub continuation_loop_owed: bool,
     /// Generation marker for the currently active inference stream.
     #[serde(skip)]
     pub stream_dispatched_at: Option<Timestamp>,

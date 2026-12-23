@@ -47,6 +47,7 @@ const KIND_OF: Record<AnyTag, EntryKind> = {
   Annotation: 'annotation',
   RuleInterrupt: 'rule_interrupt',
   Intersession: 'intersession',
+  Continuation: 'continuation',
 };
 
 /** Awaits the microtask a store write needs before it can be read back. */

@@ -6,6 +6,10 @@
 //! configured trigger, the session model writes a handoff recap
 //! in-conversation and the context folds down to the task turns, pins,
 //! and the recap.
+//!
+//! The section carries no switch of its own: `[context_curation]`'s
+//! `strategy` key decides whether this strategy is the one the gate
+//! reads. Unselected, the section is inert whatever its trigger says.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,10 +30,6 @@ use serde::{Deserialize, Serialize};
 /// Serialized as `[context_curation.handoff_compaction]` in `jinn.toml`.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandoffCompactionConfig {
-    /// Master switch. `false` (default) means nothing anywhere observes
-    /// this feature: no gate check, no prompt section, no fold.
-    #[serde(default)]
-    pub enabled: bool,
     /// The fire line in work tokens — assembled size minus the constant
     /// floor (system prompt, skills, shipped tool schemas). The handoff
     /// fires at the first model-request boundary whose estimated work
@@ -42,14 +42,12 @@ pub struct HandoffCompactionConfig {
 }
 
 impl HandoffCompactionConfig {
-    /// The work-token fire line, or `None` when the handoff is
-    /// disabled or unconfigured (no trigger set — a config from before
-    /// this field resolves to nothing rather than guessing).
+    /// The work-token fire line, or `None` when unconfigured (no trigger
+    /// set — a config from before this field resolves to nothing rather
+    /// than guessing). Whether the gate consults this section at all is
+    /// `[context_curation]`'s `strategy` key's decision.
     #[must_use]
     pub fn resolve_trigger(&self) -> Option<u32> {
-        if !self.enabled {
-            return None;
-        }
         u32::try_from(self.workset_trigger_tokens?).ok()
     }
 }

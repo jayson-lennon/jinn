@@ -1,0 +1,75 @@
+//! `ContinuationConfig` tests — defaults, trigger resolution, and TOML
+//! shape.
+
+#![allow(clippy::expect_used, reason = "test code")]
+
+use super::ContinuationConfig;
+
+#[rstest::rstest]
+#[test]
+fn default_carries_no_fire_line() {
+    // Given the default config.
+    let config = ContinuationConfig::default();
+
+    // Then there is no fire line until a trigger is set.
+    assert_eq!(config.workset_trigger_tokens, None);
+    assert_eq!(config.resolve_trigger(), None);
+}
+
+#[rstest::rstest]
+#[test]
+fn trigger_resolves_when_set() {
+    // Given a config with a work-token fire line.
+    let config = ContinuationConfig {
+        workset_trigger_tokens: Some(50_000),
+    };
+
+    // When resolving the trigger.
+    // Then the fire line resolves.
+    assert_eq!(config.resolve_trigger(), Some(50_000));
+}
+
+#[rstest::rstest]
+#[test]
+fn trigger_needs_a_value() {
+    // Given an enabled config with no fire line set.
+    let config = ContinuationConfig {
+        workset_trigger_tokens: None,
+    };
+
+    // When resolving the trigger.
+    // Then nothing resolves — an unconfigured fire line never fires.
+    assert_eq!(config.resolve_trigger(), None);
+}
+
+#[rstest::rstest]
+#[test]
+fn section_roundtrips_through_its_documented_key() {
+    // Given a TOML table under the section's documented key.
+    let raw = r#"
+        [context_curation.continuation]
+        workset_trigger_tokens = 50000
+    "#;
+
+    // When reading it through the configuration layer.
+    let config = jinn_config::testutil::config_layer(raw);
+    let read = config.get::<ContinuationConfig>().expect("section reads");
+
+    // Then the trigger survives the read.
+    assert_eq!(read.workset_trigger_tokens, Some(50_000));
+}
+
+#[rstest::rstest]
+#[test]
+fn absent_section_reads_as_disabled_defaults() {
+    // Given a layer with no continuation section at all.
+    let config = jinn_config::testutil::config_layer("");
+
+    // When reading the section.
+    let read = config
+        .get::<ContinuationConfig>()
+        .expect("absent section reads");
+
+    // Then it reads as the fire-less default.
+    assert_eq!(&*read, &ContinuationConfig::default());
+}
