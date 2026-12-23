@@ -50,7 +50,6 @@ use crate::session_actor::handlers::handoff::is_fold_protected;
 use jinn_core_types::ChatEntry;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_llm_support::token_estimator::TokenCounter;
-use jinn_preferences_config::schemas::HandoffCompactionConfig;
 use jinn_turn_dispatch_msg::QueueItem;
 
 #[cfg(test)]
@@ -90,7 +89,8 @@ impl super::super::SessionPersistenceActor {
     /// dispatches normally.
     ///
     /// A handoff already in flight always passes: the recap turn's own
-    /// dispatch must not re-trigger the gate.
+    /// dispatch must not re-trigger the gate. A continuation in flight
+    /// passes too — with both strategies enabled, the clear wins.
     pub(in crate::session_actor) fn handoff_nudge_if_gated(
         &self,
         session_id: &jinn_core_types::SessionId,
@@ -101,11 +101,9 @@ impl super::super::SessionPersistenceActor {
         // (session_mut_or_create mutates), config outside the lock
         // (Snapshot Read semantics: a jinn.toml edit applies at the next
         // boundary, never mid-evaluation).
-        let config = self
-            .services
-            .config
-            .get::<HandoffCompactionConfig>()
-            .unwrap_or_default();
+        // `[context_curation]`'s `strategy` names the one gate that
+        // fires; unselected, this section is inert whatever its trigger.
+        let config = self.selected_handoff_config()?;
         let gate_input = {
             let mut state = self.state.write();
             let session = state.session_mut_or_create(session_id);

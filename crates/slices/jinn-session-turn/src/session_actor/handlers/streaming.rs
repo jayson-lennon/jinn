@@ -354,6 +354,20 @@ impl SessionPersistenceActor {
             .is_some_and(|session| {
                 session.is_handoff_pending() && session.handoff_continuation_owed()
             });
+        // A context-continuation prompt that finished mid-loop resumes the
+        // live loop the same way: the clear already ran before it
+        // dispatched, so nothing is owed but the `Continue` — the model's
+        // resumed work dispatches on the cleared context with no `Idle` or
+        // `TurnCompleted` between. Peeked, not taken: the clear below runs
+        // on every terminal outcome of a continuation-pending stream,
+        // whatever this routing decides.
+        let continuation_loop_owed = self
+            .state
+            .read()
+            .try_session(&event.session_id)
+            .is_some_and(|session| {
+                session.is_continuation_pending() && session.continuation_loop_owed()
+            });
         let next = match event.reason {
             // A tool-use completion always continues the loop — the calls
             // are open work now, whichever round asked for them.
@@ -364,8 +378,26 @@ impl SessionPersistenceActor {
             StreamCompletedReason::Finished if handoff_loop_continuation => {
                 jinn_kernel::common::turn_ledger::Next::Continue
             }
+            StreamCompletedReason::Finished if continuation_loop_owed => {
+                jinn_kernel::common::turn_ledger::Next::Continue
+            }
             _ => jinn_kernel::common::turn_ledger::Next::End,
         };
+        // The continuation prompt's stream has reached a terminal outcome
+        // on a mid-loop shape: its request is over, and the flag must not
+        // survive into the resumed loop, where a stale pending flag would
+        // read as a second continuation in flight and silence the handoff
+        // gate for the rest of the turn. A stream-rule intercept or a
+        // loop retry is not terminal and leaves it set — those return
+        // above, before this point.
+        if continuation_loop_owed {
+            self.state.with_session(|view| {
+                view.session
+                    .map()
+                    .get_or_create(&event.session_id)
+                    .end_continuation();
+            });
+        }
         let ack = self.services.turn_ledger.ack_stream_with_calls(
             &event.session_id,
             &event.turn,
@@ -476,6 +508,17 @@ impl SessionPersistenceActor {
                 if fold {
                     self.run_handoff_fold(session_id).await;
                 }
+                // An idle-direct continuation's turn is over. The clear
+                // ran before the prompt dispatched, so there is no fold;
+                // the flag simply clears so the next boundary is gated
+                // afresh (the progress guard still holds until a User or
+                // Intersession entry arrives).
+                self.state.with_session(|view| {
+                    view.session
+                        .map()
+                        .get_or_create(session_id)
+                        .end_continuation();
+                });
                 self.bus()
                     .publish(TurnCompleted {
                         session_id: session_id.clone(),
@@ -517,6 +560,7 @@ impl SessionPersistenceActor {
                     // fold applies, and the gate re-fires at the next
                     // boundary. No handoff-specific branch.
                     session.abandon_handoff();
+                    session.end_continuation();
                     let old = session.phase();
                     session.settle_to_idle();
                     // The cancelled turn owns the in-flight guard; killing it
@@ -4407,6 +4451,136 @@ mod tests {
         assert_eq!(
             sent[0].tool_choice, None,
             "the post-fold continuation must be unconstrained"
+        );
+    }
+
+    /// A session mid-loop whose continuation prompt stream is open: the
+    /// clear already ran, the marker is in history, and the loop-owed
+    /// flag is set — the state `continue_tool_loop`'s gate leaves behind.
+    async fn begin_sending_session_with_continuation_owed(
+        actor: &SessionPersistenceActor,
+    ) -> jinn_core_types::SessionId {
+        let session_id = begin_sending_session(actor).await;
+        actor.state.with_session(|view| {
+            let session = view.session.map().get_or_create(&session_id);
+            session.begin_continuation();
+            session.set_continuation_loop_owed();
+            session.push_entry(ChatEntry::continuation("Continue session x.", 3));
+        });
+        session_id
+    }
+
+    fn continuation_prompt_completed(
+        actor: &SessionPersistenceActor,
+        session_id: &jinn_core_types::SessionId,
+        reason: StreamCompletedReason,
+    ) -> StreamCompleted {
+        stream_completed(
+            actor,
+            session_id,
+            reason,
+            Some("Picking up where we left off."),
+            None,
+            None,
+            None,
+        )
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn mid_loop_continuation_success_acks_continue_and_skips_turn_completed() {
+        // Given a mid-loop session whose continuation prompt stream completes.
+        let (actor, audit) = test_actor_recording().await;
+        let session_id = begin_sending_session_with_continuation_owed(&actor).await;
+        let turn_before = actor
+            .services
+            .turn_ledger
+            .live(&session_id)
+            .expect("live turn")
+            .turn;
+
+        // When the prompt finishes and the settle's continuation runs.
+        actor
+            .on_stream_completed(&continuation_prompt_completed(
+                &actor,
+                &session_id,
+                StreamCompletedReason::Finished,
+            ))
+            .await;
+
+        // Then the turn did not end: no `TurnCompleted`, the same live
+        // turn, and the resumed continuation dispatched on it.
+        let reports = audit.of_type::<jinn_session_msg::TurnCompleted>();
+        assert!(
+            reports.is_empty(),
+            "a mid-loop continuation success must not end the turn; got {reports:?}"
+        );
+        let sent = audit.of_type::<SendToLlmProvider>();
+        assert_eq!(
+            sent.len(),
+            1,
+            "the resumed loop must dispatch exactly one request"
+        );
+        assert_eq!(
+            sent[0].turn, turn_before,
+            "the resume rejoins the same live turn"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn mid_loop_continuation_clears_the_pending_flag_on_completion() {
+        // Given a mid-loop session whose continuation prompt stream completes.
+        let (actor, _audit) = test_actor_recording().await;
+        let session_id = begin_sending_session_with_continuation_owed(&actor).await;
+
+        // When the prompt finishes.
+        actor
+            .on_stream_completed(&continuation_prompt_completed(
+                &actor,
+                &session_id,
+                StreamCompletedReason::Finished,
+            ))
+            .await;
+
+        // Then both continuation fields are clear — a stale pending flag
+        // would silence the handoff gate for the rest of the turn.
+        let state = actor.state.read();
+        let session = state.session.get(&session_id).expect("session exists");
+        assert!(!session.is_continuation_pending());
+        assert!(!session.continuation_loop_owed());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn mid_loop_continuation_resumes_with_tools_unconstrained() {
+        // Given a mid-loop session whose continuation prompt stream completes.
+        let (actor, audit) = test_actor_recording().await;
+        let session_id = begin_sending_session_with_continuation_owed(&actor).await;
+
+        // When the prompt finishes and the loop resumes.
+        actor
+            .on_stream_completed(&continuation_prompt_completed(
+                &actor,
+                &session_id,
+                StreamCompletedReason::Finished,
+            ))
+            .await;
+
+        // Then the resumed request carries the marker in its messages and
+        // no tool constraint — the model gathers context with tools.
+        let sent = audit.of_type::<SendToLlmProvider>();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].tool_choice, None,
+            "the continuation must leave tools callable"
+        );
+        assert!(
+            sent[0].messages.iter().any(
+                |msg| matches!(msg, jinn_core_types::LlmMessage::User { content, .. }
+                    if content.contains("Continue session x."))
+            ),
+            "the marker must be in the dispatched context"
         );
     }
 

@@ -27,7 +27,6 @@ async fn handoff_actor(
     services
         .config
         .put(&HandoffCompactionConfig {
-            enabled: true,
             workset_trigger_tokens: Some(workset_trigger_tokens),
         })
         .expect("test config update");

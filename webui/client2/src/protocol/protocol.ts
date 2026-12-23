@@ -22,7 +22,8 @@ export type EntryKind =
   | 'compaction'
   | 'annotation'
   | 'rule_interrupt'
-  | 'intersession';
+  | 'intersession'
+  | 'continuation';
 
 /** The core entry's persisted kind map, one member per `ChatEntryKind`
  *  variant, keyed by the snake_case kind name the envelope carries.
@@ -67,6 +68,7 @@ export type EntryKindMap = {
   };
   annotation: { Annotation: { citations: { url: string; title: string }[] } };
   rule_interrupt: { RuleInterrupt: { rule: string; body: string } };
+  continuation: { Continuation: { body: string; entries_excluded: number } };
   intersession: {
     Intersession: {
       source_session: string;
@@ -81,7 +83,7 @@ export type EntryKindMap = {
  *  struct for a struct variant. */
 export type EntryKindBody<K extends EntryKind = EntryKind> = EntryKindMap[K][keyof EntryKindMap[K]];
 
-/** A persisted kind map whose kind is not yet known: one of the thirteen
+/** A persisted kind map whose kind is not yet known: one of the fourteen
  *  single-key maps, and only ever one. This is the wire's own shape when a
  *  frame is still untyped, and what a map built at runtime is typed as. */
 export type AnyEntryKindMap = EntryKindMap[keyof EntryKindMap];

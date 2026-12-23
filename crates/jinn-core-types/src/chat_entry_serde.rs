@@ -112,6 +112,25 @@ impl Serialize for ChatEntryKind {
                 )?;
                 map.end()
             }
+            ChatEntryKind::Continuation {
+                body,
+                entries_excluded,
+            } => {
+                #[derive(Serialize)]
+                struct ContinuationData {
+                    body: String,
+                    entries_excluded: usize,
+                }
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(
+                    "Continuation",
+                    &ContinuationData {
+                        body: body.clone(),
+                        entries_excluded: *entries_excluded,
+                    },
+                )?;
+                map.end()
+            }
             ChatEntryKind::ToolCall {
                 id,
                 name,
@@ -333,6 +352,18 @@ impl<'de> Deserialize<'de> for ChatEntryKind {
                             text: data.text,
                         })
                     }
+                    "Continuation" => {
+                        #[derive(Deserialize)]
+                        struct ContinuationData {
+                            body: String,
+                            entries_excluded: usize,
+                        }
+                        let data: ContinuationData = map.next_value()?;
+                        Ok(ChatEntryKind::Continuation {
+                            body: data.body,
+                            entries_excluded: data.entries_excluded,
+                        })
+                    }
                     "ToolCall" => {
                         #[derive(Deserialize)]
                         struct ToolCallData {
@@ -476,6 +507,7 @@ impl<'de> Deserialize<'de> for ChatEntryKind {
                             "Compaction",
                             "Annotation",
                             "RuleInterrupt",
+                            "Continuation",
                         ],
                     )),
                 }

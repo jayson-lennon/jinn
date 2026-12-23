@@ -293,7 +293,8 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
         | ChatEntryKind::Assistant(_)
         | ChatEntryKind::Actor { .. }
         | ChatEntryKind::Intersession { .. }
-        | ChatEntryKind::RuleInterrupt { .. } => (entry.yank_text(), None, false, Vec::new(), None),
+        | ChatEntryKind::RuleInterrupt { .. }
+        | ChatEntryKind::Continuation { .. } => (entry.yank_text(), None, false, Vec::new(), None),
     };
 
     let lines = line_count(&body);

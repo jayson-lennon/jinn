@@ -262,6 +262,48 @@ impl ChatSessionState {
         self.core.ephemeral.handoff_continuation_owed
     }
 
+    // ----- Context continuation (per-session, process-local) -----
+
+    /// Whether a context continuation is in flight: the gate fired, the
+    /// context was cleared, and the continuation prompt replaced the
+    /// pending dispatch. While this holds the handoff gate passes too —
+    /// one context cannot be both cleared and summarized at one boundary.
+    pub fn is_continuation_pending(&self) -> bool {
+        self.core.ephemeral.continuation_pending
+    }
+
+    /// Marks the continuation as in flight.
+    pub fn begin_continuation(&mut self) {
+        self.core.ephemeral.continuation_pending = true;
+    }
+
+    /// Ends the in-flight continuation. Returns whether it was pending and
+    /// a loop continuation is owed (the prompt completed mid-loop and the
+    /// live tool loop must resume). A non-pending or idle-direct
+    /// continuation owes nothing. Clears both fields: the continuation has
+    /// no post-clear work of its own — the clear already ran before the
+    /// prompt dispatched — so every terminal outcome clears the same way.
+    pub fn end_continuation(&mut self) -> bool {
+        let owed = self.core.ephemeral.continuation_loop_owed;
+        self.core.ephemeral.continuation_pending = false;
+        self.core.ephemeral.continuation_loop_owed = false;
+        owed
+    }
+
+    /// Records that the continuation replaced a mid-loop continuation, so
+    /// the prompt's completion routes back into the live loop.
+    pub fn set_continuation_loop_owed(&mut self) {
+        self.core.ephemeral.continuation_loop_owed = true;
+    }
+
+    /// Whether the continuation replaced a mid-loop continuation, without
+    /// clearing — the completion routing peeks this together with
+    /// [`Self::is_continuation_pending`].
+    #[must_use]
+    pub fn continuation_loop_owed(&self) -> bool {
+        self.core.ephemeral.continuation_loop_owed
+    }
+
     // ----- Discovered resources (per-session, cwd-scoped) -----
     //
     // These are populated by the scan actors and read by prompt assembly and

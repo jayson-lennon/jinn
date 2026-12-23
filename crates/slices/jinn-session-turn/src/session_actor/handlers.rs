@@ -1,4 +1,6 @@
 pub(super) mod context;
+pub(super) mod continuation;
+pub(super) mod continuation_dispatch;
 pub(super) mod enqueue;
 pub(super) mod handoff;
 pub(super) mod handoff_dispatch;

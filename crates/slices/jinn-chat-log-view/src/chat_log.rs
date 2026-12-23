@@ -17,6 +17,7 @@ pub(crate) mod annotation;
 pub(crate) mod assistant;
 pub mod audit_popup;
 pub(crate) mod compaction;
+pub(crate) mod continuation;
 pub(crate) mod error_entry;
 pub mod gutter;
 pub(crate) mod intersession;
@@ -268,6 +269,10 @@ fn dispatch_to_lines(
         ),
         ChatEntryKind::RuleInterrupt { rule, body } => rule_interrupt::to_lines(rule, body, ctx),
         ChatEntryKind::Intersession { text, .. } => intersession::to_lines(text, ctx),
+        ChatEntryKind::Continuation {
+            body,
+            entries_excluded,
+        } => continuation::to_lines(body, *entries_excluded, ctx),
     }
 }
 

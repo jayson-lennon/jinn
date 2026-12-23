@@ -350,6 +350,21 @@ pub enum ChatEntryKind {
         /// The message text.
         text: String,
     },
+    /// The harness cleared the context and asked the model to continue the
+    /// session from its own transcript.
+    ///
+    /// Written once per context continuation, after every non-pinned entry
+    /// has been excluded. It reaches the model as a plain user turn — the
+    /// continuation prompt is the whole first request after the clear — and
+    /// renders as its own block so the user can see where context was
+    /// cleared. A marker, not a summary: nothing of the conversation is
+    /// carried in it.
+    Continuation {
+        /// The continuation prompt the model received, verbatim.
+        body: String,
+        /// How many entries the clear took out of context.
+        entries_excluded: usize,
+    },
 }
 
 impl ChatEntry {
@@ -673,6 +688,7 @@ impl ChatEntry {
             ChatEntryKind::Annotation { .. } => "annotation",
             ChatEntryKind::RuleInterrupt { .. } => "rule_interrupt",
             ChatEntryKind::Intersession { .. } => "intersession",
+            ChatEntryKind::Continuation { .. } => "continuation",
         }
     }
 
@@ -711,6 +727,7 @@ impl ChatEntry {
             ChatEntryKind::RuleInterrupt { rule, body } => {
                 format!("{rule}: {body}")
             }
+            ChatEntryKind::Continuation { body, .. } => body.clone(),
         }
     }
 
@@ -813,6 +830,13 @@ impl ChatEntry {
                 target_session.hash(&mut hasher);
                 text.hash(&mut hasher);
             }
+            ChatEntryKind::Continuation {
+                body,
+                entries_excluded,
+            } => {
+                body.hash(&mut hasher);
+                entries_excluded.hash(&mut hasher);
+            }
         }
         hasher.finish()
     }
@@ -890,6 +914,13 @@ impl ChatEntry {
                 source_name.is_some().hash(&mut hasher);
                 text.len().hash(&mut hasher);
             }
+            ChatEntryKind::Continuation {
+                body,
+                entries_excluded,
+            } => {
+                body.len().hash(&mut hasher);
+                entries_excluded.hash(&mut hasher);
+            }
         }
         hasher.finish()
     }
@@ -902,7 +933,7 @@ impl ChatEntryKind {
     /// (before considering pin or user override).
     ///
     /// Kinds included by default: User, Assistant, ToolCall, ToolResult,
-    /// Compaction, RuleInterrupt, Intersession.
+    /// Compaction, RuleInterrupt, Intersession, Continuation.
     ///
     /// Kinds excluded by default: Error, Thinking, Transient, System, Actor,
     /// Annotation.
@@ -917,6 +948,7 @@ impl ChatEntryKind {
                 | ChatEntryKind::Compaction { .. }
                 | ChatEntryKind::RuleInterrupt { .. }
                 | ChatEntryKind::Intersession { .. }
+                | ChatEntryKind::Continuation { .. }
         )
     }
 }

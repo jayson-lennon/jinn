@@ -785,6 +785,55 @@ fn rule_interrupt_kind_str_names_the_variant() {
 }
 
 #[rstest::rstest]
+fn continuation_entry_serializes_roundtrip() {
+    // Given a continuation marker carrying its prompt and count.
+    let entry = ChatEntry::continuation("Continue session x.", 12);
+
+    // When serializing and deserializing.
+    let json = serde_json::to_string(&entry).expect("serialize");
+    let back: ChatEntry = serde_json::from_str(&json).expect("deserialize");
+
+    // Then the roundtrip preserves the Continuation kind and its fields,
+    // under the frozen PascalCase map tag.
+    assert_eq!(entry.kind, back.kind);
+    assert!(json.contains("\"Continuation\""), "tagged: {json}");
+}
+
+#[rstest::rstest]
+fn continuation_kind_is_included_by_default_and_in_context() {
+    // Given a default continuation marker.
+    let entry = ChatEntry::continuation("Continue session x.", 1);
+
+    // When checking inclusion.
+    // Then it rides to the model — the prompt is the whole first request.
+    assert!(entry.kind.is_included_by_default());
+    assert!(entry.is_in_context());
+}
+
+#[rstest::rstest]
+fn continuation_prompt_text_and_kind_str() {
+    // Given a continuation marker.
+    let entry = ChatEntry::continuation("Continue session x.", 1);
+
+    // When reading prompt_text and kind_str.
+    // Then the body is the prompt and the kind name is snake_case.
+    assert_eq!(entry.prompt_text(), Some("Continue session x."));
+    assert_eq!(entry.kind_str(), "continuation");
+}
+
+#[rstest::rstest]
+fn continuation_fingerprint_changes_with_the_count() {
+    // Given two markers with the same prompt and different counts.
+    let small = ChatEntry::continuation("Continue session x.", 1);
+    let large = ChatEntry::continuation("Continue session x.", 2);
+
+    // When fingerprinting.
+    // Then they differ — the count is part of the marker's identity.
+    assert_ne!(small.content_fingerprint(), large.content_fingerprint());
+    assert_ne!(small.content_signature(), large.content_signature());
+}
+
+#[rstest::rstest]
 fn user_entry_is_in_context_by_default() {
     // Given a default User entry.
     let entry = ChatEntry::user("hello");
