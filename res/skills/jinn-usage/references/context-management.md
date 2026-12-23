@@ -139,32 +139,36 @@ lives in `jinn.toml`:
   same turn, with no idle flash between it and the continuation; a
   handoff fired at an idle boundary is its own turn, and the message
   you sent (or your queued request) dispatches right after the fold.
-- `[context_curation.continuation]`: "context continuation" (opt-in via
-  `enabled = true`). Instead of summarizing, jinn clears the context
-  when accumulated work reaches `workset_trigger_tokens`: every entry
-  except pins is excluded — nothing is deleted — and the next request is
-  a short harness prompt telling the model to continue the session by its
-  id, gathering what it needs from the transcript. Tools stay callable,
-  so the model reads its own history with `session_fetch` and
-  `session_search` (and runs a shell command or a web search when the
-  work calls for it) before carrying on. Nothing of the conversation is
-  summarized; the transcript shows a **Context cleared** marker where the
-  clear happened, and everything above it stays browsable. The prompt is
-  the editable `_continuation.md` in your prompts dir. It fires at the
-  same boundaries the handoff does and with the same mid-loop rule: a
+- `[context_curation]` `strategy`: which of the two clears the context
+  when accumulated work reaches its trigger — `"handoff_compaction"`
+  (the default, so an existing `jinn.toml` reads identically) or
+  `"continuation"`. Both strategies are tuned in their own sections
+  below; only the selected one is read, so switching is a one-line edit
+  and your triggers stay where you set them.
+- `[context_curation.continuation]`: "context continuation". Instead of
+  summarizing, jinn clears the context when accumulated work reaches
+  `workset_trigger_tokens`: every entry except pins is excluded —
+  nothing is deleted — and the next request is a short harness prompt
+  telling the model to continue the session by its id, gathering what it
+  needs from the transcript. Tools stay callable, so the model reads its
+  own history with `session_fetch` and `session_search` (and runs a
+  shell command or a web search when the work calls for it) before
+  carrying on. Nothing of the conversation is summarized; the transcript
+  shows a **Context cleared** marker where the clear happened, and
+  everything above it stays browsable. The prompt is the editable
+  `_continuation.md` in your prompts dir. It fires at the same
+  boundaries the handoff does and with the same mid-loop rule: a
   mid-loop clear keeps the turn live, an idle-boundary clear is its own
-  turn and your message dispatches right after. It is independent of
-  handoff compaction — either, neither, or both may be enabled — and
-  with both on, continuation fires and the handoff waits for your next
-  message. Its trigger must stay above the accumulation threshold too.
+  turn and your message dispatches right after.
 - **The trigger must stay above the accumulation threshold.** A
-  `workset_trigger_tokens` at or below
+  selected strategy's `workset_trigger_tokens` at or below
   `accumulation_threshold_tokens` would clear or fold the context before
   the pruners' batch ever flushes, silently disabling every auto-pruner.
-  jinn refuses that configuration outright, for either strategy: launch
-  aborts naming both values, a live edit creating the conflict is
-  refused (the previous config stays active), and the
-  pruner-accumulation popup cannot save such a threshold.
+  jinn refuses that configuration outright: launch aborts naming both
+  values, a live edit creating the conflict is refused (the previous
+  config stays active), and the pruner-accumulation popup cannot save
+  such a threshold. The unselected strategy's trigger is not checked —
+  nothing reads it.
 
 See `configuration.md` for how to edit these; they are re-read at next
 use, so an edit applies by the next compaction.

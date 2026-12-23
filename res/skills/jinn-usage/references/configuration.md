@@ -291,30 +291,30 @@ args = ["@context7/mcp-server", "--stdio"]
 auto_enable = true
 ```
 
-**Handoff compaction** (the context summarizer; opt-in via
-`[context_curation.handoff_compaction]` `enabled = true` — see
-`context-management.md` for the full behavior):
+**Context curation strategy** — which of the two context-clearing
+strategies jinn uses. Both are tuned in their own sections below; only
+the selected one is read, so switching is a one-line edit and your
+triggers stay where you set them (see `context-management.md` for the
+full behavior of each):
 
 ```toml
+[context_curation]
+strategy = "handoff_compaction"   # "handoff_compaction" (default) | "continuation"
+
 [context_curation.handoff_compaction]
-enabled = true
 workset_trigger_tokens = 230000   # work tokens that trigger the handoff; must stay ABOVE the accumulation threshold below
-```
 
-**Context continuation** (the alternative to summarizing — clear the
-context and let the model read its own transcript back; opt-in via
-`[context_curation.continuation]` `enabled = true`):
-
-```toml
 [context_curation.continuation]
-enabled = true
 workset_trigger_tokens = 230000   # same measure as the handoff, same rule: ABOVE the accumulation threshold below
 ```
 
-Independent of handoff compaction: either, neither, or both may be on.
-With both on, continuation fires and the handoff waits for your next
-message. The prompt is the editable `_continuation.md` in your prompts
-dir.
+`"handoff_compaction"` is the context summarizer: the session model
+writes a handoff recap when work reaches the trigger, and the context
+folds down to pins and the recap. `"continuation"` is the alternative:
+jinn clears the context outright and asks the model to continue the
+session by its id, reading its own transcript back with tools. Its
+prompt is the editable `_continuation.md` in your prompts dir. An
+absent `strategy` key reads as `"handoff_compaction"`.
 
 **Auto-prune** (context trimming workers; each has `enabled` + `min_age` and
 its own thresholds):

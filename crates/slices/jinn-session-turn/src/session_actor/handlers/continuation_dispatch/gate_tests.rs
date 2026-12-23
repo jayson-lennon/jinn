@@ -21,8 +21,9 @@ use jinn_preferences_config::schemas::ContinuationConfig;
 use jinn_preferences_config::schemas::HandoffCompactionConfig;
 use jinn_turn_dispatch_msg::QueueItem;
 
-/// Builds a recording-bus actor with continuation enabled at the given
-/// work-token trigger; handoff is enabled only when given a trigger.
+/// Builds a recording-bus actor with `strategy = "continuation"` and the
+/// given work-token trigger; the handoff section is given a trigger only
+/// when asked, and is never the strategy in these tests.
 async fn continuation_actor(
     trigger: usize,
     handoff_trigger: Option<usize>,
@@ -34,20 +35,33 @@ async fn continuation_actor(
     let services = jinn_kernel::common::services::Services::new_fake_with_bus(bus.clone()).await;
     services
         .config
-        .put(&ContinuationConfig {
-            enabled: true,
-            workset_trigger_tokens: Some(trigger),
+        .put(&jinn_preferences_config::schemas::ContextCurationConfig {
+            strategy: jinn_preferences_config::schemas::ContextCurationStrategy::Continuation,
         })
         .expect("test config update");
     services
         .config
-        .put(&HandoffCompactionConfig {
-            enabled: handoff_trigger.is_some(),
-            workset_trigger_tokens: handoff_trigger,
+        .put(&ContinuationConfig {
+            workset_trigger_tokens: Some(trigger),
         })
         .expect("test config update");
+    if let Some(handoff_trigger) = handoff_trigger {
+        services
+            .config
+            .put(&HandoffCompactionConfig {
+                workset_trigger_tokens: Some(handoff_trigger),
+            })
+            .expect("test config update");
+    }
     crate::session_actor::helpers::ensure_context_assembly(&services.trouper_system);
+    (actor_with_services(services), audit)
+}
 
+/// A recording-bus actor over already-configured `services`: the same
+/// state, ledger, and hook runner every gate test uses.
+fn actor_with_services(
+    services: jinn_kernel::common::services::Services,
+) -> SessionPersistenceActor {
     let state = jinn_kernel::common::state::State::new(AppState::default_with_scope_focus());
     {
         let session_id = state.read().session.active_session_id().clone();
@@ -56,7 +70,7 @@ async fn continuation_actor(
             jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
         );
     }
-    let actor = SessionPersistenceActor {
+    SessionPersistenceActor {
         state,
         services,
         counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
@@ -67,8 +81,7 @@ async fn continuation_actor(
         hook_runner: std::sync::Arc::new(crate::session_actor::hooks::ProcessHookRunner::new(
             "bash".to_owned(),
         )),
-    };
-    (actor, audit)
+    }
 }
 
 fn set_context_size(
@@ -248,16 +261,16 @@ async fn gate_passes_below_the_trigger() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn gate_passes_when_the_section_is_disabled() {
-    // Given a disabled continuation section and a session far past 600.
+async fn gate_passes_when_the_strategy_selects_handoff() {
+    // Given a handoff-selected config whose continuation section carries a
+    // trigger the work size far exceeds — inert, because unselected.
     let (actor, _audit) = continuation_actor(600, None).await;
     let session_id = actor.state.read().session.active_session_id().clone();
     actor
         .services
         .config
-        .put(&ContinuationConfig {
-            enabled: false,
-            workset_trigger_tokens: Some(600),
+        .put(&jinn_preferences_config::schemas::ContextCurationConfig {
+            strategy: jinn_preferences_config::schemas::ContextCurationStrategy::HandoffCompaction,
         })
         .expect("test config update");
     set_context_size(&actor, &session_id, 9_000);
@@ -268,7 +281,33 @@ async fn gate_passes_when_the_section_is_disabled() {
         .await
         .is_some();
 
-    // Then it passes — a disabled section observes nothing.
+    // Then it passes — an unselected section observes nothing.
+    assert!(!fired);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn gate_passes_when_the_selected_section_has_no_trigger() {
+    // Given a continuation-selected config whose continuation section
+    // never had its fire line set, and a session far past any number.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    actor
+        .services
+        .config
+        .put(&ContinuationConfig {
+            workset_trigger_tokens: None,
+        })
+        .expect("test config update");
+    set_context_size(&actor, &session_id, 9_000);
+
+    // When the gate runs.
+    let fired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+
+    // Then it passes — the gate never fires unbounded.
     assert!(!fired);
 }
 
@@ -331,28 +370,22 @@ async fn a_user_entry_since_the_fire_re_arms_the_gate() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn with_both_enabled_the_continuation_wins_and_the_handoff_yields() {
-    // Given both strategies enabled past their triggers.
+async fn under_continuation_the_handoff_section_is_inert_whatever_its_trigger() {
+    // Given a continuation-selected config whose handoff section carries a
+    // trigger the work size passes — a section the gate must never read.
     let (actor, _audit) = continuation_actor(600, Some(600)).await;
     let session_id = actor.state.read().session.active_session_id().clone();
     seed_history(&actor, &session_id);
     set_context_size(&actor, &session_id, 700);
 
-    // When the continuation gate runs, then the handoff gate.
-    let marker = actor
-        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
-        .await;
+    // When the handoff gate runs.
     let nudge = actor.handoff_nudge_if_gated(&session_id, HandoffBoundary::IdleDirect, None);
 
-    // Then the continuation fired and the handoff yielded while it is in flight.
-    assert!(marker.is_some());
-    assert!(
-        nudge.is_none(),
-        "the handoff must yield to a pending continuation"
-    );
+    // Then it never fires: no nudge, no flag, no entry — the strategy is
+    // not handoff, so the section's trigger does not exist to the gate.
+    assert!(nudge.is_none(), "an unselected handoff must not fire");
     let state = actor.state.read();
     let session = state.session(&session_id);
-    assert!(session.is_continuation_pending());
     assert!(!session.is_handoff_pending());
     assert!(
         session
@@ -360,6 +393,52 @@ async fn with_both_enabled_the_continuation_wins_and_the_handoff_yields() {
             .iter()
             .all(|e| !matches!(e.kind, ChatEntryKind::RuleInterrupt { .. })),
         "no handoff nudge was pushed"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn under_handoff_the_continuation_section_is_inert_whatever_its_trigger() {
+    // Given a handoff-selected config whose continuation section carries a
+    // trigger the work size passes — a section the gate must never read.
+    let (bus, _audit) = jinn_kernel::common::services::BusService::new_recording();
+    let services = jinn_kernel::common::services::Services::new_fake_with_bus(bus.clone()).await;
+    services
+        .config
+        .put(&jinn_preferences_config::schemas::ContextCurationConfig {
+            strategy: jinn_preferences_config::schemas::ContextCurationStrategy::HandoffCompaction,
+        })
+        .expect("test config update");
+    services
+        .config
+        .put(&HandoffCompactionConfig {
+            workset_trigger_tokens: Some(600),
+        })
+        .expect("test config update");
+    services
+        .config
+        .put(&ContinuationConfig {
+            workset_trigger_tokens: Some(600),
+        })
+        .expect("test config update");
+    crate::session_actor::helpers::ensure_context_assembly(&services.trouper_system);
+    let actor = actor_with_services(services);
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When the continuation gate runs.
+    let marker = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await;
+
+    // Then it never fires — and the handoff's own gate still does, so the
+    // pass is the selector's doing and not a broken fixture.
+    assert!(marker.is_none(), "an unselected continuation must not fire");
+    let nudge = actor.handoff_nudge_if_gated(&session_id, HandoffBoundary::IdleDirect, None);
+    assert!(
+        nudge.is_some(),
+        "the selected handoff must fire on the same inputs"
     );
 }
 

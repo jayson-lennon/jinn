@@ -14,12 +14,13 @@
 use jinn_config::ConfigLayer;
 
 use crate::schemas::{
-    AppletsConfig, AutoPruneConfig, BrowserConfig, CanvasConfig, ChatLogConfig, ContinuationConfig,
-    CwdSelectorConfig, DictationConfig, DiscordConfig, FuzzyToolCallWatchdogConfig, GraphicsConfig,
-    HandoffCompactionConfig, InteractiveTermPrefs, MaintenanceConfig, McpServersConfig,
-    MinimapConfig, ProviderErrorWatchdogConfig, RemoteConfig, RepeatToolCallWatchdogConfig,
-    RequestRetryConfig, ShellConfig, SkillsConfig, StallWatchdogConfig, StreamRuleWatchdogConfig,
-    StuckLoopWatchdogConfig, ToolCallWatchdogConfig, ToolsConfig, WebSearchConfig, WebUi2Config,
+    AppletsConfig, AutoPruneConfig, BrowserConfig, CanvasConfig, ChatLogConfig,
+    ContextCurationConfig, ContinuationConfig, CwdSelectorConfig, DictationConfig, DiscordConfig,
+    FuzzyToolCallWatchdogConfig, GraphicsConfig, HandoffCompactionConfig, InteractiveTermPrefs,
+    MaintenanceConfig, McpServersConfig, MinimapConfig, ProviderErrorWatchdogConfig, RemoteConfig,
+    RepeatToolCallWatchdogConfig, RequestRetryConfig, ShellConfig, SkillsConfig,
+    StallWatchdogConfig, StreamRuleWatchdogConfig, StuckLoopWatchdogConfig, ToolCallWatchdogConfig,
+    ToolsConfig, WebSearchConfig, WebUi2Config,
 };
 
 /// Registers every `jinn.toml` section that can be validated at launch.
@@ -61,6 +62,7 @@ pub fn register_all_sections(config: &ConfigLayer) {
     config.register::<AppletsConfig>();
     config.register::<BrowserConfig>();
     config.register::<RemoteConfig>();
+    config.register::<ContextCurationConfig>();
     config.register::<HandoffCompactionConfig>();
     config.register::<ContinuationConfig>();
     config.register::<RequestRetryConfig>();
@@ -220,7 +222,7 @@ mod tests {
         // Given a document whose enabled handoff trigger sits below the
         // accumulation threshold.
         let config = config_layer(
-            "[context_curation.handoff_compaction]\nenabled = true\nworkset_trigger_tokens = 100000\n",
+            "[context_curation.handoff_compaction]\nworkset_trigger_tokens = 100000\n",
         );
 
         // When the roster is registered and the layer validated.
@@ -243,18 +245,22 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn cross_section_check_passes_a_disabled_handoff() {
-        // Given a document whose handoff is disabled at a violating value.
+    fn cross_section_check_passes_an_unselected_handoff() {
+        // Given a document whose strategy selects continuation, leaving
+        // the handoff at a violating value that nothing reads.
         let config = config_layer(
-            "[context_curation.handoff_compaction]\nenabled = false\nworkset_trigger_tokens = 100000\n",
+            "[context_curation]\nstrategy = \"continuation\"\n\n[context_curation.continuation]\nworkset_trigger_tokens = 300000\n\n[context_curation.handoff_compaction]\nworkset_trigger_tokens = 100000\n",
         );
 
         // When the roster is registered and the layer validated.
         register_all_sections(&config);
         let result = config.validate();
 
-        // Then validation passes — disabled is inert, per the schema's contract.
-        assert!(result.is_ok(), "a disabled handoff must not block launch");
+        // Then validation passes — an unselected strategy is inert, per the schema's contract.
+        assert!(
+            result.is_ok(),
+            "an unselected handoff must not block launch"
+        );
     }
 
     #[rstest::rstest]

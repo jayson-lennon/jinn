@@ -123,24 +123,23 @@ mod tests {
     use super::*;
     use jinn_core_types::PinPosition;
 
-    fn enabled(trigger: usize) -> ContinuationConfig {
+    fn triggered(trigger: usize) -> ContinuationConfig {
         ContinuationConfig {
-            enabled: true,
             workset_trigger_tokens: Some(trigger),
         }
     }
 
     #[rstest::rstest]
     fn gate_fires_at_or_past_the_trigger() {
-        // Given an enabled continuation at 600 work tokens and a 600-token reading.
+        // Given a continuation trigger of 600 work tokens and a 600-token reading.
         // When evaluating.
         // Then it fires — the line is inclusive, as the handoff's is.
         assert_eq!(
-            evaluate_continuation_gate(&enabled(600), Some(600)),
+            evaluate_continuation_gate(&triggered(600), Some(600)),
             ContinuationDecision::Fire
         );
         assert_eq!(
-            evaluate_continuation_gate(&enabled(600), Some(601)),
+            evaluate_continuation_gate(&triggered(600), Some(601)),
             ContinuationDecision::Fire
         );
     }
@@ -151,7 +150,7 @@ mod tests {
         // When evaluating each.
         // Then each passes — none is a guess.
         assert_eq!(
-            evaluate_continuation_gate(&enabled(600), Some(599)),
+            evaluate_continuation_gate(&triggered(600), Some(599)),
             ContinuationDecision::Pass
         );
         assert_eq!(
@@ -159,7 +158,7 @@ mod tests {
             ContinuationDecision::Pass
         );
         assert_eq!(
-            evaluate_continuation_gate(&enabled(600), None),
+            evaluate_continuation_gate(&triggered(600), None),
             ContinuationDecision::Pass
         );
     }

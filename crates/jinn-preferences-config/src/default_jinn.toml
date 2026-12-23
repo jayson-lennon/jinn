@@ -629,11 +629,24 @@ command = "<jinn>"
 args = ["mcp", "smolvm", "--cwd", "<session_cwd>"]
 auto_enable = false
 
-# > Handoff compaction: at each model-request boundary whose accumulated work
-# > reaches `workset_trigger_tokens`, the active session model writes a handoff
-# > recap in-conversation.
+# > Context curation: which strategy clears the context when accumulated work
+# > reaches its trigger. One of:
+# > - "handoff_compaction" (default) — the active session model writes a
+# >   handoff recap in-conversation, and the context folds to pins + recap.
+# > - "continuation" — the context is cleared outright (everything except
+# >   pinned entries is excluded, nothing is deleted) and the model continues
+# >   the session by its id, reading its own transcript back with tools.
+# >
+# > Both strategies are tuned below in their own sections; only the selected
+# > one is read. To switch, change this one line — your triggers stay where
+# > you set them.
+[context_curation]
+strategy = "handoff_compaction"
+
+# > Handoff compaction. At each model-request boundary whose accumulated work
+# > reaches `workset_trigger_tokens`, the active session model writes a
+# > handoff recap in-conversation.
 [context_curation.handoff_compaction]
-enabled = true
 
 # > This much context must accumulate in the "working set". The working set
 # > does not include the assembled system prompt. So if your system prompt is
@@ -645,17 +658,13 @@ enabled = true
 # > auto-pruners because compaction will trigger before the auto-pruners do.
 workset_trigger_tokens = 300000
 
-# > Context continuation: the alternative to handoff compaction. At each
-# > model-request boundary whose accumulated work reaches
-# > `workset_trigger_tokens`, jinn clears the context — everything except
-# > pinned entries is excluded, nothing is deleted — and asks the model to
-# > continue the session by its id, gathering what it needs from the
-# > transcript with `session_fetch` and `session_search`. The whole history
-# > stays in the transcript for you to browse. Independent of handoff
-# > compaction: either, neither, or both may be enabled. With both enabled,
-# > continuation fires and handoff waits for the next user message.
+# > Context continuation. At each model-request boundary whose accumulated
+# > work reaches `workset_trigger_tokens`, jinn clears the context —
+# > everything except pinned entries is excluded, nothing is deleted — and
+# > asks the model to continue the session by its id, gathering what it
+# > needs from the transcript with `session_fetch` and `session_search`.
+# > The whole history stays in the transcript for you to browse.
 [context_curation.continuation]
-enabled = false
 
 # > The same work-token measure as handoff compaction, with the same
 # > requirement: keep this _above_

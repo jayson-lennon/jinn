@@ -27,11 +27,10 @@
 //! request that must *not* send `tool_choice = none`, because gathering
 //! context from the transcript is the whole mechanism.
 //!
-//! **Ordering with the handoff.** With both strategies enabled the
-//! continuation wins the fire: its gate is evaluated first and, while a
-//! continuation is in flight, the handoff gate passes. One context cannot
-//! be both summarized and cleared at one boundary, and a clear makes a
-//! recap of the same context moot.
+//! **Ordering with the handoff.** `[context_curation]`'s `strategy` names
+//! the one gate that fires; the other is inert whatever its trigger says.
+//! There is no ordering to settle, because one context is never both
+//! summarized and cleared at one boundary.
 
 use crate::session_actor::handlers::continuation::ContinuationDecision;
 use crate::session_actor::handlers::continuation::build_clear_mutations;
@@ -39,7 +38,10 @@ use crate::session_actor::handlers::continuation::build_continuation_prompt;
 use crate::session_actor::handlers::continuation::evaluate_continuation_gate;
 use jinn_core_types::ChatEntry;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_preferences_config::schemas::ContextCurationConfig;
+use jinn_preferences_config::schemas::ContextCurationStrategy;
 use jinn_preferences_config::schemas::ContinuationConfig;
+use jinn_preferences_config::schemas::HandoffCompactionConfig;
 use jinn_turn_dispatch_msg::QueueItem;
 
 use super::handoff_dispatch::HandoffBoundary;
@@ -63,6 +65,49 @@ static SHIPPED_CONTINUATION_PROMPT: &str = include_str!(concat!(
 ));
 
 impl super::super::SessionPersistenceActor {
+    /// The handoff section, when `[context_curation]`'s `strategy` selects
+    /// it — the only condition under which the handoff gate consults the
+    /// section at all. `None` means the handoff is inert at this boundary.
+    pub(in crate::session_actor) fn selected_handoff_config(
+        &self,
+    ) -> Option<jinn_preferences_config::schemas::HandoffCompactionConfig> {
+        let curation = self
+            .services
+            .config
+            .get::<ContextCurationConfig>()
+            .unwrap_or_default();
+        (curation.strategy == ContextCurationStrategy::HandoffCompaction).then(|| {
+            (*self
+                .services
+                .config
+                .get::<HandoffCompactionConfig>()
+                .unwrap_or_default())
+            .clone()
+        })
+    }
+
+    /// The continuation section, when `[context_curation]`'s `strategy`
+    /// selects it — the only condition under which the continuation gate
+    /// consults the section at all. `None` means the continuation is
+    /// inert at this boundary.
+    pub(in crate::session_actor) fn selected_continuation_config(
+        &self,
+    ) -> Option<ContinuationConfig> {
+        let curation = self
+            .services
+            .config
+            .get::<ContextCurationConfig>()
+            .unwrap_or_default();
+        (curation.strategy == ContextCurationStrategy::Continuation).then(|| {
+            (*self
+                .services
+                .config
+                .get::<ContinuationConfig>()
+                .unwrap_or_default())
+            .clone()
+        })
+    }
+
     /// Evaluates the continuation gate for one model-request boundary.
     ///
     /// On a fire, clears the context in place — every non-pinned entry
@@ -84,11 +129,9 @@ impl super::super::SessionPersistenceActor {
         boundary: HandoffBoundary,
         held: Option<QueueItem>,
     ) -> Option<ChatEntry> {
-        let config = self
-            .services
-            .config
-            .get::<ContinuationConfig>()
-            .unwrap_or_default();
+        // Only the selected strategy's gate fires; unselected, this
+        // section is inert whatever its trigger says.
+        let config = self.selected_continuation_config()?;
         let gate_input = {
             let mut state = self.state.write();
             let session = state.session_mut_or_create(session_id);
