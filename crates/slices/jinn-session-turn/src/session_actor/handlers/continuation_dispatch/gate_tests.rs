@@ -546,3 +546,76 @@ async fn marker_names_how_many_entries_the_clear_took() {
     };
     assert_eq!(entries_excluded, 2);
 }
+
+/// Counts the `Continuation` entries in the session's history.
+fn continuation_count(
+    actor: &SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) -> usize {
+    actor
+        .state
+        .read()
+        .session(session_id)
+        .history()
+        .iter()
+        .filter(|e| matches!(e.kind, ChatEntryKind::Continuation { .. }))
+        .count()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_fire_through_enqueue_leaves_exactly_one_marker_in_history() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a user message is enqueued on the idle session and the gate
+    // fires in its place.
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+
+    // Then exactly one continuation marker is in history — the one the
+    // gate pushed — and no entry id appears twice.
+    let state = actor.state.read();
+    let session = state.session(&session_id);
+    let markers = session
+        .history()
+        .iter()
+        .filter(|e| matches!(e.kind, ChatEntryKind::Continuation { .. }))
+        .count();
+    assert_eq!(markers, 1, "the idle caller must not re-push the marker");
+    let ids: std::collections::HashSet<_> = session.history().iter().map(|e| &e.id).collect();
+    assert_eq!(
+        ids.len(),
+        session.history().len(),
+        "every entry id appears once"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn resume_fire_through_enqueue_leaves_exactly_one_marker_in_history() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a resume is enqueued on the idle session and the gate fires in
+    // its place.
+    actor
+        .handle_enqueue_resume_turn(&jinn_chat_input_msg::EnqueueResumeTurn {
+            session_id: session_id.clone(),
+        })
+        .await;
+
+    // Then exactly one continuation marker is in history.
+    assert_eq!(continuation_count(&actor, &session_id), 1);
+}

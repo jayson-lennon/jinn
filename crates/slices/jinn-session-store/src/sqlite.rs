@@ -257,6 +257,7 @@ impl SessionStore for SqliteSessionStore {
             );
             return Ok(());
         }
+        validate_entry_ids(snapshot)?;
         let row = NewSessionRow::try_from(snapshot)?;
         save_in_transaction(self, snapshot, &row)?.await?;
         *saved_revision = snapshot.revision;
@@ -1863,6 +1864,35 @@ async fn archive_snapshots_in_transaction(
     .await
     .change_context(SessionStoreError)
     .attach("failed to archive session snapshots")
+}
+
+/// Refuses a snapshot that carries one entry id in two slots.
+///
+/// `session_history`'s primary key is `(session_id, entry_id)`, and both
+/// write paths insert the snapshot's rows: the diff inserts every id it
+/// does not hold, and the full write replaces every row. A repeated id
+/// therefore trips the key in the diff *and* in the fallback the diff
+/// relies on, so the fallback cannot repair it — only refusing the
+/// snapshot before any SQL runs can. A duplicate is never a storage
+/// condition; it is a session whose history was built wrong, and the
+/// caller's save flow terminates that session rather than retrying.
+///
+/// # Errors
+///
+/// Returns [`SessionStoreError`] with the entry id and both ordinals
+/// attached when the snapshot repeats an id. Nothing is written in that
+/// case.
+fn validate_entry_ids(snapshot: &SessionSnapshot) -> Result<(), Report<SessionStoreError>> {
+    let mut seen: HashMap<&ChatEntryId, usize> = HashMap::with_capacity(snapshot.entries.len());
+    for (ordinal, entry) in snapshot.entries.iter().enumerate() {
+        if let Some(first) = seen.insert(&entry.id, ordinal) {
+            return Err(Report::new(SessionStoreError).attach(format!(
+                "entry {} appears at ordinals {first} and {ordinal}; a snapshot must hold each entry id once",
+                entry.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Builds the list of persistable entries (skipping transient UI hints).

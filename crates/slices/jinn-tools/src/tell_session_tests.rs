@@ -1075,3 +1075,53 @@ fn definition_advertises_an_optional_mode_with_both_values() {
         "the description must say queue is the default"
     );
 }
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_read_only_target_refuses_the_delivery_and_is_not_marked_interacted() {
+    // Given a plain target the store refused to save, so it is read-only.
+    let harness = TestHarness::new().await;
+    let enqueues = harness.spawn_recorder::<EnqueueUserMessage>().await;
+    let (state, user_id, _bot_id) = fixture();
+    let dir = jinn_testutil::tempdir();
+    let caller = ChatSessionState::new();
+    let caller_id = caller.session_id().clone();
+    state.write().session.insert(caller);
+    state
+        .write()
+        .session
+        .get_mut(&user_id)
+        .expect("target")
+        .terminate_in_place();
+    let tool_ctx = ctx(&harness, &state, caller_id, &dir.path).await;
+
+    // When a message is sent to it.
+    let result = execute(
+        call(&format!(
+            r#"{{"session_id":"{user_id}","message":"hello"}}"#
+        )),
+        tool_ctx,
+    )
+    .await;
+
+    // Then the tool reports the refusal and nothing was enqueued.
+    assert!(
+        !result.success,
+        "a read-only target must refuse: {}",
+        result.content
+    );
+    assert!(result.content.contains("read-only"), "{}", result.content);
+    assert!(
+        enqueues.is_empty(),
+        "nothing may be enqueued for a read-only target"
+    );
+    assert!(
+        !state
+            .read()
+            .session
+            .get(&user_id)
+            .expect("target")
+            .has_interacted(),
+        "a refused message must not mark the target interacted"
+    );
+}

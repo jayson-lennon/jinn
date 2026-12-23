@@ -11,6 +11,7 @@ use crate::sqlite::SqliteSessionStore;
 use jinn_core_types::ToolResultStatus;
 use jinn_core_types::{ChatEntry, ChatEntryKind, EntryTiming, SessionId};
 use jinn_session_state::ChatSessionState;
+use jinn_session_state::SessionRevision;
 use jinn_session_state::SessionStore;
 use marked_path::MarkedPathAccess as _;
 
@@ -303,6 +304,41 @@ async fn failed_complete_snapshot_write_rolls_back_every_durable_part() {
     assert_eq!(loaded.token_ledger.len(), 1);
     assert_eq!(loaded.token_ledger[0].tokens_sent, 100);
     assert_eq!(loaded.token_ledger[0].tokens_received, 50);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn save_refuses_a_snapshot_repeating_an_entry_id_and_writes_nothing() {
+    // Given a store already holding the session's one entry on disk.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let session = make_session(&session_id, "once");
+    let baseline = session.capture_snapshot();
+    store.save(&baseline).await.expect("baseline save");
+
+    // When a snapshot carrying that same entry twice is saved.
+    let duplicated = jinn_session_state::SessionSnapshot {
+        revision: SessionRevision::new(baseline.revision.get() + 1),
+        entries: vec![baseline.entries[0].clone(), baseline.entries[0].clone()],
+        ..baseline.clone()
+    };
+    let result = store.save(&duplicated).await;
+
+    // Then the save is refused, naming both ordinals, and the stored
+    // history is unchanged.
+    let error = result.expect_err("a repeated entry id must be refused");
+    let text = format!("{error:?}");
+    assert!(
+        text.contains("ordinals 0 and 1"),
+        "the refusal must name both ordinals: {text}"
+    );
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load")
+        .expect("stored session");
+    assert_eq!(loaded.entries.len(), 1);
+    assert_eq!(loaded.entries[0].id, baseline.entries[0].id);
 }
 
 #[rstest::rstest]

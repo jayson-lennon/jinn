@@ -9,7 +9,8 @@ session to a file and get its path back. The
 it first. Reach for curl when you're already in a shell script or hook.
 
 **`/send` is strictly delivery** into an existing live session — bot
-sessions are refused — and answers with an ack, not a reply.
+sessions and read-only sessions (one whose save the store refused) are
+refused — and answers with an ack, not a reply.
 **`/run` is the one external path that creates a session**: it builds a
 fresh one from the request's prompt and profile, runs the turn, answers
 with the reply, and archives the session. That session is an **automated**

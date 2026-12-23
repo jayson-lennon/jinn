@@ -19,6 +19,7 @@ use jinn_kernel::protocol::{ChatEntry, ChatEntryKind};
 use jinn_session_history_msg::PushChatEntry;
 
 use super::super::SessionPersistenceActor;
+use super::super::helpers::READ_ONLY_REFUSAL;
 use super::handoff_dispatch::HandoffBoundary;
 use jinn_context::PromptTemplateStore;
 use jinn_context::attachment_path::{PathResolveContext, PendingPath};
@@ -129,7 +130,14 @@ impl SessionPersistenceActor {
         &self,
         payload: &EnqueueUserMessage,
     ) {
-        // The hook gate comes first: a human-typed message with a
+        // The read-only refusal comes first: a session the store refused
+        // to save takes no new work, from any path, so nothing below has
+        // anything to undo.
+        if self.refuse_if_read_only(&payload.session_id).await {
+            return;
+        }
+
+        // The hook gate comes next: a human-typed message with a
         // `user_prompt_submit` hook configured is held here, before any
         // expansion, write, or mint — so abort and replace have nothing to
         // undo. The hold's proceed re-enters this method unmarked.
@@ -224,6 +232,9 @@ impl SessionPersistenceActor {
                         ))),
                     )
                 };
+                // A fired continuation pushed its own marker before it
+                // returned; the caller must not push that entry again.
+                let marker_already_pushed = continuation_entry.is_some();
                 let entry = continuation_entry.or(handoff_entry).unwrap_or(entry);
                 // Admission before the entry lands: a user message mints a
                 // fresh turn (`FreshTurn`), so the only refusal is a cancel
@@ -245,27 +256,7 @@ impl SessionPersistenceActor {
                     return;
                 };
 
-                {
-                    self.state.with_session(|view| {
-                        let session = view.session.map().get_or_create(&payload.session_id);
-                        // Title minting is keyed to genuine user entries: an
-                        // inter-session delivery (or any other kind) leaves an
-                        // untitled session untitled, so a real user message
-                        // can still mint the title later. Stamping `""` here
-                        // would flip the guard to `Some("")` and block every
-                        // future mint — the sidebar would read an empty title.
-                        // The minted line skips a leading canvas-metrics
-                        // block, so a metrics-carrying first message titles
-                        // from the user's words, not the XML tag.
-                        if session.title().is_none()
-                            && let ChatEntryKind::User { display, .. } = &entry.kind
-                        {
-                            let title = title_source_line(display).to_owned();
-                            session.set_title(title);
-                        }
-                        session.push_entry(entry.clone());
-                    });
-                }
+                self.land_user_entry(&payload.session_id, &entry, marker_already_pushed);
                 super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
 
                 self.publish(ChatEntrySubmitted {
@@ -289,6 +280,40 @@ impl SessionPersistenceActor {
             }
             EnqueueAction::Queued => {}
         }
+    }
+
+    /// Mints the session title from a genuine user entry and pushes the
+    /// entry into history.
+    ///
+    /// Title minting is keyed to genuine user entries: an inter-session
+    /// delivery (or any other kind) leaves an untitled session untitled, so
+    /// a real user message can still mint the title later. Stamping `""`
+    /// here would flip the guard to `Some("")` and block every future mint
+    /// — the sidebar would read an empty title. The minted line skips a
+    /// leading canvas-metrics block, so a metrics-carrying first message
+    /// titles from the user's words, not the XML tag.
+    ///
+    /// `already_pushed` is set for an entry a gate pushed before returning
+    /// it (a fired continuation marker): pushing it again put one id in two
+    /// history slots, which the store's primary key refuses.
+    fn land_user_entry(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        entry: &ChatEntry,
+        already_pushed: bool,
+    ) {
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            if session.title().is_none()
+                && let ChatEntryKind::User { display, .. } = &entry.kind
+            {
+                let title = title_source_line(display).to_owned();
+                session.set_title(title);
+            }
+            if !already_pushed {
+                session.push_entry(entry.clone());
+            }
+        });
     }
 
     /// Drains the canvas actor's accumulated metric events and prepends
@@ -511,6 +536,12 @@ impl SessionPersistenceActor {
     ) {
         use jinn_core_types::ChatEntry;
 
+        // A read-only session takes no resume — nothing is pushed or
+        // dispatched, and the refusal is the only entry it gains.
+        if self.refuse_if_read_only(&payload.session_id).await {
+            return;
+        }
+
         // Only dispatch from Idle. Busy sessions ignore resume (no queuing).
         let should_dispatch = {
             let state = self.state.read();
@@ -547,6 +578,7 @@ impl SessionPersistenceActor {
                 ))),
             )
         };
+        let marker_already_pushed = continuation_entry.is_some();
         let marker = continuation_entry.or(handoff_entry).unwrap_or(marker);
 
         // Admission first: a resume is a fresh turn (a turn the cancel
@@ -570,12 +602,16 @@ impl SessionPersistenceActor {
         }
 
         // Push the resume marker (or the handoff nudge that replaced it).
-        self.state.with_session(|view| {
-            view.session
-                .map()
-                .get_or_create(&payload.session_id)
-                .push_entry(marker.clone());
-        });
+        // A fired continuation already pushed its own marker, so there is
+        // nothing to push for it.
+        if !marker_already_pushed {
+            self.state.with_session(|view| {
+                view.session
+                    .map()
+                    .get_or_create(&payload.session_id)
+                    .push_entry(marker.clone());
+            });
+        }
 
         super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
 
@@ -609,6 +645,13 @@ impl SessionPersistenceActor {
         let new_depth = {
             self.state.with_session(|view| {
                 let session = view.session.map().get_or_create(&payload.session_id);
+                // A read-only session steers nothing: the fragment is
+                // dropped rather than buffered for a boundary that will
+                // never come. The refusal is the only trace.
+                if session.is_read_only() {
+                    session.push_entry(jinn_core_types::ChatEntry::error(READ_ONLY_REFUSAL));
+                    return 0;
+                }
                 session
                     .steering_buffer_mut()
                     .push_fragment(payload.text.clone());
@@ -626,6 +669,10 @@ impl SessionPersistenceActor {
     /// PushChatEntry: push entry to session history, emit ChatEntrySubmitted event,
     /// and persist the session to disk.
     pub(in crate::session_actor) async fn handle_push_chat_entry(&self, payload: &PushChatEntry) {
+        // A read-only session takes no pushed entry from any caller.
+        if self.refuse_if_read_only(&payload.session_id).await {
+            return;
+        }
         tracing::debug!(
             session_id = %payload.session_id,
             kind = %payload.entry.kind_str(),
@@ -966,6 +1013,134 @@ mod tests {
         let (actor, audit) = super::super::super::helpers::test_actor_recording().await;
         let state = actor.state.clone();
         (actor, state, audit)
+    }
+
+    /// Marks the active session terminated-in-place, the state a failed
+    /// save leaves it in, with one entry already in history.
+    async fn terminated_actor() -> (
+        super::super::super::SessionPersistenceActor,
+        jinn_kernel::common::state::State,
+        BusAudit,
+        SessionId,
+    ) {
+        let (actor, state, audit) = create_actor().await;
+        let session_id = state.read().session.active_session_id().clone();
+        {
+            let mut guard = state.write();
+            let session = guard.active_session_mut();
+            session.push_entry(ChatEntry::user("before the failure"));
+            session.terminate_in_place();
+        }
+        (actor, state, audit, session_id)
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn enqueue_user_message_on_a_read_only_session_pushes_nothing_and_dispatches_nothing() {
+        // Given a read-only session.
+        let (actor, state, audit, session_id) = terminated_actor().await;
+        let history_before = state.read().session(&session_id).history().len();
+
+        // When a user message is enqueued.
+        actor
+            .handle_enqueue_user_message(&EnqueueUserMessage {
+                session_id: session_id.clone(),
+                entry: ChatEntry::user("cannot land"),
+                human_typed: true,
+            })
+            .await;
+
+        // Then the message is not in history, one refusal entry is, and no
+        // turn was handed off.
+        let guard = state.read();
+        let history = guard.session(&session_id).history();
+        assert_eq!(history.len(), history_before + 1);
+        assert!(
+            matches!(&history.last().expect("refusal").kind, ChatEntryKind::Error(text) if text.contains("read-only")),
+            "the last entry must be the refusal: {:?}",
+            history.last().map(|e| &e.kind)
+        );
+        drop(guard);
+        assert!(
+            audit
+                .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+                .is_empty(),
+            "a read-only session must not dispatch a turn"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn enqueue_resume_on_a_read_only_session_pushes_nothing_and_dispatches_nothing() {
+        // Given a read-only session.
+        let (actor, state, audit, session_id) = terminated_actor().await;
+
+        // When a resume is enqueued.
+        actor
+            .handle_enqueue_resume_turn(&EnqueueResumeTurn {
+                session_id: session_id.clone(),
+            })
+            .await;
+
+        // Then no resume marker landed and no turn was handed off — the
+        // refusal entry is the only addition.
+        let history = state.read().session(&session_id).history().to_vec();
+        assert!(
+            history
+                .iter()
+                .all(|e| !matches!(e.kind, ChatEntryKind::System(_))),
+            "no resume marker must land on a read-only session"
+        );
+        assert!(
+            audit
+                .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+                .is_empty(),
+            "a read-only session must not dispatch a turn"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn push_chat_entry_on_a_read_only_session_pushes_no_entry() {
+        // Given a read-only session.
+        let (actor, state, _audit, session_id) = terminated_actor().await;
+        let history_before = state.read().session(&session_id).history().len();
+
+        // When an entry is pushed.
+        actor
+            .handle_push_chat_entry(&PushChatEntry {
+                session_id: session_id.clone(),
+                entry: ChatEntry::user("pushed"),
+                pin: None,
+            })
+            .await;
+
+        // Then the pushed entry is not in history — only the refusal is.
+        let history = state.read().session(&session_id).history().to_vec();
+        assert_eq!(history.len(), history_before + 1);
+        assert!(
+            history.iter().all(
+                |e| !matches!(&e.kind, ChatEntryKind::User { display, .. } if display == "pushed")
+            ),
+            "the pushed entry must not land on a read-only session"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn steering_on_a_read_only_session_buffers_nothing() {
+        // Given a read-only session.
+        let (actor, state, _audit, session_id) = terminated_actor().await;
+
+        // When a steering fragment is submitted.
+        actor.handle_submit_steering_message(&jinn_chat_input_msg::SubmitSteeringMessage {
+            session_id: session_id.clone(),
+            text: "steer this".to_owned(),
+        });
+
+        // Then the steering buffer stays empty.
+        let guard = state.read();
+        assert_eq!(guard.session(&session_id).steering_buffer().len(), 0);
     }
 
     #[rstest::rstest]

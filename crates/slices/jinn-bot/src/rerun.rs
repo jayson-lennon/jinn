@@ -108,6 +108,8 @@ pub fn rerun_blocked_reason_in(
     let session = state.session.get(bot_id)?;
     if !session.is_bot() {
         Some("not a bot")
+    } else if session.is_read_only() {
+        Some("bot session is read-only")
     } else if session.bot_is_prepping() {
         Some("bot is in prep mode")
     } else {

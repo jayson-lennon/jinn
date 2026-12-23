@@ -1,5 +1,6 @@
 use jinn_core_types::SessionId;
 use jinn_kernel::BusService;
+use jinn_kernel::common::actor_deps::BusPublish as _;
 use jinn_session_history_msg::HistoryAppended;
 
 /// Emit a `HistoryAppended` event.
@@ -13,6 +14,49 @@ pub(in crate::session_actor) async fn emit_history_appended(
         session_id: session_id.clone(),
     })
     .await;
+}
+
+/// The sentence a refused message leaves in a read-only session's transcript.
+pub(in crate::session_actor) const READ_ONLY_REFUSAL: &str =
+    "This session is read-only, so the message was not sent. Nothing further can be written to it.";
+
+impl super::SessionPersistenceActor {
+    /// Refuses new work on a read-only session before anything is pushed,
+    /// minted, or dispatched.
+    ///
+    /// The keyboard already refuses through its validator; this is the same
+    /// refusal for every path that reaches the actor without a keyboard —
+    /// `/send`, `tell_session`, a bot's trigger, a queued drain. Without it
+    /// a session the store refused to save kept turning, and every turn it
+    /// ran was lost. The refusal is recorded as one in-memory `Error` entry
+    /// so the transcript shows why the message vanished; the session is
+    /// already unpersistable, so the entry is never written.
+    ///
+    /// A session not yet in the live map is not read-only — it is about to
+    /// be created — and returns `false`.
+    pub(in crate::session_actor) async fn refuse_if_read_only(
+        &self,
+        session_id: &SessionId,
+    ) -> bool {
+        let refused = {
+            let mut state = self.state.write();
+            match state.session.get_mut(session_id) {
+                Some(session) if session.is_read_only() => {
+                    session.push_entry(jinn_core_types::ChatEntry::error(READ_ONLY_REFUSAL));
+                    true
+                }
+                _ => false,
+            }
+        };
+        if refused {
+            tracing::warn!(
+                session_id = %session_id,
+                "message refused: the session is read-only"
+            );
+            emit_history_appended(self.bus(), session_id).await;
+        }
+        refused
+    }
 }
 
 #[cfg(test)]

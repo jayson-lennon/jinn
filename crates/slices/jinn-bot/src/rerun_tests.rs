@@ -307,6 +307,32 @@ fn rerun_on_a_composing_bot_is_refused() {
 
 #[rstest::rstest]
 #[test]
+fn rerun_on_a_read_only_bot_is_refused() {
+    // Given a bot the store refused to save.
+    let (state, id) = {
+        let (state, id) = state_with_bot(BotBehavior::Reset);
+        state
+            .write()
+            .session
+            .get_mut(&id)
+            .expect("bot")
+            .terminate_in_place();
+        (state, id)
+    };
+
+    // When the bot is re-run.
+    let outcome = rerun(&state, &id);
+
+    // Then nothing dispatches, and the reason names the read-only state.
+    assert!(outcome.is_none());
+    assert_eq!(
+        rerun_blocked_reason(&state, &id),
+        Some("bot session is read-only")
+    );
+}
+
+#[rstest::rstest]
+#[test]
 fn rerun_on_a_non_bot_session_is_refused() {
     // Given a plain user session.
     let state = State::new(AppState::default());

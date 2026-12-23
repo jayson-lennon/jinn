@@ -1749,3 +1749,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) An idle poll wakes no more than ten times a second and sends nothing when it finds no ring. BECAUSE: a suspend waits on the poll, and a quarter second was a visible delay.
 - (ui) `EventThreadGuard::stop` is noticed at the poll's next timeout, bounded by the idle poll cap. BECAUSE: a blocking poll has no bell to hear.
 - (lua) No host function converts bytes lossily; a non-text byte crosses unchanged or raises. BECAUSE: Lua strings are 8-bit clean, and silent U+FFFD substitution corrupted every binary a script touched.
+- (session) A continuation gate fire from an idle session pushes its marker once, inside `continuation_marker_if_gated`. BECAUSE: the idle callers receive an already-pushed entry, and re-pushing it duplicated the id the store refuses.
+- (storage) A snapshot with a duplicate entry id is rejected before any SQL runs. BECAUSE: the full-snapshot fallback cannot repair invalid data, only a wrong diff.
+- (session) Every save failure class terminates the session in place, whatever the store's error. BECAUSE: a live session that cannot persist loses every entry it adds.
+- (session) Every user-originated entry point refuses a read-only session before pushing or minting a turn. BECAUSE: the TUI validator was the only guard, so `/send`, bots, and the web UI kept a dead session dispatching.
+- (session) A loaded session starts with every entry counted as saved. BECAUSE: the floor was never set on load, so a termination reported the whole history as lost.
+- (session) A decision session is writable until its first `decide` call lands. BECAUSE: read-only is derived from that entry, not from the `Automated` origin.
