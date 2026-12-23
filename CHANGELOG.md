@@ -5,6 +5,11 @@
 - `providers.toml` no longer breaks when a `[[providers.<name>.model_info]]` block is added.
   - Saving the file used to write an empty `model_info = []` line under every provider (plus `aliases = []` and `endpoint_defaults = []` at the top). A `[[...model_info]]` block then redefined the same key, and jinn refused to load the whole file with a "duplicate key" error.
   - Empty lists are no longer written, and the next save removes any `= []` lines an earlier save left behind.
+- (lua) `jinn.proc.run` returns a child's `stdout`/`stderr` as raw bytes, and takes an optional `stdin` of raw bytes, so a child that emits or reads an image or any other binary needs no workaround.
+  - Previously a child's output went through a lossy UTF-8 conversion and every byte that was not valid UTF-8 became U+FFFD. This completes the change begun in v1.49.0: no host function replaces a byte.
+  - Where a value must be text — a string in `jinn.json.encode` or `jinn.toml.encode`, a document handed to `jinn.toml.decode`, a request header, a `jinn.tool` spec string — a byte that is not UTF-8 now raises, naming the key, instead of being silently replaced.
+  - `jinn.http.request` no longer drops the whole header table when one header is not UTF-8; it raises instead.
+  - `jinn lua --eval` writes a returned string's bytes to stdout unchanged.
 
 ## 2026-12-21 v1.49.1
 
