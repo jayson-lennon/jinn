@@ -1,8 +1,9 @@
 # Models & Providers
 
-jinn talks to Anthropic, Google, and any OpenAI-compatible API (including
-OpenRouter). Providers and models are declared in `providers.toml`; the
-active model is chosen per session at runtime.
+jinn talks to OpenRouter and to any OpenAI-compatible API. A provider that
+is only an address is an `openai-compat` block in `providers.toml` with its
+`base_url`; adding one is one more block, nothing more. The active model is
+chosen per session at runtime.
 
 ## Switch the session's model
 
@@ -149,7 +150,40 @@ OpenRouter**; alloys and every other backend keep their usual auto-routing.
 
 Lives at `~/.config/jinn/providers.toml` (API keys, base URLs, model
 catalogs). Providers are map-keyed tables: list them in any order;
-duplicate names are rejected. Example shape:
+duplicate names are rejected. Two backends exist:
+
+- `backend = "openrouter"` — OpenRouter. Knows its own address, sends
+  jinn's attribution headers, and carries endpoint routing, decision
+  models, and web search.
+- `backend = "openai-compat"` — any OpenAI-compatible API. The adapter has
+  no address of its own, so the block **must** name `base_url`.
+
+A block whose `backend` is anything else is skipped with a warning naming
+it, and the rest of the file loads; a session still on one of its models
+errors on send until you pick a model.
+
+### Add a provider
+
+One block, with the provider's address. The table name is the first part
+of every model id (`acme/model-v2`):
+
+```toml
+[providers.acme]
+backend = "openai-compat"
+base_url = "https://api.acme.example/v1"
+api_key_env = "ACME_API_KEY"
+models = ["model-v2", "model-v2-mini"]
+```
+
+For a local server, drop `api_key_env` and set `requires_key = false` —
+Ollama at `http://localhost:11434/v1` and LM Studio at
+`http://localhost:1234/v1` ship as blocks in the default file. Vendor
+request fields belong in an `[providers.<name>.extra_body]` table (ZAI's
+`enable_thinking` ships that way), never in jinn's code. A provider whose
+reasoning-effort vocabulary differs takes your own `reasoning` or
+`reasoning_effort` key there, which jinn never overwrites.
+
+Example shape:
 
 ```toml
 [providers.openrouter]

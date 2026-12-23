@@ -10,21 +10,39 @@
 # to hand-edit it.
 #
 # API keys are never stored here — reference env var names instead.
-# For providers that don't require a key (Ollama, LMStudio), set requires_key = false.
-# Each provider is a map-keyed table: [providers.<name>]. The table name IS the
-# provider name — association of nested tables (extra_body, model_info) is part
-# of the key path, so [providers.zai.extra_body] unambiguously belongs to zai.
-# Need different settings for the same backend? Add another table with a unique name.
-
-# Optional per-provider fields (shown on openrouter; valid on any block):
-#   base_url      - override the API endpoint (required for LMStudio-class
-#                   local servers; the ollama/lmstudio blocks below set it).
+#
+# Every provider is a map-keyed table: [providers.<name>]. The table name IS the
+# provider name, and it is the first part of every model id (`zai/glm-5.1`).
+#
+# Two backends exist:
+#
+#   backend = "openrouter"
+#       OpenRouter. Knows its own address, sends jinn's attribution headers,
+#       and carries endpoint routing, decision models, and web search.
+#
+#   backend = "openai-compat"
+#       Any OpenAI-compatible API (ZAI, Ollama, LM Studio, llama.cpp, ...).
+#       The adapter has no address of its own, so the block MUST name one:
+#
+#           [providers.whatever]
+#           backend = "openai-compat"
+#           base_url = "https://the-provider.example/v1"
+#           api_key_env = "WHATEVER_API_KEY"     # omit for a local server
+#           requires_key = false                 # for a local server
+#           models = ["model-id"]
+#
+#       Adding a provider is one more block. There is nothing to add to jinn.
+#       For providers that don't require a key (Ollama, LM Studio), set
+#       requires_key = false.
+#
+# Optional per-provider fields (valid on any block):
+#   base_url       - required for openai-compat; overrides OpenRouter's default.
 #   context_length - manual context-window override in tokens for ALL models
-#                   under this block; takes precedence over API-discovered
-#                   values.
+#                    under this block; takes precedence over API-discovered values.
+#
 # The provider/model that opens on launch (as shown in the picker).
 # (uncomment below to activate)
-# default_provider = "openrouter/openai/gpt-oss-120b"
+# default_provider = "zai/glm-5.1"
 
 # Aliases are short picker names for a specific provider/model.
 # (uncomment below to activate)
@@ -53,21 +71,29 @@ models = ["openai/gpt-oss-120b", "anthropic/claude-sonnet-4-20250514", "google/g
 # base_url = "https://openrouter.ai/api/v1"
 # context_length = 200000
 
-[providers.openai]
-backend = "openai"
-api_key_env = "OPENAI_API_KEY"
-models = ["gpt-4o", "gpt-4o-mini"]
+[providers.zai]
+backend = "openai-compat"
+base_url = "https://api.z.ai/api/coding/paas/v4"
+api_key_env = "ZAI_API_KEY"
+models = ["glm-4.5-air", "glm-4.7", "glm-4.7-flash", "glm-5", "glm-5-turbo", "glm-5.1"]
 
-[providers.anthropic]
-backend = "anthropic"
-api_key_env = "ANTHROPIC_API_KEY"
-models = ["claude-sonnet-4-20250514", "claude-haiku-4-20250514"]
+# ZAI's thinking and tool-streaming switches. Vendor-specific request
+# fields belong here, in the block, never in jinn's code.
+[providers.zai.extra_body]
+enable_thinking = true
+tool_stream = true
 
 [providers.ollama]
-backend = "ollama"
+backend = "openai-compat"
+base_url = "http://localhost:11434/v1"
 requires_key = false
-base_url = "http://localhost:11434"
 models = ["llama3", "codellama"]
+
+[providers.lmstudio]
+backend = "openai-compat"
+base_url = "http://localhost:1234/v1"
+requires_key = false
+models = ["local-model"]
 
 # (uncomment below to activate)
 # Per-model metadata overrides ([[providers.<name>.model_info]]).
@@ -83,69 +109,3 @@ models = ["llama3", "codellama"]
 #
 # [providers.ollama.model_info.extra_body]
 # num_ctx = 8192
-
-[providers.lmstudio]
-backend = "lmstudio"
-base_url = "http://localhost:1234/v1"
-requires_key = false
-models = ["local-model"]
-
-[providers.deepseek]
-backend = "deepseek"
-api_key_env = "DEEPSEEK_API_KEY"
-models = ["deepseek-chat", "deepseek-reasoner"]
-
-[providers.xai]
-backend = "xai"
-api_key_env = "XAI_API_KEY"
-models = ["grok-3", "grok-3-mini"]
-
-[providers.google]
-backend = "google"
-api_key_env = "GOOGLE_API_KEY"
-models = ["gemini-2.5-flash", "gemini-2.5-pro"]
-
-[providers.groq]
-backend = "groq"
-api_key_env = "GROQ_API_KEY"
-models = ["llama-3.3-70b-versatile", "mixtral-8x7b-32768"]
-
-[providers.cohere]
-backend = "cohere"
-api_key_env = "COHERE_API_KEY"
-models = ["command-r-plus", "command-r"]
-
-[providers.mistral]
-backend = "mistral"
-api_key_env = "MISTRAL_API_KEY"
-models = ["mistral-large-latest", "mistral-small-latest"]
-
-[providers.huggingface]
-backend = "huggingface"
-api_key_env = "HF_API_KEY"
-models = ["meta-llama/Llama-3.3-70B-Instruct"]
-
-[providers.phind]
-backend = "phind"
-api_key_env = "PHIND_API_KEY"
-models = ["Phind-70B"]
-
-[providers.elevenlabs]
-backend = "elevenlabs"
-api_key_env = "ELEVENLABS_API_KEY"
-models = ["eleven-labs-model"]
-
-[providers.sample]
-backend = "sample"
-requires_key = false
-models = ["sample"]
-
-[providers.zai]
-backend = "zai"
-api_key_env = "ZAI_API_KEY"
-models = ["glm-4.5-air", "glm-4.7", "glm-4.7-flash", "glm-5", "glm-5-turbo", "glm-5.1"]
-
-[providers.zai.extra_body]
-enable_thinking = true
-tool_stream = true
-

@@ -35,6 +35,12 @@ pub struct ProviderRegistry {
     /// Expanded per-model entries, indexed by `ProviderId`.
     resolved_map: HashMap<ProviderId, ResolvedProvider>,
     resolved_list: Vec<ResolvedProvider>,
+    /// The provider blocks this registry loaded. A block whose `backend`
+    /// does not parse, or that fails validation, is absent: it was skipped
+    /// with a warning so the rest of the file still loads. `merge_cache`
+    /// consults this set, so a cache entry for a skipped block never
+    /// becomes a provider.
+    loaded: HashSet<String>,
     /// Test-only injected factory returned by [`create_factory`](Self::create_factory)
     /// before any provider resolution, so the real per-request path exercises a
     /// scripted fake instead of erroring on the (empty in tests) registry.
@@ -47,12 +53,15 @@ impl ProviderRegistry {
     ///
     /// # Validation
     ///
-    /// - No empty models lists.
-    /// - No duplicate expanded IDs (`{name}/{model}`).
-    /// - All backend strings parse via `Backend::from_str` (or are `"sample"`).
+    /// - No empty models lists among loaded blocks.
+    /// - No duplicate expanded IDs (`{name}/{model}`) among loaded blocks.
+    /// - A block whose backend string does not parse (and is not `"sample"`)
+    ///   is **skipped** with a warning; the rest of the file loads.
+    /// - An `openai-compat` block names a `base_url`; the adapter has none.
+    ///   A block without one is a validation error naming the block.
     /// - `model_info` ids are unique within their provider. An id that is not in the
     ///   provider's `models` list is allowed and has no effect.
-    /// - All alias targets refer to existing expanded IDs.
+    /// - All alias targets refer to expanded IDs of loaded blocks.
     ///
     /// Provider-name duplicates are structurally impossible: providers are a
     /// map keyed by name, and TOML rejects duplicate table keys at parse time.
@@ -61,36 +70,27 @@ impl ProviderRegistry {
     ///
     /// Returns [`ConfigError::Validation`] if any check fails.
     pub fn from_config(config: ProvidersConfig) -> Result<Self, Report<ConfigError>> {
-        // Check no empty models lists.
-        for (name, entry) in &config.providers {
-            if entry.models.is_empty() {
-                return Err(Report::new(ConfigError::Validation))
-                    .attach(format!("provider '{name}' has an empty models list"));
-            }
-        }
-
         // Check model_info ids are unique per provider.
         validate_model_info(&config)?;
 
-        // Check backend strings parse.
-        for (name, entry) in &config.providers {
-            if entry.backend != "sample" {
-                let _: Backend = entry
-                    .backend
-                    .parse()
-                    .change_context(ConfigError::Validation)
-                    .attach(format!(
-                        "invalid backend '{}' for provider '{}'",
-                        entry.backend, name
-                    ))?;
-            }
-        }
+        // Decide which blocks load; an unknown backend skips its block.
+        let loaded: HashSet<String> = config
+            .providers
+            .iter()
+            .filter(|(name, entry)| block_loads(name, entry))
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        validate_loaded_blocks(&config, &loaded)?;
 
         // Expand into per-model entries and check for duplicate IDs.
         let mut resolved_map: HashMap<ProviderId, ResolvedProvider> = HashMap::new();
         let mut resolved_list: Vec<ResolvedProvider> = Vec::new();
 
         for (name, entry) in &config.providers {
+            if !loaded.contains(name) {
+                continue;
+            }
             for model in &entry.models {
                 let id = ProviderId::new(format!("{name}/{model}"));
                 if resolved_map.contains_key(&id) {
@@ -118,6 +118,7 @@ impl ProviderRegistry {
             config,
             resolved_map,
             resolved_list,
+            loaded,
             factory_override: None,
         })
     }
@@ -185,9 +186,14 @@ impl ProviderRegistry {
     ///
     /// For each cached model that isn't already in the registry (static entries win
     /// on collision), creates a `ResolvedProvider` with `is_remote: true` by looking
-    /// up the provider block's backend, API key settings, etc.
+    /// up the provider block's backend, API key settings, etc. A cached model for
+    /// a block the registry skipped is ignored, so a stale block cannot come
+    /// back through the cache.
     pub fn merge_cache(&mut self, cache: &super::ModelCache) {
         for (provider_name, models) in &cache.entries {
+            if !self.loaded.contains(provider_name) {
+                continue;
+            }
             let Some(entry) = self.config.providers.get(provider_name) else {
                 continue;
             };
@@ -238,6 +244,13 @@ impl ProviderRegistry {
     #[must_use]
     pub fn aliases(&self) -> &[AliasEntry] {
         &self.config.aliases
+    }
+
+    /// Whether the named provider block loaded. `false` for a block the
+    /// registry skipped (unknown backend) or for a name not in the file.
+    #[must_use]
+    pub fn is_loaded(&self, name: &str) -> bool {
+        self.loaded.contains(name)
     }
 
     /// Looks up a resolved provider by ID.
@@ -415,6 +428,47 @@ fn merge_endpoint_override(
         serde_json::json!({ "order": [tag], "allow_fallbacks": false }),
     );
     Some(serde_json::Value::Object(map))
+}
+
+/// Whether one provider block loads; logs the reason when it does not.
+fn block_loads(name: &str, entry: &ProviderEntry) -> bool {
+    if entry.backend != "sample" && entry.backend.parse::<Backend>().is_err() {
+        tracing::warn!(
+            provider = name,
+            backend = %entry.backend,
+            "skipping provider block: unknown backend (edit providers.toml)"
+        );
+        return false;
+    }
+    true
+}
+
+/// Checks each loaded block on its own: a non-empty models list, and a
+/// `base_url` for the generic adapter, which has no address of its own.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::Validation`] naming the first block that fails.
+fn validate_loaded_blocks(
+    config: &ProvidersConfig,
+    loaded: &HashSet<String>,
+) -> Result<(), Report<ConfigError>> {
+    for (name, entry) in config
+        .providers
+        .iter()
+        .filter(|(name, _)| loaded.contains(*name))
+    {
+        if entry.models.is_empty() {
+            return Err(Report::new(ConfigError::Validation))
+                .attach(format!("provider '{name}' has an empty models list"));
+        }
+        if entry.backend == "openai-compat" && entry.base_url.as_deref().is_none_or(str::is_empty) {
+            return Err(Report::new(ConfigError::Validation)).attach(format!(
+                "provider '{name}' uses backend 'openai-compat' and needs base_url"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks a single resolved provider's availability against resolved keys.

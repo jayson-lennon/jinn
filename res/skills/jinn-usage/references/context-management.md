@@ -257,7 +257,6 @@ On `freehand`, jinn:
   profile's `PATH`.
 
 Everything else about the session is untouched: skills, MCP servers, stream
-rules, and the tool filter stay exactly as you set them. Self-editing
-covers the OpenAI-compatible backends; on Anthropic or Google the flag is
-saved but no transcript is written.
+rules, and the tool filter stay exactly as you set them. Every backend
+speaks the OpenAI-compatible wire, so self-editing covers them all.
 

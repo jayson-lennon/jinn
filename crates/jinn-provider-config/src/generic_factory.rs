@@ -1,15 +1,17 @@
 //! Generic LLM service factory - works for any [`Backend`].
 //!
 //! [`GenericLlmServiceFactory`] stores a provider configuration and a resolved
-//! API key. It delegates to the appropriate provider factory from
-//! `jinn_provider` based on the backend type. The API key is provided
-//! at construction time (resolved from env vars at startup), not read from
-//! the environment.
+//! API key, and builds an [`OpenAiCompatibleFactory`] from them. Both backends
+//! speak the OpenAI-compatible wire; the backend decides only which
+//! [`ProviderConfig`] supplies the address and headers. The API key is
+//! provided at construction time (resolved from env vars at startup), not
+//! read from the environment.
 
 use error_stack::Report;
 
 use jinn_provider::{
-    Backend, LlmService, LlmServiceError, LlmServiceFactory, ProviderConfig, ReasoningEffort,
+    Backend, LlmService, LlmServiceError, LlmServiceFactory, OpenAiCompatibleFactory,
+    ProviderConfig, ReasoningEffort,
 };
 
 /// Generic factory that builds an LLM service from a provider config.
@@ -25,7 +27,8 @@ pub struct GenericLlmServiceFactory {
     backend: Backend,
     /// Model identifier.
     model: String,
-    /// Optional base URL override (for local providers).
+    /// Base URL; required for the generic OpenAI-compatible backend, an
+    /// override for OpenRouter.
     base_url: Option<String>,
     /// Resolved API key. `None` means no key was provided.
     /// Will cause build failure for backends that require a key.
@@ -33,7 +36,6 @@ pub struct GenericLlmServiceFactory {
     /// Extra JSON body parameters for vendor-specific options.
     extra_body: Option<serde_json::Value>,
     /// Resolved reasoning effort (session-override merged).
-    /// Ignored by Anthropic/Google; forwarded in the OpenAI-compat arm.
     reasoning: Option<ReasoningEffort>,
 }
 
@@ -65,38 +67,16 @@ impl LlmServiceFactory for GenericLlmServiceFactory {
     fn create(&self) -> Result<Box<dyn LlmService>, Report<LlmServiceError>> {
         let api_key = self.api_key.clone().unwrap_or_default();
 
-        match self.backend {
-            Backend::Anthropic => {
-                let factory = jinn_provider::AnthropicFactory::new(
-                    self.model.clone(),
-                    api_key,
-                    self.name.clone(),
-                );
-                factory.create()
-            }
-            Backend::Google => {
-                let factory = jinn_provider::GoogleFactory::new(
-                    self.model.clone(),
-                    api_key,
-                    self.name.clone(),
-                );
-                factory.create()
-            }
-            // All other backends are OpenAI-compatible.
-            _ => {
-                let config = ProviderConfig::from(&self.backend);
-                let factory = jinn_provider::OpenAiCompatibleFactory::new(
-                    config,
-                    self.model.clone(),
-                    self.base_url.clone(),
-                    api_key,
-                    self.extra_body.clone(),
-                    self.reasoning,
-                    self.name.clone(),
-                );
-                factory.create()
-            }
-        }
+        let factory = OpenAiCompatibleFactory::new(
+            ProviderConfig::from(&self.backend),
+            self.model.clone(),
+            self.base_url.clone(),
+            api_key,
+            self.extra_body.clone(),
+            self.reasoning,
+            self.name.clone(),
+        );
+        factory.create()
     }
 
     fn name(&self) -> &str {
@@ -116,13 +96,15 @@ mod tests {
     use super::*;
 
     #[rstest::rstest]
-    fn create_returns_error_when_no_key_for_keyed_backend() {
+    #[case(Backend::OpenRouter)]
+    #[case(Backend::OpenAiCompat)]
+    fn create_returns_error_when_no_key_for_keyed_backend(#[case] backend: Backend) {
         // Given a factory with no API key targeting a key-required backend.
         let factory = GenericLlmServiceFactory::new(
-            "openai".to_owned(),
-            Backend::OpenAI,
-            "gpt-4".to_owned(),
-            None,
+            "keyed".to_owned(),
+            backend,
+            "m".to_owned(),
+            Some("http://localhost:1/v1".to_owned()),
             None,
             None,
             None,
@@ -131,58 +113,27 @@ mod tests {
         // When creating the service.
         let result = factory.create();
 
-        // Then it returns an error (key-required backend fails without a key).
+        // Then it returns an error (a key-required backend fails without a key).
         assert!(result.is_err());
     }
 
     #[rstest::rstest]
-    fn create_routes_anthropic_to_anthropic_factory() {
-        // If the Anthropic arm were deleted, it would fall through to the OpenAI-compatible
-        // path, which would produce a different error (wrong endpoint).
-        // Given a factory for an Anthropic backend with an API key.
+    #[case(Backend::OpenRouter)]
+    #[case(Backend::OpenAiCompat)]
+    fn create_builds_a_service_for_either_backend_with_a_key(#[case] backend: Backend) {
+        // Given a factory with an API key and an address for either backend.
         let factory = GenericLlmServiceFactory::new(
-            "test-anthropic".to_owned(),
-            Backend::Anthropic,
-            "claude-sonnet-4-20250514".to_owned(),
-            None,
-            Some("sk-ant-test".to_owned()),
+            "keyed".to_owned(),
+            backend,
+            "m".to_owned(),
+            Some("http://localhost:1/v1".to_owned()),
+            Some("k".to_owned()),
             None,
             None,
         );
 
-        // When creating the service with an Anthropic backend and an API key.
-        let result = factory.create();
-
-        // Then it should succeed (or fail with an Anthropic-specific error, not OpenAI).
-        // With a test key, it will fail on the actual HTTP call, but the point is
-        // that the Anthropic code path is taken (not OpenAI-compatible).
-        // We verify by checking that the factory name is set correctly.
-        // Then the factory keeps its configured name.
-        assert_eq!(factory.name(), "test-anthropic");
-        // The create() call exercises the match arm - even if it fails,
-        // the test verifies that the factory routes correctly.
-        let _ = result;
-    }
-
-    #[rstest::rstest]
-    fn create_routes_google_to_google_factory() {
-        // If the Google arm were deleted, it would fall through to the OpenAI-compatible path.
-        // Given a factory for a Google backend with an API key.
-        let factory = GenericLlmServiceFactory::new(
-            "test-google".to_owned(),
-            Backend::Google,
-            "gemini-2.0-flash".to_owned(),
-            None,
-            Some("test-google-key".to_owned()),
-            None,
-            None,
-        );
-
-        // When creating the service with a Google backend and an API key.
-        let result = factory.create();
-
-        // Then the Google route is taken, evidenced by the factory name.
-        assert_eq!(factory.name(), "test-google");
-        let _ = result;
+        // When creating the service.
+        // Then it succeeds: no request is made until the stream opens.
+        assert!(factory.create().is_ok());
     }
 }

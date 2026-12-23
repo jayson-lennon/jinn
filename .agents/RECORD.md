@@ -111,7 +111,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) A self-editing session's prompt carries only the self-edit contract and user-enabled skills. BECAUSE: harness-injected context is the cage the paper removes, and identity is the persona's job.
 - (freehand) A self-editing session keeps the skill tool's guidance and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
 - (freehand) Switching to a template without self-edit reverts a pending edit and removes the transcript file. BECAUSE: a pending edit has no acceptance path once the contract is gone.
-- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the Anthropic adapter is slated for removal, so no second format is built.
+- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: every remaining backend speaks it.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
 - (context) Context assembly renders the system prompt from a template over optional string slots. BECAUSE: toggles are absent slots, not code branches, so one template serves every configuration.
 - (context) The assembly template context is exactly nine optional string slots. BECAUSE: a template can only arrange sections when there is no state to compute over.
@@ -244,7 +244,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (paths) State/logs live at `~/.local/state/jinn` as `jinn.log`, else data dir without state dir.
 - (persona) Personas are markdown templates with TOML frontmatter.
 - (persona) The persona picker <leader>se switches the active session persona.
-- (providers) The provider crate supports three backends: Anthropic, Google, and OpenAI-compatible.
+- (providers) The provider crate supports two backends: OpenRouter and OpenAI-compatible. BECAUSE: a provider is a `providers.toml` block, and only OpenRouter has behaviour beyond the wire.
 - (providers) Model output is text-only: the `StreamEvent` pipeline and assistant chat entries carry no image variant.
 - (providers) `--dump-requests <dir>` writes one JSON file per main dispatch and compaction provider generation send, capturing full assembled request payload verbatim.
 - (providers) `--dump-requests <dir>` CLI flag is off by default.
@@ -1749,3 +1749,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) An idle poll wakes no more than ten times a second and sends nothing when it finds no ring. BECAUSE: a suspend waits on the poll, and a quarter second was a visible delay.
 - (ui) `EventThreadGuard::stop` is noticed at the poll's next timeout, bounded by the idle poll cap. BECAUSE: a blocking poll has no bell to hear.
 - (lua) No host function converts bytes lossily; a non-text byte crosses unchanged or raises. BECAUSE: Lua strings are 8-bit clean, and silent U+FFFD substitution corrupted every binary a script touched.
+- (providers) `ProviderRegistry::from_config` skips a block whose backend does not parse and warns, loading the rest. BECAUSE: a stale block must not take every working provider down with it.
+- (providers) An `openai-compat` block needs `base_url`; the adapter has no default URL. BECAUSE: the adapter is generic, so the file carries every provider's address.
+- (providers) Reasoning effort emits nested for OpenRouter and flat for OpenAI-compatible, never clobbering a user `extra_body` key. BECAUSE: `extra_body` is the escape hatch for any provider's vocabulary.

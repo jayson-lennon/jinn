@@ -3,7 +3,7 @@
 //! Defines [`ProvidersConfig`] as the root of `providers.toml`,
 //! along with loading, saving, and auto-creation logic. The config file
 //! lives at `~/.config/jinn/providers.toml` and is auto-created on
-//! first run with commented-out examples for every known backend.
+//! first run with OpenRouter, ZAI, Ollama, and LM Studio blocks.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -79,14 +79,13 @@ pub struct EndpointDefault {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderEntry {
     /// Backend type string, parsed via `Backend::from_str`.
-    /// E.g. `"openrouter"`, `"ollama"`, `"openai"`.
+    /// `"openrouter"`, or `"openai-compat"` for any OpenAI-compatible API.
     pub backend: String,
     /// Model identifiers available under this provider.
     /// E.g. `["openai/gpt-oss-120b", "anthropic/claude-sonnet-4-20250514"]`.
     pub models: Vec<String>,
-    /// Optional base URL override. Required for OpenAI-compatible local
-    /// providers like `LMStudio`. Omitted for cloud providers with
-    /// well-known endpoints.
+    /// The provider's address. Required for `openai-compat`, whose adapter
+    /// has none of its own; an override for OpenRouter, which does.
     #[serde(default)]
     pub base_url: Option<String>,
     /// Environment variable name holding the API key.
@@ -95,7 +94,7 @@ pub struct ProviderEntry {
     #[serde(default)]
     pub api_key_env: Option<String>,
     /// Whether this provider type requires an API key.
-    /// Defaults to `true`. Set to `false` for local providers (Ollama).
+    /// Defaults to `true`. Set to `false` for a local server such as Ollama.
     #[serde(default = "default_true")]
     pub requires_key: bool,
     /// Extra JSON body parameters passed to the LLM builder.
@@ -1021,7 +1020,7 @@ tool_stream = true"#;
         // No requires_key field - should default to true.
         std::fs::write(
             &path,
-            "[providers.openai]\nbackend = \"openai\"\nmodels = [\"gpt-4\"]\napi_key_env = \"OPENAI_API_KEY\"\n",
+            "[providers.openrouter]\nbackend = \"openrouter\"\nmodels = [\"gpt-4\"]\napi_key_env = \"OPENROUTER_API_KEY\"\n",
         )
         .expect("write");
 
@@ -1030,7 +1029,7 @@ tool_stream = true"#;
 
         // Then requires_key defaults to true.
         assert!(
-            config.providers["openai"].requires_key,
+            config.providers["openrouter"].requires_key,
             "requires_key should default to true"
         );
     }

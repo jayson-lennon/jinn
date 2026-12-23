@@ -287,7 +287,7 @@ mod tests {
             providers: BTreeMap::from([(
                 "test".to_owned(),
                 ProviderEntry {
-                    backend: "ollama".to_owned(),
+                    backend: "openai-compat".to_owned(),
                     models: vec!["llama3".to_owned()],
                     base_url: None,
                     api_key_env: None,
@@ -363,7 +363,7 @@ mod tests {
             providers: BTreeMap::from([(
                 "test-persist".to_owned(),
                 ProviderEntry {
-                    backend: "ollama".to_owned(),
+                    backend: "openai-compat".to_owned(),
                     models: vec!["llama3".to_owned()],
                     base_url: None,
                     api_key_env: None,

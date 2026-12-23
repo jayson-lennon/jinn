@@ -77,18 +77,22 @@ mod tests {
     /// `ollama/llama3`, `openrouter/gpt-4`, and `fast` → `ollama/llama3`.
     fn resolver_with_alias() -> RegistryModelNameResolver {
         let entry = |backend: &str, models: &[&str], requires_key: bool| ProviderEntry {
+            base_url: None,
             model_info: Vec::new(),
             backend: backend.to_owned(),
             models: models.iter().map(|m| (*m).to_owned()).collect(),
-            base_url: None,
             api_key_env: None,
             requires_key,
             extra_body: None,
             context_length: None,
         };
+        let ollama = ProviderEntry {
+            base_url: Some("http://localhost:11434/v1".to_owned()),
+            ..entry("openai-compat", &["llama3"], false)
+        };
         let config = ProvidersConfig {
             providers: BTreeMap::from([
-                ("ollama".to_owned(), entry("ollama", &["llama3"], false)),
+                ("ollama".to_owned(), ollama),
                 (
                     "openrouter".to_owned(),
                     entry("openrouter", &["gpt-4"], true),
@@ -154,9 +158,9 @@ mod tests {
         // expanded id of the same name.
         let entry = ProviderEntry {
             model_info: Vec::new(),
-            backend: "ollama".to_owned(),
+            backend: "openai-compat".to_owned(),
             models: vec!["fast".to_owned()],
-            base_url: None,
+            base_url: Some("http://localhost:11434/v1".to_owned()),
             api_key_env: None,
             requires_key: false,
             extra_body: None,

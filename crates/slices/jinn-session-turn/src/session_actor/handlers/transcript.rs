@@ -354,7 +354,7 @@ mod tests {
                     model_info: Vec::new(),
                     backend: backend.to_owned(),
                     models: vec![model.to_owned()],
-                    base_url: None,
+                    base_url: Some("http://localhost:11434/v1".to_owned()),
                     api_key_env: None,
                     requires_key: false,
                     extra_body: None,
@@ -609,7 +609,7 @@ mod tests {
     #[tokio::test]
     async fn edited_transcript_replaces_the_exported_span() {
         // Given a Freehand session whose exported tool result reads "ok".
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         let edited = r#"[{"role":"user","content":"run it"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"shortened"}]"#;
         std::fs::write(&path, edited).expect("the model edits the file");
@@ -632,7 +632,7 @@ mod tests {
     #[tokio::test]
     async fn unedited_transcript_leaves_history_alone() {
         // Given a Freehand session whose file still holds the last export.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, _path) = seeded(&state, &dir);
         let before = texts(state.read().session.active_session().history());
 
@@ -648,7 +648,7 @@ mod tests {
     #[tokio::test]
     async fn malformed_edit_keeps_history_appends_error_and_rewrites_file() {
         // Given a Freehand session whose file the model broke.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         let last_export = state
             .read()
@@ -757,7 +757,7 @@ mod tests {
     #[tokio::test]
     async fn api_rejection_restores_the_pre_edit_history() {
         // Given a Freehand session whose adopted edit the provider refused.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, _path, before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
         push_provider_error(
             &state,
@@ -800,7 +800,7 @@ mod tests {
     #[tokio::test]
     async fn api_rejection_rewrites_the_file_to_the_last_export() {
         // Given a Freehand session whose adopted edit the provider refused.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path, _before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
         let last_export = state
             .read()
@@ -829,7 +829,7 @@ mod tests {
     #[tokio::test]
     async fn a_finished_completion_accepts_the_adopted_edit() {
         // Given a Freehand session whose adopted edit the provider answered.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, _path, before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
         let event = completion(
             &actor,
@@ -865,7 +865,7 @@ mod tests {
     #[tokio::test]
     async fn an_account_or_transport_error_leaves_the_adopted_edit_alone(#[case] error: &str) {
         // Given a Freehand session whose adopted edit is awaiting the verdict.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path, _before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
         let edited_file = std::fs::read_to_string(&path).expect("file");
         push_provider_error(&state, error);
@@ -905,7 +905,7 @@ mod tests {
     #[tokio::test]
     async fn an_error_without_an_adopted_edit_reverts_nothing() {
         // Given a Freehand session with no edit adopted since the last export.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, _path) = seeded(&state, &dir);
         let before = texts(state.read().session.active_session().history());
         actor
@@ -938,7 +938,7 @@ mod tests {
     async fn a_retryable_error_defers_without_reverting() {
         // Given a Freehand session whose adopted edit is awaiting the verdict,
         // streaming with an in-flight generation (the shape a deferral needs).
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path, _before) = adopted_edit_awaiting_verdict(&actor, &state, &dir).await;
         let edited_file = std::fs::read_to_string(&path).expect("file");
         // Arm the in-flight guard the deferral gate reads, the way a real
@@ -1018,7 +1018,7 @@ mod tests {
     async fn an_edit_snapshots_the_pre_edit_history() {
         // Given a Freehand session whose file the model rewrote in place.
         let (actor, state, store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
 
@@ -1042,7 +1042,7 @@ mod tests {
     async fn the_snapshot_is_written_before_the_edit_is_adopted() {
         // Given a Freehand session whose file the model rewrote in place.
         let (actor, state, store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
 
@@ -1064,7 +1064,7 @@ mod tests {
     async fn an_append_adopts_without_a_snapshot() {
         // Given a Freehand session whose file the model only appended to.
         let (actor, state, store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_append()).expect("the model appends");
 
@@ -1082,7 +1082,7 @@ mod tests {
     async fn an_adopted_rewrite_announces_that_snapshots_changed() {
         // Given a Freehand session whose file the model rewrote in place.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
         audit.clear();
@@ -1104,7 +1104,7 @@ mod tests {
     async fn a_refused_rewrite_announces_no_snapshot_change() {
         // Given a Freehand session with a rewritten file and a store that cannot save.
         let (actor, state, store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
         store.set_fail_save(true);
@@ -1126,7 +1126,7 @@ mod tests {
     async fn an_adopted_append_announces_no_snapshot_change() {
         // Given a Freehand session whose file the model only appended to.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_append()).expect("the model appends");
         audit.clear();
@@ -1147,7 +1147,7 @@ mod tests {
     async fn a_failed_snapshot_save_refuses_the_edit() {
         // Given a Freehand session with a rewritten file and a store that cannot save.
         let (actor, state, store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         let before = state.read().session.active_session().history().to_vec();
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
@@ -1177,7 +1177,7 @@ mod tests {
     async fn a_refused_edit_writes_no_snapshot() {
         // Given a Freehand session with a rewritten file and a store that cannot save.
         let (actor, state, store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the model rewrites");
         store.set_fail_save(true);
@@ -1194,7 +1194,7 @@ mod tests {
     async fn abehavioral_session_adopts_nothing_and_snapshots_nothing() {
         // Given a behavioral session whose file was rewritten anyway.
         let (actor, state, store, _audit, dir) =
-            freehand_actor_with_store("gpt", "openai", false).await;
+            freehand_actor_with_store("gpt", "openai-compat", false).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, export_with_result("shortened")).expect("the file changes");
 
@@ -1211,7 +1211,7 @@ mod tests {
     #[tokio::test]
     async fn a_malformed_edit_rejection_is_in_context() {
         // Given a Freehand session whose file the model broke.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, "[{role: user").expect("the model breaks the file");
 
@@ -1236,7 +1236,7 @@ mod tests {
     #[tokio::test]
     async fn an_ordinary_error_entry_stays_out_of_context() {
         // Given a Freehand session with a plain provider error in history.
-        let (_actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (_actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         seeded(&state, &dir);
         push_provider_error(&state, "provider unreachable");
 
@@ -1252,7 +1252,7 @@ mod tests {
     #[tokio::test]
     async fn missing_transcript_appends_error_and_rewrites_file() {
         // Given a Freehand session whose file was deleted.
-        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, _audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::remove_file(&path).expect("the model deletes the file");
 
@@ -1285,8 +1285,8 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn anthropic_backend_session_is_left_alone() {
-        // Given a Freehand session on the Anthropic adapter.
+    async fn a_registered_model_on_a_skipped_backend_is_left_alone() {
+        // Given a Freehand session on a model whose backend the registry skipped.
         let (actor, state, _audit, dir) = freehand_actor("claude", "anthropic", true).await;
         let (session_id, path) = seeded(&state, &dir);
         std::fs::write(&path, "[{role: user").expect("a broken file would be rejected if read");
@@ -1322,7 +1322,7 @@ mod tests {
         // Given a self-editing session whose file the model rewrote during
         // its last tool call.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let _ = continue_once(&actor, &state, &audit, &dir).await;
         audit.clear();
 
@@ -1355,7 +1355,7 @@ mod tests {
     async fn the_change_notice_is_gone_on_the_dispatch_after_it_rode() {
         // Given a session whose edit was adopted and announced once.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let _ = continue_once(&actor, &state, &audit, &dir).await;
         let first =
             continue_after_edit(&actor, &audit, &dir, &export_with_result("shortened")).await;
@@ -1383,7 +1383,7 @@ mod tests {
         // Given a session whose file the model rewrote in place: the same
         // number of entries, one of them changed.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let _ = continue_once(&actor, &state, &audit, &dir).await;
         audit.clear();
 
@@ -1411,7 +1411,7 @@ mod tests {
     async fn a_malformed_edit_announces_the_reason_once() {
         // Given a session whose file the model wrote malformed JSON into.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let _ = continue_once(&actor, &state, &audit, &dir).await;
         audit.clear();
 
@@ -1441,7 +1441,7 @@ mod tests {
     async fn neither_the_notice_nor_the_footer_is_a_chat_entry() {
         // Given a session whose edit was adopted and announced.
         let (actor, state, _store, audit, dir) =
-            freehand_actor_with_store("gpt", "openai", true).await;
+            freehand_actor_with_store("gpt", "openai-compat", true).await;
         let _ = continue_once(&actor, &state, &audit, &dir).await;
         let _ = continue_after_edit(&actor, &audit, &dir, &export_with_result("shortened")).await;
 
@@ -1458,7 +1458,7 @@ mod tests {
     #[tokio::test]
     async fn continuation_request_ends_with_a_decorated_tool_message() {
         // Given a Freehand session on an OpenAI-compatible model.
-        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
 
         // When the continuation dispatches.
         let published = continue_once(&actor, &state, &audit, &dir).await;
@@ -1481,7 +1481,7 @@ mod tests {
         // Given a Freehand session that has already made one dispatch, and
         // whose history holds three user turns — so a user-turn count would
         // read far higher than the dispatch count.
-        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
         let session_id = state.read().session.active_session_id().clone();
         state.with_session(|view| {
             view.session
@@ -1503,7 +1503,7 @@ mod tests {
     #[tokio::test]
     async fn continuation_transcript_matches_the_published_request() {
         // Given a Freehand session.
-        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
 
         // When the continuation dispatches.
         let published = continue_once(&actor, &state, &audit, &dir).await;
@@ -1549,8 +1549,8 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn anthropic_backendfreehand_session_is_undecorated() {
-        // Given a Freehand session on a backend without a transcript.
+    async fn a_session_on_a_skipped_backend_is_undecorated() {
+        // Given a Freehand session on a model whose backend the registry skipped.
         let (actor, state, audit, dir) = freehand_actor("claude", "anthropic", true).await;
 
         // When the continuation dispatches.
@@ -1567,7 +1567,7 @@ mod tests {
     #[tokio::test]
     async fn no_footer_entry_is_ever_persisted() {
         // Given a Freehand session.
-        let (actor, state, audit, dir) = freehand_actor("gpt", "openai", true).await;
+        let (actor, state, audit, dir) = freehand_actor("gpt", "openai-compat", true).await;
 
         // When the continuation dispatches.
         let _ = continue_once(&actor, &state, &audit, &dir).await;

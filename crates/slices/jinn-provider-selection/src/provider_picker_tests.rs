@@ -1206,9 +1206,9 @@ async fn services_with_two_models() -> jinn_kernel::Services {
     };
     let mut services = jinn_kernel::Services::new_fake().await;
     let entry = || ProviderEntry {
-        backend: "ollama".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["testmodel".to_owned(), "othermodel".to_owned()],
-        base_url: None,
+        base_url: Some("http://localhost:11434/v1".to_owned()),
         api_key_env: None,
         requires_key: false,
         extra_body: None,
@@ -1304,7 +1304,7 @@ fn a_seeded_row_renders_the_seed_glyph() {
         provider_id: "testprov/testmodel".to_owned(),
         name: "testmodel".to_owned(),
         provider_name: "TestProv".to_owned(),
-        backend: "ollama".to_owned(),
+        backend: "openai-compat".to_owned(),
         model: "testmodel".to_owned(),
         search_text: "testmodel TestProv".to_owned(),
         is_alias: false,

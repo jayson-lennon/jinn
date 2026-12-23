@@ -11,10 +11,7 @@ use std::time::Duration;
 use error_stack::Report;
 use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
 use jinn_kernel::common::state::State;
-use jinn_provider::{
-    Backend, LlmServiceError, ModelInfo, OpenAiCompatibleService, ProviderConfig,
-    anthropic::AnthropicService, google::GoogleService,
-};
+use jinn_provider::{Backend, LlmServiceError, ModelInfo, OpenAiCompatibleService, ProviderConfig};
 use jinn_provider_config::ModelCache;
 use jinn_provider_selection_msg::ModelsRefreshed;
 use jinn_provider_selection_msg::RefreshModels;
@@ -115,9 +112,17 @@ const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl DiscoverActor {
     async fn refresh_models(&self) {
+        // Only the blocks the registry loaded: a block skipped for an
+        // unknown backend is already reported there, not as a refresh error.
         let entries = {
             let registry = self.deps.services.provider_registry.read();
-            registry.config().providers.clone()
+            registry
+                .config()
+                .providers
+                .iter()
+                .filter(|(name, _)| registry.is_loaded(name))
+                .map(|(name, entry)| (name.clone(), entry.clone()))
+                .collect::<HashMap<_, _>>()
         };
 
         let mut results: HashMap<String, Vec<ModelInfo>> = HashMap::new();
@@ -200,36 +205,23 @@ impl DiscoverActor {
         // PROVIDER_TIMEOUT, and never consumes another provider's
         // budget (the wrap is per-await, not around the loop).
         let api_key_str = api_key.as_deref().unwrap_or("");
-        let bounded = match backend {
-            Backend::Anthropic => {
-                let svc = AnthropicService::new(placeholder_model.clone(), api_key_str.to_owned());
-                tokio::time::timeout(PROVIDER_TIMEOUT, svc.list_models()).await
+        let svc = OpenAiCompatibleService::new(
+            ProviderConfig::from(&backend),
+            placeholder_model.clone(),
+            entry.base_url.clone(),
+            api_key_str.to_owned(),
+            entry.extra_body.clone(),
+            None,
+        );
+        let wants_decisions = backend == Backend::OpenRouter;
+        let bounded = tokio::time::timeout(PROVIDER_TIMEOUT, async move {
+            let mut models = svc.list_models().await?;
+            if wants_decisions {
+                merge_decision_models(&svc, &mut models).await?;
             }
-            Backend::Google => {
-                let svc = GoogleService::new(placeholder_model.clone(), api_key_str.to_owned());
-                tokio::time::timeout(PROVIDER_TIMEOUT, svc.list_models()).await
-            }
-            _ => {
-                let config = ProviderConfig::from(&backend);
-                let svc = OpenAiCompatibleService::new(
-                    config,
-                    placeholder_model.clone(),
-                    entry.base_url.clone(),
-                    api_key_str.to_owned(),
-                    entry.extra_body.clone(),
-                    None,
-                );
-                let wants_decisions = backend == Backend::OpenRouter;
-                tokio::time::timeout(PROVIDER_TIMEOUT, async move {
-                    let mut models = svc.list_models().await?;
-                    if wants_decisions {
-                        merge_decision_models(&svc, &mut models).await?;
-                    }
-                    Ok(models)
-                })
-                .await
-            }
-        };
+            Ok(models)
+        })
+        .await;
         let discovered: Result<Vec<ModelInfo>, Report<LlmServiceError>> = match bounded {
             Ok(discovered) => discovered,
             Err(_elapsed) => Err(Report::new(LlmServiceError::Provider).attach(format!(
