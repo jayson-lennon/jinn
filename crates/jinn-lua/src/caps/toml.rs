@@ -8,6 +8,10 @@
 //! TOML cannot represent null, and silently dropping keys (the JSON
 //! behavior) would corrupt documents. Datetimes decode as their rendered
 //! string and encode as strings, the ordinary scripting shape.
+//!
+//! A TOML document is UTF-8 text, so a Lua string that is not UTF-8 has
+//! no TOML spelling: encoding one raises, naming the key, and decoding a
+//! document that is not UTF-8 raises too. A byte is never replaced.
 
 use mlua::Lua;
 use mlua::Table;
@@ -32,7 +36,16 @@ pub fn inject(lua: &Lua, jinn: &Table) -> mlua::Result<()> {
 
     family.raw_set(
         "decode",
-        lua.create_function(|lua, text: String| {
+        lua.create_function(|lua, text: mlua::LuaString| {
+            // The input arrives as raw bytes; a document that is not
+            // UTF-8 is not TOML either, and is named as a decode failure
+            // rather than a string-conversion error.
+            let bytes = text.as_bytes();
+            let text = std::str::from_utf8(&bytes).map_err(|error| {
+                mlua::Error::runtime(format!(
+                    "cannot decode TOML: the input is not UTF-8 text: {error}"
+                ))
+            })?;
             let parsed: toml::Value = text
                 .parse()
                 .map_err(|error| mlua::Error::runtime(format!("cannot decode TOML: {error}")))?;
@@ -50,7 +63,7 @@ fn to_toml(value: &Value) -> mlua::Result<toml::Value> {
         Value::Boolean(b) => toml::Value::Boolean(*b),
         Value::Integer(i) => toml::Value::Integer(*i),
         Value::Number(n) => toml::Value::Float(*n),
-        Value::String(s) => toml::Value::String(s.to_string_lossy()),
+        Value::String(s) => toml::Value::String(toml_text(s, "the value")?),
         Value::Table(table) => table_to_toml(table)?,
         other => {
             return Err(mlua::Error::runtime(format!(
@@ -60,6 +73,30 @@ fn to_toml(value: &Value) -> mlua::Result<toml::Value> {
         }
     };
     Ok(doc)
+}
+
+/// A Lua string as TOML text, raising when it is not UTF-8.
+///
+/// TOML has no way to spell a byte that is not UTF-8, so the alternative
+/// to raising is replacing the byte and writing something the script
+/// never wrote. `where_` names the key the string sits under.
+fn toml_text(s: &mlua::LuaString, where_: &str) -> mlua::Result<String> {
+    std::str::from_utf8(&s.as_bytes())
+        .map(ToOwned::to_owned)
+        .map_err(|error| {
+            mlua::Error::runtime(format!(
+                "cannot encode TOML: {where_} is a string that is not UTF-8: {error}"
+            ))
+        })
+}
+
+/// [`to_toml`] for a value under a known key, so a string that is not
+/// UTF-8 raises naming it.
+fn to_toml_at(value: &Value, where_: &str) -> mlua::Result<toml::Value> {
+    match value {
+        Value::String(s) => Ok(toml::Value::String(toml_text(s, where_)?)),
+        other => to_toml(other),
+    }
 }
 
 /// Converts one Lua table; a nil table value is a named-key error.
@@ -75,7 +112,8 @@ fn table_to_toml(table: &Table) -> mlua::Result<toml::Value> {
                 "cannot encode TOML: the array carries a nil value",
             ));
         }
-        array_items.push(to_toml(&item)?);
+        let position = array_len + 1;
+        array_items.push(to_toml_at(&item, &format!("array index {position}"))?);
         array_len += 1;
     }
 
@@ -97,7 +135,7 @@ fn table_to_toml(table: &Table) -> mlua::Result<toml::Value> {
     for pair in table.pairs::<Value, Value>() {
         let (key, value) = pair?;
         let name = match &key {
-            Value::String(s) => s.to_string_lossy(),
+            Value::String(s) => toml_text(s, "a key")?,
             Value::Integer(i) => i.to_string(),
             other => {
                 return Err(mlua::Error::runtime(format!(
@@ -111,7 +149,10 @@ fn table_to_toml(table: &Table) -> mlua::Result<toml::Value> {
                 "cannot encode TOML: the key `{name}` is nil and TOML has no null"
             )));
         }
-        map.insert(name, to_toml(&value)?);
+        map.insert(
+            name.clone(),
+            to_toml_at(&value, &format!("the key `{name}`"))?,
+        );
     }
     Ok(toml::Value::Table(map))
 }
@@ -172,6 +213,48 @@ mod tests {
         let encode: mlua::Function = family.get("encode").expect("encode");
         let decode: mlua::Function = family.get("decode").expect("decode");
         (lua, encode, decode)
+    }
+
+    /// A Lua string no UTF-8 decoder accepts.
+    const NOT_UTF8: &[u8] = b"\x89PNG\xff";
+
+    #[rstest::rstest]
+    #[test]
+    fn encode_of_a_non_utf8_string_under_a_key_raises_naming_the_key() {
+        // Given a table whose `img` field holds bytes that are not UTF-8.
+        let (lua, encode, _decode) = toml_vm();
+        let table = lua.create_table().expect("table");
+        table
+            .raw_set("img", lua.create_string(NOT_UTF8).expect("string"))
+            .expect("set");
+
+        // When encoding it.
+        let error = encode
+            .call::<mlua::Value>(Value::Table(table))
+            .expect_err("a byte with no TOML spelling raises");
+
+        // Then the error names the key and never writes a replacement character.
+        let message = error.to_string();
+        assert!(message.contains("`img`"), "got: {message}");
+        assert!(message.contains("not UTF-8"), "got: {message}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn decode_of_a_non_utf8_document_raises_naming_text() {
+        // Given a Lua string that is not UTF-8 text.
+        let (lua, _encode, decode) = toml_vm();
+        let bytes = lua.create_string(NOT_UTF8).expect("string");
+
+        // When decoding it.
+        let error = decode
+            .call::<mlua::Value>(bytes)
+            .expect_err("not text, not TOML");
+
+        // Then the error is the TOML sentence, not a string-conversion error.
+        let message = error.to_string();
+        assert!(message.contains("cannot decode TOML"), "got: {message}");
+        assert!(message.contains("not UTF-8"), "got: {message}");
     }
 
     #[rstest::rstest]

@@ -12,6 +12,10 @@
 //! Decoding maps JSON arrays to 1-indexed tables, objects to string-keyed
 //! tables, and null to `nil` — so a decoded document is ordinary Lua to
 //! traverse.
+//!
+//! JSON text is UTF-8, so a Lua string that is not UTF-8 has no JSON
+//! spelling. Encoding one raises, naming the key or array index it sits
+//! under — a byte is never replaced to make it fit.
 
 use mlua::Lua;
 use mlua::Table;
@@ -66,7 +70,7 @@ pub(crate) fn to_json(value: &Value) -> mlua::Result<serde_json::Value> {
         Value::Boolean(b) => serde_json::Value::Bool(*b),
         Value::Integer(i) => serde_json::Value::from(*i),
         Value::Number(n) => serde_json::Value::from(*n),
-        Value::String(s) => serde_json::Value::String(s.to_string_lossy()),
+        Value::String(s) => serde_json::Value::String(json_text(s, "the value")?),
         Value::Table(table) => table_to_json(table)?,
         other => {
             return Err(mlua::Error::runtime(format!(
@@ -78,6 +82,20 @@ pub(crate) fn to_json(value: &Value) -> mlua::Result<serde_json::Value> {
     Ok(json)
 }
 
+/// A Lua string as JSON text, raising when it is not UTF-8.
+///
+/// JSON has no way to spell a byte that is not UTF-8, so the alternative
+/// to raising is replacing the byte and encoding something the script
+/// never wrote. `where_` names the key or array index the string sits
+/// under, so the message points at the field to fix.
+fn json_text(s: &mlua::LuaString, where_: &str) -> mlua::Result<String> {
+    std::str::from_utf8(&s.as_bytes())
+        .map(ToOwned::to_owned)
+        .map_err(|error| {
+            mlua::Error::runtime(format!("{where_} is a string that is not UTF-8: {error}"))
+        })
+}
+
 /// Converts one Lua table, deciding array-vs-object by its keys.
 fn table_to_json(table: &Table) -> mlua::Result<serde_json::Value> {
     let mut sequence = Vec::new();
@@ -86,7 +104,8 @@ fn table_to_json(table: &Table) -> mlua::Result<serde_json::Value> {
 
     for pair in table.sequence_values::<Value>() {
         let value = pair?;
-        sequence.push(to_json(&value)?);
+        let position = index;
+        sequence.push(to_json_at(&value, &format!("array index {position}"))?);
         index += 1;
     }
 
@@ -113,7 +132,7 @@ fn table_to_json(table: &Table) -> mlua::Result<serde_json::Value> {
     for pair in table.pairs::<Value, Value>() {
         let (key, value) = pair?;
         let name = match key {
-            Value::String(s) => s.to_string_lossy(),
+            Value::String(s) => json_text(&s, "an object key")?,
             Value::Integer(i) => i.to_string(),
             other => {
                 return Err(mlua::Error::runtime(format!(
@@ -122,9 +141,18 @@ fn table_to_json(table: &Table) -> mlua::Result<serde_json::Value> {
                 )));
             }
         };
-        object.insert(name, to_json(&value)?);
+        object.insert(name.clone(), to_json_at(&value, &format!("`{name}`"))?);
     }
     Ok(serde_json::Value::Object(object))
+}
+
+/// [`to_json`] for a value that sits under a named key or index, so a
+/// string that is not UTF-8 raises naming where it is.
+fn to_json_at(value: &Value, where_: &str) -> mlua::Result<serde_json::Value> {
+    match value {
+        Value::String(s) => Ok(serde_json::Value::String(json_text(s, where_)?)),
+        other => to_json(other),
+    }
 }
 
 /// Converts a JSON value into a Lua value (arrays 1-indexed, null nil).
@@ -210,6 +238,71 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("cannot decode JSON"), "got: {message}");
         assert!(message.contains("not UTF-8"), "got: {message}");
+    }
+
+    /// A Lua string no UTF-8 decoder accepts.
+    const NOT_UTF8: &[u8] = b"\x89PNG\xff";
+
+    #[rstest::rstest]
+    #[test]
+    fn encode_of_a_non_utf8_string_under_a_key_raises_naming_the_key() {
+        // Given a table whose `img` field holds bytes that are not UTF-8.
+        let (lua, encode, _decode) = json_vm();
+        let table = lua.create_table().expect("table");
+        table
+            .raw_set("img", lua.create_string(NOT_UTF8).expect("string"))
+            .expect("set");
+
+        // When encoding it.
+        let error = encode
+            .call::<mlua::Value>(Value::Table(table))
+            .expect_err("a byte with no JSON spelling raises");
+
+        // Then the error names the key and never writes a replacement character.
+        let message = error.to_string();
+        assert!(message.contains("`img`"), "got: {message}");
+        assert!(message.contains("not UTF-8"), "got: {message}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn encode_of_a_non_utf8_string_in_an_array_raises_naming_the_index() {
+        // Given an array whose second item is not UTF-8.
+        let (lua, encode, _decode) = json_vm();
+        let table = lua.create_table().expect("table");
+        table.raw_set(1, "ok").expect("set");
+        table
+            .raw_set(2, lua.create_string(NOT_UTF8).expect("string"))
+            .expect("set");
+
+        // When encoding it.
+        let error = encode
+            .call::<mlua::Value>(Value::Table(table))
+            .expect_err("a byte with no JSON spelling raises");
+
+        // Then the error names the array index.
+        let message = error.to_string();
+        assert!(message.contains("array index 2"), "got: {message}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn encode_of_a_non_utf8_object_key_raises() {
+        // Given a table keyed by a string that is not UTF-8.
+        let (lua, encode, _decode) = json_vm();
+        let table = lua.create_table().expect("table");
+        table
+            .raw_set(lua.create_string(NOT_UTF8).expect("key"), 1)
+            .expect("set");
+
+        // When encoding it.
+        let error = encode
+            .call::<mlua::Value>(Value::Table(table))
+            .expect_err("a key with no JSON spelling raises");
+
+        // Then the error names the key.
+        let message = error.to_string();
+        assert!(message.contains("object key"), "got: {message}");
     }
 
     #[rstest::rstest]
