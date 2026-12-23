@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-22 v1.50.0
+
 - `providers.toml` no longer breaks when a `[[providers.<name>.model_info]]` block is added.
   - Saving the file used to write an empty `model_info = []` line under every provider (plus `aliases = []` and `endpoint_defaults = []` at the top). A `[[...model_info]]` block then redefined the same key, and jinn refused to load the whole file with a "duplicate key" error.
   - Empty lists are no longer written, and the next save removes any `= []` lines an earlier save left behind.
