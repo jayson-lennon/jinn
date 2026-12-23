@@ -5,8 +5,16 @@
 //! - `/` reads the artifact file and returns it as HTML with the reload
 //!   and tracker snippets injected into the response (never into the
 //!   file on disk).
+//! - `/<path>` — every other path — serves the file at that
+//!   root-relative location under the served artifact's directory, byte
+//!   for byte with no injection, or lists a directory (see
+//!   [`crate::root_files`]). A re-target re-roots the tree.
 //! - `/vendor/<path>` serves the embedded, pre-gzipped library set with
-//!   the pinned MIME types and `Content-Encoding: gzip`.
+//!   the pinned MIME types and `Content-Encoding: gzip`. `/ws`,
+//!   `/healthz`, `/reload`, `/metrics`, and `/vendor/` are routes the
+//!   server owns: a file in the root by one of those names is shadowed,
+//!   and a request to one of them with a method it does not define is a
+//!   405 that never reaches the file fallback.
 //! - `/ws` is the reload broadcast; `/healthz` is the canvas liveness
 //!   marker.
 //! - `/reload` is the control request: swap the artifact and
@@ -34,6 +42,8 @@ use marked_path::{Absolute, MarkedPathAccess, MarkedPathBuf};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use tokio::sync::broadcast;
+
+use crate::root_files;
 
 /// The reload snippet injected into the served artifact's HTML. It opens
 /// the WebSocket and reloads on any server-pushed message; nothing else.
@@ -196,7 +206,32 @@ pub fn router(shared: ServerShared) -> Router {
         .route("/healthz", get(health_handler))
         .route("/reload", get(reload_handler))
         .route(METRICS_ROUTE, post(metrics_handler))
+        .fallback(serve_root_file)
         .with_state(shared)
+}
+
+/// The fallback: every request path no route above claims is a file (or
+/// directory) under the served artifact's directory. The root is read
+/// per request off the current artifact, so a re-target re-roots the
+/// tree without any further state. Only `GET` and `HEAD` serve; the
+/// blocking file read runs on the blocking pool.
+async fn serve_root_file(
+    State(shared): State<Arc<ServerShared>>,
+    method: axum::http::Method,
+    uri: axum::http::Uri,
+) -> Response {
+    if !matches!(method, axum::http::Method::GET | axum::http::Method::HEAD) {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
+        )
+            .into_response();
+    }
+    let artifact = shared.artifact();
+    let Some(root) = artifact.parent() else {
+        return root_files::not_found(uri.path());
+    };
+    root_files::serve_from_root(root.to_owned(), uri.path().to_owned()).await
 }
 
 /// Builds the server's shared state for a resolved bind and artifact:

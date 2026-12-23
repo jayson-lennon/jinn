@@ -18,9 +18,9 @@ What you get:
   and more are embedded in the jinn binary and served offline at
   `/vendor/…`; the agent picks one, and npm and the network stay out of
   it.
-- **Live reload.** Every save to the page (or its data files) refreshes
-  your tab. Say "make the bars red" and watch it change: the tab is a
-  live view of the file.
+- **Live reload.** Every save to the page (or any file under its
+  directory, at any depth) refreshes your tab. Say "make the bars red"
+  and watch it change: the tab is a live view of the files.
 - **Your clicks report back.** Interactive pages track what you click
   (quiz answers, slider positions, buttons). The clicks ride your **next
   chat message** as a numbered `<canvas-metrics>` list, so the agent sees
@@ -89,8 +89,9 @@ give feedback once it's on screen.
    relative path resolves against the session's working directory). The
    result text contains the URL — **put that URL in your reply** so the
    user can click it. jinn does not open a browser for the user.
-4. **Edit freely**. Every save to the artifact (or any file in its
-   directory) hot-reloads the user's browser tab within a quarter second.
+4. **Edit freely**. Every save to the artifact (or any file under its
+   directory, at any depth) hot-reloads the user's browser tab within a
+   quarter second.
    Do not call the tool again after edits — the running server picks
    changes up by itself. For a nontrivial visualization, verify it
    yourself headlessly first (see _Testing and debugging_ below) — the
@@ -101,9 +102,21 @@ give feedback once it's on screen.
 
 ### Rules
 
-- **One artifact = one self-contained HTML file.** Styles and data may be
-  sibling files in the same directory (a sibling change also triggers
-  reload); never reference anything under a path the server does not serve.
+- **One artifact = one HTML file, served at `/`.** The artifact's
+  directory is the **root**: every file under it, at any depth, serves at
+  its root-relative path beside the page — `src="diagram.svg"`,
+  `href="styles.css"`, `fetch('./data.json')`, `textures/wall.png` — each
+  as the bytes on disk, typed by extension. Reference siblings with
+  relative paths; a path the root does not hold is a 404. A URL that
+  names a directory (`/textures/`) returns a plain listing of its files.
+  Only the artifact at `/` gets live reload and click tracking: a
+  sibling `.html` file serves as-is, without either.
+- **Do not name a file or directory `ws`, `healthz`, `reload`, `metrics`,
+  or `vendor`.** Those are the server's own routes (the reload socket,
+  liveness, the tracker sink, the bundled libraries). A file by one of
+  those names is unreachable — the route answers first. Only the exact
+  top-level name is reserved: `metrics.json` and `vendor.css` serve, a
+  `vendor/` directory does not.
 - **Every painted colour is a `--jinn-` token.** Use `--jinn-bg`,
   `--jinn-fg`, `--jinn-accent`, `--jinn-border`, and the rest for page
   colours. Never write a hex literal, a named colour, or `rgb()` for
@@ -132,8 +145,6 @@ give feedback once it's on screen.
 - The server **never edits your file** — it injects the hot-reload script
   and the interaction tracker into the HTTP response only. What you write
   is exactly what's on disk.
-- The server binds local addresses only. Sharing the URL beyond the user's
-  machine is not possible by design.
 - **After writing a Mermaid diagram, check the served page for Mermaid error
   boxes.** A syntax error renders as a visible error box, not a blank page —
   read the error text and fix the diagram source. The type references list

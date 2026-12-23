@@ -11,6 +11,7 @@
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::missing_panics_doc,
+    clippy::panic,
     reason = "test harness: a failed expect aborts the test loudly"
 )]
 
@@ -121,7 +122,14 @@ where
 
 /// A loopback HTTP/1.0 GET returning the raw response bytes.
 async fn http_get(bind: SocketAddr, path: &str) -> Vec<u8> {
-    let request = format!("GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n");
+    http_request(bind, "GET", path).await
+}
+
+/// A loopback HTTP/1.0 request with an arbitrary method, returning the
+/// raw response bytes — the reserved-route tests need methods the server
+/// does not define, to prove they answer 405 and never reach a file.
+async fn http_request(bind: SocketAddr, method: &str, path: &str) -> Vec<u8> {
+    let request = format!("{method} {path} HTTP/1.0\r\nHost: localhost\r\n\r\n");
     off_runtime(move || {
         use std::io::Write as _;
         let mut stream = std::net::TcpStream::connect_timeout(&bind, Duration::from_secs(5))
@@ -137,6 +145,36 @@ async fn http_get(bind: SocketAddr, path: &str) -> Vec<u8> {
         body
     })
     .await
+}
+
+/// The status line of a raw HTTP response: `HTTP/1.0 200 OK`.
+fn status_line(raw: &[u8]) -> String {
+    String::from_utf8_lossy(raw)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// The status code of a raw HTTP response, parsed from its status line.
+fn status_of(raw: &[u8]) -> u16 {
+    let line = status_line(raw);
+    line.split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("no status code in {line:?}"))
+}
+
+/// Whether a raw HTTP response carries `name: value` (case-insensitive
+/// on the name, whitespace-tolerant around the value).
+fn header_carries(raw: &[u8], name: &str, value: &str) -> bool {
+    String::from_utf8_lossy(raw)
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .any(|line| {
+            line.split_once(':')
+                .is_some_and(|(k, v)| k.eq_ignore_ascii_case(name) && v.trim() == value)
+        })
 }
 
 /// Extracts the body from a raw HTTP response (first `\r\n\r\n` split).
@@ -808,4 +846,461 @@ async fn a_failed_rebind_while_quiet_goes_dormant_and_surfaces_the_refusal() {
         !next.ok,
         "the actor is dormant at the taken bind: the next serve refuses rather than silently serving elsewhere"
     );
+}
+
+// -- The served tree: every file under the artifact's directory serves at
+//    its root-relative path; directories list; nothing outside the root
+//    does; the server's own routes shadow same-named files.
+
+/// Seeds `chart.html` as the artifact plus the siblings the tree tests
+/// reference, serves the artifact, and returns the bind plus a WS client
+/// already subscribed (so a test that only reads HTTP simply drops it).
+async fn serving_tree() -> (ActorFixture, SocketAddr, MarkedPathBuf<Absolute>) {
+    let fixture = spawn_actor().await;
+    let artifact = fixture.seed("chart.html", "<html><head><title>v1</title></head></html>");
+    std::fs::write(
+        fixture
+            .dir
+            .path
+            .join("diagram.svg")
+            .expect("join")
+            .as_path(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>",
+    )
+    .expect("seed svg");
+    std::fs::write(
+        fixture.dir.path.join("data.json").expect("join").as_path(),
+        r#"{"series":[1,2,3]}"#,
+    )
+    .expect("seed json");
+    std::fs::write(
+        fixture
+            .dir
+            .path
+            .join("second.html")
+            .expect("join")
+            .as_path(),
+        "<html><head><title>second</title></head><body>2</body></html>",
+    )
+    .expect("seed sibling html");
+    let textures = fixture.dir.path.join("textures").expect("join");
+    std::fs::create_dir_all(textures.as_path()).expect("mkdir textures");
+    std::fs::write(
+        textures.join("wall.png").expect("join").as_path(),
+        b"\x89PNG\r\n\x1a\n",
+    )
+    .expect("seed png");
+    std::fs::create_dir_all(fixture.dir.path.join("empty").expect("join").as_path())
+        .expect("mkdir empty");
+
+    let outcome = fixture
+        .handle
+        .serve(artifact.to_string_lossy().into_owned())
+        .await
+        .expect("serve succeeds");
+    let bind = bind_of_url(&outcome.url);
+    (fixture, bind, artifact)
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn sibling_svg_serves_with_its_mime_type() {
+    // Given a serving artifact with a sibling SVG.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching the sibling by its root-relative path.
+    let raw = http_get(bind, "/diagram.svg").await;
+
+    // Then it serves 200 as SVG with the file's exact bytes.
+    assert_eq!(status_of(&raw), 200, "{}", status_line(&raw));
+    assert!(
+        header_carries(&raw, "content-type", "image/svg+xml"),
+        "{}",
+        String::from_utf8_lossy(&raw)
+    );
+    assert!(body_of(&raw).contains("<rect/>"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn sibling_json_serves_as_json() {
+    // Given a serving artifact with a sibling data file.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching it.
+    let raw = http_get(bind, "/data.json").await;
+
+    // Then it serves as JSON, byte for byte.
+    assert_eq!(status_of(&raw), 200);
+    assert!(header_carries(&raw, "content-type", "application/json"));
+    assert_eq!(body_of(&raw), r#"{"series":[1,2,3]}"#);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn file_in_a_subdirectory_serves() {
+    // Given a serving artifact with a nested texture.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching the nested file by its depth.
+    let raw = http_get(bind, "/textures/wall.png").await;
+
+    // Then it serves 200 as PNG.
+    assert_eq!(status_of(&raw), 200, "{}", status_line(&raw));
+    assert!(header_carries(&raw, "content-type", "image/png"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn sibling_html_serves_un_injected() {
+    // Given a serving artifact with a sibling HTML page.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching the sibling page.
+    let raw = http_get(bind, "/second.html").await;
+
+    // Then the response is the file's bytes with no reload or tracker snippet.
+    let body = body_of(&raw);
+    assert!(!body.contains("WebSocket"), "injected: {body}");
+    assert!(!body.contains("canvas-telemetry"), "injected: {body}");
+    assert_eq!(
+        body,
+        "<html><head><title>second</title></head><body>2</body></html>"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn artifact_at_its_own_filename_serves_un_injected() {
+    // Given a serving artifact.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching the artifact by name instead of at `/`.
+    let named = http_get(bind, "/chart.html").await;
+    let root = http_get(bind, "/").await;
+
+    // Then only `/` carries the injection; the named path is the plain file.
+    assert!(
+        !body_of(&named).contains("WebSocket"),
+        "{}",
+        body_of(&named)
+    );
+    assert!(body_of(&root).contains("WebSocket"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn percent_encoded_path_serves_the_decoded_file() {
+    // Given a serving artifact with a sibling SVG.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching it with the first letter percent-encoded.
+    let raw = http_get(bind, "/%64iagram.svg").await;
+
+    // Then the decoded path serves.
+    assert_eq!(status_of(&raw), 200, "{}", status_line(&raw));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn unknown_path_is_a_plain_404() {
+    // Given a serving artifact.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When fetching a path that exists nowhere under the root.
+    let raw = http_get(bind, "/nope.svg").await;
+
+    // Then it is a 404 whose body names the path and carries no listing.
+    assert_eq!(status_of(&raw), 404);
+    assert!(body_of(&raw).contains("/nope.svg"));
+    assert!(!body_of(&raw).contains("<li>"));
+}
+
+#[rstest::rstest]
+#[case("/../secret.txt")]
+#[case("/%2e%2e/secret.txt")]
+#[case("/..%2fsecret.txt")]
+#[case("/textures/../../secret.txt")]
+#[case("/%2e%2e%2fsecret.txt")]
+#[tokio::test]
+async fn traversal_is_a_404_never_a_file(#[case] path: &'static str) {
+    // Given a serving artifact with a secret one directory above the root.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let secret = fixture
+        .dir
+        .path
+        .join("..")
+        .expect("join")
+        .join("secret.txt")
+        .expect("join");
+    std::fs::write(secret.as_path(), "SECRET").expect("seed secret");
+
+    // When requesting it through a traversal shape.
+    let raw = http_get(bind, path).await;
+
+    // Then the response is a 404 and the secret is nowhere in it.
+    assert_eq!(status_of(&raw), 404, "{path}: {}", status_line(&raw));
+    assert!(!body_of(&raw).contains("SECRET"), "{path}");
+}
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[tokio::test]
+async fn symlink_outside_the_root_is_a_404() {
+    // Given a serving artifact whose root holds a link to a directory above it.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let outside_dir = fixture.dir.path.join("..").expect("join");
+    std::fs::write(
+        outside_dir.join("leak.txt").expect("join").as_path(),
+        "LEAK",
+    )
+    .expect("seed leak");
+    std::os::unix::fs::symlink(
+        outside_dir.as_path(),
+        fixture.dir.path.join("linked").expect("join").as_path(),
+    )
+    .expect("symlink");
+
+    // When requesting the file through the link.
+    let raw = http_get(bind, "/linked/leak.txt").await;
+
+    // Then it is a 404 and the outside file's bytes never appear.
+    assert_eq!(status_of(&raw), 404, "{}", status_line(&raw));
+    assert!(!body_of(&raw).contains("LEAK"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn directory_request_lists_its_entries_with_relative_links() {
+    // Given a serving artifact whose root holds files and a subdirectory.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When requesting the subdirectory.
+    let raw = http_get(bind, "/textures/").await;
+
+    // Then the response is an HTML listing linking the entry relative to it.
+    assert_eq!(status_of(&raw), 200);
+    assert!(header_carries(
+        &raw,
+        "content-type",
+        "text/html; charset=utf-8"
+    ));
+    assert!(
+        body_of(&raw).contains("<a href=\"wall.png\">wall.png</a>"),
+        "{}",
+        body_of(&raw)
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn directory_listing_links_resolve_to_200() {
+    // Given a subdirectory holding a file and a nested directory, so the
+    // listing carries both link shapes.
+    //
+    // The root itself is never listed: `/` is the artifact, by design,
+    // so the root's entries are reachable only by name.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let textures = fixture.dir.path.join("textures").expect("join");
+    std::fs::write(textures.join("floor.png").expect("join").as_path(), "png").expect("seed");
+    std::fs::create_dir_all(textures.join("normal").expect("join").as_path()).expect("mkdir");
+    std::fs::write(
+        textures
+            .join("normal")
+            .expect("join")
+            .join("bump.png")
+            .expect("join")
+            .as_path(),
+        "png",
+    )
+    .expect("seed nested");
+    let listing = body_of(&http_get(bind, "/textures/").await);
+
+    // When following every link the listing carries.
+    let hrefs: Vec<String> = listing
+        .split("<a href=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+        .collect();
+
+    // Then the listing carries a plain and a directory link, and each
+    // resolves relative to `/textures/` to a 200.
+    assert!(hrefs.contains(&"floor.png".to_owned()), "{listing}");
+    assert!(hrefs.contains(&"normal/".to_owned()), "{listing}");
+    for href in &hrefs {
+        let raw = http_get(bind, &format!("/textures/{href}")).await;
+        assert_eq!(status_of(&raw), 200, "{href}: {}", status_line(&raw));
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn empty_directory_lists_no_entries() {
+    // Given a serving artifact whose root holds an empty directory.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When requesting it.
+    let raw = http_get(bind, "/empty").await;
+
+    // Then the listing has no items.
+    assert_eq!(status_of(&raw), 200);
+    assert!(!body_of(&raw).contains("<li>"), "{}", body_of(&raw));
+}
+
+#[rstest::rstest]
+#[case("/ws", "GET")]
+#[case("/healthz", "GET")]
+#[case("/reload", "GET")]
+#[case("/metrics", "POST")]
+#[case("/vendor", "GET")]
+#[tokio::test]
+async fn reserved_route_shadows_a_same_named_file(
+    #[case] path: &'static str,
+    #[case] method: &'static str,
+) {
+    // Given a serving artifact whose root holds a file under every reserved
+    // name, with contents that would be unmistakable if served.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let name = path.trim_start_matches('/');
+    std::fs::write(
+        fixture.dir.path.join(name).expect("join").as_path(),
+        "SHADOWED-FILE-CONTENT",
+    )
+    .expect("seed reserved name");
+
+    // When requesting the reserved path with the method its route defines.
+    let raw = http_request(bind, method, path).await;
+
+    // Then the route answers and the file's content is nowhere in the response.
+    let text = String::from_utf8_lossy(&raw);
+    assert!(
+        !text.contains("SHADOWED-FILE-CONTENT"),
+        "{method} {path} served the file: {text}"
+    );
+}
+
+#[rstest::rstest]
+#[case("/healthz", "POST")]
+#[case("/reload", "DELETE")]
+#[case("/metrics", "GET")]
+#[case("/ws", "POST")]
+#[tokio::test]
+async fn wrong_method_on_a_reserved_route_is_405_not_a_file(
+    #[case] path: &'static str,
+    #[case] method: &'static str,
+) {
+    // Given a serving artifact whose root holds a file under the reserved name.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let name = path.trim_start_matches('/');
+    std::fs::write(
+        fixture.dir.path.join(name).expect("join").as_path(),
+        "SHADOWED-FILE-CONTENT",
+    )
+    .expect("seed reserved name");
+
+    // When requesting the reserved path with a method its route does not define.
+    let raw = http_request(bind, method, path).await;
+
+    // Then the answer is 405 and never the file.
+    assert_eq!(
+        status_of(&raw),
+        405,
+        "{method} {path}: {}",
+        status_line(&raw)
+    );
+    assert!(!String::from_utf8_lossy(&raw).contains("SHADOWED-FILE-CONTENT"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn non_get_on_a_file_path_is_405() {
+    // Given a serving artifact with a sibling.
+    let (_fixture, bind, _artifact) = serving_tree().await;
+
+    // When POSTing to the sibling's path.
+    let raw = http_request(bind, "POST", "/diagram.svg").await;
+
+    // Then the answer is 405 naming GET and HEAD as allowed.
+    assert_eq!(status_of(&raw), 405, "{}", status_line(&raw));
+    assert!(
+        header_carries(&raw, "allow", "GET, HEAD"),
+        "{}",
+        String::from_utf8_lossy(&raw)
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn retarget_re_roots_the_served_tree() {
+    // Given a serving artifact with a sibling, and a second artifact in
+    // another directory with its own sibling.
+    let (fixture, bind, _artifact) = serving_tree().await;
+    let other = jinn_testutil::retained_tempdir();
+    let second = other.path.join("second.html").expect("join");
+    std::fs::write(
+        second.as_path(),
+        "<html><head><title>r2</title></head></html>",
+    )
+    .expect("seed second");
+    std::fs::write(
+        other.path.join("only-here.txt").expect("join").as_path(),
+        "here",
+    )
+    .expect("seed sibling");
+
+    // When re-targeting to the second artifact.
+    fixture
+        .handle
+        .serve(second.to_string_lossy().into_owned())
+        .await
+        .expect("retarget succeeds");
+
+    // Then the previous root's sibling is gone and the new root's serves.
+    assert_eq!(status_of(&http_get(bind, "/diagram.svg").await), 404);
+    let raw = http_get(bind, "/only-here.txt").await;
+    assert_eq!(status_of(&raw), 200, "{}", status_line(&raw));
+    assert_eq!(body_of(&raw), "here");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn nested_file_edit_pushes_a_reload() {
+    // Given a serving artifact with a connected browser and a nested file.
+    let (fixture, bind, artifact) = serving_tree().await;
+    let ws = ws_connect(bind).await;
+    ws_send_handshake_done(&ws).await;
+    let _ = artifact;
+
+    // When a nested file changes.
+    let nested = fixture
+        .dir
+        .path
+        .join("textures")
+        .expect("join")
+        .join("wall.png")
+        .expect("join");
+    atomic_write(nested.as_path(), "changed");
+
+    // Then the browser is told to reload.
+    assert_eq!(ws_read_frame(&ws).await, "reload");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn file_created_in_a_new_subdirectory_serves_without_a_reserve() {
+    // Given a serving artifact.
+    let (fixture, bind, _artifact) = serving_tree().await;
+
+    // When a subdirectory that did not exist at serve time gains a file.
+    let fresh = fixture.dir.path.join("fresh").expect("join");
+    std::fs::create_dir_all(fresh.as_path()).expect("mkdir fresh");
+    std::fs::write(
+        fresh.join("new.json").expect("join").as_path(),
+        "{\"new\":true}",
+    )
+    .expect("seed new");
+
+    // Then the file serves — the tree is read per request, not indexed at serve.
+    let raw = http_get(bind, "/fresh/new.json").await;
+    assert_eq!(status_of(&raw), 200, "{}", status_line(&raw));
 }

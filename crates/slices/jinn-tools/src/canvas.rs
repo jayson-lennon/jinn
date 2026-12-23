@@ -29,8 +29,13 @@ pub fn definition() -> ToolDefinition {
             The first call starts the server on an OS-assigned port on the interface the \
             [canvas] bind config names (loopback by default); every later call swaps the \
             served file on the same URL and connected browsers follow. \
+            The served file's directory is the root: every file under it, at any depth, \
+            serves at its root-relative path beside the page, so a sibling SVG, data JSON, \
+            stylesheet, or texture resolves from a relative src/href/fetch. \
+            Do not name files or directories ws, healthz, reload, metrics, or vendor — \
+            those are the server's own routes and a file by that name is unreachable. \
             After edits you do NOT need to call this again — saving the file (or any \
-            sibling in its directory) hot-reloads the page within a quarter second."
+            file under its directory) hot-reloads the page within a quarter second."
             .to_owned(),
         prompt_snippet: None,
         prompt_guidelines: vec![
@@ -225,6 +230,19 @@ mod guidance_tests {
         // Then the skeleton rule is not there.
         let d = description();
         assert!(!d.contains("canvas authoring guide"), "{d}");
+    }
+
+    #[rstest::rstest]
+    fn description_names_the_root_rule_and_the_reserved_names() {
+        // Given the tool's definition.
+        // When reading the description.
+        let d = description();
+
+        // Then the agent learns that siblings serve, and which names not to use.
+        assert!(d.contains("directory is the root"), "{d}");
+        for name in ["ws", "healthz", "reload", "metrics", "vendor"] {
+            assert!(d.contains(name), "missing reserved name {name}: {d}");
+        }
     }
 
     #[rstest::rstest]
