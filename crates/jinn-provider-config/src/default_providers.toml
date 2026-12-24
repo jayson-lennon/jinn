@@ -20,16 +20,28 @@
 #       OpenRouter. Knows its own address, sends jinn's attribution headers,
 #       and carries endpoint routing, decision models, and web search.
 #
-#   backend = "openai-responses"
-#       The OpenAI Responses API. OpenAI's address is the default; set
-#       base_url only for another vendor that serves the same wire. The key
-#       is the OPENAI_API_KEY environment variable. The models are discovered
-#       from the account, so no models list is needed. Freehand templates
-#       cannot use this backend.
+#   backend = "openai-api"
+#       OpenAI's Responses API on an API key. OpenAI's address is the default;
+#       set base_url only for another vendor that serves the same wire. The
+#       key is the environment variable api_key_env names. The models are
+#       discovered from the account, so no models list is needed.
 #
 #           [providers.openai]
-#           backend = "openai-responses"
+#           backend = "openai-api"
 #           api_key_env = "OPENAI_API_KEY"
+#
+#   backend = "openai-sub"
+#       OpenAI's Responses API on your ChatGPT subscription: "Sign in with
+#       ChatGPT". Run `jinn auth login openai` once, then name the account
+#       the block uses. The address is fixed. The models are discovered from
+#       the account, so no models list is needed. The subscription route
+#       rejects some request fields (temperature, top_p, max_output_tokens,
+#       and the like), so a block whose extra_body names one fails to load.
+#       Freehand templates cannot use either OpenAI backend.
+#
+#           [providers.chatgpt]
+#           backend = "openai-sub"
+#           account = "me@example.com"
 #
 #   backend = "openai-compat"
 #       Any OpenAI-compatible API (ZAI, Ollama, LM Studio, llama.cpp, ...).
@@ -107,12 +119,19 @@ base_url = "http://localhost:1234/v1"
 requires_key = false
 models = ["local-model"]
 
-# The OpenAI Responses API: OpenAI's address is the default. The models are
-# discovered from the account, so no models list is needed.
+# OpenAI's Responses API on an API key. The models are discovered from the
+# account, so no models list is needed.
 # (uncomment below to activate)
 # [providers.openai]
-# backend = "openai-responses"
+# backend = "openai-api"
 # api_key_env = "OPENAI_API_KEY"
+
+# OpenAI on your ChatGPT subscription. `jinn auth login openai` first; the
+# account line names which signed-in account the block uses.
+# (uncomment below to activate)
+# [providers.chatgpt]
+# backend = "openai-sub"
+# account = "me@example.com"
 
 # (uncomment below to activate)
 # Per-model metadata overrides ([[providers.<name>.model_info]]).

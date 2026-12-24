@@ -33,7 +33,8 @@ impl From<&Backend> for ProviderConfig {
         match backend {
             Backend::OpenRouter => Self::openrouter(),
             Backend::OpenAiCompat => Self::openai_compat(),
-            Backend::OpenAiResponses => Self::openai_responses(),
+            Backend::OpenAiApi => Self::openai_api(),
+            Backend::OpenAiSub => Self::openai_sub(),
         }
     }
 }
@@ -81,11 +82,26 @@ impl ProviderConfig {
     /// The Responses adapter: OpenAI's address by default, and the one
     /// endpoint it posts to. `base_url` on the provider block serves any
     /// vendor that speaks the same wire.
+    /// OpenAI's Responses API on an API key.
     #[must_use]
-    pub fn openai_responses() -> Self {
+    pub fn openai_api() -> Self {
         Self {
-            backend: Backend::OpenAiResponses,
-            name: "OpenAI Responses",
+            backend: Backend::OpenAiApi,
+            name: "OpenAI",
+            default_base_url: "https://api.openai.com/v1/",
+            chat_endpoint: "responses",
+            models_endpoint: "models",
+            custom_headers: vec![],
+        }
+    }
+
+    /// OpenAI's Responses API on a Sign in with ChatGPT subscription. The
+    /// address is fixed: the subscription route exists only at OpenAI.
+    #[must_use]
+    pub fn openai_sub() -> Self {
+        Self {
+            backend: Backend::OpenAiSub,
+            name: "OpenAI (ChatGPT plan)",
             default_base_url: "https://api.openai.com/v1/",
             chat_endpoint: "responses",
             models_endpoint: "models",
@@ -167,9 +183,10 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1/")]
     #[case(Backend::OpenAiCompat, "OpenAI-compatible", "")]
+    #[case(Backend::OpenAiApi, "OpenAI", "https://api.openai.com/v1/")]
     #[case(
-        Backend::OpenAiResponses,
-        "OpenAI Responses",
+        Backend::OpenAiSub,
+        "OpenAI (ChatGPT plan)",
         "https://api.openai.com/v1/"
     )]
     fn backend_maps_to_correct_config(

@@ -484,7 +484,7 @@ fn block_loads(name: &str, entry: &ProviderEntry) -> bool {
 /// the chat builder needs no placeholder model to ask. Every other backend
 /// needs a model id to build its listing request.
 fn allows_empty_models(backend: &str) -> bool {
-    backend == "openai-responses"
+    backend == "openai-api" || backend == "openai-sub"
 }
 
 /// Checks each loaded block on its own: a non-empty models list unless the

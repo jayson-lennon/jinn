@@ -338,7 +338,7 @@ mod tests {
     /// A service pointed at the mock server with a fixed key.
     fn service_at(base: &str) -> ResponsesService {
         ResponsesService::new(
-            ProviderConfig::openai_responses(),
+            ProviderConfig::openai_api(),
             "gpt-5".to_owned(),
             Some(format!("{base}/v1")),
             "test-key".to_owned(),

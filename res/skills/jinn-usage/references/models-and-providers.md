@@ -157,10 +157,16 @@ duplicate names are rejected. Three backends exist:
   models, and web search.
 - `backend = "openai-compat"` — any OpenAI-compatible API. The adapter has
   no address of its own, so the block **must** name `base_url`.
-- `backend = "openai-responses"` — the OpenAI Responses API. OpenAI's
+- `backend = "openai-api"` — OpenAI's Responses API on an API key. OpenAI's
   address is the default; name `base_url` only for another vendor that
   serves the same wire. The models are discovered from the account, so
   the block needs no `models` list.
+- `backend = "openai-sub"` — OpenAI's Responses API on your ChatGPT
+  subscription. Run `jinn auth login openai` once; the block's `account`
+  line names which signed-in account it uses. The models are discovered
+  from the account. The subscription route rejects some request fields
+  (`temperature`, `top_p`, `max_output_tokens`, and the like), so a block
+  whose `extra_body` names one fails to load.
 
 A file written by an older jinn still loads: the backend names it shipped
 (`zai`, `ollama`, `lmstudio`, `openai`, `deepseek`, and the rest) are read
@@ -183,13 +189,20 @@ api_key_env = "ACME_API_KEY"
 models = ["model-v2", "model-v2-mini"]
 ```
 
-The Responses API takes its key from an environment variable and nothing
-else:
+The Responses API on an API key takes its key from an environment variable:
 
 ```toml
 [providers.openai]
-backend = "openai-responses"
+backend = "openai-api"
 api_key_env = "OPENAI_API_KEY"
+```
+
+On your ChatGPT subscription it takes a sign-in instead of a key:
+
+```toml
+[providers.chatgpt]
+backend = "openai-sub"
+account = "me@example.com"
 ```
 
 Reasoning models on this backend return a hidden reasoning item with each

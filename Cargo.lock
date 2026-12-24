@@ -3548,6 +3548,7 @@ dependencies = [
  "ratatui",
  "ratatui-which-key",
  "reqwest 0.13.3",
+ "ring",
  "rmcp",
  "rstest",
  "rustls 0.23.45",
@@ -3656,6 +3657,33 @@ dependencies = [
  "serde",
  "serde_json",
  "trouper",
+]
+
+[[package]]
+name = "jinn-auth"
+version = "1.50.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "ctor 0.4.3",
+ "error-stack",
+ "form_urlencoded",
+ "jiff",
+ "marked-path",
+ "mockito",
+ "rand 0.9.5",
+ "reqwest 0.13.3",
+ "ring",
+ "rstest",
+ "rustls 0.23.45",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wherror",
 ]
 
 [[package]]

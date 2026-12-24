@@ -1,0 +1,35 @@
+[package]
+name = "jinn-auth"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+base64 = { workspace = true }
+error-stack = { workspace = true }
+form_urlencoded = { workspace = true }
+jiff = { workspace = true }
+marked-path = { workspace = true }
+rand = { workspace = true }
+reqwest = { workspace = true }
+# The TLS provider, as the workspace pins it (see the root `Cargo.toml`):
+# reqwest is built with `rustls-no-provider`, so this crate installs ring.
+rustls = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "macros", "rt"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+wherror = { workspace = true }
+
+[dev-dependencies]
+ctor = { workspace = true }
+mockito = { workspace = true }
+rstest = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true

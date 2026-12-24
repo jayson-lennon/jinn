@@ -405,7 +405,8 @@ mod tests {
     #[rstest::rstest]
     #[case("openrouter", true)]
     #[case("openai-compat", true)]
-    #[case("openai-responses", false)]
+    #[case("openai-api", false)]
+    #[case("openai-sub", false)]
     fn a_model_uses_the_transcript_only_on_the_chat_wire(
         #[case] backend: &str,
         #[case] uses: bool,
@@ -423,7 +424,7 @@ mod tests {
     #[rstest::rstest]
     fn freehand_refusal_names_the_responses_model_and_both_fixes() {
         // Given a registry with a provider on the Responses backend.
-        let registry = registry_with("openai-responses", "gpt-5");
+        let registry = registry_with("openai-sub", "gpt-5");
 
         // When asking for the refusal.
         let reason = freehand_refusal(Some("p/gpt-5"), &registry).expect("a refusal");
@@ -452,7 +453,7 @@ mod tests {
     #[rstest::rstest]
     fn freehand_refusal_is_none_with_no_model() {
         // Given a registry and no model selected.
-        let registry = registry_with("openai-responses", "gpt-5");
+        let registry = registry_with("openai-sub", "gpt-5");
 
         // When asking for the refusal.
         let reason = freehand_refusal(None, &registry);
@@ -521,7 +522,7 @@ pub fn stage_transcript(
 ///
 /// Freehand stays on the Chat Completions wire alone, so a model is
 /// eligible when its backend speaks it: OpenRouter and `openai-compat` do,
-/// `openai-responses` does not. A `None` model (no provider configured),
+/// the two OpenAI Responses backends do not. A `None` model (no provider configured),
 /// or one whose backend string does not parse, never is.
 pub fn backend_uses_transcript(
     model: Option<&str>,
@@ -552,8 +553,8 @@ pub fn freehand_refusal(
     let model = model?;
     let provider = registry.get(&jinn_provider_config::ProviderId::new(model.to_owned()))?;
     match provider.backend.parse::<Backend>() {
-        Ok(Backend::OpenAiResponses) => Some(format!(
-            "Freehand is unavailable on the OpenAI Responses backend (model {model}). Switch to a template without self-edit, or switch to a model on the OpenAI-compatible backend."
+        Ok(Backend::OpenAiApi | Backend::OpenAiSub) => Some(format!(
+            "Freehand is unavailable on OpenAI Responses backends (model {model}). Switch to a template without self-edit, or switch to a model on the OpenAI-compatible backend."
         )),
         _ => None,
     }

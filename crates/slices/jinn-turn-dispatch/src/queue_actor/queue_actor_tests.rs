@@ -583,14 +583,14 @@ async fn dispatch_user_message_keeps_degraded_token_literal_through_re_expand() 
     );
 }
 
-/// Points the services' registry at one `openai-responses` block serving `model`.
+/// Points the services' registry at one `openai-sub` block serving `model`.
 fn register_responses_model(services: &Services, model: &str) {
     let config = ProvidersConfig {
         providers: std::collections::BTreeMap::from([(
             "openai".to_owned(),
             ProviderEntry {
                 model_info: Vec::new(),
-                backend: "openai-responses".to_owned(),
+                backend: "openai-sub".to_owned(),
                 models: vec![model.to_owned()],
                 base_url: None,
                 api_key_env: None,
@@ -632,7 +632,7 @@ fn catalog_with_freehand(state: &State) {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn dispatch_user_message_refuses_freehand_on_the_responses_backend() {
+async fn dispatch_user_message_refuses_freehand_on_the_subscription_backend() {
     // Given a self-editing session whose model is on the Responses backend.
     let (actor, state, audit) = create_actor().await;
     register_responses_model(&actor.services, "gpt-5");

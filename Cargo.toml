@@ -173,6 +173,7 @@ mockito = { workspace = true }
 futures = { workspace = true }
 toml = { workspace = true }
 sha2 = { workspace = true }
+ring = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tempfile = { workspace = true }
 jinn-mcp = { workspace = true }
@@ -380,6 +381,9 @@ minijinja = { version = "3", default-features = false, features = ["serde", "fue
 
 # Content hashing for the bundled-resource reconciler (`jinn-install`).
 sha2 = "0.10"
+# Already in the graph through rustls (jinn pins the ring provider); jinn-auth
+# names it directly for RSA-PKCS1-SHA256 signature checks on OAuth ID tokens.
+ring = "0.17"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

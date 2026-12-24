@@ -186,7 +186,7 @@ impl DiscoverActor {
         // can call and asks with none, so a block with no models list is
         // discovered rather than skipped.
         let placeholder_model = entry.models.first().cloned();
-        if placeholder_model.is_none() && backend != Backend::OpenAiResponses {
+        if placeholder_model.is_none() && !matches!(backend, Backend::OpenAiApi | Backend::OpenAiSub) {
             return DiscoveryOutcome::Failed(
                 "no models configured (skipping discovery)".to_owned(),
             );
@@ -215,7 +215,7 @@ impl DiscoverActor {
         let extra_body = entry.extra_body.clone();
         let bounded = tokio::time::timeout(PROVIDER_TIMEOUT, async move {
             match backend {
-                Backend::OpenAiResponses => {
+                Backend::OpenAiApi | Backend::OpenAiSub => {
                     ResponsesService::new(
                         config,
                         String::new(),

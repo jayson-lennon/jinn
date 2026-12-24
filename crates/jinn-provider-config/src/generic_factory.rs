@@ -3,8 +3,9 @@
 //! [`GenericLlmServiceFactory`] stores a provider configuration and a resolved
 //! API key, and builds the backend's own factory from them: the
 //! OpenAI-compatible one for OpenRouter and `openai-compat`, the Responses one
-//! for `openai-responses`. The API key is provided at construction time
-//! (resolved from env vars at startup), not read from the environment.
+//! for the two OpenAI backends. The credential is provided at construction
+//! time: an API key resolved from env vars, or the sign-in store a
+//! subscription-backed service reads its token from at request time.
 
 use error_stack::Report;
 
@@ -69,7 +70,7 @@ impl LlmServiceFactory for GenericLlmServiceFactory {
         let config = ProviderConfig::from(&self.backend);
 
         match self.backend {
-            Backend::OpenAiResponses => ResponsesFactory::new(
+            Backend::OpenAiApi | Backend::OpenAiSub => ResponsesFactory::new(
                 config,
                 self.model.clone(),
                 self.base_url.clone(),
@@ -111,7 +112,8 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter)]
     #[case(Backend::OpenAiCompat)]
-    #[case(Backend::OpenAiResponses)]
+    #[case(Backend::OpenAiApi)]
+    #[case(Backend::OpenAiSub)]
     fn create_returns_error_when_no_key_for_keyed_backend(#[case] backend: Backend) {
         // Given a factory with no API key targeting a key-required backend.
         let factory = GenericLlmServiceFactory::new(
@@ -134,7 +136,7 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter)]
     #[case(Backend::OpenAiCompat)]
-    #[case(Backend::OpenAiResponses)]
+    #[case(Backend::OpenAiApi)]
     fn create_builds_a_service_for_either_backend_with_a_key(#[case] backend: Backend) {
         // Given a factory with an API key and an address for either backend.
         let factory = GenericLlmServiceFactory::new(

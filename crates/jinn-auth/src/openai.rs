@@ -1,0 +1,288 @@
+//! OpenAI's "Sign in with ChatGPT" for open-source apps.
+//!
+//! The flow OpenAI publishes for clients that ship their source: the first
+//! sign-in registers a client dynamically and the callback carries the
+//! issued client id, every later one reuses it. The access token is
+//! accepted at OpenAI's public Responses API, where the subscription route
+//! accepts a narrower request than the API-key one.
+
+use error_stack::Report;
+use error_stack::ResultExt as _;
+use jiff::Timestamp;
+
+use crate::credential_store::Account;
+use crate::jwt::Jwks;
+use crate::pkce::Pkce;
+use crate::provider::{ExchangeError, OAuthProvider, TokenError, check_same_account, parse_token_reply, post_form};
+use crate::secret::Secret;
+
+/// The issuer: every endpoint hangs off it.
+pub const ISSUER: &str = "https://auth.openai.com";
+/// The authorize endpoint.
+pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
+/// The token endpoint.
+pub const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
+/// The revocation endpoint.
+pub const REVOKE_URL: &str = "https://auth.openai.com/api/accounts/oauth/revoke";
+/// Where the keys that sign identity tokens are published.
+pub const JWKS_URL: &str = "https://auth.openai.com/.well-known/jwks.json";
+/// The resource the access token is good for.
+pub const RESOURCE: &str = "https://api.openai.com/v1";
+/// The client id sent on a first sign-in, before one is issued.
+pub const DYNAMIC_CLIENT: &str = "dynamic_agent_client";
+/// The scope that lets a token be used for inference.
+pub const INFERENCE_SCOPE: &str = "chatgpt.tokens.use.direct";
+/// The port OpenAI's own clients use, tried first.
+pub const PREFERRED_PORT: u16 = 1455;
+
+/// The scopes requested: identity, offline access, and plan usage.
+const SCOPES: &[&str] = &[
+    "openid",
+    "profile",
+    "email",
+    "offline_access",
+    "resource.invoke",
+    INFERENCE_SCOPE,
+];
+
+/// Where a flow's endpoints live. OpenAI's by default; tests point every
+/// one at a mock.
+#[derive(Debug, Clone)]
+pub struct Endpoints {
+    /// The authorize endpoint the browser visits.
+    pub authorize: String,
+    /// The token endpoint: exchange and refresh.
+    pub token: String,
+    /// The revocation endpoint.
+    pub revoke: String,
+    /// Where the identity-token signing keys are published.
+    pub jwks: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            authorize: AUTHORIZE_URL.to_owned(),
+            token: TOKEN_URL.to_owned(),
+            revoke: REVOKE_URL.to_owned(),
+            jwks: JWKS_URL.to_owned(),
+        }
+    }
+}
+
+/// OpenAI's flow.
+#[derive(Debug, Clone)]
+pub struct OpenAiOAuth {
+    endpoints: Endpoints,
+    jwks: Jwks,
+}
+
+impl Default for OpenAiOAuth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OpenAiOAuth {
+    /// The flow against OpenAI, with a fresh key cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_endpoints(Endpoints::default())
+    }
+
+    /// The flow against other endpoints, for tests.
+    #[must_use]
+    pub fn with_endpoints(endpoints: Endpoints) -> Self {
+        let jwks = Jwks::new(endpoints.jwks.clone());
+        Self { endpoints, jwks }
+    }
+
+    /// The endpoints this flow talks to.
+    #[must_use]
+    pub fn endpoints(&self) -> &Endpoints {
+        &self.endpoints
+    }
+}
+
+#[async_trait::async_trait]
+impl OAuthProvider for OpenAiOAuth {
+    fn name(&self) -> &str {
+        "openai"
+    }
+
+    fn display_name(&self) -> &str {
+        "OpenAI"
+    }
+
+    fn agent_name(&self) -> &str {
+        "jinn"
+    }
+
+    fn scopes(&self) -> Vec<String> {
+        SCOPES.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn authorize_url(
+        &self,
+        pkce: &Pkce,
+        redirect_uri: &str,
+        host_id: &str,
+        previous: Option<&Account>,
+    ) -> String {
+        let mut url = reqwest::Url::parse(&self.endpoints.authorize).expect("the authorize endpoint is a valid url");
+        let issuing = previous.is_none();
+        {
+            let mut q = url.query_pairs_mut();
+            q.append_pair("client_id", previous.map_or(DYNAMIC_CLIENT, |a| a.client_id.as_str()));
+            q.append_pair("response_type", "code");
+            q.append_pair("redirect_uri", redirect_uri);
+            q.append_pair("scope", &self.scopes().join(" "));
+            q.append_pair("resource", RESOURCE);
+            q.append_pair("state", &pkce.state);
+            q.append_pair("nonce", &pkce.nonce);
+            q.append_pair("code_challenge_method", "S256");
+            q.append_pair("code_challenge", &pkce.challenge);
+            q.append_pair("ext_agent_host_id", host_id);
+            if issuing {
+                q.append_pair("agent_name_hint", self.agent_name());
+            }
+            if let Some(previous) = previous {
+                q.append_pair("id_token_hint", previous.id_token.expose());
+                if let Some(email) = previous.email.as_deref() {
+                    q.append_pair("login_hint", email);
+                }
+            }
+        }
+        url.to_string()
+    }
+
+    fn preferred_ports(&self) -> Vec<u16> {
+        vec![PREFERRED_PORT]
+    }
+
+    async fn exchange(
+        &self,
+        client: &reqwest::Client,
+        code: &str,
+        pkce: &Pkce,
+        redirect_uri: &str,
+        issued_client_id: Option<&str>,
+        previous: Option<&Account>,
+        label: &str,
+    ) -> Result<Account, Report<ExchangeError>> {
+        let client_id = previous
+            .map(|a| a.client_id.as_str())
+            .or(issued_client_id)
+            .ok_or_else(|| Report::new(ExchangeError::Token(TokenError::Malformed)))
+            .attach("a first registration returned no client id")?;
+        if client_id == DYNAMIC_CLIENT {
+            return Err(Report::new(ExchangeError::Token(TokenError::Malformed))).attach("the callback returned the registration sentinel as the client id");
+        }
+        if let (Some(previous), Some(issued)) = (previous, issued_client_id)
+            && issued != previous.client_id
+        {
+            return Err(Report::new(ExchangeError::Token(TokenError::Malformed))).attach("the callback returned a different client id than the saved registration");
+        }
+        let body = post_form(
+            client,
+            &self.endpoints.token,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", client_id),
+                ("code", code),
+                ("code_verifier", pkce.verifier.as_str()),
+                ("redirect_uri", redirect_uri),
+                ("resource", RESOURCE),
+            ],
+        )
+        .await
+        .map_err(|report| Report::new(ExchangeError::Token(report.current_context().clone())).attach(format!("{report:?}")))?;
+        let reply = parse_token_reply(&body).map_err(|report| Report::new(ExchangeError::Token(report.current_context().clone())))?;
+        let id_token = reply
+            .id_token
+            .as_deref()
+            .ok_or_else(|| Report::new(ExchangeError::Token(TokenError::Malformed)))
+            .attach("no id_token")?;
+        let identity = self
+            .jwks
+            .verify(id_token, ISSUER, client_id, &pkce.nonce, Timestamp::now())
+            .await
+            .map_err(|report| Report::new(ExchangeError::Identity(report.current_context().clone())))?;
+        check_same_account(&identity, previous)?;
+        let now = Timestamp::now().as_second();
+        Ok(Account {
+            label: label.to_owned(),
+            client_id: client_id.to_owned(),
+            subject: identity.subject.clone(),
+            email: identity.email.clone(),
+            id_token: Secret::new(id_token.to_owned()),
+            access_token: Secret::new(reply.access_token),
+            refresh_token: Secret::new(
+                reply
+                    .refresh_token
+                    .clone()
+                    .or_else(|| previous.map(|a| a.refresh_token.expose().to_owned()))
+                    .ok_or_else(|| Report::new(ExchangeError::Token(TokenError::Malformed)))
+                    .attach("no refresh_token")?,
+            ),
+            expires_at: now + reply.expires_in,
+            saved_at: now,
+            scopes: reply
+                .scope
+                .as_deref()
+                .map(|s| s.split(' ').map(ToOwned::to_owned).collect())
+                .unwrap_or_default(),
+        })
+    }
+
+    async fn refresh(
+        &self,
+        client: &reqwest::Client,
+        account: &Account,
+    ) -> Result<Account, Report<TokenError>> {
+        let body = post_form(
+            client,
+            &self.endpoints.token,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", account.client_id.as_str()),
+                ("refresh_token", account.refresh_token.expose()),
+                ("resource", RESOURCE),
+            ],
+        )
+        .await?;
+        let reply = parse_token_reply(&body)?;
+        let now = Timestamp::now().as_second();
+        let mut next = account.clone();
+        next.access_token = Secret::new(reply.access_token);
+        // A reply without a refresh token keeps the one in hand: the
+        // provider did not rotate it, and clearing it would brick the
+        // account on the next refresh.
+        if let Some(refresh) = reply.refresh_token {
+            next.refresh_token = Secret::new(refresh);
+        }
+        if let Some(id_token) = reply.id_token {
+            next.id_token = Secret::new(id_token);
+        }
+        next.expires_at = now + reply.expires_in;
+        next.saved_at = now;
+        if let Some(scope) = reply.scope {
+            next.scopes = scope.split(' ').map(ToOwned::to_owned).collect();
+        }
+        Ok(next)
+    }
+
+    async fn revoke(&self, client: &reqwest::Client, account: &Account) -> Result<(), Report<TokenError>> {
+        post_form(
+            client,
+            &self.endpoints.revoke,
+            &[
+                ("token", account.refresh_token.expose()),
+                ("token_type_hint", "refresh_token"),
+                ("client_id", account.client_id.as_str()),
+            ],
+        )
+        .await
+        .map(|_| ())
+    }
+}
