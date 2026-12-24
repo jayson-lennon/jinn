@@ -84,6 +84,18 @@ fn user_view_keeps_nothing_but_user_entries(#[case] kind: ChatEntryKind) {
 }
 
 #[rstest::rstest]
+fn conversation_view_drops_an_assistant_shell_that_carried_only_a_tool_call() {
+    // Given the empty assistant entry a tool call rides in.
+    let shell = ChatEntryKind::Assistant(String::new());
+
+    // When asking the conversation view about it.
+    // Then it is dropped — the shell keeps a tool loop well-formed and says
+    // nothing to a reader, while a text-bearing assistant is kept.
+    assert!(!TranscriptView::Conversation.includes(&shell));
+    assert!(TranscriptView::Conversation.includes(&ChatEntryKind::Assistant("done".to_owned())));
+}
+
+#[rstest::rstest]
 fn view_labels_round_trip_through_parse() {
     // Given the two view labels.
     // When parsing each.

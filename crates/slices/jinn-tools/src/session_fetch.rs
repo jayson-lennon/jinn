@@ -142,7 +142,7 @@ pub fn definition() -> ToolDefinition {
         name: "session_fetch".to_owned(),
         description: "Read entries from a persisted session transcript. The companion to \
  session_search: pass the entry id from a search hit to see it in context, fetch the last \
- entries of a session to catch up on it, or read the thread without the tool noise.\n\nThree modes:\n  anchored — pass entry_id (from a session_search hit); returns it with surrounding entries. context controls how many entries total (default 6, max 50).\n  tail — omit entry_id and view; returns the last entries of the session, tools included (default 30, max 100).\n  view — pass view: \"conversation\" returns the thread (user, assistant, system, error, compaction, continuation, intersession, rule_interrupt) with an assistant entry as text only, never its tool calls or thinking; \"user\" returns only what the user said. limit is the number of matching entries (default 20, max 100). A long tool loop costs one call.\n\nBefore: with a view, pass before (an entry id) to read the entries older than it — page backwards through the thread.\n\nEach line is rendered as #position (id) role: text. The #position is a DISPLAY LABEL, NOT \
+ entries of a session to catch up on it, or read the thread without the tool noise.\n\nThree modes:\n  anchored — pass entry_id (from a session_search hit); returns it with surrounding entries. context controls how many entries total (default 6, max 50).\n  tail — omit entry_id and view; returns the last entries of the session, tools included (default 30, max 100).\n  view — pass view: \"conversation\" returns the thread (user, assistant, system, error, compaction, continuation, intersession, rule_interrupt) with an assistant entry as text only, never its tool calls or thinking; \"user\" returns only what the user said. limit is the number of matching entries (default 20, max 100). A long tool loop costs one call.\n\nBefore: with a view, pass before (an entry id) to read the entries older than it — page backwards through the thread.\n\nThese are separate reads: entry_id, view, and before never combine. Pass entry_id alone, or a view with or without before, or neither for a tail. A call that mixes them is refused.\n\nEach line is rendered as #position (id) role: text. The #position is a DISPLAY LABEL, NOT \
  an entry id — it is a running count that shifts as the session grows, and passing one as \
  entry_id or before is rejected. The id in parentheses is the address. Entries currently \
  excluded from the model's context are flagged [excluded from context] — useful for \
@@ -167,7 +167,7 @@ pub fn definition() -> ToolDefinition {
                 },
                 "entry_id": {
                     "type": "string",
-                    "description": "Anchor entry id copied verbatim from a session_search hit. NOT the #position label this tool prints — positions are not addresses and are rejected. Omit for a tail or view read."
+                    "description": "Anchor entry id copied verbatim from a session_search hit, for an anchored read on its own — never together with view or before. NOT the #position label this tool prints — positions are not addresses and are rejected. Omit for a tail or view read."
                 },
                 "context": {
                     "type": "integer",
@@ -176,11 +176,11 @@ pub fn definition() -> ToolDefinition {
                 "view": {
                     "type": "string",
                     "enum": ["conversation", "user"],
-                    "description": "Read the thread instead of the raw tail: \"conversation\" is user, assistant, system, error, compaction, continuation, intersession and rule_interrupt entries, an assistant entry as text only; \"user\" is only what the user said."
+                    "description": "Read the thread instead of the raw tail: \"conversation\" is user, assistant, system, error, compaction, continuation, intersession and rule_interrupt entries, an assistant entry as text only (an assistant turn that was only a tool call is omitted); \"user\" is only what the user said. Cannot be combined with entry_id."
                 },
                 "before": {
                     "type": "string",
-                    "description": "View mode: an entry id; return only matching entries older than it. Copy the id in parentheses from a session_fetch line, never the #position."
+                    "description": "View mode only, never with entry_id: an entry id; return only matching entries older than it. Copy the id in parentheses from a session_fetch line, never the #position."
                 },
                 "limit": {
                     "type": "integer",

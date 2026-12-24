@@ -198,21 +198,31 @@ impl TranscriptView {
     }
 
     /// Whether an entry of this kind belongs to the view.
+    ///
+    /// An assistant entry with no text is the shell a tool call rides in:
+    /// it exists so a tool loop stays well-formed for the model, and it has
+    /// nothing to say to a reader. The conversation view drops it along with
+    /// the call it carried.
     #[must_use]
     pub fn includes(self, kind: &ChatEntryKind) -> bool {
         match self {
             Self::User => matches!(kind, ChatEntryKind::User { .. }),
-            Self::Conversation => matches!(
-                kind,
+            Self::Conversation => match kind {
+                ChatEntryKind::Assistant(text) => !text.is_empty(),
                 ChatEntryKind::User { .. }
-                    | ChatEntryKind::System(_)
-                    | ChatEntryKind::Error(_)
-                    | ChatEntryKind::Assistant(_)
-                    | ChatEntryKind::Compaction { .. }
-                    | ChatEntryKind::Continuation { .. }
-                    | ChatEntryKind::Intersession { .. }
-                    | ChatEntryKind::RuleInterrupt { .. }
-            ),
+                | ChatEntryKind::System(_)
+                | ChatEntryKind::Error(_)
+                | ChatEntryKind::Compaction { .. }
+                | ChatEntryKind::Continuation { .. }
+                | ChatEntryKind::Intersession { .. }
+                | ChatEntryKind::RuleInterrupt { .. } => true,
+                ChatEntryKind::Actor { .. }
+                | ChatEntryKind::Thinking(_)
+                | ChatEntryKind::ToolCall { .. }
+                | ChatEntryKind::ToolResult { .. }
+                | ChatEntryKind::Transient(_)
+                | ChatEntryKind::Annotation { .. } => false,
+            },
         }
     }
 }

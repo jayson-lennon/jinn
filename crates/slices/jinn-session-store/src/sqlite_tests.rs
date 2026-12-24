@@ -3568,6 +3568,43 @@ async fn fetch_view_before_returns_only_entries_older_than_the_anchor() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn fetch_view_conversation_leaves_no_empty_assistant_behind_a_tool_loop() {
+    // Given a session where every assistant turn after the first is a bare
+    // tool call — the shell the loop rides in — and nothing else.
+    let (_dir, store) = make_store().await;
+    let mut session = ChatSessionState::new();
+    session.set_session_id(SessionId::new());
+    session.set_title("shells".to_owned());
+    session.push_entry(ChatEntry::user("do it"));
+    for i in 0..6 {
+        let id = format!("c{i}");
+        session.push_entry(ChatEntry::tool_call(id.clone(), "bash", "{}"));
+        session.push_entry(ChatEntry::tool_result(
+            id,
+            "bash",
+            "ok",
+            ToolResultStatus::Success,
+        ));
+    }
+    session.push_entry(ChatEntry::assistant("done, six steps"));
+    let session_id = session.session_id().clone();
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When reading the conversation view.
+    let window = store
+        .fetch_view(&session_id, TranscriptView::Conversation, None, 100)
+        .await
+        .expect("fetch_view")
+        .expect("session exists");
+
+    // Then the thread is the two messages that say something, and the loop
+    // leaves no blank assistant line behind it.
+    let texts: Vec<String> = window.entries.iter().map(|e| e.entry.text()).collect();
+    assert_eq!(texts, vec!["do it", "done, six steps"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn fetch_view_skips_a_thousand_entry_tool_loop_in_one_call() {
     // Given a thousand tool-loop entries followed by ten thread entries.
     let (_dir, store) = make_store().await;
