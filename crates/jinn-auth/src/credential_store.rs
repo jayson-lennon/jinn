@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use error_stack::{Report, ResultExt as _};
 use marked_path::{MarkedPath, MarkedPathBuf};
@@ -311,10 +312,20 @@ impl CredentialStore {
             {
                 Ok(mut file) => {
                     let _ = file.write_all(b"lock");
+                    if started.elapsed() > Duration::from_secs(1) {
+                        tracing::debug!(
+                            waited_ms = started.elapsed().as_millis() as u64,
+                            "credential lock acquired after a wait"
+                        );
+                    }
                     return Ok(());
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     if self.lock_is_stale() {
+                        tracing::warn!(
+                            lock_age_s = self.lock_age().map_or(0, |age| age.as_secs()),
+                            "clearing a credential lock left by a jinn that died holding it"
+                        );
                         let _ = std::fs::remove_file(&self.inner.lock_path);
                         continue;
                     }
@@ -335,11 +346,16 @@ impl CredentialStore {
     /// Whether the lock file has gone unmodified for longer than a refresh
     /// could plausibly take.
     fn lock_is_stale(&self) -> bool {
-        std::fs::metadata(&self.inner.lock_path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > LOCK_STALE_AFTER)
+        self.lock_age().is_some_and(|age| age > LOCK_STALE_AFTER)
+    }
+
+    /// How long ago the lock file was last written, when it can be read.
+    fn lock_age(&self) -> Option<Duration> {
+        let modified = std::fs::metadata(&self.inner.lock_path)
+            .ok()?
+            .modified()
+            .ok()?;
+        modified.elapsed().ok()
     }
 }
 
@@ -352,8 +368,10 @@ impl Drop for LockGuard {
     }
 }
 
-/// How long a waiter polls the lock file before giving up.
-const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a waiter polls the lock file before giving up. Longer than
+/// [`LOCK_STALE_AFTER`], so a waiter outlives a lock left by a dead jinn
+/// and clears it itself instead of failing while the dead lock still stands.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(125);
 /// How often a waiter polls.
 const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// A lock file older than this belongs to a jinn that died holding it.

@@ -230,6 +230,15 @@ impl OAuthProvider for OpenAiOAuth {
         let reply = parse_token_reply(&body).map_err(|report| {
             Report::new(ExchangeError::Token(report.current_context().clone()))
         })?;
+        tracing::info!(
+            provider = %self.name(),
+            label = %label,
+            issued_client_id = issued_client_id.is_some(),
+            previous_account = previous.is_some(),
+            rotated = reply.refresh_token.is_some(),
+            expires_in_s = reply.expires_in,
+            "sign-in exchanged: access token received"
+        );
         let id_token = reply
             .id_token
             .as_deref()
@@ -285,6 +294,13 @@ impl OAuthProvider for OpenAiOAuth {
         )
         .await?;
         let reply = parse_token_reply(&body)?;
+        tracing::debug!(
+            provider = %self.name(),
+            label = %account.label,
+            rotated = reply.refresh_token.is_some(),
+            expires_in_s = reply.expires_in,
+            "token endpoint answered the refresh"
+        );
         let now = Timestamp::now().as_second();
         let mut next = account.clone();
         next.access_token = Secret::new(reply.access_token);

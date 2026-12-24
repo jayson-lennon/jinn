@@ -99,10 +99,18 @@ impl ResponsesService {
         tools: &[ToolDefinition],
         tool_choice: crate::ToolChoice,
     ) -> Result<reqwest::Response, Report<LlmServiceError>> {
-        let token = self.bearer.token().await.attach(format!(
-            "{}: could not obtain a credential",
-            self.config.name
-        ))?;
+        let token = self.bearer.token().await.map_err(|report| {
+            tracing::warn!(
+                provider = %self.config.name,
+                model = %self.model,
+                error = %report.current_context(),
+                "no credential for this request"
+            );
+            report.attach(format!(
+                "{}: could not obtain a credential",
+                self.config.name
+            ))
+        })?;
         let body = request::build_request(
             &self.model,
             system_prompt,

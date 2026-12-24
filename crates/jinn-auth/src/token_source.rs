@@ -16,7 +16,7 @@ use jiff::{Span, Timestamp};
 
 use crate::credential_store::{Account, CredentialStore, CredentialStoreError};
 use crate::openai::OpenAiOAuth;
-use crate::provider::OAuthProvider;
+use crate::provider::{OAuthProvider, TokenError};
 use crate::secret::Secret;
 
 /// How far before expiry a token is refreshed.
@@ -107,11 +107,16 @@ impl TokenSource {
             .get(self.provider.name(), &self.label)
             .map_err(|report| Self::store_error(&report))?
             .ok_or(TokenSourceError::NotSignedIn)?;
-        let account = if account.expires_within(Timestamp::now(), refresh_window()) {
-            self.refresh_locked(&account).await?
-        } else {
-            account
-        };
+        if !account.expires_within(Timestamp::now(), refresh_window()) {
+            return Ok(account.access_token);
+        }
+        tracing::debug!(
+            provider = %self.provider.name(),
+            label = %self.label,
+            expires_in_s = account.expires_at - Timestamp::now().as_second(),
+            "access token near expiry: refreshing"
+        );
+        let account = self.refresh_locked(&account).await?;
         Ok(account.access_token)
     }
 
@@ -124,6 +129,7 @@ impl TokenSource {
         let label = self.label.clone();
         let client = self.client.clone();
         let seen_saved_at = seen.saved_at;
+        let waited = std::time::Instant::now();
         self.store
             .lock(move || {
                 let (store, provider, label, client) = (
@@ -142,22 +148,67 @@ impl TokenSource {
                     if current.saved_at != seen_saved_at
                         && !current.expires_within(Timestamp::now(), refresh_window())
                     {
+                        tracing::info!(
+                            provider = %provider.name(),
+                            label = %label,
+                            "refresh skipped: another jinn refreshed this account while we waited"
+                        );
                         return Ok(current);
                     }
                     match provider.refresh(&client, &current).await {
                         Ok(next) => {
                             store.save(provider.name(), &next)?;
+                            tracing::info!(
+                                provider = %provider.name(),
+                                label = %label,
+                                rotated = next.refresh_token.expose() != current.refresh_token.expose(),
+                                expires_in_s = next.expires_at - Timestamp::now().as_second(),
+                                "access token refreshed"
+                            );
                             Ok(next)
                         }
-                        Err(report) if report.current_context().is_terminal() => {
-                            // Refused for good: clear it, so the next send
-                            // says "sign in" instead of retrying a dead token.
-                            store.remove(provider.name(), &label)?;
-                            Err(Report::new(CredentialStoreError::Corrupt)
-                                .attach(LockedFailure::Lapsed))
+                        Err(report) => {
+                            // What the endpoint said, before the verdict
+                            // folds it away: `TokenError` carries a code
+                            // and a status, never a token.
+                            let failure = report.current_context();
+                            match failure {
+                                TokenError::Refused { error, status } => {
+                                    tracing::warn!(
+                                        provider = %provider.name(),
+                                        label = %label,
+                                        status,
+                                        code = %error,
+                                        terminal = failure.is_terminal(),
+                                        "token endpoint refused the refresh"
+                                    );
+                                }
+                                other => {
+                                    tracing::warn!(
+                                        provider = %provider.name(),
+                                        label = %label,
+                                        error = %other,
+                                        "refresh did not complete"
+                                    );
+                                }
+                            }
+                            if failure.is_terminal() {
+                                // Refused for good: clear it, so the next
+                                // send says "sign in" instead of retrying a
+                                // dead token.
+                                store.remove(provider.name(), &label)?;
+                                tracing::warn!(
+                                    provider = %provider.name(),
+                                    label = %label,
+                                    "sign-in cleared: the refresh token is dead, the user must sign in again"
+                                );
+                                Err(Report::new(CredentialStoreError::Corrupt)
+                                    .attach(LockedFailure::Lapsed))
+                            } else {
+                                Err(Report::new(CredentialStoreError::Lock)
+                                    .attach(LockedFailure::Transient))
+                            }
                         }
-                        Err(_) => Err(Report::new(CredentialStoreError::Lock)
-                            .attach(LockedFailure::Transient)),
                     }
                 }
             })
@@ -169,6 +220,15 @@ impl TokenSource {
                         LockedFailure::Transient => Report::new(TokenSourceError::Transient),
                     };
                 }
+                // Only the lock itself reaches here with a `CredentialStoreError`:
+                // the body's own failures were logged above.
+                tracing::warn!(
+                    provider = %self.provider.name(),
+                    label = %self.label,
+                    waited_ms = waited.elapsed().as_millis() as u64,
+                    error = %report.current_context(),
+                    "credential lock not acquired; refresh not attempted"
+                );
                 Report::new(TokenSourceError::Store).attach(format!("{report:?}"))
             })
     }
@@ -206,6 +266,45 @@ mod tests {
     use crate::openai::{Endpoints, OpenAiOAuth};
     use crate::secret::Secret;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Runs `body` on a thread with every trace event captured into the
+    /// returned string. The global subscriber is never touched, so tests
+    /// running in parallel do not see each other's lines.
+    fn capture_traces<F: FnOnce() + Send + 'static>(body: F) -> String {
+        let captured = Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = Arc::clone(&captured);
+        std::thread::spawn(move || {
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .without_time()
+                .with_ansi(false)
+                .with_writer(move || Sink(sink.clone()))
+                .finish();
+            let _guard = tracing::subscriber::set_default(subscriber);
+            body();
+        })
+        .join()
+        .expect("the capture thread");
+        captured.lock().expect("sink").clone()
+    }
+
+    /// A `MakeWriter` that appends to a shared string.
+    struct Sink(Arc<std::sync::Mutex<String>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let text = std::str::from_utf8(buf).unwrap_or_default();
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push_str(text);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     /// A source over a temp store, with a mock token endpoint that counts
     /// refreshes and answers with a fixed new token.
@@ -345,6 +444,80 @@ mod tests {
             matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::NotSignedIn))
         );
         assert_eq!(rig.refreshes.load(Ordering::SeqCst), 0);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_refresh_is_traced_without_any_token() {
+        // Given a saved account about to expire, and an endpoint that answers with new tokens.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let rig = rt.block_on(rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
+            fresh_reply(),
+            200,
+        ));
+        let tokens = [
+            "OLD_ACCESS",
+            "OLD_REFRESH",
+            "NEW_ACCESS",
+            "NEW_REFRESH",
+            "new.id.sig",
+            "idt",
+        ];
+
+        // When asking for a token, with every trace event captured.
+        let traces = capture_traces(move || {
+            rt.block_on(async {
+                let token = rig.source.token().await.expect("a token");
+                assert_eq!(token.expose(), "NEW_ACCESS");
+            });
+        });
+
+        // Then the trace says a refresh happened, and no token value is in it.
+        assert!(traces.contains("access token refreshed"), "{traces}");
+        assert!(
+            tokens.iter().all(|t| !traces.contains(t)),
+            "a token value reached the trace:\n{traces}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_lapsed_refresh_is_traced_with_its_code_and_no_token() {
+        // Given a saved account about to expire, and an endpoint that refuses for good.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let rig = rt.block_on(rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
+            serde_json::json!({"error": "refresh_token_reused"}),
+            400,
+        ));
+        let tokens = ["OLD_ACCESS", "OLD_REFRESH", "idt"];
+
+        // When asking for a token, with every trace event captured.
+        let traces = capture_traces(move || {
+            rt.block_on(async {
+                let _ = rig.source.token().await;
+            });
+        });
+
+        // Then the trace names the refusal's status and code, says the
+        // sign-in was cleared, and carries no token value.
+        assert!(
+            traces.contains("status=400")
+                && traces.contains("refresh_token_reused")
+                && traces.contains("sign-in cleared"),
+            "{traces}"
+        );
+        assert!(
+            tokens.iter().all(|t| !traces.contains(t)),
+            "a token value reached the trace:\n{traces}"
+        );
     }
 
     #[rstest::rstest]
