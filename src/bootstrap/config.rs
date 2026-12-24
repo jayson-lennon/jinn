@@ -835,7 +835,7 @@ mod tests {
             .expect("temp root joins a bare name");
         std::fs::write(
             &path,
-            "[providers.ollama]\nbackend = \"ollama\"\nmodels = [\"llama3\"\n",
+            "[providers.ollama]\nbackend = \"openai-compat\"\nbase_url = \"http://localhost:11434/v1\"\nmodels = [\"llama3\"\n",
         )
         .expect("write");
         let storage = ConfigStorageService::new(Arc::new(FilesystemConfigStorage::new(path)));

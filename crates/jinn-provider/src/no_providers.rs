@@ -13,7 +13,8 @@ use crate::service::{ChatStream, LlmService, LlmServiceError, LlmServiceFactory}
 const HELP_MESSAGE: &str = "No LLM provider is configured. To get started:\n\
     \n\
     1. Edit ~/.config/jinn/providers.toml\n\
-    2. Uncomment one of the provider entries\n\
+    2. Uncomment the openrouter or zai block, or write your own:\n\
+       backend = \"openai-compat\" plus the provider's base_url\n\
     3. Set the API key environment variable referenced by api_key_env\n\
     4. Open the provider picker (press p) and select a provider\n\
     \n\

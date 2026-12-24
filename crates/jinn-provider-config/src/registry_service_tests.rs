@@ -14,12 +14,12 @@ use crate::config::ProviderEntry;
 use crate::config::ProvidersConfig;
 use crate::registry_service::ProviderRegistryService;
 
-/// A keyless ollama entry.
+/// A keyless Ollama entry on the generic adapter.
 fn ollama_entry() -> ProviderEntry {
     ProviderEntry {
-        backend: "ollama".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["llama3".to_owned()],
-        base_url: None,
+        base_url: Some("http://localhost:11434/v1".to_owned()),
         api_key_env: None,
         requires_key: false,
         extra_body: None,

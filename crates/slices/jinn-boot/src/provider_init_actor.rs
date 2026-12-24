@@ -173,6 +173,15 @@ impl ProviderInitActor {
                 return;
             }
         };
+        if let Some(entry) = crate::skipped_providers::skipped_providers_msg(registry.skipped()) {
+            let session_id = self.state.read().session.active_session_id().clone();
+            self.publish(PushChatEntry {
+                session_id,
+                entry,
+                pin: None,
+            })
+            .await;
+        }
         self.deps.services.provider_registry.replace(registry);
 
         // Check if no API keys were resolved. If so, push a guidance message.
@@ -478,9 +487,9 @@ mod tests {
             "ollama".to_owned(),
             ProviderEntry {
                 model_info: Vec::new(),
-                backend: "ollama".to_owned(),
+                backend: "openai-compat".to_owned(),
                 models: vec!["llama3".to_owned()],
-                base_url: None,
+                base_url: Some("http://localhost:11434/v1".to_owned()),
                 api_key_env: None,
                 requires_key: false,
                 extra_body: None,

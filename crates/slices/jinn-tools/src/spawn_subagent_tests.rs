@@ -228,7 +228,7 @@ fn parent_servers() -> BTreeSet<String> {
 fn two_providers_and_alias_toml() -> String {
     r#"
 [providers.ollama]
-backend = "ollama"
+backend = "openai-compat"
 models = ["llama3"]
 base_url = "http://localhost:11434"
 requires_key = false

@@ -80,9 +80,9 @@ fn base_request() -> RunRequest {
 /// test with no environment.
 fn provider_entry() -> ProviderEntry {
     ProviderEntry {
-        backend: "ollama".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["testmodel".to_owned(), "testmodel2".to_owned()],
-        base_url: None,
+        base_url: Some("http://localhost:11434/v1".to_owned()),
         api_key_env: None,
         requires_key: false,
         extra_body: None,

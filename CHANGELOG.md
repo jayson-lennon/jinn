@@ -3,6 +3,8 @@
 ## (development)
 
 - Canvas now hosts static files from the same directory as `index.html`.
+- Providers are now OpenRouter and any OpenAI-compatible API (`backend = "openai-compat"` plus a `base_url`); a new provider is a `providers.toml` block, not code. The Anthropic and Google adapters are removed, and ZAI, Ollama, and LM Studio are ordinary blocks.
+  - An existing `providers.toml` still loads: the backend names jinn used to write (`zai`, `ollama`, `openai`, …) are read as `openai-compat` at their old address. Only `anthropic` and `google` blocks are skipped, and a startup notice in the chat names them.
 
 ## 2026-12-22 v1.50.0
 
