@@ -22,6 +22,14 @@ pub enum LlmServiceError {
     /// API key not found or invalid.
     #[error("API key error")]
     ApiKey,
+    /// A sign-in backend was asked for a token and nobody has signed in.
+    /// The fix is `jinn auth login`; the report says which provider.
+    #[error("sign-in required")]
+    SignInRequired,
+    /// The saved sign-in expired or was revoked. The fix is to sign in
+    /// again; the credential has been cleared.
+    #[error("sign-in expired")]
+    SignInLapsed,
     /// The LLM provider returned an error.
     #[error("LLM provider error")]
     Provider,

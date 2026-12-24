@@ -244,6 +244,7 @@ mod tests {
             models: vec!["typesafe/jev-1.14".to_owned()],
             base_url: None,
             api_key_env: Some("TEST_OPENROUTER_KEY".to_owned()),
+            account: None,
             requires_key: true,
             extra_body: None,
             context_length: None,

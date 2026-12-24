@@ -6,6 +6,7 @@
 //! `ModelsRefreshed` event.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use error_stack::Report;
@@ -192,40 +193,45 @@ impl DiscoverActor {
             );
         }
 
-        // Resolve API key.
-        let api_key = if entry.requires_key {
+        // Resolve the credential: a sign-in backend holds the token source
+        // the listing asks at send time; the others hold an API key.
+        let bearer = if entry.backend == jinn_provider_config::SIGN_IN_BACKEND {
+            let Some(label) = entry.account.as_deref() else {
+                return DiscoveryOutcome::Failed("openai-sub block has no account".to_owned());
+            };
+            let Some(source) = self.deps.services.api_keys.read().token_source(jinn_provider_config::OAUTH_PROVIDER, label) else {
+                return DiscoveryOutcome::Failed("no sign-in store is open".to_owned());
+            };
+            jinn_provider::Bearer::Resolved(Arc::new(jinn_provider_config::SignInBearer(source)))
+        } else if entry.requires_key {
             let Some(ref env_var) = entry.api_key_env else {
                 return DiscoveryOutcome::Failed("requires_key but no api_key_env set".to_owned());
             };
             match self.deps.services.api_keys.get(env_var) {
-                Some(key) => Some(key),
+                Some(key) => jinn_provider::Bearer::Static(key),
                 None => return DiscoveryOutcome::Failed("API key not resolved".to_owned()),
             }
         } else {
-            Some("dummy-key".to_owned())
+            jinn_provider::Bearer::Static("dummy-key".to_owned())
         };
 
         // Build the backend's listing service and call it, bounded per
         // provider: one unreachable endpoint delays this refresh by at most
         // PROVIDER_TIMEOUT, and never consumes another provider's budget
         // (the wrap is per-await, not around the loop).
-        let api_key_str = api_key.as_deref().unwrap_or("").to_owned();
+        let api_key_str = match &bearer {
+            jinn_provider::Bearer::Static(key) => key.clone(),
+            jinn_provider::Bearer::Resolved(_) => String::new(),
+        };
         let config = ProviderConfig::from(&backend);
         let base_url = entry.base_url.clone();
         let extra_body = entry.extra_body.clone();
         let bounded = tokio::time::timeout(PROVIDER_TIMEOUT, async move {
             match backend {
                 Backend::OpenAiApi | Backend::OpenAiSub => {
-                    ResponsesService::new(
-                        config,
-                        String::new(),
-                        base_url,
-                        api_key_str,
-                        extra_body,
-                        None,
-                    )
-                    .list_models()
-                    .await
+                    ResponsesService::new(config, String::new(), base_url, bearer, extra_body, None)
+                        .list_models()
+                        .await
                 }
                 Backend::OpenRouter | Backend::OpenAiCompat => {
                     let svc = OpenAiCompatibleService::new(

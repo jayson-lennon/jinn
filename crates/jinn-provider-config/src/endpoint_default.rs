@@ -72,6 +72,7 @@ mod tests {
                     ],
                     base_url: None,
                     api_key_env: None,
+                    account: None,
                     requires_key: true,
                     extra_body: None,
                     context_length: None,

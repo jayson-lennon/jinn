@@ -73,8 +73,26 @@ impl ApiKeysService {
     /// provider removed from `providers.toml` must drop its key too, or
     /// availability checks keep reporting a provider that no longer
     /// exists. Clear-then-repopulate over the shared lock.
-    pub fn replace(&self, keys: ApiKeys) {
+    /// Swaps the env keys whole, keeping whichever sign-in store the
+    /// current set carries: a reload re-resolves keys, never the session.
+    pub fn replace(&self, mut keys: ApiKeys) {
+        {
+            let current = self.inner.read();
+            if keys.sign_in_store().is_none()
+                && let Some(store) = current.sign_in_store()
+            {
+                keys = keys.with_sign_in_store(store.clone());
+            }
+        }
         *self.inner.write() = keys;
+    }
+
+    /// Gives the current set a sign-in store, when it has none.
+    pub fn set_sign_in_store(&self, store: Arc<jinn_auth::CredentialStore>) {
+        let mut current = self.inner.write();
+        if current.sign_in_store().is_none() {
+            *current = current.clone().with_sign_in_store(store);
+        }
     }
 
     /// Returns `true` if no keys have been resolved.

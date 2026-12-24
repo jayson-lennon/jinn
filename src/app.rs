@@ -4,6 +4,7 @@
 //! runtime, builds shared [`Services`], and dispatches to the appropriate
 //! [`Runner`] variant (TUI or headless).
 
+use std::sync::Arc;
 use crate::bootstrap;
 use crate::bootstrap::config::LaunchServices;
 use error_stack::{Report, ResultExt};
@@ -591,6 +592,12 @@ impl App {
         let handoff_prompt =
             jinn_tui::load_handoff_prompt(&app_paths.prompts_dir().as_marked_path())
                 .change_context(AppError)?;
+        // Open the sign-in store once, before any actor asks whether an
+        // account is signed in. A file that cannot be opened is not fatal:
+        // sign-in blocks read as unsigned and the user is told to sign in.
+        if let Ok(store) = jinn_auth::CredentialStore::open(&app_paths.app_data_dir().as_marked_path()) {
+            api_keys.set_sign_in_store(Arc::new(store));
+        }
         let handle = self.handle();
         self.runtime()
             .block_on(async {

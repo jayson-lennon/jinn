@@ -171,6 +171,12 @@ impl CredentialStore {
             .map_err(|error| Report::new(CredentialStoreError::Io).attach(format!("{error}")))?;
         let mut temp = self.inner.path.clone();
         temp.set_extension("json.tmp");
+        if let Some(parent) = self.inner.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                Report::new(CredentialStoreError::Io)
+                    .attach(format!("creating the credential file's directory: {error}"))
+            })?;
+        }
         let write = std::fs::OpenOptions::new()
             .write(true)
             .create(true)

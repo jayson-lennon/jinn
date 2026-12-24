@@ -265,7 +265,10 @@ impl SessionPersistenceActor {
             .then_some(jinn_inference_msg::ToolChoiceKind::None);
 
         if self
-            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .refuse_without_sign_in(session_id, model_used.as_deref())
+            .await
+            || self
+                .refuse_freehand_on_responses(session_id, model_used.as_deref())
             .await
         {
             return;
@@ -397,6 +400,38 @@ impl SessionPersistenceActor {
 
             (provider_id, model_used, reasoning_effort, endpoint_tag)
         })
+    }
+
+    /// Refuses a continuation to a sign-in model with no saved credential:
+    /// pushes an `Error` entry naming the fix, and reports `true` so the
+    /// caller stops before any transcript is written or request sent. A
+    /// no-op returning `false` for every other session.
+    async fn refuse_without_sign_in(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        model: Option<&str>,
+    ) -> bool {
+        let Some(reason) = jinn_llm_support::transcript_export::sign_in_refusal(
+            model,
+            &self.services.provider_registry,
+            &self.services.api_keys.read(),
+        ) else {
+            return false;
+        };
+        tracing::info!(session_id = %session_id, model = ?model, "continuation refused: not signed in");
+        let entry = jinn_core_types::ChatEntry::error(reason);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.push_entry(entry.clone());
+        });
+        super::super::helpers::emit_history_appended(self.bus(), session_id).await;
+        self.publish(jinn_chat_input_msg::ChatEntrySubmitted {
+            session_id: session_id.clone(),
+            entry,
+        })
+        .await;
+        self.save_active_session(session_id).await;
+        true
     }
 
     /// Refuses a Freehand continuation to the Responses backend: pushes

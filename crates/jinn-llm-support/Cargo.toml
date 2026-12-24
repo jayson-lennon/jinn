@@ -10,7 +10,9 @@ marked-path = { workspace = true }
 jinn-context = { workspace = true }
 jinn-core-types = { workspace = true }
 jinn-provider = { workspace = true }
+jinn-auth = { workspace = true }
 jinn-provider-config = { workspace = true }
+jiff = { workspace = true }
 jinn-session-state = { workspace = true }
 derive_more = { workspace = true }
 error-stack = { workspace = true }

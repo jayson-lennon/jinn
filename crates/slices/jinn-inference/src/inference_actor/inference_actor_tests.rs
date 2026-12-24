@@ -454,6 +454,7 @@ async fn an_in_flight_stream_finishes_on_its_own_factory_through_a_registry_relo
                 models: vec!["m".to_owned()],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,

@@ -17,6 +17,7 @@ fn install_rustls_provider_for_tests() {
 }
 
 mod backend;
+pub mod bearer;
 mod decision;
 mod fake;
 mod input_modalities;
@@ -38,6 +39,7 @@ pub use decision::{
 };
 
 pub use backend::{Backend, BackendError};
+pub use bearer::{Bearer, BearerToken};
 pub use fake::{FakeLlmServiceFactory, HungStreamFactory, ScriptedResponse, TOOL_LOOP_TRIGGER};
 pub use input_modalities::{InputModalities, Modality};
 pub use jinn_core_types::attachment::Attachment;

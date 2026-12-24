@@ -84,6 +84,7 @@ fn provider_entry() -> ProviderEntry {
         models: vec!["testmodel".to_owned(), "testmodel2".to_owned()],
         base_url: Some("http://localhost:11434/v1".to_owned()),
         api_key_env: None,
+        account: None,
         requires_key: false,
         extra_body: None,
         context_length: None,

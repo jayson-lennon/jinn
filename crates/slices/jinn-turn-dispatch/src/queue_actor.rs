@@ -297,7 +297,10 @@ impl QueueActor {
         let estimated_tokens = assembled.estimated_tokens();
 
         if self
-            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .refuse_without_sign_in(session_id, model_used.as_deref())
+            .await
+            || self
+                .refuse_freehand_on_responses(session_id, model_used.as_deref())
             .await
         {
             return;
@@ -333,6 +336,46 @@ impl QueueActor {
         .await;
     }
 
+    /// Refuses a dispatch to a sign-in model with no saved credential:
+    /// pushes an `Error` entry naming the fix, and reports `true` so the
+    /// caller stops before any transcript is written or request sent. A
+    /// no-op returning `false` for every other session.
+    async fn refuse_without_sign_in(
+        &self,
+        session_id: &SessionId,
+        model: Option<&str>,
+    ) -> bool {
+        let Some(reason) = jinn_llm_support::transcript_export::sign_in_refusal(
+            model,
+            &self.services.provider_registry,
+            &self.services.api_keys.read(),
+        ) else {
+            return false;
+        };
+        tracing::info!(session_id = %session_id, model = ?model, "dispatch refused: not signed in");
+        self.push_error(session_id, reason).await;
+        true
+    }
+
+    /// Writes `reason` to the session as an `Error` entry, published and
+    /// persisted as any other entry.
+    async fn push_error(&self, session_id: &SessionId, reason: String) {
+        let entry = ChatEntry::error(reason);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.push_entry(entry.clone());
+        });
+        self.publish(ChatEntrySubmitted {
+            session_id: session_id.clone(),
+            entry,
+        })
+        .await;
+        self.publish(PersistSession {
+            session_id: session_id.clone(),
+        })
+        .await;
+    }
+
     /// Reads the active session's resolved model, reasoning effort, and
     /// routing endpoint for dispatch.
     /// Refuses a Freehand dispatch to the Responses backend: pushes an
@@ -356,20 +399,7 @@ impl QueueActor {
             return false;
         };
         tracing::info!(session_id = %session_id, model = ?model, "freehand dispatch refused: responses backend");
-        let entry = ChatEntry::error(reason);
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            session.push_entry(entry.clone());
-        });
-        self.publish(ChatEntrySubmitted {
-            session_id: session_id.clone(),
-            entry,
-        })
-        .await;
-        self.publish(PersistSession {
-            session_id: session_id.clone(),
-        })
-        .await;
+        self.push_error(session_id, reason).await;
         true
     }
 
@@ -541,7 +571,10 @@ impl QueueActor {
         let estimated_tokens = assembled.estimated_tokens();
 
         if self
-            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .refuse_without_sign_in(session_id, model_used.as_deref())
+            .await
+            || self
+                .refuse_freehand_on_responses(session_id, model_used.as_deref())
             .await
         {
             return;
@@ -676,7 +709,10 @@ impl QueueActor {
         };
 
         if self
-            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .refuse_without_sign_in(session_id, model_used.as_deref())
+            .await
+            || self
+                .refuse_freehand_on_responses(session_id, model_used.as_deref())
             .await
         {
             return;

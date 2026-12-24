@@ -234,6 +234,9 @@ impl Services {
         let bridge = crate::common::bridge::Bridge::new(bus.clone());
 
         let paths = crate::common::app_paths::AppPaths::new_in(&tempdir.path.as_marked_path());
+        let sign_in_store = Arc::new(
+            jinn_auth::CredentialStore::open(&paths.app_data_dir().as_marked_path()).expect("a test rig opens its sign-in store"),
+        );
         let resolved_config_path = paths.preferences_path();
         Self {
             paths,
@@ -250,7 +253,7 @@ impl Services {
                 })
                 .expect("empty config is valid"),
             ),
-            api_keys: ApiKeysService::new(ApiKeys::new()),
+            api_keys: ApiKeysService::new(ApiKeys::new().with_sign_in_store(sign_in_store)),
             config_storage: ConfigStorageService::new(Arc::new(InMemoryConfigStorage::new())),
             session_store: SessionStoreService::new(Arc::new(test_services::FakeSessionStore)),
             config: jinn_config::ConfigLayer::load(Arc::new(
@@ -309,6 +312,9 @@ impl Services {
             trouper::system::ActorSystem::new(trouper::system::SystemConfig::production());
 
         let paths = crate::common::app_paths::AppPaths::new_in(&tempdir.path.as_marked_path());
+        let sign_in_store = Arc::new(
+            jinn_auth::CredentialStore::open(&paths.app_data_dir().as_marked_path()).expect("a test rig opens its sign-in store"),
+        );
         let resolved_config_path = paths.preferences_path();
         Self {
             paths,
@@ -325,7 +331,7 @@ impl Services {
                 })
                 .expect("empty config is valid"),
             ),
-            api_keys: ApiKeysService::new(ApiKeys::new()),
+            api_keys: ApiKeysService::new(ApiKeys::new().with_sign_in_store(sign_in_store)),
             config_storage: ConfigStorageService::new(Arc::new(InMemoryConfigStorage::new())),
             session_store: SessionStoreService::new(Arc::new(test_services::FakeSessionStore)),
             config: jinn_config::ConfigLayer::load(Arc::new(

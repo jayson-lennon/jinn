@@ -405,6 +405,7 @@ impl AppPaths {
             .expect("name joins keep the base absolute")
     }
 
+
     /// Themes directory (`~/.config/jinn/themes`).
     #[must_use]
     pub fn themes_dir(&self) -> MarkedPathBuf<Absolute> {

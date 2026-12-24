@@ -39,7 +39,7 @@ pub use config_storage::{
     ConfigStorage, ConfigStorageService, FilesystemConfigStorage, InMemoryConfigStorage,
 };
 pub use endpoint_default::{endpoint_default_for, has_pin, pinned_tag};
-pub use generic_factory::GenericLlmServiceFactory;
+pub use generic_factory::{Credential, GenericLlmServiceFactory, SignInBearer};
 pub use jinn_provider::{
     ChatStream, FakeLlmServiceFactory, InputModalities, LlmService, LlmServiceError,
     LlmServiceFactory, Modality, ModelInfo, NoProvidersAvailableFactory, OutputModalities,
@@ -49,7 +49,7 @@ pub use jinn_provider::{
 pub use model_cache::{ModelCache, ModelCacheError, cache_path};
 pub use models_dev::ModelsDevData;
 pub use provider_id::ProviderId;
-pub use registry::{ProviderRegistry, SkippedProvider};
+pub use registry::{ProviderRegistry, SkippedProvider, OAUTH_PROVIDER, SIGN_IN_BACKEND, SUBSCRIPTION_FORBIDDEN_BODY_KEYS};
 pub use registry_service::ProviderRegistryService;
 pub use resolved_provider::ResolvedProvider;
 pub use retry::request_retry_to_provider_config;

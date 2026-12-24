@@ -35,6 +35,7 @@ fn sample_config() -> jinn_provider_config::ProvidersConfig {
                 models: vec!["sample".to_owned()],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,

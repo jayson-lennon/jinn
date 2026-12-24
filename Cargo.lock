@@ -3440,6 +3440,7 @@ dependencies = [
  "jinn-app-state",
  "jinn-applets",
  "jinn-applets-msg",
+ "jinn-auth",
  "jinn-boot",
  "jinn-boot-msg",
  "jinn-bot",
@@ -4571,6 +4572,7 @@ dependencies = [
  "indoc",
  "jiff",
  "jinn-app-state",
+ "jinn-auth",
  "jinn-canvas-msg",
  "jinn-cell-catalog",
  "jinn-chat-input-msg",
@@ -4643,6 +4645,8 @@ dependencies = [
  "derive_more",
  "error-stack",
  "image",
+ "jiff",
+ "jinn-auth",
  "jinn-context",
  "jinn-core-types",
  "jinn-provider",
@@ -5149,8 +5153,10 @@ dependencies = [
 name = "jinn-provider-config"
 version = "1.50.0"
 dependencies = [
+ "async-trait",
  "error-stack",
  "jiff",
+ "jinn-auth",
  "jinn-common",
  "jinn-preferences-config",
  "jinn-provider",
@@ -6309,6 +6315,7 @@ version = "1.50.0"
 dependencies = [
  "error-stack",
  "jiff",
+ "jinn-auth",
  "jinn-chat-input-msg",
  "jinn-context-assembly",
  "jinn-core-types",

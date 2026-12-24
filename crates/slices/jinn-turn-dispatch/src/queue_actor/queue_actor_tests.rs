@@ -583,6 +583,9 @@ async fn dispatch_user_message_keeps_degraded_token_literal_through_re_expand() 
     );
 }
 
+/// The label every sign-in test's block names.
+const ACCOUNT: &str = "me";
+
 /// Points the services' registry at one `openai-sub` block serving `model`.
 fn register_responses_model(services: &Services, model: &str) {
     let config = ProvidersConfig {
@@ -594,6 +597,7 @@ fn register_responses_model(services: &Services, model: &str) {
                 models: vec![model.to_owned()],
                 base_url: None,
                 api_key_env: None,
+                account: Some(ACCOUNT.to_owned()),
                 requires_key: false,
                 extra_body: None,
                 context_length: None,
@@ -606,6 +610,31 @@ fn register_responses_model(services: &Services, model: &str) {
     services
         .provider_registry
         .replace(jinn_kernel::ProviderRegistry::from_config(config).expect("registry"));
+}
+
+/// Saves a signed-in account `ACCOUNT` into the services' sign-in store.
+fn sign_in(services: &Services) {
+    services
+        .api_keys
+        .read()
+        .sign_in_store()
+        .expect("the rig opens a store")
+        .save(
+            "openai",
+            &jinn_auth::Account {
+                label: ACCOUNT.to_owned(),
+                client_id: "oaiapp_1".to_owned(),
+                subject: "user_1".to_owned(),
+                email: Some("me@example.com".to_owned()),
+                id_token: jinn_auth::secret::Secret::new("idt".to_owned()),
+                access_token: jinn_auth::secret::Secret::new("atk".to_owned()),
+                refresh_token: jinn_auth::secret::Secret::new("rtk".to_owned()),
+                expires_at: jiff::Timestamp::now().as_second() + 3600,
+                saved_at: 1,
+                scopes: vec!["openid".to_owned()],
+            },
+        )
+        .expect("save");
 }
 
 /// Puts a self-editing `freehand` template into the state's template cell.
@@ -636,6 +665,7 @@ async fn dispatch_user_message_refuses_freehand_on_the_subscription_backend() {
     // Given a self-editing session whose model is on the Responses backend.
     let (actor, state, audit) = create_actor().await;
     register_responses_model(&actor.services, "gpt-5");
+    sign_in(&actor.services);
     catalog_with_freehand(&state);
     let sid = session_id();
     {
@@ -1497,6 +1527,7 @@ async fn services_pinning(model: &str, tag: Option<&str>) -> Services {
                 ],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,
@@ -1537,6 +1568,7 @@ async fn services_seeding(seeds: &[(&str, &str)]) -> Services {
                 ],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,
@@ -1802,4 +1834,91 @@ async fn dispatch_does_not_force_an_endpoint_for_an_alloy() {
         sends.first().expect("one send").endpoint_tag.is_none(),
         "an alloy must never have a pinned endpoint forced"
     );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_refuses_a_sign_in_model_with_no_sign_in() {
+    // Given a session on an openai-sub model, and nobody signed in.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("hello"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then an Error entry names the fix, and no request went out.
+    let errors = error_texts(&state, &sid);
+    assert!(
+        errors
+            .iter()
+            .any(|t| t.contains("jinn auth login openai")),
+        "the refusal names the fix: {errors:?}"
+    );
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_is_not_refused_once_the_account_is_signed_in() {
+    // Given a session on an openai-sub model, and its account signed in.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    sign_in(&actor.services);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("hello"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then no sign-in error was pushed, and the request went out.
+    let errors = error_texts(&state, &sid);
+    assert!(
+        !errors.iter().any(|t| t.contains("jinn auth login")),
+        "no sign-in error: {errors:?}"
+    );
+    assert!(
+        !audit.of_type::<SendToLlmProvider>().is_empty(),
+        "the request is published"
+    );
+}
+
+/// Every `Error` entry text in the session's history.
+fn error_texts(state: &State, sid: &SessionId) -> Vec<String> {
+    let state = state.read();
+    state
+        .session(sid)
+        .history()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            jinn_kernel::protocol::ChatEntryKind::Error(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
 }

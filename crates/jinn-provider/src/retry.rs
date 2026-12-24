@@ -240,6 +240,8 @@ mod tests {
         fn clone(&self) -> Self {
             match self {
                 Self::ApiKey => Self::ApiKey,
+                Self::SignInRequired => Self::SignInRequired,
+                Self::SignInLapsed => Self::SignInLapsed,
                 Self::Provider => Self::Provider,
                 Self::Config => Self::Config,
                 Self::RateLimited { retry_after } => Self::RateLimited {

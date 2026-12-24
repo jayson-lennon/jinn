@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
+jinn-auth = { workspace = true }
 marked-path = { workspace = true }
 # Internal deps
 jinn-preferences-config = { workspace = true }

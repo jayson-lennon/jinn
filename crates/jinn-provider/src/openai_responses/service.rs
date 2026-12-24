@@ -5,6 +5,7 @@ use futures::StreamExt as _;
 use reqwest::Client;
 
 use crate::ProviderConfig;
+use crate::bearer::Bearer;
 use crate::openai_compat::sse::{SseEvent, SseParser};
 use crate::openai_responses::models;
 use crate::openai_responses::request;
@@ -21,7 +22,7 @@ pub struct ResponsesService {
     config: ProviderConfig,
     model: String,
     base_url: String,
-    api_key: String,
+    bearer: Bearer,
     extra_body: serde_json::Map<String, serde_json::Value>,
     reasoning: Option<ReasoningEffort>,
 }
@@ -33,7 +34,7 @@ impl ResponsesService {
         config: ProviderConfig,
         model: String,
         base_url: Option<String>,
-        api_key: String,
+        bearer: Bearer,
         extra_body: Option<serde_json::Value>,
         reasoning: Option<ReasoningEffort>,
     ) -> Self {
@@ -42,7 +43,7 @@ impl ResponsesService {
             config,
             model,
             base_url,
-            api_key,
+            bearer,
             extra_body,
             reasoning,
         )
@@ -55,7 +56,7 @@ impl ResponsesService {
         config: ProviderConfig,
         model: String,
         base_url: Option<String>,
-        api_key: String,
+        bearer: Bearer,
         extra_body: Option<serde_json::Value>,
         reasoning: Option<ReasoningEffort>,
     ) -> Self {
@@ -69,7 +70,7 @@ impl ResponsesService {
             config,
             model,
             base_url,
-            api_key,
+            bearer,
             extra_body,
             reasoning,
         }
@@ -81,10 +82,11 @@ impl ResponsesService {
     ///
     /// Returns [`LlmServiceError::Provider`] on HTTP or parse errors.
     pub async fn list_models(&self) -> Result<Vec<crate::ModelInfo>, Report<LlmServiceError>> {
+        let token = self.bearer.token().await?;
         models::list_models(
             &self.client,
             &self.base_url,
-            &self.api_key,
+            &token,
             &self.config.custom_headers,
         )
         .await
@@ -97,10 +99,11 @@ impl ResponsesService {
         tools: &[ToolDefinition],
         tool_choice: crate::ToolChoice,
     ) -> Result<reqwest::Response, Report<LlmServiceError>> {
-        if self.api_key.is_empty() {
-            return Err(Report::new(LlmServiceError::ApiKey)
-                .attach(format!("Missing {} API key", self.config.name)));
-        }
+        let token = self
+            .bearer
+            .token()
+            .await
+            .attach(format!("{}: could not obtain a credential", self.config.name))?;
         let body = request::build_request(
             &self.model,
             system_prompt,
@@ -115,11 +118,7 @@ impl ResponsesService {
             self.base_url.trim_end_matches('/'),
             self.config.chat_endpoint
         );
-        let mut req = self
-            .client
-            .post(&url)
-            .bearer_auth(&self.api_key)
-            .json(&body);
+        let mut req = self.client.post(&url).bearer_auth(&token).json(&body);
         for (key, value) in &self.config.custom_headers {
             req = req.header(key.as_str(), value.as_str());
         }
@@ -269,7 +268,7 @@ pub struct ResponsesFactory {
     config: ProviderConfig,
     model: String,
     base_url: Option<String>,
-    api_key: String,
+    bearer: Bearer,
     extra_body: Option<serde_json::Value>,
     reasoning: Option<ReasoningEffort>,
     client: Client,
@@ -283,7 +282,7 @@ impl ResponsesFactory {
         config: ProviderConfig,
         model: String,
         base_url: Option<String>,
-        api_key: String,
+        bearer: Bearer,
         extra_body: Option<serde_json::Value>,
         reasoning: Option<ReasoningEffort>,
         name: String,
@@ -292,7 +291,7 @@ impl ResponsesFactory {
             config,
             model,
             base_url,
-            api_key,
+            bearer,
             extra_body,
             reasoning,
             client: Client::new(),
@@ -303,7 +302,7 @@ impl ResponsesFactory {
 
 impl LlmServiceFactory for ResponsesFactory {
     fn create(&self) -> Result<Box<dyn LlmService>, Report<LlmServiceError>> {
-        if self.api_key.is_empty() {
+        if matches!(&self.bearer, Bearer::Static(key) if key.is_empty()) {
             return Err(Report::new(LlmServiceError::ApiKey)
                 .attach(format!("Missing {} API key", self.config.name)));
         }
@@ -312,7 +311,7 @@ impl LlmServiceFactory for ResponsesFactory {
             self.config.clone(),
             self.model.clone(),
             self.base_url.clone(),
-            self.api_key.clone(),
+            self.bearer.clone(),
             self.extra_body.clone(),
             self.reasoning,
         )))
@@ -341,7 +340,7 @@ mod tests {
             ProviderConfig::openai_api(),
             "gpt-5".to_owned(),
             Some(format!("{base}/v1")),
-            "test-key".to_owned(),
+            Bearer::Static("test-key".to_owned()),
             None,
             None,
         )

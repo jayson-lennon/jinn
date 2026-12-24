@@ -117,6 +117,7 @@ jinn-stream-rule-picker = { workspace = true }
 jinn-stream-rule-picker-msg = { workspace = true }
 jinn-tui = { workspace = true }
 jinn-kernel = { workspace = true }
+jinn-auth = { workspace = true }
 marked-path = { workspace = true }
 jinn-preferences-config = { workspace = true }
 jinn-config = { workspace = true }
@@ -228,6 +229,7 @@ jinn-install = { path = "crates/jinn-install" }
 jinn-discord = { path = "crates/slices/jinn-discord" }
 jinn-discord-msg = { path = "crates/slices/jinn-discord-msg" }
 jinn-common = { path = "crates/jinn-common" }
+jinn-auth = { path = "crates/jinn-auth" }
 jinn-cell-catalog = { path = "crates/jinn-cell-catalog" }
 jinn-config = { path = "crates/jinn-config" }
 jinn-context = { path = "crates/jinn-context" }

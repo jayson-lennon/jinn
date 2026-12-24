@@ -5,6 +5,7 @@
 //! No other part of the system touches the environment.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Resolved API keys, keyed by environment variable name.
 ///
@@ -15,6 +16,10 @@ use std::collections::HashMap;
 pub struct ApiKeys {
     /// Map of env var name → resolved key value.
     keys: HashMap<String, String>,
+    /// The sign-in store, opened once at startup and carried across every
+    /// env-key rebuild: a saved sign-in is the user's session, not a key,
+    /// and must survive a `providers.toml` reload.
+    sign_in: Option<Arc<jinn_auth::CredentialStore>>,
 }
 
 impl ApiKeys {
@@ -22,6 +27,41 @@ impl ApiKeys {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same keys, with the sign-in store `store` resolves against.
+    #[must_use]
+    pub fn with_sign_in_store(mut self, store: Arc<jinn_auth::CredentialStore>) -> Self {
+        self.sign_in = Some(store);
+        self
+    }
+
+    /// The sign-in store, when one was given at construction.
+    #[must_use]
+    pub fn sign_in_store(&self) -> Option<&Arc<jinn_auth::CredentialStore>> {
+        self.sign_in.as_ref()
+    }
+
+    /// Whether the account `label` is signed in for `provider`.
+    ///
+    /// `false` when no store was given or the file cannot be read.
+    #[must_use]
+    pub fn is_signed_in(&self, provider: &str, label: &str) -> bool {
+        self.sign_in
+            .as_ref()
+            .and_then(|store| store.get(provider, label).ok().flatten())
+            .is_some()
+    }
+
+    /// A token source for `provider`'s account `label`, when a store was given.
+    #[must_use]
+    pub fn token_source(&self, provider: &str, label: &str) -> Option<Arc<jinn_auth::TokenSource>> {
+        let store = self.sign_in.clone()?;
+        let oauth = match provider {
+            "openai" => Arc::new(jinn_auth::openai::OpenAiOAuth::new()),
+            _ => return None,
+        };
+        Some(Arc::new(jinn_auth::TokenSource::new(store, oauth, label)))
     }
 
     /// Inserts a resolved key.

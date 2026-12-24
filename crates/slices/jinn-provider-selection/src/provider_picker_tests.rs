@@ -1210,6 +1210,7 @@ async fn services_with_two_models() -> jinn_kernel::Services {
         models: vec!["testmodel".to_owned(), "othermodel".to_owned()],
         base_url: Some("http://localhost:11434/v1".to_owned()),
         api_key_env: None,
+        account: None,
         requires_key: false,
         extra_body: None,
         context_length: None,

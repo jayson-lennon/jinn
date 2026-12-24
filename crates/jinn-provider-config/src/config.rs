@@ -99,6 +99,11 @@ pub struct ProviderEntry {
     /// Ignored for providers where `requires_key` is `false`.
     #[serde(default)]
     pub api_key_env: Option<String>,
+    /// The signed-in account a sign-in backend uses, by the label it was
+    /// saved under. Required on `openai-sub`, forbidden elsewhere: the
+    /// other backends take no sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Whether this provider type requires an API key.
     /// Defaults to `true`. Set to `false` for a local server such as Ollama.
     #[serde(default = "default_true")]
@@ -481,6 +486,7 @@ pub(crate) mod tests {
                     models: vec!["fixture/model-a".to_owned(), "fixture/model-b".to_owned()],
                     base_url: Some("http://fixture.invalid/v1".to_owned()),
                     api_key_env: Some("FIXTURE_API_KEY".to_owned()),
+                    account: None,
                     requires_key: false,
                     extra_body: Some(serde_json::json!({ "fixture_option": true })),
                     context_length: Some(123_456),
@@ -519,6 +525,7 @@ pub(crate) mod tests {
             models: models.iter().map(|m| (*m).to_owned()).collect(),
             base_url: None,
             api_key_env: None,
+            account: None,
             requires_key: true,
             extra_body: None,
             context_length: None,

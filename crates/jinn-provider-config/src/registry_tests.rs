@@ -7,10 +7,11 @@
 )]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::registry::*;
 use crate::api_keys::ApiKeys;
-use crate::config::{AliasEntry, EndpointDefault, ProviderEntry, ProvidersConfig};
+use crate::config::{AliasEntry, EndpointDefault, ModelInfoEntry, ProviderEntry, ProvidersConfig};
 use crate::provider_id::ProviderId;
 
 /// A one-provider map.
@@ -43,6 +44,7 @@ fn ollama_entry() -> ProviderEntry {
         models: vec!["llama3".to_owned()],
         base_url: Some("http://localhost:11434".to_owned()),
         api_key_env: None,
+        account: None,
         requires_key: false,
         extra_body: None,
         context_length: None,
@@ -56,6 +58,7 @@ fn openrouter_entry() -> ProviderEntry {
         models: vec!["gpt-4".to_owned()],
         base_url: None,
         api_key_env: Some("OPENROUTER_API_KEY".to_owned()),
+        account: None,
         requires_key: true,
         extra_body: None,
         context_length: None,
@@ -1384,4 +1387,226 @@ fn a_file_from_an_older_jinn_names_the_blocks_it_skipped() {
         .map(|s| (s.name.as_str(), s.backend.as_str()))
         .collect();
     assert_eq!(skipped, [("anthropic", "anthropic"), ("google", "google")]);
+}
+
+/// A sign-in block: the subscription backend, its account named, no key.
+fn sub_entry() -> ProviderEntry {
+    ProviderEntry {
+        model_info: Vec::new(),
+        backend: "openai-sub".to_owned(),
+        models: Vec::new(),
+        base_url: None,
+        api_key_env: None,
+        account: Some("me".to_owned()),
+        requires_key: true,
+        extra_body: None,
+        context_length: None,
+    }
+}
+
+#[rstest::rstest]
+fn a_sign_in_block_without_an_account_is_rejected_naming_the_key() {
+    // Given an openai-sub block that names no account.
+    let entry = ProviderEntry {
+        account: None,
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
+
+    // Then it fails naming the block and the key.
+    let rendered = format!("{:?}", result.expect_err("account-less block is rejected"));
+    assert!(rendered.contains("chatgpt"), "names the block: {rendered}");
+    assert!(rendered.contains("account"), "names the key: {rendered}");
+}
+
+#[rstest::rstest]
+#[case("")]
+#[case("   ")]
+fn a_sign_in_block_with_a_blank_account_is_rejected(#[case] label: &str) {
+    // Given an openai-sub block whose account is blank.
+    let entry = ProviderEntry {
+        account: Some(label.to_owned()),
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
+
+    // Then it is rejected as if none were named.
+    assert!(result.is_err());
+}
+
+#[rstest::rstest]
+fn a_sign_in_block_with_an_api_key_env_is_rejected() {
+    // Given an openai-sub block that also names an API key.
+    let entry = ProviderEntry {
+        api_key_env: Some("OPENAI_API_KEY".to_owned()),
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
+
+    // Then it fails naming the key to remove.
+    let rendered = format!("{:?}", result.expect_err("keyed sign-in block is rejected"));
+    assert!(
+        rendered.contains("api_key_env"),
+        "names the field: {rendered}"
+    );
+}
+
+#[rstest::rstest]
+#[case("openai-api")]
+#[case("openrouter")]
+#[case("openai-compat")]
+fn an_account_on_a_non_sign_in_backend_is_rejected(#[case] backend: &str) {
+    // Given a block on an API-key backend that sets account.
+    let entry = ProviderEntry {
+        backend: backend.to_owned(),
+        api_key_env: Some("SOME_KEY".to_owned()),
+        base_url: Some("http://localhost:1/v1".to_owned()),
+        models: vec!["m".to_owned()],
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("p", entry), vec![], None));
+
+    // Then it fails naming account.
+    let rendered = format!("{:?}", result.expect_err("account on a key backend is rejected"));
+    assert!(rendered.contains("account"), "names the key: {rendered}");
+}
+
+#[rstest::rstest]
+#[case("temperature")]
+#[case("top_p")]
+#[case("max_output_tokens")]
+#[case("metadata")]
+#[case("user")]
+#[case("truncation")]
+#[case("previous_response_id")]
+#[case("conversation")]
+#[case("background")]
+#[case("prompt")]
+#[case("moderation")]
+#[case("parallel_tool_calls")]
+#[case("safety_identifier")]
+#[case("prompt_cache_retention")]
+#[case("max_tool_calls")]
+#[case("service_tier")]
+fn a_sign_in_block_with_a_forbidden_body_key_is_rejected_naming_it(#[case] key: &str) {
+    // Given an openai-sub block whose extra_body names a key the route rejects.
+    let entry = ProviderEntry {
+        extra_body: Some(serde_json::json!({ key: 1 })),
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
+
+    // Then it fails naming the block and the key.
+    let rendered = format!("{:?}", result.expect_err("forbidden key is rejected"));
+    assert!(rendered.contains("chatgpt"), "names the block: {rendered}");
+    assert!(rendered.contains(key), "names the key: {rendered}");
+}
+
+#[rstest::rstest]
+fn a_sign_in_block_with_a_forbidden_key_on_one_model_is_rejected_naming_the_model_table() {
+    // Given an openai-sub block whose extra_body is clean but one model_info
+    // row carries the forbidden key.
+    let entry = ProviderEntry {
+        models: vec!["gpt-5".to_owned()],
+        model_info: vec![ModelInfoEntry {
+            id: "gpt-5".to_owned(),
+            context_length: None,
+            input_modalities: None,
+            extra_body: Some(serde_json::json!({ "temperature": 0.5 })),
+        }],
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
+
+    // Then it fails naming the key and where it sits.
+    let rendered = format!("{:?}", result.expect_err("per-model forbidden key is rejected"));
+    assert!(rendered.contains("temperature"), "names the key: {rendered}");
+    assert!(rendered.contains("model_info"), "names the table: {rendered}");
+}
+
+#[rstest::rstest]
+fn a_sign_in_block_with_an_allowed_body_key_loads() {
+    // Given an openai-sub block whose extra_body names only allowed keys.
+    let entry = ProviderEntry {
+        models: vec!["gpt-5".to_owned()],
+        extra_body: Some(serde_json::json!({ "reasoning": { "effort": "high" } })),
+        ..sub_entry()
+    };
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
+
+    // Then it loads.
+    assert!(result.is_ok());
+}
+
+#[rstest::rstest]
+fn a_sign_in_block_is_unavailable_until_its_account_is_signed_in() {
+    // Given a registry with an openai-sub block naming 'me', and nobody signed in.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json")));
+    let keys = ApiKeys::new().with_sign_in_store(store.clone());
+    let entry = ProviderEntry {
+        models: vec!["gpt-5".to_owned()],
+        ..sub_entry()
+    };
+    let registry = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None))
+        .expect("loads");
+
+    // When checking availability.
+    let id = registry.providers().first().expect("one model").id.clone();
+    let before = registry.is_available(&id, &keys);
+
+    // Then it is unavailable: nobody is signed in.
+    assert!(!before);
+}
+
+#[rstest::rstest]
+fn a_sign_in_block_is_available_once_its_account_is_signed_in() {
+    // Given a registry with an openai-sub block naming 'me', and 'me' signed in.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json")));
+    let keys = ApiKeys::new().with_sign_in_store(store.clone());
+    let entry = ProviderEntry {
+        models: vec!["gpt-5".to_owned()],
+        ..sub_entry()
+    };
+    let registry = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None))
+        .expect("loads");
+    store
+        .save(
+            "openai",
+            &jinn_auth::Account {
+                label: "me".to_owned(),
+                client_id: "c".to_owned(),
+                subject: "s".to_owned(),
+                email: Some("me@example.com".to_owned()),
+                id_token: jinn_auth::secret::Secret::new("i".to_owned()),
+                access_token: jinn_auth::secret::Secret::new("a".to_owned()),
+                refresh_token: jinn_auth::secret::Secret::new("r".to_owned()),
+                expires_at: jiff::Timestamp::now().as_second() + 3600,
+                saved_at: 1,
+                scopes: vec!["openid".to_owned()],
+            },
+        )
+        .expect("save");
+
+    // When checking availability.
+    let id = registry.providers().first().expect("one model").id.clone();
+    let available = registry.is_available(&id, &keys);
+
+    // Then it is available.
+    assert!(available);
 }
