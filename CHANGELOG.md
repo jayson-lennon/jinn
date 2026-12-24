@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-24 v1.51.0
+
 - Canvas now hosts static files from the same directory as `index.html`.
 - `session_fetch` tool reads a session's thread without the tool noise.
   - `view: "user"` returns only the user's messages; `view: "conversation"` returns the thread with tool calls, results, and thinking omitted. Both return the most recent 20, and `before` pages further back.
