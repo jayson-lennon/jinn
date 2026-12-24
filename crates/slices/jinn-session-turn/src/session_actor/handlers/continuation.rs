@@ -12,11 +12,10 @@
 //!   measure the handoff gate reads, against the continuation section's
 //!   own trigger.
 //! - **Clear** ([`build_clear_mutations`]): worker-sourced `ForcedExclude`
-//!   on every non-pinned, not-yet-excluded entry. Worker-sourced on
-//!   purpose: the history editor's `pin > user > worker` precedence keeps
-//!   a pinned entry in, keeps a user-forced entry in, and leaves a
-//!   user-forced exclude blocking later worker re-includes — the same
-//!   contract every auto-pruner writes under.
+//!   on every non-pinned, not-yet-excluded entry, under the continuation
+//!   worker name. The history editor keeps a pinned entry in and lets
+//!   this source through a user force-include: a soft pin holds against
+//!   the auto-pruners, which trim, and a clear rebuilds the context.
 //!
 //! Both pieces are pure. The session actor wires them at the request
 //! boundary (`handoff_dispatch.rs`'s twin, `continuation_dispatch.rs`).
@@ -70,6 +69,8 @@ pub fn evaluate_continuation_gate(
 ///
 /// Pins are the user's explicit keep-signal and outrank everything;
 /// already-excluded entries are skipped so a re-run is a no-op on them.
+/// A user force-include is not protected: it is a soft pin that holds an
+/// entry against the auto-pruners, and a clear rebuilds the context.
 #[must_use]
 pub fn is_clear_protected(entry: &ChatEntry) -> bool {
     entry.pin_position.is_some() || entry.context_override == ContextOverride::ForcedExclude
@@ -78,9 +79,10 @@ pub fn is_clear_protected(entry: &ChatEntry) -> bool {
 /// Builds the clear's mutation batch: worker-sourced `ForcedExclude` on
 /// every non-pinned, not-yet-excluded entry.
 ///
-/// A user-forced include is left for the history editor to refuse by
-/// precedence rather than filtered here, so the refusal lands in the one
-/// place that already owns it and the audit trail records the attempt.
+/// A user force-include is not filtered here because the clear is meant to
+/// exclude it: the editor admits a compaction's exclude past a soft pin
+/// and still refuses it past an actual pin, so a pin's refusal lands in
+/// the one place that owns precedence and the audit trail records it.
 #[must_use]
 pub fn build_clear_mutations(history: &[ChatEntry]) -> Vec<HistoryMutation> {
     let source = ChangeSource::Worker {

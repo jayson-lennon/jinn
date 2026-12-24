@@ -38,6 +38,9 @@ pub enum SendError {
     BotTarget(SessionId),
     /// The request carried no message text.
     EmptyText,
+    /// The target session is read-only: the store refused to save it, so
+    /// nothing further can be written to it.
+    ReadOnly(SessionId),
 }
 
 impl SendError {
@@ -47,6 +50,9 @@ impl SendError {
         match self {
             // Malformed request bodies are client errors: 400.
             Self::BadSessionId | Self::EmptyText | Self::BotTarget(_) => 400,
+            // A well-formed request naming a session that cannot be
+            // written: the target's state is the problem, so 409.
+            Self::ReadOnly(_) => 409,
             // A well-formed request naming a session that does not
             // exist: 404.
             Self::UnknownSession(_) => 404,
@@ -61,6 +67,9 @@ impl SendError {
             Self::EmptyText => "text must not be empty".to_owned(),
             Self::BotTarget(id) => {
                 format!("session {id} is a bot run; external delivery does not target bot sessions")
+            }
+            Self::ReadOnly(id) => {
+                format!("session {id} is read-only; nothing further can be written to it")
             }
             Self::UnknownSession(id) => format!("no live session with id {id}"),
         }
@@ -101,6 +110,11 @@ pub async fn handle_send(
 
         if session.is_bot() {
             return Err(SendError::BotTarget(session_id));
+        }
+        // Refused before the interaction mark: a read-only session must not
+        // be marked interacted by a message it never takes.
+        if session.is_read_only() {
+            return Err(SendError::ReadOnly(session_id));
         }
 
         // A delivered message marks the target interacted — without the

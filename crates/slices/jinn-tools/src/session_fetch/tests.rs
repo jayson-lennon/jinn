@@ -20,7 +20,7 @@ use jinn_kernel::common::app_paths::AppPaths;
 use jinn_kernel::protocol::{ChatEntry, ChatEntryId};
 use jinn_session_state::SessionSnapshot;
 use jinn_session_state::{SessionStore, SessionStoreError, SessionStoreService};
-use jinn_session_store_msg::{TranscriptEntry, TranscriptWindow};
+use jinn_session_store_msg::{TranscriptEntry, TranscriptView, TranscriptWindow};
 
 /// A stub store serving one canned transcript window, recording the last
 /// read it was asked for.
@@ -157,6 +157,255 @@ impl SessionStore for StubStore {
         *self.last_read.lock().unwrap() = Some(format!("tail:{limit}"));
         Ok(self.window.lock().unwrap().clone())
     }
+
+    async fn fetch_view(
+        &self,
+        _session_id: &SessionId,
+        view: TranscriptView,
+        before: Option<&ChatEntryId>,
+        limit: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        *self.last_read.lock().unwrap() = Some(format!(
+            "view:{view}:before={}:limit={limit}",
+            before.map_or("none".to_owned(), ToString::to_string)
+        ));
+        Ok(self.window.lock().unwrap().clone())
+    }
+}
+
+/// A store implementing only the two required reads: whatever a view read
+/// returns is the trait default's doing, never an override's.
+#[derive(Debug, Default)]
+struct TailOnlyStore {
+    window: Mutex<Option<TranscriptWindow>>,
+}
+
+#[async_trait::async_trait]
+impl SessionStore for TailOnlyStore {
+    fn name(&self) -> &'static str {
+        "tail-only"
+    }
+    async fn save(&self, _snapshot: &SessionSnapshot) -> Result<(), Report<SessionStoreError>> {
+        Ok(())
+    }
+    async fn load_summaries(
+        &self,
+    ) -> Result<Vec<jinn_session_store_msg::SessionSummary>, Report<SessionStoreError>> {
+        Ok(Vec::new())
+    }
+    async fn load_session(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<SessionSnapshot>, Report<SessionStoreError>> {
+        Ok(None)
+    }
+    async fn delete(&self, _session_id: &SessionId) -> Result<(), Report<SessionStoreError>> {
+        Ok(())
+    }
+    async fn fork(
+        &self,
+        _source_session_id: &SessionId,
+        _at_ordinal: usize,
+    ) -> Result<SessionId, Report<SessionStoreError>> {
+        Ok(SessionId::new())
+    }
+    async fn set_archived(
+        &self,
+        _session_id: &SessionId,
+        _archived: bool,
+    ) -> Result<(), Report<SessionStoreError>> {
+        Ok(())
+    }
+    async fn set_archived_many(
+        &self,
+        _session_ids: &[SessionId],
+        _archived: bool,
+    ) -> Result<(), Report<SessionStoreError>> {
+        Ok(())
+    }
+    async fn set_in_library(
+        &self,
+        _session_id: &SessionId,
+        _in_library: bool,
+    ) -> Result<(), Report<SessionStoreError>> {
+        Ok(())
+    }
+    async fn load_unarchived_summaries(
+        &self,
+    ) -> Result<Vec<jinn_session_store_msg::SessionSummary>, Report<SessionStoreError>> {
+        Ok(Vec::new())
+    }
+    async fn dirty_session_ids(&self) -> Result<Vec<SessionId>, Report<SessionStoreError>> {
+        Ok(Vec::new())
+    }
+    async fn reindex_session_chunk(
+        &self,
+        _session_id: &SessionId,
+        _max_entries: usize,
+    ) -> Result<bool, Report<SessionStoreError>> {
+        Ok(true)
+    }
+    async fn pending_dirty_count(&self) -> Result<usize, Report<SessionStoreError>> {
+        Ok(0)
+    }
+    async fn search(
+        &self,
+        _params: jinn_session_store_msg::SearchParams,
+    ) -> Result<jinn_session_store_msg::SearchOutcome, Report<SessionStoreError>> {
+        Ok(jinn_session_store_msg::SearchOutcome {
+            total_matches: 0,
+            per_session: Vec::new(),
+            hits: Vec::new(),
+        })
+    }
+    async fn fetch_window(
+        &self,
+        session_id: &SessionId,
+        anchor: &ChatEntryId,
+        context: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        let Some(all) = self.window.lock().unwrap().clone() else {
+            return Ok(None);
+        };
+        if all.session_id != *session_id {
+            return Ok(None);
+        }
+        let Some(pos) = all.entries.iter().position(|e| e.entry.id == *anchor) else {
+            return Err(Report::new(SessionStoreError).attach("anchor not in session"));
+        };
+        let start = pos.saturating_sub(context / 2);
+        Ok(Some(TranscriptWindow {
+            entries: all.entries[start..(start + context).min(all.entries.len())].to_vec(),
+            ..all
+        }))
+    }
+    async fn fetch_tail(
+        &self,
+        session_id: &SessionId,
+        limit: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        let Some(all) = self.window.lock().unwrap().clone() else {
+            return Ok(None);
+        };
+        if all.session_id != *session_id {
+            return Ok(None);
+        }
+        let start = all.entries.len().saturating_sub(limit);
+        Ok(Some(TranscriptWindow {
+            entries: all.entries[start..].to_vec(),
+            ..all
+        }))
+    }
+}
+
+/// Ordinals `0..thread` alternate user/assistant, then `loop_len` tool pairs.
+fn mixed_history(thread: usize, loop_len: usize) -> Vec<TranscriptEntry> {
+    let mut entries = Vec::with_capacity(thread + loop_len * 2);
+    for i in 0..thread {
+        let kind = if i % 2 == 0 {
+            ChatEntry::user(format!("question {}", i / 2))
+        } else {
+            ChatEntry::assistant(format!("answer {}", i / 2))
+        };
+        entries.push(entry(i, kind));
+    }
+    for i in 0..loop_len {
+        let id = format!("call-{i}");
+        let at = thread + i * 2;
+        entries.push(entry(at, ChatEntry::tool_call(id.clone(), "bash", "{}")));
+        entries.push(entry(
+            at + 1,
+            ChatEntry::tool_result(
+                id,
+                "bash",
+                "ok",
+                jinn_kernel::protocol::ToolResultStatus::Success,
+            ),
+        ));
+    }
+    entries
+}
+
+/// A `ToolContext` over a tail-only store serving `entries` as the current
+/// session.
+fn tail_only_ctx(entries: Vec<TranscriptEntry>) -> ToolContext {
+    let store = TailOnlyStore {
+        window: Mutex::new(Some(window(entries))),
+    };
+    let dir = jinn_testutil::tempdir();
+    ToolContext {
+        turn: crate::tool_types::test_turn(),
+        cwd: dir.path.clone(),
+        config: jinn_config::testutil::config_layer(""),
+        shells: jinn_common::shell::ShellsService::default(),
+        timeout: None,
+        state: None,
+        session_id: Some(
+            SessionId::try_from_string("0199aaaa-0000-7000-8000-000000000009").unwrap(),
+        ),
+        app_paths: AppPaths::new_in(&dir.path.as_marked_path()),
+        remote_port: None,
+        bus: None,
+        max_output_lines: None,
+        max_output_bytes: None,
+        dispatched_at: jiff::Timestamp::now(),
+        mcp_coordinator: None,
+        canvas_server: None,
+        interactive_term: None,
+        decision: None,
+        task_spawns: None,
+        session_store: Some(SessionStoreService::new(std::sync::Arc::new(store))),
+        trouper_system: None,
+        model_name_resolver: None,
+    }
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_store_without_a_view_override_still_answers_a_view_read() {
+    // Given a store that implements only the two required reads, over a
+    // history whose tail is a tool loop.
+    let ctx = tail_only_ctx(mixed_history(10, 3));
+
+    // When the tool reads the user view.
+    let result = run(ctx, serde_json::json!({ "view": "user", "limit": 3 })).await;
+
+    // Then the thread is read through the trait default: only user lines.
+    assert!(result.success, "{}", result.content);
+    let user_lines = result
+        .content
+        .lines()
+        .filter(|l| l.contains(" user: "))
+        .count();
+    assert_eq!(user_lines, 3, "{}", result.content);
+    assert!(!result.content.contains("tool_call:"), "{}", result.content);
+    assert!(result.content.contains("question 2"), "{}", result.content);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_before_anchor_at_the_first_entry_is_an_empty_read_not_an_error() {
+    // Given a tail-only store whose first entry is the anchor.
+    let history = mixed_history(4, 0);
+    let first = history[0].entry.id.clone();
+    let ctx = tail_only_ctx(history);
+
+    // When reading before it.
+    let result = run(
+        ctx,
+        serde_json::json!({ "view": "user", "before": first.to_string() }),
+    )
+    .await;
+
+    // Then the tool reports nothing older rather than a store failure.
+    assert!(!result.success);
+    assert!(
+        result
+            .content
+            .contains("no user entries older than that entry"),
+        "{}",
+        result.content
+    );
 }
 
 fn entry(ordinal: usize, kind: ChatEntry) -> TranscriptEntry {
@@ -259,6 +508,172 @@ async fn tail_read_without_entry_id_uses_limit() {
     // Then the tail read used the requested limit.
     assert!(result.success, "{}", result.content);
     assert_eq!(stub.last_read().as_deref(), Some("tail:15"));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn view_read_passes_the_view_and_default_limit_to_the_store() {
+    // Given a stub store serving a window.
+    let window = window(vec![entry(1, ChatEntry::user("hello"))]);
+    let dir = jinn_testutil::tempdir();
+    let (ctx, stub) = ctx_with(StubStore::with_window(window), &dir.path);
+
+    // When fetching with a view and no limit.
+    let result = run(ctx, serde_json::json!({ "view": "user" })).await;
+
+    // Then the store saw the user view with the default limit of 20.
+    assert!(result.success, "{}", result.content);
+    assert_eq!(
+        stub.last_read().as_deref(),
+        Some("view:user:before=none:limit=20")
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn view_read_with_before_passes_the_anchor_to_the_store() {
+    // Given a stub store serving a window.
+    let anchor = ChatEntryId::new();
+    let window = window(vec![entry(1, ChatEntry::user("hello"))]);
+    let dir = jinn_testutil::tempdir();
+    let (ctx, stub) = ctx_with(StubStore::with_window(window), &dir.path);
+
+    // When fetching the conversation view before an entry, five at a time.
+    let result = run(
+        ctx,
+        serde_json::json!({ "view": "conversation", "before": anchor.to_string(), "limit": 5 }),
+    )
+    .await;
+
+    // Then the store saw the anchor and the limit.
+    assert!(result.success, "{}", result.content);
+    assert_eq!(
+        stub.last_read().as_deref(),
+        Some(format!("view:conversation:before={anchor}:limit=5").as_str())
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn before_without_a_view_is_refused_naming_the_valid_reads() {
+    // Given a stub store.
+    let anchor = ChatEntryId::new();
+    let dir = jinn_testutil::tempdir();
+    let (ctx, stub) = ctx_with(StubStore::default(), &dir.path);
+
+    // When fetching with `before` but no `view`.
+    let result = run(ctx, serde_json::json!({ "before": anchor.to_string() })).await;
+
+    // Then the call is refused before any read, and names what a valid read is.
+    assert!(!result.success);
+    assert!(
+        result.content.contains("before needs a view"),
+        "{}",
+        result.content
+    );
+    assert!(stub.last_read().is_none(), "no read should reach the store");
+}
+
+#[rstest::rstest]
+#[case::with_view("view")]
+#[case::with_before("before")]
+#[tokio::test]
+async fn entry_id_with_a_view_argument_is_refused(#[case] other: &str) {
+    // Given a stub store.
+    let anchor = ChatEntryId::new();
+    let dir = jinn_testutil::tempdir();
+    let (ctx, stub) = ctx_with(StubStore::default(), &dir.path);
+
+    // When fetching with `entry_id` and a view-mode argument together.
+    let mut args = serde_json::json!({ "entry_id": anchor.to_string() });
+    args[other] = if other == "view" {
+        serde_json::json!("user")
+    } else {
+        serde_json::json!(anchor.to_string())
+    };
+    let result = run(ctx, args).await;
+
+    // Then the call is refused as conflicting, never resolved by precedence.
+    assert!(!result.success);
+    assert!(
+        result.content.contains("entry_id cannot be combined with")
+            && result.content.contains(other),
+        "{}",
+        result.content
+    );
+    assert!(stub.last_read().is_none());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_position_copied_into_before_is_refused() {
+    // Given a stub store.
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::default(), &dir.path);
+
+    // When `before` is a bare `#position` label.
+    let result = run(ctx, serde_json::json!({ "view": "user", "before": "12" })).await;
+
+    // Then it is refused as a rendered position, pointing at the id.
+    assert!(!result.success);
+    assert!(
+        result.content.contains("before must be the entry id")
+            && result.content.contains("position"),
+        "{}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_unknown_view_is_refused_naming_both_views() {
+    // Given a stub store.
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _stub) = ctx_with(StubStore::default(), &dir.path);
+
+    // When the view label is not one of the two.
+    let result = run(ctx, serde_json::json!({ "view": "assistant" })).await;
+
+    // Then the refusal names the two views.
+    assert!(!result.success);
+    assert!(
+        result.content.contains("unknown view")
+            && result.content.contains("'conversation'")
+            && result.content.contains("'user'"),
+        "{}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn view_read_renders_the_same_line_shape_as_a_tail_read() {
+    // Given one window, fetched once as a tail and once as a view.
+    let window = window(vec![
+        entry(408, ChatEntry::user("why was rowid mapping dropped?")),
+        entry(
+            409,
+            ChatEntry::assistant("the junction rewrites made it moot"),
+        ),
+    ]);
+    let dir = jinn_testutil::tempdir();
+    let (tail_ctx, _a) = ctx_with(StubStore::with_window(window.clone()), &dir.path);
+    let (view_ctx, _b) = ctx_with(StubStore::with_window(window), &dir.path);
+
+    // When reading both.
+    let tail = run(tail_ctx, serde_json::json!({ "limit": 2 }))
+        .await
+        .content;
+    let view = run(view_ctx, serde_json::json!({ "view": "conversation" }))
+        .await
+        .content;
+
+    // Then every line carries the same `#ordinal (id) kind:` frame.
+    for line in view.lines().filter(|l| l.starts_with('#')) {
+        let frame = line.split(": ").next().unwrap().to_owned();
+        assert!(tail.contains(&frame), "view line {line:?} has no tail twin");
+    }
+    assert!(view.starts_with("session \"migrate auth flow\""), "{view}");
 }
 
 #[rstest::rstest]

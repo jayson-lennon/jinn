@@ -3,6 +3,16 @@
 ## (development)
 
 - Canvas now hosts static files from the same directory as `index.html`.
+- `session_fetch` tool reads a session's thread without the tool noise.
+  - `view: "user"` returns only the user's messages; `view: "conversation"` returns the thread with tool calls, results, and thinking omitted. Both return the most recent 20, and `before` pages further back.
+  - `entry_id`, `view`, and `before` never combine; a mixed call is refused.
+- The continuation prompt now says the window was cleared, names the two reads, and tells the agent to stop when nothing is pending.
+  - It no longer tells the agent to carry on the work or check the task list.
+- A context fold or clear now removes entries you force-included with `x`; only an actual pin survives.
+  - `x` is a soft pin: it holds an entry against the auto-pruners. It used to survive every fold and clear too, so a loop restored a day earlier stayed in context as a stale task.
+- `session_search` finds entries past the 500th again.
+  - The reindex marked a session fully indexed when a 500-entry chunk kept fewer than 500 rows, and the filter that drops `Thinking` entries made the count short. Every long session was searchable only in its first 500 entries.
+  - Every session is reindexed once on the next launch
 - Providers are now OpenRouter and any OpenAI-compatible API (`backend = "openai-compat"` plus a `base_url`); a new provider is a `providers.toml` block, not code. The Anthropic and Google adapters are removed, and ZAI, Ollama, and LM Studio are ordinary blocks.
   - An existing `providers.toml` still loads: the backend names jinn used to write (`zai`, `ollama`, `openai`, …) are read as `openai-compat` at their old address. Only `anthropic` and `google` blocks are skipped, and a startup notice in the chat names them.
 

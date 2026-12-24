@@ -316,6 +316,41 @@ async fn notify_parent_marks_the_parent_interacted() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn notify_parent_refuses_a_read_only_parent() {
+    // Given a bot whose parent the store refused to save.
+    let harness = TestHarness::new().await;
+    let enqueues = harness.spawn_recorder::<EnqueueUserMessage>().await;
+    let (state, bot_id, parent_id) = bot_fixture();
+    let dir = jinn_testutil::tempdir();
+    state
+        .write()
+        .session
+        .get_mut(&parent_id)
+        .expect("parent")
+        .terminate_in_place();
+    let tool_ctx = ctx(&harness, &state, bot_id, &dir.path).await;
+
+    // When the notify tool runs.
+    let result =
+        notify_parent_execute(call("notify_parent", r#"{"message":"wake up"}"#), tool_ctx).await;
+
+    // Then the bot learns the refusal and the parent was not woken or
+    // marked.
+    assert!(!result.success);
+    assert!(result.content.contains("read-only"), "{}", result.content);
+    assert!(enqueues.is_empty(), "a read-only parent is not woken");
+    assert!(
+        !state
+            .read()
+            .session
+            .get(&parent_id)
+            .expect("parent")
+            .has_interacted()
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn notify_parent_fails_for_a_non_bot() {
     // Given a plain user session (no parent link).
     let harness = TestHarness::new().await;

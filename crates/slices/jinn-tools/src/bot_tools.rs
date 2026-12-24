@@ -161,12 +161,21 @@ pub fn notify_parent_execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFutur
             (parent_id, caller_title)
         };
 
-        // Mark the parent interacted so its turn is persistable.
+        // Mark the parent interacted so its turn is persistable. A
+        // read-only parent is refused first: it takes no notification, and
+        // the bot learns why rather than reading a success that never
+        // landed.
         {
             let mut guard = state.write();
             let Some(parent) = guard.session.get_mut(&parent_id) else {
                 return tool_error(&call, "parent session is not live");
             };
+            if parent.is_read_only() {
+                return tool_error(
+                    &call,
+                    "parent session is read-only; nothing further can be written to it",
+                );
+            }
             parent.mark_interacted();
         }
 

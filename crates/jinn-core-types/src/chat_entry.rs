@@ -65,6 +65,25 @@ pub enum ChangeSource {
     Internal { label: String },
 }
 
+/// The worker names whose exclude is a compaction: the context is folded or
+/// cleared and rebuilt from a recap or the transcript, not trimmed.
+const COMPACTION_WORKERS: [&str; 3] = ["compaction", "handoff-compaction", "continuation"];
+
+impl ChangeSource {
+    /// Whether this source is a compaction writer — the handoff fold, the
+    /// background compaction, or the continuation clear.
+    ///
+    /// A compaction clears the context and rebuilds it, so it outranks a
+    /// soft pin: a user's force-include holds an entry against the
+    /// auto-pruners, which trim, and nothing more. An actual pin still
+    /// outranks a compaction. Matched by worker name because that is what
+    /// `ChangeSource::Worker` carries.
+    #[must_use]
+    pub fn is_compaction(&self) -> bool {
+        matches!(self, Self::Worker { name } if COMPACTION_WORKERS.contains(&name.as_str()))
+    }
+}
+
 /// A single recorded change to a [`ChatEntry`]'s `context_override`.
 ///
 /// Held in [`ChatEntry::context_history`]. Append-only; never mutated once recorded.

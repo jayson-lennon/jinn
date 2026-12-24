@@ -39,8 +39,8 @@ use jinn_session_msg::SessionOrigin;
 use jinn_session_state::fields::{LifecycleArgs, default_prep_mode};
 use jinn_session_state::{SessionRevision, SessionSnapshot, SessionSnapshotMetadata};
 use jinn_session_store_msg::{
-    SearchHit, SearchOutcome, SearchParams, SearchableEntry, TranscriptEntry, TranscriptWindow,
-    entry_ts_key, extract_searchable,
+    SearchHit, SearchOutcome, SearchParams, SearchableEntry, TranscriptEntry, TranscriptView,
+    TranscriptWindow, entry_ts_key, extract_searchable,
 };
 use jinn_session_store_msg::{SessionState, SessionSummary};
 use jinn_token_count_msg::TokenRecord;
@@ -258,6 +258,7 @@ impl SessionStore for SqliteSessionStore {
             );
             return Ok(());
         }
+        validate_entry_ids(snapshot)?;
         let row = NewSessionRow::try_from(snapshot)?;
         save_in_transaction(self, snapshot, &row)?.await?;
         *saved_revision = snapshot.revision;
@@ -546,6 +547,16 @@ impl SessionStore for SqliteSessionStore {
         limit: usize,
     ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
         fetch_tail(&self.pool, session_id, limit).await
+    }
+
+    async fn fetch_view(
+        &self,
+        session_id: &SessionId,
+        view: TranscriptView,
+        before: Option<&ChatEntryId>,
+        limit: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        fetch_view(&self.pool, session_id, view, before, limit).await
     }
 
     async fn shutdown(&self) -> Result<(), Report<SessionStoreError>> {
@@ -1866,6 +1877,35 @@ async fn archive_snapshots_in_transaction(
     .attach("failed to archive session snapshots")
 }
 
+/// Refuses a snapshot that carries one entry id in two slots.
+///
+/// `session_history`'s primary key is `(session_id, entry_id)`, and both
+/// write paths insert the snapshot's rows: the diff inserts every id it
+/// does not hold, and the full write replaces every row. A repeated id
+/// therefore trips the key in the diff *and* in the fallback the diff
+/// relies on, so the fallback cannot repair it — only refusing the
+/// snapshot before any SQL runs can. A duplicate is never a storage
+/// condition; it is a session whose history was built wrong, and the
+/// caller's save flow terminates that session rather than retrying.
+///
+/// # Errors
+///
+/// Returns [`SessionStoreError`] with the entry id and both ordinals
+/// attached when the snapshot repeats an id. Nothing is written in that
+/// case.
+fn validate_entry_ids(snapshot: &SessionSnapshot) -> Result<(), Report<SessionStoreError>> {
+    let mut seen: HashMap<&ChatEntryId, usize> = HashMap::with_capacity(snapshot.entries.len());
+    for (ordinal, entry) in snapshot.entries.iter().enumerate() {
+        if let Some(first) = seen.insert(&entry.id, ordinal) {
+            return Err(Report::new(SessionStoreError).attach(format!(
+                "entry {} appears at ordinals {first} and {ordinal}; a snapshot must hold each entry id once",
+                entry.id
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Builds the list of persistable entries (skipping transient UI hints).
 fn persistable_entries(
     entries: &[ChatEntry],
@@ -2872,6 +2912,10 @@ async fn reindex_session_chunk(
         .change_context(SessionStoreError)
         .attach("failed to read entries for reindex")?;
 
+    // How many rows the walk read — captured before `raw` moves into the
+    // parse task, because the end-of-session test below must count rows
+    // read, not rows kept.
+    let read = raw.len();
     // Kind JSON parsing can be heavy (full_content tool outputs) — keep it
     // off the async runtime. `raw` moves in; `session_id` is cloned for the
     // closure because the tx stage below needs it too.
@@ -2887,8 +2931,16 @@ async fn reindex_session_chunk(
     // end: the session is fully indexed. (An exactly-full final chunk is
     // followed by one empty chunk that returns `finished` here — correct,
     // since the walk is then exhausted.)
-    let finished = parsed.len() < max_entries;
-    let advanced = (offset + parsed.len()) as i64;
+    //
+    // Count the rows *read*, never the rows *kept*: the parse drops every
+    // non-searchable kind (thinking, annotations, transient, …), so a chunk
+    // of 500 holding one `Thinking` entry would otherwise look like a short
+    // final chunk, and the walk would stop there and clear the marker with
+    // the rest of the session unread. The offset advances by the same count
+    // for the same reason — it is a position in the ordinal walk, not in the
+    // index.
+    let finished = read < max_entries;
+    let advanced = (offset + read) as i64;
     // The tx stage below is a `move` closure over a spawned borrow: hand it
     // an owned id.
     let session_id = session_id.clone();
@@ -3447,28 +3499,11 @@ fn build_window(
     session_id: &SessionId,
     title: Option<String>,
     total_entries: usize,
-    joined: Vec<JoinedWindowEntry>,
+    joined: &[JoinedWindowEntry],
 ) -> Result<TranscriptWindow, Report<SessionStoreError>> {
     let entries = joined
-        .into_iter()
-        .map(|row| {
-            let ordinal = usize::try_from(row.ordinal)
-                .change_context(SessionStoreError)
-                .attach(format!(
-                    "entry {} has ordinal {} exceeding the platform width",
-                    row.joined.entry_id, row.ordinal
-                ))?;
-            // A window is a read view: its entries carry no blob bytes, as
-            // the web UI fetches each image by route and no reader of a
-            // window replays a reasoning item.
-            let entry = entry_from_joined(&row.joined, EntryBlobs::default())?;
-            let excluded = !entry.is_in_context();
-            Ok(TranscriptEntry {
-                ordinal,
-                entry,
-                excluded,
-            })
-        })
+        .iter()
+        .map(transcript_entry)
         .collect::<Result<Vec<_>, Report<SessionStoreError>>>()?;
     Ok(TranscriptWindow {
         session_id: session_id.clone(),
@@ -3493,7 +3528,7 @@ async fn fetch_window(
     let total = count_entries(pool, session_id).await?;
     let (lo, hi) = clamp_window(anchor_ord, context);
     let joined = load_joined_range(pool, session_id, lo, hi).await?;
-    Ok(Some(build_window(session_id, meta.title, total, joined)?))
+    Ok(Some(build_window(session_id, meta.title, total, &joined)?))
 }
 
 /// Fetches the last `limit` entries of a session.
@@ -3509,5 +3544,92 @@ async fn fetch_tail(
     let span = i64::try_from(limit.max(1)).unwrap_or(i64::MAX);
     let lo = (i64::from(i32::try_from(total).unwrap_or(i32::MAX)) - span).max(0);
     let joined = load_joined_range(pool, session_id, lo, i64::MAX).await?;
-    Ok(Some(build_window(session_id, meta.title, total, joined)?))
+    Ok(Some(build_window(session_id, meta.title, total, &joined)?))
+}
+
+/// Builds one [`TranscriptEntry`] from a joined row.
+///
+/// # Errors
+///
+/// Returns an error when the row's ordinal or entry id is malformed.
+fn transcript_entry(row: &JoinedWindowEntry) -> Result<TranscriptEntry, Report<SessionStoreError>> {
+    let ordinal = usize::try_from(row.ordinal)
+        .change_context(SessionStoreError)
+        .attach(format!(
+            "entry {} has ordinal {} exceeding the platform width",
+            row.joined.entry_id, row.ordinal
+        ))?;
+    // A window is a read view: its entries carry no blob bytes, as the
+    // web UI fetches each image by route and no reader of a window replays
+    // a reasoning item.
+    let entry = entry_from_joined(&row.joined, EntryBlobs::default())?;
+    let excluded = !entry.is_in_context();
+    Ok(TranscriptEntry {
+        ordinal,
+        entry,
+        excluded,
+    })
+}
+
+/// Raw entries one page of a view read scans before filtering; each later
+/// page is this much larger, up to [`MAX_VIEW_PAGE`].
+const FIRST_VIEW_PAGE: usize = 200;
+/// The largest page a view read scans. Past this the scan keeps going in
+/// pages of this size — bounded per query, never one unbounded read.
+const MAX_VIEW_PAGE: usize = 1_600;
+
+/// Fetches the most recent `limit` entries of a session that belong to
+/// `view`, oldest first, stopping before an anchor when one is given.
+///
+/// `kind` is a JSON column, so a view cannot be an indexed predicate: the
+/// scan walks backwards through ordinals in pages, filters each row once it
+/// is a `ChatEntry`, and stops at the first page that fills `limit`. A
+/// thousand-entry tool loop costs a few small reads, not one unbounded
+/// `SELECT`.
+async fn fetch_view(
+    pool: &Pool,
+    session_id: &SessionId,
+    view: TranscriptView,
+    before: Option<&ChatEntryId>,
+    limit: usize,
+) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+    let Some(meta) = session_meta(pool, session_id).await? else {
+        return Ok(None);
+    };
+    let total = count_entries(pool, session_id).await?;
+    let limit = limit.max(1);
+    let ceiling = match before {
+        None => i64::from(i32::try_from(total).unwrap_or(i32::MAX)) - 1,
+        Some(anchor) => anchor_ordinal(pool, session_id, anchor).await? - 1,
+    };
+    let mut kept: Vec<TranscriptEntry> = Vec::with_capacity(limit);
+    let mut page = FIRST_VIEW_PAGE;
+    let mut hi = ceiling;
+    while hi >= 0 && kept.len() < limit {
+        let span = i64::try_from(page).unwrap_or(i64::MAX);
+        let lo = (hi - span + 1).max(0);
+        kept.extend(
+            load_joined_range(pool, session_id, lo, hi)
+                .await?
+                .iter()
+                .rev()
+                .map(transcript_entry)
+                .collect::<Result<Vec<_>, Report<SessionStoreError>>>()?
+                .into_iter()
+                .filter(|item| view.includes(&item.entry.kind))
+                .take(limit - kept.len()),
+        );
+        if lo == 0 {
+            break;
+        }
+        hi = lo - 1;
+        page = (page * 2).min(MAX_VIEW_PAGE);
+    }
+    kept.reverse();
+    Ok(Some(TranscriptWindow {
+        session_id: session_id.clone(),
+        title: meta.title,
+        total_entries: total,
+        entries: kept,
+    }))
 }
