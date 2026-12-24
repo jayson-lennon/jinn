@@ -2949,6 +2949,66 @@ async fn save_marks_session_dirty_and_reindex_indexes_it() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn reindex_keeps_walking_past_a_full_chunk_that_dropped_non_searchable_rows() {
+    // Given a session whose first chunk is exactly full but holds a
+    // `Thinking` entry the parse drops, with the needle just past the
+    // boundary — the shape that made a 3,000-entry session stop indexing
+    // at 500 and be marked clean.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("chunk boundary".to_owned());
+    let chunk = crate::search_index_actor::REINDEX_CHUNK;
+    for i in 0..(chunk - 1) {
+        session.push_entry(ChatEntry::user(format!("filler {i}")));
+    }
+    session.push_entry(ChatEntry::thinking("not indexed, and not a reason to stop"));
+    session.push_entry(ChatEntry::user("the needle sits past the first chunk"));
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When the dirty set drains at the production chunk size — the real
+    // actor's loop, not the single-shot helper, so the boundary is real.
+    let mut chunks = 0;
+    while !store
+        .reindex_session_chunk(&session_id, chunk)
+        .await
+        .expect("reindex chunk")
+    {
+        chunks += 1;
+        assert!(chunks < 10, "the walk must reach the end");
+    }
+
+    // Then the session is indexed to its end: the needle past the boundary
+    // is found, and the marker is cleared because the walk really finished.
+    let outcome = store
+        .search(crate::session_search::SearchParams {
+            query: "needle".to_owned(),
+            session_ids: vec![session_id.clone()],
+            roles: Vec::new(),
+            since: None,
+            until: None,
+            limit: 10,
+        })
+        .await
+        .expect("search");
+    assert_eq!(
+        chunks, 1,
+        "one full chunk, then the short one that finishes it"
+    );
+    assert_eq!(
+        outcome.total_matches, 1,
+        "the entry past the chunk must be indexed"
+    );
+    assert_eq!(
+        store.dirty_session_ids().await.expect("dirty"),
+        Vec::<SessionId>::new(),
+        "the marker clears only once the walk reached the end"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn reindex_honors_default_field_visibility_via_roles() {
     // Given an indexed session with a tool_result entry.
     let (_dir, store) = make_store().await;

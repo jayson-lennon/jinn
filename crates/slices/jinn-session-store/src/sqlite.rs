@@ -2838,6 +2838,10 @@ async fn reindex_session_chunk(
         .change_context(SessionStoreError)
         .attach("failed to read entries for reindex")?;
 
+    // How many rows the walk read — captured before `raw` moves into the
+    // parse task, because the end-of-session test below must count rows
+    // read, not rows kept.
+    let read = raw.len();
     // Kind JSON parsing can be heavy (full_content tool outputs) — keep it
     // off the async runtime. `raw` moves in; `session_id` is cloned for the
     // closure because the tx stage below needs it too.
@@ -2853,8 +2857,16 @@ async fn reindex_session_chunk(
     // end: the session is fully indexed. (An exactly-full final chunk is
     // followed by one empty chunk that returns `finished` here — correct,
     // since the walk is then exhausted.)
-    let finished = parsed.len() < max_entries;
-    let advanced = (offset + parsed.len()) as i64;
+    //
+    // Count the rows *read*, never the rows *kept*: the parse drops every
+    // non-searchable kind (thinking, annotations, transient, …), so a chunk
+    // of 500 holding one `Thinking` entry would otherwise look like a short
+    // final chunk, and the walk would stop there and clear the marker with
+    // the rest of the session unread. The offset advances by the same count
+    // for the same reason — it is a position in the ordinal walk, not in the
+    // index.
+    let finished = read < max_entries;
+    let advanced = (offset + read) as i64;
     // The tx stage below is a `move` closure over a spawned borrow: hand it
     // an owned id.
     let session_id = session_id.clone();
