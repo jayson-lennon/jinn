@@ -73,6 +73,12 @@ pinning, exclusion, and the audit popup all operate here (see
 `context-management.md` for the keys). The audit popup overlays this area;
 see Popups below.
 
+Two startup notices can open the log, each a transient entry that never
+reaches the model: **No API keys found** when no key resolved from `.env`,
+and **Some providers were not loaded** when a `providers.toml` block names a
+backend jinn does not have — it lists each skipped block with its backend
+and the fields that make a block load (`models-and-providers.md`).
+
 ### Streaming indicator
 The 1-row line between the chat log and the input box. Three breathing
 dots plus "Working..." while the active session is sending/streaming/compacting; idle
@@ -257,6 +263,7 @@ fixed column drawn here, and the `#` button goes away.
 | Which OpenRouter endpoint a session uses / the model's seeded endpoint                                                         | The endpoint picker (`<leader>sE`): `★` is the seed, `●` is this session's route; its status line names both (`Seed:`, `Session:`)                                                                                     |
 | Which model / persona / reasoning effort / decision model is the seed, and which this session uses                             | That picker (`<leader>sm`, `se`, `sr`, `sd`): `★` is the seed, `●` is this session's value; its status line names both (`Seed:`, `Session:`). The model market (`<leader>so`) marks the same two in its MODEL column   |
 | Yank / hint messages ("yanked …")                                                                                              | Status bar, line 2 right side                                                                                                                                                                                          |
+| "No API keys found" / "Some providers were not loaded" at the top of the chat                                                 | Startup notices in the chat log — transient entries; the second lists the skipped `providers.toml` blocks (`models-and-providers.md`)                                                                                  |
 | Token-density strip / the `>` arrow                                                                                            | Minimap column                                                                                                                                                                                                         |
 | The colored vertical line                                                                                                      | Border column (focus accent)                                                                                                                                                                                           |
 | Pinned entries / isolate / audit                                                                                               | Chat log (selection) + Pins sidebar section + audit popup; on the web UI, a 📌 at the entry's left edge and the entry's `⋮` → Pin                                                                                       |
