@@ -619,3 +619,87 @@ async fn resume_fire_through_enqueue_leaves_exactly_one_marker_in_history() {
     // Then exactly one continuation marker is in history.
     assert_eq!(continuation_count(&actor, &session_id), 1);
 }
+
+#[rstest::rstest]
+#[tokio::test]
+async fn resume_fire_parks_nothing_in_the_turn_queue() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a resume is enqueued on the idle session and the gate fires in
+    // its place.
+    actor
+        .handle_enqueue_resume_turn(&jinn_chat_input_msg::EnqueueResumeTurn {
+            session_id: session_id.clone(),
+        })
+        .await;
+
+    // Then the turn queue is empty — the resume marker was never held, so
+    // the continuation's turn cannot end in a second dispatch of it.
+    assert_eq!(
+        actor.state.read().session(&session_id).queue_len(),
+        0,
+        "a resume marker must not wait in the turn queue"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn resume_fire_publishes_exactly_one_dispatch() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a resume is enqueued on the idle session and the gate fires in
+    // its place.
+    actor
+        .handle_enqueue_resume_turn(&jinn_chat_input_msg::EnqueueResumeTurn {
+            session_id: session_id.clone(),
+        })
+        .await;
+
+    // Then one turn was handed off — the continuation's, with no second
+    // dispatch waiting behind it.
+    assert_eq!(
+        audit
+            .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+            .len(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn resume_marker_lands_in_history_before_the_continuation_marker() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a resume is enqueued on the idle session and the gate fires in
+    // its place.
+    actor
+        .handle_enqueue_resume_turn(&jinn_chat_input_msg::EnqueueResumeTurn {
+            session_id: session_id.clone(),
+        })
+        .await;
+
+    // Then the transcript reads "resumed, then context cleared": the
+    // resume marker sits immediately before the continuation marker.
+    let history = actor.state.read().session(&session_id).history().to_vec();
+    let resume = history
+        .iter()
+        .rposition(|e| matches!(e.kind, ChatEntryKind::System(_)))
+        .expect("resume marker");
+    let continuation = history
+        .iter()
+        .rposition(|e| matches!(e.kind, ChatEntryKind::Continuation { .. }))
+        .expect("continuation marker");
+    assert_eq!(resume + 1, continuation);
+}

@@ -524,7 +524,10 @@ impl SessionPersistenceActor {
     ///
     /// - If the session is `Idle`, push a UI-only `System` "↻ session resumed"
     ///   marker, ask the phase actor to mint a fresh generation, and hand the
-    ///   prepared turn to the turn-dispatch slice. Adds no `User` entry.
+    ///   prepared turn to the turn-dispatch slice. Adds no `User` entry. A
+    ///   fired continuation or handoff gate supplies the dispatched entry in
+    ///   place of the bare resume; the resume marker itself is never queued,
+    ///   so the gate's turn is the only turn the resume produces.
     /// - If the session is busy (`Sending`/`Streaming`), silently ignored. We do
     ///   not queue resumes — the existing stream is the source of truth.
     ///
@@ -552,38 +555,46 @@ impl SessionPersistenceActor {
             return;
         }
 
-        // Handoff gate: a resume's dispatch is a model-request boundary
-        // like any other. The marker entry is constructed up front so a
-        // fire can hold it at the queue front (its UI role survives the
-        // fold) and dispatch the nudge as an ordinary fresh turn instead.
-        let marker = ChatEntry::system("\u{21bb} session resumed");
-        // Continuation first, then handoff — see the user-message path.
+        // The resume marker is pure UI — a `System` entry the model never
+        // reads — so it lands in history up front, before any gate fires:
+        // it then reads as "resumed, then context cleared". It is never
+        // handed to a gate as a held item. A held item waits in the turn
+        // queue and is dispatched as a real user turn at the next Idle, so
+        // holding this marker made the continuation's turn end with a
+        // second, spurious model request for the resume line.
+        let resume_marker = ChatEntry::system("\u{21bb} session resumed");
+        self.state.with_session(|view| {
+            view.session
+                .map()
+                .get_or_create(&payload.session_id)
+                .push_entry(resume_marker.clone());
+        });
+        super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
+        self.publish(ChatEntrySubmitted {
+            session_id: payload.session_id.clone(),
+            entry: resume_marker,
+        })
+        .await;
+
+        // A resume's dispatch is a model-request boundary like any other:
+        // continuation first, then handoff — see the user-message path.
+        // Nothing is held, because a resume carries no user message that
+        // would owe a later turn.
         let continuation_entry = self
-            .continuation_marker_if_gated(
-                &payload.session_id,
-                HandoffBoundary::IdleDirect,
-                Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                    marker.clone(),
-                ))),
-            )
+            .continuation_marker_if_gated(&payload.session_id, HandoffBoundary::IdleDirect, None)
             .await;
         let handoff_entry = if continuation_entry.is_some() {
             None
         } else {
-            self.handoff_nudge_if_gated(
-                &payload.session_id,
-                HandoffBoundary::IdleDirect,
-                Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                    marker.clone(),
-                ))),
-            )
+            self.handoff_nudge_if_gated(&payload.session_id, HandoffBoundary::IdleDirect, None)
         };
-        let marker_already_pushed = continuation_entry.is_some();
-        let marker = continuation_entry.or(handoff_entry).unwrap_or(marker);
+        // A fired gate pushed its own entry; a handoff nudge is the
+        // caller's to push, exactly as on the user-message path.
+        let gate_already_pushed = continuation_entry.is_some();
+        let gate_entry = continuation_entry.or(handoff_entry);
 
         // Admission first: a resume is a fresh turn (a turn the cancel
-        // killed stays dead), so `FreshTurn`. Refused → the marker never
-        // lands and nothing dispatches.
+        // killed stays dead), so `FreshTurn`. Refused → nothing dispatches.
         let admitted = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
             &self.services,
             &self.state,
@@ -601,25 +612,23 @@ impl SessionPersistenceActor {
             return;
         }
 
-        // Push the resume marker (or the handoff nudge that replaced it).
-        // A fired continuation already pushed its own marker, so there is
-        // nothing to push for it.
-        if !marker_already_pushed {
+        // Push a handoff nudge that replaced the dispatch. A fired
+        // continuation already pushed its own marker, so there is nothing
+        // to push for it.
+        if let Some(nudge) = gate_entry.filter(|_| !gate_already_pushed) {
             self.state.with_session(|view| {
                 view.session
                     .map()
                     .get_or_create(&payload.session_id)
-                    .push_entry(marker.clone());
+                    .push_entry(nudge.clone());
             });
+            super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
+            self.publish(ChatEntrySubmitted {
+                session_id: payload.session_id.clone(),
+                entry: nudge,
+            })
+            .await;
         }
-
-        super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
-
-        self.publish(ChatEntrySubmitted {
-            session_id: payload.session_id.clone(),
-            entry: marker,
-        })
-        .await;
 
         self.save_active_session(&payload.session_id).await;
 
