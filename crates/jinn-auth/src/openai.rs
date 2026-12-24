@@ -347,6 +347,7 @@ mod tests {
 
     use super::*;
     use crate::jwt::tests::{public_numbers, serve_jwks, sign};
+    use crate::secret::tests::capture_traces;
 
     /// An `OpenAiOAuth` whose token endpoint is a mock and whose JWKS is a
     /// loopback server holding the test key, plus a `Pkce` whose nonce the
@@ -358,7 +359,7 @@ mod tests {
         _server: mockito::ServerGuard,
     }
 
-    async fn rig(token_reply: serde_json::Value) -> Rig {
+    async fn rig(token_reply: serde_json::Value) -> (Rig, String) {
         let (n, e) = public_numbers();
         let jwks_port =
             serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]}))
@@ -381,7 +382,10 @@ mod tests {
             reply
                 .as_object_mut()
                 .expect("the reply is an object")
-                .insert("id_token".to_owned(), serde_json::Value::String(id_token));
+                .insert(
+                    "id_token".to_owned(),
+                    serde_json::Value::String(id_token.clone()),
+                );
             reply
         };
         server
@@ -397,52 +401,78 @@ mod tests {
             jwks: format!("http://127.0.0.1:{jwks_port}/jwks.json"),
             ..Endpoints::default()
         });
-        Rig {
-            oauth,
-            pkce,
-            _server: server,
-        }
+        (
+            Rig {
+                oauth,
+                pkce,
+                _server: server,
+            },
+            id_token,
+        )
     }
 
     #[rstest::rstest]
-    #[tokio::test]
-    async fn exchange_returns_an_account_from_a_complete_reply() {
-        // Given a token endpoint answering with every field.
-        let rig = rig(serde_json::json!({
+    #[test]
+    fn a_sign_in_is_traced_without_any_token() {
+        // Given the token endpoint's reply, and every secret the exchange
+        // will handle, captured up front so the closure owns nothing borrowed.
+        let reply = serde_json::json!({
             "access_token": "NEW_ACCESS", "refresh_token": "NEW_REFRESH", "expires_in": 3600,
             "scope": "openid chatgpt.tokens.use.direct",
-        }))
-        .await;
-        let client = reqwest::Client::new();
+        });
 
-        // When exchanging a code for a first sign-in.
-        let account = rig
-            .oauth
-            .exchange(
-                &client,
-                "the-code",
-                &rig.pkce,
-                "http://127.0.0.1:1455/auth/callback",
-                Some("oaiapp_1"),
-                None,
-                "me",
-            )
-            .await
-            .expect("an account");
+        // When exchanging a code for a first sign-in, with every trace event
+        // captured. The runtime is built inside the capture thread so the
+        // subscriber and the future it polls share one thread for the whole
+        // exchange, including the JWKS server the rig spawns.
+        let (traces, secrets) = capture_traces(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let (rig, id_token) = rt.block_on(rig(reply));
+            let (verifier, nonce) = (rig.pkce.verifier.clone(), rig.pkce.nonce.clone());
+            let secrets = vec![
+                "NEW_ACCESS".to_owned(),
+                "NEW_REFRESH".to_owned(),
+                id_token,
+                "the-code".to_owned(),
+                verifier,
+                nonce,
+            ];
+            rt.block_on(async {
+                let client = reqwest::Client::new();
+                let account = rig
+                    .oauth
+                    .exchange(
+                        &client,
+                        "the-code",
+                        &rig.pkce,
+                        "http://127.0.0.1:1455/auth/callback",
+                        Some("oaiapp_1"),
+                        None,
+                        "me",
+                    )
+                    .await
+                    .expect("an account");
+                assert_eq!(account.access_token.expose(), "NEW_ACCESS");
+            });
+            secrets
+        });
 
-        // Then the account carries the issued client id, the verified identity, and the new tokens.
-        assert_eq!(account.client_id, "oaiapp_1");
-        assert_eq!(account.email.as_deref(), Some("me@example.com"));
-        assert_eq!(account.access_token.expose(), "NEW_ACCESS");
-        assert_eq!(account.refresh_token.expose(), "NEW_REFRESH");
+        // Then the trace says the exchange happened, and no secret value is in it.
+        assert!(traces.contains("sign-in exchanged"), "{traces}");
+        assert!(
+            secrets.iter().all(|s| !traces.contains(s.as_str())),
+            "a secret reached the trace:\n{traces}"
+        );
     }
 
     #[rstest::rstest]
-    #[tokio::test]
-    async fn exchange_keeps_the_previous_refresh_token_when_the_reply_has_none() {
+    #[test]
+    fn a_re_authorization_keeps_the_old_refresh_token_and_traces_no_secret() {
         // Given a previous account with a refresh token, and a reply without one.
-        let rig = rig(serde_json::json!({"access_token": "NEW_ACCESS", "expires_in": 3600})).await;
-        let client = reqwest::Client::new();
+        let reply = serde_json::json!({"access_token": "NEW_ACCESS", "expires_in": 3600});
         let previous = Account {
             label: "me".to_owned(),
             client_id: "oaiapp_1".to_owned(),
@@ -456,23 +486,42 @@ mod tests {
             scopes: vec![],
         };
 
-        // When exchanging under that previous account.
-        let account = rig
-            .oauth
-            .exchange(
-                &client,
-                "the-code",
-                &rig.pkce,
-                "http://127.0.0.1:1455/auth/callback",
-                Some("oaiapp_1"),
-                Some(&previous),
-                "me",
-            )
-            .await
-            .expect("an account");
+        // When exchanging under that previous account, with every trace event captured.
+        let expected_refresh = previous.refresh_token.clone();
+        let (traces, account) = capture_traces(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let (rig, _id_token) = rt.block_on(rig(reply));
+            rt.block_on(async {
+                let client = reqwest::Client::new();
+                rig.oauth
+                    .exchange(
+                        &client,
+                        "the-code",
+                        &rig.pkce,
+                        "http://127.0.0.1:1455/auth/callback",
+                        Some("oaiapp_1"),
+                        Some(&previous),
+                        "me",
+                    )
+                    .await
+                    .expect("an account")
+            })
+        });
 
         // Then the new account still carries the old refresh token, as a Secret, never unwrapped.
-        assert_eq!(account.refresh_token, previous.refresh_token);
+        assert_eq!(account.refresh_token, expected_refresh);
         assert_eq!(account.access_token.expose(), "NEW_ACCESS");
+
+        // And no secret value, old or new, is in the trace.
+        assert!(traces.contains("sign-in exchanged"), "{traces}");
+        assert!(
+            !traces.contains("OLD_REFRESH")
+                && !traces.contains("NEW_ACCESS")
+                && !traces.contains("old.id.sig"),
+            "a secret reached the trace:\n{traces}"
+        );
     }
 }

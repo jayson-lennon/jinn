@@ -55,11 +55,105 @@ impl fmt::Display for Secret {
     }
 }
 
+/// Test support: proves no [`Secret`] reaches a log.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::expect_used, reason = "test code")]
 
     use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// Runs `body` on a thread with every `jinn_auth` trace event captured
+    /// into the returned string, and returns what `body` returned. The
+    /// global subscriber is never touched, so tests running in parallel do
+    /// not see each other's lines.
+    ///
+    /// Every test that reaches a given `tracing` callsite must run under
+    /// this capture. `tracing` caches each callsite's interest for the whole
+    /// process from the first subscriber to see it, and a sibling test that
+    /// hits the same `info!` with no subscriber fixes it to `never` — after
+    /// which no capture on any thread sees that line again. The symptom is
+    /// a capture test that passes alone and fails under the full suite.
+    pub(crate) fn capture_traces<T: Send + 'static, F: FnOnce() -> T + Send + 'static>(
+        body: F,
+    ) -> (String, T) {
+        let captured = Arc::new(Mutex::new(String::new()));
+        let sink = Arc::clone(&captured);
+        let result = std::thread::spawn(move || {
+            use tracing_subscriber::{Layer, layer::SubscriberExt};
+            let writer = tracing_subscriber::fmt::layer()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(move || Sink(sink.clone()))
+                .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
+                    *meta.level() <= tracing::Level::TRACE && meta.target().starts_with("jinn_auth")
+                }));
+            // The fmt layer stays outermost so its FilterId is registered;
+            // the interest-forcing layer sits beside it and writes nothing.
+            let subscriber = tracing_subscriber::registry()
+                .with(AlwaysInterested)
+                .with(writer);
+            let _guard = tracing::subscriber::set_default(subscriber);
+            body()
+        })
+        .join()
+        .unwrap_or_else(|payload| {
+            // A panic on the capture thread is a bug in the test body; name
+            // it instead of swallowing the payload.
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a non-string panic payload".to_owned());
+            #[expect(
+                clippy::panic,
+                reason = "test-only: rethrow a test body's panic by name"
+            )]
+            {
+                panic!("the capture thread panicked: {message}")
+            }
+        });
+        let traces = captured.lock().expect("sink").clone();
+        (traces, result)
+    }
+
+    /// A layer that answers `Interest::always()` for every callsite and
+    /// writes nothing.
+    ///
+    /// `tracing` caches a callsite's interest per process, from whichever
+    /// subscriber first sees it. A `set_default` subscriber is thread-local,
+    /// so a callsite first hit by a sibling test with no subscriber is cached
+    /// as `never` and no later capture on any thread sees it. Forcing
+    /// interest here sidesteps the cache; the fmt layer's filter still
+    /// decides what is written.
+    struct AlwaysInterested;
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AlwaysInterested {
+        fn register_callsite(
+            &self,
+            _metadata: &'static tracing::Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::always()
+        }
+    }
+
+    /// A `MakeWriter` that appends to a shared string.
+    struct Sink(Arc<Mutex<String>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let text = std::str::from_utf8(buf).unwrap_or_default();
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push_str(text);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     #[rstest::rstest]
     fn debug_output_never_contains_the_value() {

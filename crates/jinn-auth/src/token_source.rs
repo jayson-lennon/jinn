@@ -264,47 +264,8 @@ mod tests {
     use super::*;
     use crate::credential_store::Account;
     use crate::openai::{Endpoints, OpenAiOAuth};
-    use crate::secret::Secret;
+    use crate::secret::{Secret, tests::capture_traces};
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// Runs `body` on a thread with every trace event captured into the
-    /// returned string. The global subscriber is never touched, so tests
-    /// running in parallel do not see each other's lines.
-    fn capture_traces<F: FnOnce() + Send + 'static>(body: F) -> String {
-        let captured = Arc::new(std::sync::Mutex::new(String::new()));
-        let sink = Arc::clone(&captured);
-        std::thread::spawn(move || {
-            let subscriber = tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::TRACE)
-                .without_time()
-                .with_ansi(false)
-                .with_writer(move || Sink(sink.clone()))
-                .finish();
-            let _guard = tracing::subscriber::set_default(subscriber);
-            body();
-        })
-        .join()
-        .expect("the capture thread");
-        captured.lock().expect("sink").clone()
-    }
-
-    /// A `MakeWriter` that appends to a shared string.
-    struct Sink(Arc<std::sync::Mutex<String>>);
-
-    impl std::io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            let text = std::str::from_utf8(buf).unwrap_or_default();
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push_str(text);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
 
     /// A source over a temp store, with a mock token endpoint that counts
     /// refreshes and answers with a fixed new token.
@@ -469,7 +430,7 @@ mod tests {
         ];
 
         // When asking for a token, with every trace event captured.
-        let traces = capture_traces(move || {
+        let (traces, ()) = capture_traces(move || {
             rt.block_on(async {
                 let token = rig.source.token().await.expect("a token");
                 assert_eq!(token.expose(), "NEW_ACCESS");
@@ -500,7 +461,7 @@ mod tests {
         let tokens = ["OLD_ACCESS", "OLD_REFRESH", "idt"];
 
         // When asking for a token, with every trace event captured.
-        let traces = capture_traces(move || {
+        let (traces, ()) = capture_traces(move || {
             rt.block_on(async {
                 let _ = rig.source.token().await;
             });
