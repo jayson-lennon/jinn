@@ -149,17 +149,20 @@ lives in `jinn.toml`:
   summarizing, jinn clears the context when accumulated work reaches
   `workset_trigger_tokens`: every entry except pins is excluded —
   nothing is deleted — and the next request is a short harness prompt
-  telling the model to continue the session by its id, gathering what it
-  needs from the transcript. Tools stay callable, so the model reads its
-  own history with `session_fetch` and `session_search` (and runs a
-  shell command or a web search when the work calls for it) before
-  carrying on. Nothing of the conversation is summarized; the transcript
-  shows a **Context cleared** marker where the clear happened, and
-  everything above it stays browsable. The prompt is the editable
-  `_continuation.md` in your prompts dir. It fires at the same
-  boundaries the handoff does and with the same mid-loop rule: a
-  mid-loop clear keeps the turn live, an idle-boundary clear is its own
-  turn and your message dispatches right after.
+  telling the model that the window was cleared and to rebuild the thread
+  from the transcript with tools. Tools stay callable: the model reads the
+  last 20 user messages and 20 conversation entries with `session_fetch`'s
+  `user` and `conversation` views, makes targeted `session_search` queries
+  from them, and runs a shell command or a web search when the work calls
+  for it. A task already in its context it completes if unfinished and
+  ignores if finished; a conversational thread ends with the model saying
+  it is ready and stopping. Nothing of the conversation is summarized; the
+  transcript shows a **Context cleared** marker where the clear happened,
+  and everything above it stays browsable. The prompt is the editable
+  `_continuation.md` in your prompts dir. It fires at the same boundaries
+  the handoff does and with the same mid-loop rule: a mid-loop clear keeps
+  the turn live, an idle-boundary clear is its own turn and your message
+  dispatches right after.
 - **The trigger must stay above the accumulation threshold.** A
   selected strategy's `workset_trigger_tokens` at or below
   `accumulation_threshold_tokens` would clear or fold the context before

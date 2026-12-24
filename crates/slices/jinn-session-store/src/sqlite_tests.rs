@@ -13,7 +13,9 @@ use jinn_core_types::{ChatEntry, ChatEntryKind, EntryTiming, SessionId};
 use jinn_session_state::ChatSessionState;
 use jinn_session_state::SessionRevision;
 use jinn_session_state::SessionStore;
+use jinn_session_store_msg::TranscriptView;
 use marked_path::MarkedPathAccess as _;
+use std::collections::HashSet;
 
 /// Creates a minimal `ChatSessionState` for testing.
 fn make_session(id: &SessionId, title: &str) -> ChatSessionState {
@@ -3455,6 +3457,142 @@ async fn fetch_tail_marks_excluded_entries() {
     assert_eq!(window.entries.len(), 2);
     assert!(!window.entries[0].excluded);
     assert!(window.entries[1].excluded);
+}
+
+/// A session whose history is `thread` entries around a run of tool
+/// chatter — one assistant text, then `loop_len` tool-call/result pairs.
+fn session_with_tool_loop(title: &str, thread: usize, loop_len: usize) -> ChatSessionState {
+    let mut session = ChatSessionState::new();
+    session.set_session_id(SessionId::new());
+    session.set_title(title.to_owned());
+    for i in 0..thread {
+        session.push_entry(ChatEntry::user(format!("question {i}")));
+        session.push_entry(ChatEntry::assistant(format!("answer {i}")));
+    }
+    for i in 0..loop_len {
+        session.push_entry(ChatEntry::assistant(format!("let me look, step {i}")));
+        session.push_entry(ChatEntry::tool_call(
+            format!("call-{i}"),
+            "bash",
+            "{\"command\":\"ls\"}",
+        ));
+        session.push_entry(ChatEntry::tool_result(
+            format!("call-{i}"),
+            "bash",
+            "file-a\nfile-b",
+            ToolResultStatus::Success,
+        ));
+        session.push_entry(ChatEntry::thinking(format!("considering step {i}")));
+    }
+    session
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fetch_view_user_returns_only_user_entries_most_recent_first_page_oldest_first() {
+    // Given a session of alternating user and assistant entries.
+    let (_dir, store) = make_store().await;
+    let session = session_with_tool_loop("users", 5, 0);
+    let session_id = session.session_id().clone();
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When reading the user view with a limit of 3.
+    let window = store
+        .fetch_view(&session_id, TranscriptView::User, None, 3)
+        .await
+        .expect("fetch_view")
+        .expect("session exists");
+
+    // Then only user entries come back, the three most recent, oldest first.
+    let kinds: Vec<_> = window.entries.iter().map(|e| e.entry.kind_str()).collect();
+    assert_eq!(kinds, vec!["user", "user", "user"]);
+    let texts: Vec<_> = window.entries.iter().map(|e| e.entry.text()).collect();
+    assert_eq!(texts, vec!["question 2", "question 3", "question 4"]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fetch_view_conversation_drops_tool_kinds_and_keeps_assistant_text() {
+    // Given a session with a tool loop of thinking, calls, and results.
+    let (_dir, store) = make_store().await;
+    let session = session_with_tool_loop("loop", 1, 5);
+    let session_id = session.session_id().clone();
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When reading the whole conversation view.
+    let window = store
+        .fetch_view(&session_id, TranscriptView::Conversation, None, 100)
+        .await
+        .expect("fetch_view")
+        .expect("session exists");
+
+    // Then no tool kind survives and each assistant entry carries only text.
+    let kinds: HashSet<&str> = window.entries.iter().map(|e| e.entry.kind_str()).collect();
+    assert!(kinds.is_disjoint(&HashSet::from(["tool_call", "tool_result", "thinking"])));
+    assert_eq!(
+        window
+            .entries
+            .iter()
+            .filter(|e| e.entry.kind_str() == "assistant")
+            .count(),
+        6
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fetch_view_before_returns_only_entries_older_than_the_anchor() {
+    // Given a ten-entry user-only session.
+    let (_dir, store) = make_store().await;
+    let mut session = ChatSessionState::new();
+    session.set_session_id(SessionId::new());
+    session.set_title("paged".to_owned());
+    for i in 0..10 {
+        session.push_entry(ChatEntry::user(format!("entry {i}")));
+    }
+    let session_id = session.session_id().clone();
+    let anchor = session.history()[6].id.clone();
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When reading the user view before the seventh entry, four at a time.
+    let window = store
+        .fetch_view(&session_id, TranscriptView::User, Some(&anchor), 4)
+        .await
+        .expect("fetch_view")
+        .expect("session exists");
+
+    // Then every entry is strictly older than the anchor, oldest first.
+    let ordinals: Vec<usize> = window.entries.iter().map(|e| e.ordinal).collect();
+    assert_eq!(ordinals, vec![2, 3, 4, 5]);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fetch_view_skips_a_thousand_entry_tool_loop_in_one_call() {
+    // Given a thousand tool-loop entries followed by ten thread entries.
+    let (_dir, store) = make_store().await;
+    let session = session_with_tool_loop("thousand", 5, 250);
+    let session_id = session.session_id().clone();
+    let total = session.history().len();
+    store.save(&session.capture_snapshot()).await.expect("save");
+
+    // When reading the conversation view with a limit of ten.
+    let window = store
+        .fetch_view(&session_id, TranscriptView::Conversation, None, 10)
+        .await
+        .expect("fetch_view")
+        .expect("session exists");
+
+    // Then the ten thread entries come back and the header still counts the
+    // whole session.
+    assert_eq!(window.entries.len(), 10);
+    assert_eq!(window.total_entries, total);
+    assert!(
+        window
+            .entries
+            .iter()
+            .all(|e| e.entry.kind_str() != "tool_call")
+    );
 }
 
 #[rstest::rstest]

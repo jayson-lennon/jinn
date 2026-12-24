@@ -38,8 +38,8 @@ use jinn_session_msg::SessionOrigin;
 use jinn_session_state::fields::{LifecycleArgs, default_prep_mode};
 use jinn_session_state::{SessionRevision, SessionSnapshot, SessionSnapshotMetadata};
 use jinn_session_store_msg::{
-    SearchHit, SearchOutcome, SearchParams, SearchableEntry, TranscriptEntry, TranscriptWindow,
-    entry_ts_key, extract_searchable,
+    SearchHit, SearchOutcome, SearchParams, SearchableEntry, TranscriptEntry, TranscriptView,
+    TranscriptWindow, entry_ts_key, extract_searchable,
 };
 use jinn_session_store_msg::{SessionState, SessionSummary};
 use jinn_token_count_msg::TokenRecord;
@@ -546,6 +546,16 @@ impl SessionStore for SqliteSessionStore {
         limit: usize,
     ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
         fetch_tail(&self.pool, session_id, limit).await
+    }
+
+    async fn fetch_view(
+        &self,
+        session_id: &SessionId,
+        view: TranscriptView,
+        before: Option<&ChatEntryId>,
+        limit: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        fetch_view(&self.pool, session_id, view, before, limit).await
     }
 
     async fn shutdown(&self) -> Result<(), Report<SessionStoreError>> {
@@ -3403,25 +3413,11 @@ fn build_window(
     session_id: &SessionId,
     title: Option<String>,
     total_entries: usize,
-    joined: Vec<JoinedWindowEntry>,
+    joined: &[JoinedWindowEntry],
 ) -> Result<TranscriptWindow, Report<SessionStoreError>> {
     let entries = joined
-        .into_iter()
-        .map(|row| {
-            let ordinal = usize::try_from(row.ordinal)
-                .change_context(SessionStoreError)
-                .attach(format!(
-                    "entry {} has ordinal {} exceeding the platform width",
-                    row.joined.entry_id, row.ordinal
-                ))?;
-            let entry = entry_from_joined(&row.joined, Vec::new())?;
-            let excluded = !entry.is_in_context();
-            Ok(TranscriptEntry {
-                ordinal,
-                entry,
-                excluded,
-            })
-        })
+        .iter()
+        .map(transcript_entry)
         .collect::<Result<Vec<_>, Report<SessionStoreError>>>()?;
     Ok(TranscriptWindow {
         session_id: session_id.clone(),
@@ -3446,7 +3442,7 @@ async fn fetch_window(
     let total = count_entries(pool, session_id).await?;
     let (lo, hi) = clamp_window(anchor_ord, context);
     let joined = load_joined_range(pool, session_id, lo, hi).await?;
-    Ok(Some(build_window(session_id, meta.title, total, joined)?))
+    Ok(Some(build_window(session_id, meta.title, total, &joined)?))
 }
 
 /// Fetches the last `limit` entries of a session.
@@ -3462,5 +3458,89 @@ async fn fetch_tail(
     let span = i64::try_from(limit.max(1)).unwrap_or(i64::MAX);
     let lo = (i64::from(i32::try_from(total).unwrap_or(i32::MAX)) - span).max(0);
     let joined = load_joined_range(pool, session_id, lo, i64::MAX).await?;
-    Ok(Some(build_window(session_id, meta.title, total, joined)?))
+    Ok(Some(build_window(session_id, meta.title, total, &joined)?))
+}
+
+/// Builds one [`TranscriptEntry`] from a joined row.
+///
+/// # Errors
+///
+/// Returns an error when the row's ordinal or entry id is malformed.
+fn transcript_entry(row: &JoinedWindowEntry) -> Result<TranscriptEntry, Report<SessionStoreError>> {
+    let ordinal = usize::try_from(row.ordinal)
+        .change_context(SessionStoreError)
+        .attach(format!(
+            "entry {} has ordinal {} exceeding the platform width",
+            row.joined.entry_id, row.ordinal
+        ))?;
+    let entry = entry_from_joined(&row.joined, Vec::new())?;
+    let excluded = !entry.is_in_context();
+    Ok(TranscriptEntry {
+        ordinal,
+        entry,
+        excluded,
+    })
+}
+
+/// Raw entries one page of a view read scans before filtering; each later
+/// page is this much larger, up to [`MAX_VIEW_PAGE`].
+const FIRST_VIEW_PAGE: usize = 200;
+/// The largest page a view read scans. Past this the scan keeps going in
+/// pages of this size — bounded per query, never one unbounded read.
+const MAX_VIEW_PAGE: usize = 1_600;
+
+/// Fetches the most recent `limit` entries of a session that belong to
+/// `view`, oldest first, stopping before an anchor when one is given.
+///
+/// `kind` is a JSON column, so a view cannot be an indexed predicate: the
+/// scan walks backwards through ordinals in pages, filters each row once it
+/// is a `ChatEntry`, and stops at the first page that fills `limit`. A
+/// thousand-entry tool loop costs a few small reads, not one unbounded
+/// `SELECT`.
+async fn fetch_view(
+    pool: &Pool,
+    session_id: &SessionId,
+    view: TranscriptView,
+    before: Option<&ChatEntryId>,
+    limit: usize,
+) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+    let Some(meta) = session_meta(pool, session_id).await? else {
+        return Ok(None);
+    };
+    let total = count_entries(pool, session_id).await?;
+    let limit = limit.max(1);
+    let ceiling = match before {
+        None => i64::from(i32::try_from(total).unwrap_or(i32::MAX)) - 1,
+        Some(anchor) => anchor_ordinal(pool, session_id, anchor).await? - 1,
+    };
+    let mut kept: Vec<TranscriptEntry> = Vec::with_capacity(limit);
+    let mut page = FIRST_VIEW_PAGE;
+    let mut hi = ceiling;
+    while hi >= 0 && kept.len() < limit {
+        let span = i64::try_from(page).unwrap_or(i64::MAX);
+        let lo = (hi - span + 1).max(0);
+        kept.extend(
+            load_joined_range(pool, session_id, lo, hi)
+                .await?
+                .iter()
+                .rev()
+                .map(transcript_entry)
+                .collect::<Result<Vec<_>, Report<SessionStoreError>>>()?
+                .into_iter()
+                .filter(|item| view.includes(&item.entry.kind))
+                .take(limit - kept.len()),
+        );
+        if lo == 0 {
+            break;
+        }
+        hi = lo - 1;
+        page = (page * 2).min(MAX_VIEW_PAGE);
+    }
+    kept.reverse();
+    Ok(Some(TranscriptWindow {
+        session_id: session_id.clone(),
+        title: meta.title,
+        total_entries: total,
+        entries: kept,
+    }))
 }

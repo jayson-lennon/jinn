@@ -48,6 +48,8 @@ use super::handoff_dispatch::HandoffBoundary;
 
 #[cfg(test)]
 mod gate_tests;
+#[cfg(test)]
+mod prompt_tests;
 
 /// Point-of-use prompt name for the continuation prompt.
 const CONTINUATION_PROMPT_FILE: &str = "_continuation.md";

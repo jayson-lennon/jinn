@@ -393,6 +393,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (search) A failed reindex leaves the session's dirty marker set as durable pending work, so a later drain retries it.
 - (search) A failed reindex logs a warning with the session id.
 - (search) A failed reindex never blocks the rest of the drain batch.
+- (search) `session_fetch` views select entries by kind, never by `is_in_context`. BECAUSE: the context-overlap filter drops System and Error entries, and those say what happened.
+- (search) A `conversation` view renders an assistant entry as text only, never its tool calls or thinking. BECAUSE: a thousand-call loop collapses to the few messages that bookend it.
+- (search) `session_fetch` with `before` returns matching entries strictly older than that entry. BECAUSE: a tail of a long tool loop is tool noise, and the thread is only reachable by paging back through it.
 - (logs) -v controls only the verbosity of jinn\* crates.
 - (logs) Third-party crates always show WARN and ERROR, and show only ERROR at -q.
 - (logs) Setting RUST_LOG overrides the automatic filter entirely.
@@ -1277,6 +1280,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (continuation) A continuation reset keeps pinned entries and excludes everything else before dispatching the continue-prompt. BECAUSE: a pin is the user's explicit keep-signal, and clearing it would discard a decision the user made.
 - (compaction) `[context_curation]` `strategy` defaults to `handoff_compaction`, so a `jinn.toml` with no `strategy` key reads identically to before the key existed. BECAUSE: an existing config must not change behavior on upgrade.
 - (continuation) session_fetch and session_search read the persisted store, so a continuation reset's excluded flags reach them only after the next save. BECAUSE: the reset does not persist, and the next save is the next stream or tool-result event.
+- (context) The continuation prompt names two reads and a stop condition, and presumes no task. BECAUSE: a prompt that says "carry on the work" makes the agent invent work when the thread is conversational.
+- (context) After a clear, a task already in the window is completed if unfinished and ignored if finished; the agent never asks whether to start it. BECAUSE: asking is handoff's behavior, and continuation exists so the agent picks the work up.
 - (session) Derived turn counter treats an immediately post-RuleInterrupt assistant response as the same turn, not new. BECAUSE: Harness steering including the handoff recap is same-turn work, and the agent never yields control.
 - (cwd) The `<leader>cd` popup ghosts a fuzzy-matched subdirectory completion after the cursor in muted_text, ranked by SkimMatcherV2 score with shorter-then-alphabetical tiebreaks. BECAUSE: blind path typing pushed users to the external fzf flow.
 - (cwd) The `<leader>cd` popup reads exactly one directory per suggestion and never recurses. BECAUSE: unbounded search would make keystrokes hit the disk recursively.
