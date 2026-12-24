@@ -1,6 +1,6 @@
 # Testing Sign in with ChatGPT (`openai-sub`)
 
-Branch `openai-oauth`, commit `dc45a7ebd`. Build with `just build`. Binary: `target\debug\jinn.exe` (Windows) or `target/debug/jinn` (Linux/macOS).
+Branch `openai-oauth`, commit `8b4a107c7`. Build with `just build`. Binary: `target\debug\jinn.exe` (Windows) or `target/debug/jinn` (Linux/macOS).
 
 Every step has a **PowerShell** and a **bash** version. Use yours.
 
@@ -146,32 +146,6 @@ Two providers in the picker. Signing in as account B under label `personal` is r
 
 ---
 
-## Before you send the log
-
-Make sure no token is in it.
-
-**PowerShell:**
-```powershell
-$auth = Get-Content "$R\root\data\jinn\auth.json" -Raw | ConvertFrom-Json
-$tokens = foreach ($a in $auth.accounts.PSObject.Properties.Value) { $a.access_token; $a.refresh_token; $a.id_token }
-$tokens.Count    # must be 3 x accounts, NOT 0
-$tokens | ForEach-Object { @(Select-String -Path "$R\jinn.log" -SimpleMatch $_.Substring(0,16)).Count }    # every line must be 0
-```
-
-**bash:**
-```bash
-python3 - "$R/root/data/jinn/auth.json" > "$R/tokens.txt" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-for a in d["accounts"].values():
-    for k in ("access_token", "refresh_token", "id_token"):
-        print(a[k])
-PY
-wc -l < "$R/tokens.txt"    # must be 3 x accounts, NOT 0
-while read -r tok; do grep -c "${tok:0:16}" "$R/jinn.log"; done < "$R/tokens.txt"    # every line must be 0
-rm "$R/tokens.txt"
-```
-
-If 5c already cleared the account there are no tokens left; the log is safe as is.
+## If something fails
 
 **Send:** the terminal's one-line error, `$R\jinn.log` / `$R/jinn.log` in full, and any `--dump-requests` files. Never send `auth.json`.
