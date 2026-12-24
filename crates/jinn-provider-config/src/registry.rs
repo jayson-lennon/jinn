@@ -23,6 +23,15 @@ use super::generic_factory::GenericLlmServiceFactory;
 use super::provider_id::ProviderId;
 use super::resolved_provider::ResolvedProvider;
 
+/// A provider block the registry did not load, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedProvider {
+    /// The block's name in `providers.toml`.
+    pub name: String,
+    /// The `backend` string it was written with.
+    pub backend: String,
+}
+
 /// Registry of configured providers.
 ///
 /// Holds the parsed [`ProvidersConfig`] (for persistence) and the expanded
@@ -41,6 +50,8 @@ pub struct ProviderRegistry {
     /// consults this set, so a cache entry for a skipped block never
     /// becomes a provider.
     loaded: HashSet<String>,
+    /// Blocks whose backend did not parse, kept so startup can name them.
+    skipped: Vec<SkippedProvider>,
     /// Test-only injected factory returned by [`create_factory`](Self::create_factory)
     /// before any provider resolution, so the real per-request path exercises a
     /// scripted fake instead of erroring on the (empty in tests) registry.
@@ -69,7 +80,10 @@ impl ProviderRegistry {
     /// # Errors
     ///
     /// Returns [`ConfigError::Validation`] if any check fails.
-    pub fn from_config(config: ProvidersConfig) -> Result<Self, Report<ConfigError>> {
+    pub fn from_config(mut config: ProvidersConfig) -> Result<Self, Report<ConfigError>> {
+        // A file written by an older jinn names backends it no longer ships.
+        crate::legacy::translate(&mut config);
+
         // Check model_info ids are unique per provider.
         validate_model_info(&config)?;
 
@@ -80,6 +94,7 @@ impl ProviderRegistry {
             .filter(|(name, entry)| block_loads(name, entry))
             .map(|(name, _)| name.clone())
             .collect();
+        let skipped = skipped_blocks(&config, &loaded);
 
         validate_loaded_blocks(&config, &loaded)?;
 
@@ -119,8 +134,15 @@ impl ProviderRegistry {
             resolved_map,
             resolved_list,
             loaded,
+            skipped,
             factory_override: None,
         })
+    }
+
+    /// The blocks that did not load, in file order.
+    #[must_use]
+    pub fn skipped(&self) -> &[SkippedProvider] {
+        &self.skipped
     }
 
     /// Inject a shared factory returned by [`create_factory`](Self::create_factory)
@@ -428,6 +450,19 @@ fn merge_endpoint_override(
         serde_json::json!({ "order": [tag], "allow_fallbacks": false }),
     );
     Some(serde_json::Value::Object(map))
+}
+
+/// The blocks that did not load, with the backend each was written with.
+fn skipped_blocks(config: &ProvidersConfig, loaded: &HashSet<String>) -> Vec<SkippedProvider> {
+    config
+        .providers
+        .iter()
+        .filter(|(name, _)| !loaded.contains(*name))
+        .map(|(name, entry)| SkippedProvider {
+            name: name.clone(),
+            backend: entry.backend.clone(),
+        })
+        .collect()
 }
 
 /// Whether one provider block loads; logs the reason when it does not.

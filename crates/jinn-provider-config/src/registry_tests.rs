@@ -84,7 +84,6 @@ fn rejects_unknown_alias_target() {
 #[rstest::rstest]
 #[case("anthropic")]
 #[case("google")]
-#[case("ollama")]
 #[case("not-a-real-backend")]
 fn unknown_backend_skips_its_block_and_loads_the_rest(#[case] backend: &str) {
     // Given a config with one stale block beside two that load.
@@ -148,6 +147,40 @@ fn alias_to_a_skipped_block_is_a_validation_error() {
 
     // Then it fails with a validation error.
     assert!(result.is_err());
+}
+
+#[rstest::rstest]
+#[case("openai")]
+#[case("zai")]
+#[case("ollama")]
+#[case("lmstudio")]
+#[case("deepseek")]
+fn a_backend_the_older_jinn_wrote_is_kept_not_skipped(#[case] backend: &str) {
+    // Given a block on a backend the old enum wrote, with no base_url, beside
+    // a block nobody has heard of.
+    let legacy = ProviderEntry {
+        backend: backend.to_owned(),
+        base_url: None,
+        ..ollama_entry()
+    };
+    let stale = ProviderEntry {
+        backend: "not-a-real-backend".to_owned(),
+        ..ollama_entry()
+    };
+    let providers = two(("legacy", legacy), ("stale", stale))
+        .into_iter()
+        .chain([("openrouter".to_owned(), openrouter_entry())])
+        .collect();
+
+    // When building the registry.
+    let registry = ProviderRegistry::from_config(make_config(providers, vec![], None))
+        .expect("one stale block does not fail the registry");
+
+    // Then the legacy block loads and only the unknown one is skipped.
+    let ids: Vec<&str> = registry.providers().iter().map(|p| p.id.as_str()).collect();
+    assert!(ids.contains(&"legacy/llama3"), "{backend} kept: {ids:?}");
+    let skipped: Vec<&str> = registry.skipped().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(skipped, ["stale"]);
 }
 
 #[rstest::rstest]
@@ -1273,4 +1306,82 @@ fn clear_endpoint_default_on_an_unpinned_model_is_a_no_op() {
         registry.config().endpoint_defaults,
         [] as [EndpointDefault; 0]
     );
+}
+
+/// The `providers.toml` a user has before the generic adapter existed: every
+/// block on a backend of its own name, exactly as jinn shipped it.
+const PROVIDERS_V1: &str = include_str!("../tests/fixtures/providers_v1.toml");
+
+/// The old default file with every marked example uncommented — the shape a
+/// real user's `providers.toml` has after they follow the comments.
+fn providers_v1_config() -> ProvidersConfig {
+    let expanded = jinn_common::template_check::expand_marked_examples(PROVIDERS_V1);
+    toml::from_str(&expanded).expect("the old default file parses")
+}
+
+#[rstest::rstest]
+#[test]
+fn a_file_from_an_older_jinn_keeps_its_openai_compatible_providers() {
+    // Given the old default file: zai, ollama, lmstudio, openai, deepseek,
+    // groq, xai, mistral, cohere, huggingface, phind, elevenlabs each on a
+    // backend of their own name, with no base_url.
+    // When building the registry.
+    let registry =
+        ProviderRegistry::from_config(providers_v1_config()).expect("the old default file loads");
+
+    // Then every OpenAI-compatible block still has its models.
+    let ids: Vec<&str> = registry.providers().iter().map(|p| p.id.as_str()).collect();
+    for expected in [
+        "zai/glm-4.5-air",
+        "ollama/llama3",
+        "lmstudio/local-model",
+        "openai/gpt-4o",
+        "deepseek/deepseek-chat",
+        "groq/llama-3.3-70b-versatile",
+        "xai/grok-3",
+        "mistral/mistral-large-latest",
+        "cohere/command-r-plus",
+        "huggingface/meta-llama/Llama-3.3-70B-Instruct",
+        "phind/Phind-70B",
+        "elevenlabs/eleven-labs-model",
+    ] {
+        assert!(ids.contains(&expected), "{expected} missing: {ids:?}");
+    }
+}
+
+#[rstest::rstest]
+#[test]
+fn a_file_from_an_older_jinn_restores_zais_address() {
+    // Given the old default file, whose zai block names no base_url.
+    // When building the registry.
+    let registry =
+        ProviderRegistry::from_config(providers_v1_config()).expect("the old default file loads");
+
+    // Then zai is on the generic adapter at the address its variant carried.
+    let zai = registry
+        .get(&ProviderId::new("zai/glm-4.5-air".to_owned()))
+        .expect("zai/glm-4.5-air is in the registry");
+    assert_eq!(zai.backend, "openai-compat");
+    assert_eq!(
+        zai.base_url.as_deref(),
+        Some("https://api.z.ai/api/coding/paas/v4/")
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_file_from_an_older_jinn_names_the_blocks_it_skipped() {
+    // Given the old default file, with anthropic and google blocks that have
+    // no adapter to become.
+    // When building the registry.
+    let registry =
+        ProviderRegistry::from_config(providers_v1_config()).expect("the old default file loads");
+
+    // Then exactly those two are reported skipped, by name and backend.
+    let skipped: Vec<(&str, &str)> = registry
+        .skipped()
+        .iter()
+        .map(|s| (s.name.as_str(), s.backend.as_str()))
+        .collect();
+    assert_eq!(skipped, [("anthropic", "anthropic"), ("google", "google")]);
 }

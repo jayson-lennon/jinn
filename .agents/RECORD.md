@@ -1749,6 +1749,6 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) An idle poll wakes no more than ten times a second and sends nothing when it finds no ring. BECAUSE: a suspend waits on the poll, and a quarter second was a visible delay.
 - (ui) `EventThreadGuard::stop` is noticed at the poll's next timeout, bounded by the idle poll cap. BECAUSE: a blocking poll has no bell to hear.
 - (lua) No host function converts bytes lossily; a non-text byte crosses unchanged or raises. BECAUSE: Lua strings are 8-bit clean, and silent U+FFFD substitution corrupted every binary a script touched.
-- (providers) `ProviderRegistry::from_config` skips a block whose backend does not parse and warns, loading the rest. BECAUSE: a stale block must not take every working provider down with it.
+- (providers) A backend an older jinn wrote loads as `openai-compat` at its old address; any other unknown one is skipped with a startup notice. BECAUSE: a stale block must not take working providers down, and a skip must not be silent.
 - (providers) An `openai-compat` block needs `base_url`; the adapter has no default URL. BECAUSE: the adapter is generic, so the file carries every provider's address.
 - (providers) Reasoning effort emits nested for OpenRouter and flat for OpenAI-compatible, never clobbering a user `extra_body` key. BECAUSE: `extra_body` is the escape hatch for any provider's vocabulary.

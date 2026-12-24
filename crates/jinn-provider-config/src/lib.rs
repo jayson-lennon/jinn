@@ -11,6 +11,7 @@ mod config;
 mod config_storage;
 mod endpoint_default;
 mod generic_factory;
+mod legacy;
 mod model_cache;
 mod models_dev;
 mod provider_id;
@@ -48,7 +49,7 @@ pub use jinn_provider::{
 pub use model_cache::{ModelCache, ModelCacheError, cache_path};
 pub use models_dev::ModelsDevData;
 pub use provider_id::ProviderId;
-pub use registry::ProviderRegistry;
+pub use registry::{ProviderRegistry, SkippedProvider};
 pub use registry_service::ProviderRegistryService;
 pub use resolved_provider::ResolvedProvider;
 pub use retry::request_retry_to_provider_config;

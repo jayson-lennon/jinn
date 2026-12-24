@@ -158,9 +158,13 @@ duplicate names are rejected. Two backends exist:
 - `backend = "openai-compat"` — any OpenAI-compatible API. The adapter has
   no address of its own, so the block **must** name `base_url`.
 
-A block whose `backend` is anything else is skipped with a warning naming
-it, and the rest of the file loads; a session still on one of its models
-errors on send until you pick a model.
+A file written by an older jinn still loads: the backend names it shipped
+(`zai`, `ollama`, `lmstudio`, `openai`, `deepseek`, and the rest) are read
+as `openai-compat` at the address they used to carry. A block whose
+`backend` is anything else — `anthropic` and `google` included, which have
+no adapter now — is skipped, named in a startup notice in the chat, and the
+rest of the file loads. A session still on one of its models errors on send
+until you pick a model.
 
 ### Add a provider
 

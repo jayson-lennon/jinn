@@ -173,6 +173,15 @@ impl ProviderInitActor {
                 return;
             }
         };
+        if let Some(entry) = crate::skipped_providers::skipped_providers_msg(registry.skipped()) {
+            let session_id = self.state.read().session.active_session_id().clone();
+            self.publish(PushChatEntry {
+                session_id,
+                entry,
+                pin: None,
+            })
+            .await;
+        }
         self.deps.services.provider_registry.replace(registry);
 
         // Check if no API keys were resolved. If so, push a guidance message.

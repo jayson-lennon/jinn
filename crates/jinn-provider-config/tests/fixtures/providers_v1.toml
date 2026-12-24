@@ -1,0 +1,151 @@
+# jinn provider configuration
+# Configure the providers you want to use.
+# The active provider can be changed at runtime via the picker UI.
+#
+# TOML has no way back to the root after a [table] header, so root-level
+# keys (`default_provider`, `[[aliases]]`, `[[endpoint_defaults]]`) must be
+# written at the TOP of this file — uncomment the marked examples below to use
+# them. jinn itself writes the `[[endpoint_defaults]]` rows when you confirm
+# a choice in the endpoint picker, so leave that block alone unless you want
+# to hand-edit it.
+#
+# API keys are never stored here — reference env var names instead.
+# For providers that don't require a key (Ollama, LMStudio), set requires_key = false.
+# Each provider is a map-keyed table: [providers.<name>]. The table name IS the
+# provider name — association of nested tables (extra_body, model_info) is part
+# of the key path, so [providers.zai.extra_body] unambiguously belongs to zai.
+# Need different settings for the same backend? Add another table with a unique name.
+
+# Optional per-provider fields (shown on openrouter; valid on any block):
+#   base_url      - override the API endpoint (required for LMStudio-class
+#                   local servers; the ollama/lmstudio blocks below set it).
+#   context_length - manual context-window override in tokens for ALL models
+#                   under this block; takes precedence over API-discovered
+#                   values.
+# The provider/model that opens on launch (as shown in the picker).
+# (uncomment below to activate)
+# default_provider = "openrouter/openai/gpt-oss-120b"
+
+# Aliases are short picker names for a specific provider/model.
+# (uncomment below to activate)
+# [[aliases]]
+# name = "fast"
+# target = "ollama/llama3"
+#
+# [[aliases]]
+# name = "smart"
+# target = "openrouter/openai/gpt-oss-120b"
+
+# Pinned OpenRouter routing endpoints, keyed by full model id.
+# Written by the endpoint picker (<leader>sE); hand-editable.
+# The choice applies to that model for every session, including sessions
+# created later. No entry for a model means auto-route.
+# (uncomment below to activate)
+# [[endpoint_defaults]]
+# model = "openrouter/anthropic/claude-sonnet-4-20250514"
+# tag = "anthropic"
+
+[providers.openrouter]
+backend = "openrouter"
+api_key_env = "OPENROUTER_API_KEY"
+models = ["openai/gpt-oss-120b", "anthropic/claude-sonnet-4-20250514", "google/gemini-2.5-flash"]
+# (uncomment below to activate)
+# base_url = "https://openrouter.ai/api/v1"
+# context_length = 200000
+
+[providers.openai]
+backend = "openai"
+api_key_env = "OPENAI_API_KEY"
+models = ["gpt-4o", "gpt-4o-mini"]
+
+[providers.anthropic]
+backend = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
+models = ["claude-sonnet-4-20250514", "claude-haiku-4-20250514"]
+
+[providers.ollama]
+backend = "ollama"
+requires_key = false
+base_url = "http://localhost:11434"
+models = ["llama3", "codellama"]
+
+# (uncomment below to activate)
+# Per-model metadata overrides ([[providers.<name>.model_info]]).
+# Each entry overrides the provider block for a single model id.
+# Fields left unset fall back to: provider block → API-discovered cache → models.dev.
+# context_length sets the context window in tokens.
+# input_modalities REPLACES the discovered value, e.g. ["text", "image"] for a vision model.
+# extra_body overrides the block-level body params for this model.
+# [[providers.ollama.model_info]]
+# id = "llama3"
+# context_length = 8192
+# input_modalities = ["text", "image"]
+#
+# [providers.ollama.model_info.extra_body]
+# num_ctx = 8192
+
+[providers.lmstudio]
+backend = "lmstudio"
+base_url = "http://localhost:1234/v1"
+requires_key = false
+models = ["local-model"]
+
+[providers.deepseek]
+backend = "deepseek"
+api_key_env = "DEEPSEEK_API_KEY"
+models = ["deepseek-chat", "deepseek-reasoner"]
+
+[providers.xai]
+backend = "xai"
+api_key_env = "XAI_API_KEY"
+models = ["grok-3", "grok-3-mini"]
+
+[providers.google]
+backend = "google"
+api_key_env = "GOOGLE_API_KEY"
+models = ["gemini-2.5-flash", "gemini-2.5-pro"]
+
+[providers.groq]
+backend = "groq"
+api_key_env = "GROQ_API_KEY"
+models = ["llama-3.3-70b-versatile", "mixtral-8x7b-32768"]
+
+[providers.cohere]
+backend = "cohere"
+api_key_env = "COHERE_API_KEY"
+models = ["command-r-plus", "command-r"]
+
+[providers.mistral]
+backend = "mistral"
+api_key_env = "MISTRAL_API_KEY"
+models = ["mistral-large-latest", "mistral-small-latest"]
+
+[providers.huggingface]
+backend = "huggingface"
+api_key_env = "HF_API_KEY"
+models = ["meta-llama/Llama-3.3-70B-Instruct"]
+
+[providers.phind]
+backend = "phind"
+api_key_env = "PHIND_API_KEY"
+models = ["Phind-70B"]
+
+[providers.elevenlabs]
+backend = "elevenlabs"
+api_key_env = "ELEVENLABS_API_KEY"
+models = ["eleven-labs-model"]
+
+[providers.sample]
+backend = "sample"
+requires_key = false
+models = ["sample"]
+
+[providers.zai]
+backend = "zai"
+api_key_env = "ZAI_API_KEY"
+models = ["glm-4.5-air", "glm-4.7", "glm-4.7-flash", "glm-5", "glm-5-turbo", "glm-5.1"]
+
+[providers.zai.extra_body]
+enable_thinking = true
+tool_stream = true
+

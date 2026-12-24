@@ -15,6 +15,7 @@
 pub mod env_init_actor;
 pub mod no_api_keys;
 pub mod provider_init_actor;
+pub mod skipped_providers;
 pub mod system_ready_actor;
 
 pub use env_init_actor::EnvInitActor;
