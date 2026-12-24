@@ -44,11 +44,11 @@ const AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Builds a tool call with the given JSON arguments.
 fn spawn_subagent_call(arguments: &str) -> ToolCall {
-    ToolCall {
-        id: "tc_task_1".into(),
-        name: jinn_tools_msg::SPAWN_SUBAGENT_TOOL_NAME.to_owned(),
-        arguments: arguments.to_owned(),
-    }
+    ToolCall::new(
+        "tc_task_1".into(),
+        jinn_tools_msg::SPAWN_SUBAGENT_TOOL_NAME.to_owned(),
+        arguments.to_owned(),
+    )
 }
 
 /// Builds a tool context wired to the harness bus, shared state, and runtime

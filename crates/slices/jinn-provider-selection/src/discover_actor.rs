@@ -11,6 +11,7 @@ use std::time::Duration;
 use error_stack::Report;
 use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
 use jinn_kernel::common::state::State;
+use jinn_provider::openai_responses::service::ResponsesService;
 use jinn_provider::{Backend, LlmServiceError, ModelInfo, OpenAiCompatibleService, ProviderConfig};
 use jinn_provider_config::ModelCache;
 use jinn_provider_selection_msg::ModelsRefreshed;
@@ -175,17 +176,21 @@ impl DiscoverActor {
         entry: &jinn_provider_config::ProviderEntry,
         models_dev: &jinn_provider_config::ModelsDevData,
     ) -> DiscoveryOutcome {
-        // Need a placeholder model for the builder - use the first static model.
-        let Some(placeholder_model) = entry.models.first() else {
-            return DiscoveryOutcome::Failed(
-                "no models configured (skipping discovery)".to_owned(),
-            );
-        };
-
         let backend = match entry.backend.parse::<Backend>() {
             Ok(b) => b,
             Err(e) => return DiscoveryOutcome::Failed(format!("invalid backend: {e}")),
         };
+
+        // The chat-wire builder needs a model id to ask with; the first
+        // static model stands in. The Responses listing names what the key
+        // can call and asks with none, so a block with no models list is
+        // discovered rather than skipped.
+        let placeholder_model = entry.models.first().cloned();
+        if placeholder_model.is_none() && backend != Backend::OpenAiResponses {
+            return DiscoveryOutcome::Failed(
+                "no models configured (skipping discovery)".to_owned(),
+            );
+        }
 
         // Resolve API key.
         let api_key = if entry.requires_key {
@@ -200,26 +205,44 @@ impl DiscoverActor {
             Some("dummy-key".to_owned())
         };
 
-        // Build provider and call list_models, bounded per provider:
-        // one unreachable endpoint delays this refresh by at most
-        // PROVIDER_TIMEOUT, and never consumes another provider's
-        // budget (the wrap is per-await, not around the loop).
-        let api_key_str = api_key.as_deref().unwrap_or("");
-        let svc = OpenAiCompatibleService::new(
-            ProviderConfig::from(&backend),
-            placeholder_model.clone(),
-            entry.base_url.clone(),
-            api_key_str.to_owned(),
-            entry.extra_body.clone(),
-            None,
-        );
-        let wants_decisions = backend == Backend::OpenRouter;
+        // Build the backend's listing service and call it, bounded per
+        // provider: one unreachable endpoint delays this refresh by at most
+        // PROVIDER_TIMEOUT, and never consumes another provider's budget
+        // (the wrap is per-await, not around the loop).
+        let api_key_str = api_key.as_deref().unwrap_or("").to_owned();
+        let config = ProviderConfig::from(&backend);
+        let base_url = entry.base_url.clone();
+        let extra_body = entry.extra_body.clone();
         let bounded = tokio::time::timeout(PROVIDER_TIMEOUT, async move {
-            let mut models = svc.list_models().await?;
-            if wants_decisions {
-                merge_decision_models(&svc, &mut models).await?;
+            match backend {
+                Backend::OpenAiResponses => {
+                    ResponsesService::new(
+                        config,
+                        String::new(),
+                        base_url,
+                        api_key_str,
+                        extra_body,
+                        None,
+                    )
+                    .list_models()
+                    .await
+                }
+                Backend::OpenRouter | Backend::OpenAiCompat => {
+                    let svc = OpenAiCompatibleService::new(
+                        config,
+                        placeholder_model.clone().unwrap_or_default(),
+                        base_url,
+                        api_key_str,
+                        extra_body,
+                        None,
+                    );
+                    let mut models = svc.list_models().await?;
+                    if backend == Backend::OpenRouter {
+                        merge_decision_models(&svc, &mut models).await?;
+                    }
+                    Ok(models)
+                }
             }
-            Ok(models)
         })
         .await;
         let discovered: Result<Vec<ModelInfo>, Report<LlmServiceError>> = match bounded {

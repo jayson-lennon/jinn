@@ -162,11 +162,11 @@ mod tests {
     }
 
     fn tool_call(id: &str) -> jinn_core_types::ToolCall {
-        jinn_core_types::ToolCall {
-            id: id.into(),
-            name: "bash".to_owned(),
-            arguments: r#"{"command":"ls"}"#.to_owned(),
-        }
+        jinn_core_types::ToolCall::new(
+            id.into(),
+            "bash".to_owned(),
+            r#"{"command":"ls"}"#.to_owned(),
+        )
     }
 
     fn tool(id: &str, content: &str, attachments: Vec<Attachment>) -> LlmMessage {
@@ -348,11 +348,11 @@ mod tests {
             user("run it"),
             LlmMessage::Assistant {
                 content: String::new(),
-                tool_calls: Some(vec![jinn_core_types::ToolCall {
-                    id: "c1".into(),
-                    name: "bash".to_owned(),
-                    arguments: "{}".to_owned(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::ToolCall::new(
+                    "c1".into(),
+                    "bash".to_owned(),
+                    "{}".to_owned(),
+                )]),
             },
             tool("c1", "ok", Vec::new()),
         ];
@@ -375,6 +375,90 @@ mod tests {
             "ok\n\n<harness>\nturn 2 | ...\n</harness>"
         );
         assert_eq!(wire.as_array().map(Vec::len), Some(3));
+    }
+    /// A registry with one provider block on `backend`, serving `model`.
+    fn registry_with(backend: &str, model: &str) -> jinn_provider_config::ProviderRegistryService {
+        use jinn_provider_config::{AliasEntry, ProviderEntry, ProvidersConfig};
+        let config = ProvidersConfig {
+            providers: std::collections::BTreeMap::from([(
+                "p".to_owned(),
+                ProviderEntry {
+                    backend: backend.to_owned(),
+                    models: vec![model.to_owned()],
+                    base_url: Some("http://localhost:1/v1".to_owned()),
+                    api_key_env: None,
+                    requires_key: false,
+                    extra_body: None,
+                    context_length: None,
+                    model_info: Vec::new(),
+                },
+            )]),
+            aliases: Vec::<AliasEntry>::new(),
+            default_provider: None,
+            endpoint_defaults: Vec::new(),
+        };
+        let registry =
+            jinn_provider_config::ProviderRegistry::from_config(config).expect("a registry");
+        jinn_provider_config::ProviderRegistryService::new(registry)
+    }
+
+    #[rstest::rstest]
+    #[case("openrouter", true)]
+    #[case("openai-compat", true)]
+    #[case("openai-responses", false)]
+    fn a_model_uses_the_transcript_only_on_the_chat_wire(
+        #[case] backend: &str,
+        #[case] uses: bool,
+    ) {
+        // Given a registry with one provider on the backend.
+        let registry = registry_with(backend, "m");
+
+        // When asking whether its model uses the transcript.
+        let got = backend_uses_transcript(Some("p/m"), &registry);
+
+        // Then only the Chat Completions backends do.
+        assert_eq!(got, uses);
+    }
+
+    #[rstest::rstest]
+    fn freehand_refusal_names_the_responses_model_and_both_fixes() {
+        // Given a registry with a provider on the Responses backend.
+        let registry = registry_with("openai-responses", "gpt-5");
+
+        // When asking for the refusal.
+        let reason = freehand_refusal(Some("p/gpt-5"), &registry).expect("a refusal");
+
+        // Then it names the backend and both fixes.
+        assert!(reason.contains("OpenAI Responses"));
+        assert!(reason.contains("p/gpt-5"));
+        assert!(reason.to_lowercase().contains("template"));
+        assert!(reason.to_lowercase().contains("model"));
+    }
+
+    #[rstest::rstest]
+    #[case("openrouter")]
+    #[case("openai-compat")]
+    fn freehand_is_not_refused_on_the_chat_wire(#[case] backend: &str) {
+        // Given a registry with a provider on a Chat Completions backend.
+        let registry = registry_with(backend, "m");
+
+        // When asking for the refusal.
+        let reason = freehand_refusal(Some("p/m"), &registry);
+
+        // Then there is none.
+        assert!(reason.is_none());
+    }
+
+    #[rstest::rstest]
+    fn freehand_refusal_is_none_with_no_model() {
+        // Given a registry and no model selected.
+        let registry = registry_with("openai-responses", "gpt-5");
+
+        // When asking for the refusal.
+        let reason = freehand_refusal(None, &registry);
+
+        // Then there is none: nothing to refuse.
+        assert!(reason.is_none());
     }
 }
 
@@ -435,9 +519,10 @@ pub fn stage_transcript(
 /// Whether a dispatch to `model` goes through the OpenAI-compatible adapter,
 /// whose wire format the transcript is written in.
 ///
-/// Every backend speaks the OpenAI-compatible wire, so every model whose
-/// backend parses is eligible. A `None` model (no provider configured), or
-/// one whose backend string does not parse, never is.
+/// Freehand stays on the Chat Completions wire alone, so a model is
+/// eligible when its backend speaks it: OpenRouter and `openai-compat` do,
+/// `openai-responses` does not. A `None` model (no provider configured),
+/// or one whose backend string does not parse, never is.
 pub fn backend_uses_transcript(
     model: Option<&str>,
     registry: &jinn_provider_config::ProviderRegistryService,
@@ -447,5 +532,29 @@ pub fn backend_uses_transcript(
     };
     registry
         .get(&jinn_provider_config::ProviderId::new(model.to_owned()))
-        .is_some_and(|provider| provider.backend.parse::<Backend>().is_ok())
+        .is_some_and(|provider| {
+            matches!(
+                provider.backend.parse::<Backend>(),
+                Ok(Backend::OpenRouter | Backend::OpenAiCompat)
+            )
+        })
+}
+
+/// The reason a Freehand dispatch to `model` is refused, when it is.
+///
+/// A model on the Responses backend is refused by name: the transcript is
+/// chat-shaped, and the Responses wire would not read it. Returns `None`
+/// for every model that Freehand can serve, so the caller dispatches.
+pub fn freehand_refusal(
+    model: Option<&str>,
+    registry: &jinn_provider_config::ProviderRegistryService,
+) -> Option<String> {
+    let model = model?;
+    let provider = registry.get(&jinn_provider_config::ProviderId::new(model.to_owned()))?;
+    match provider.backend.parse::<Backend>() {
+        Ok(Backend::OpenAiResponses) => Some(format!(
+            "Freehand is unavailable on the OpenAI Responses backend (model {model}). Switch to a template without self-edit, or switch to a model on the OpenAI-compatible backend."
+        )),
+        _ => None,
+    }
 }

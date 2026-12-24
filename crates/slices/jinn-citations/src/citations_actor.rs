@@ -243,11 +243,7 @@ mod tests {
 
     /// A `ToolCall` factory.
     fn call(id: &str, name: &str, arguments: &str) -> jinn_core_types::ToolCall {
-        jinn_core_types::ToolCall {
-            id: id.to_owned().into(),
-            name: name.to_owned(),
-            arguments: arguments.to_owned(),
-        }
+        jinn_core_types::ToolCall::new(id.to_owned().into(), name.to_owned(), arguments.to_owned())
     }
 
     /// A `ToolResult` factory.

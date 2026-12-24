@@ -122,11 +122,11 @@ async fn execute_tool_for_namespaced_echo_returns_server_response() {
     .await;
 
     // When publishing an ExecuteTool for the namespaced echo tool.
-    let tool_call = ToolCall {
-        id: "tc_1".into(),
-        name: "mcp__stub__echo".into(),
-        arguments: r#"{"message": "hello mcp"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_1".into(),
+        "mcp__stub__echo".into(),
+        r#"{"message": "hello mcp"}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -191,11 +191,11 @@ async fn execute_tool_when_client_disconnected_yields_failed_result() {
     .await;
 
     // When publishing an ExecuteTool for a tool the stub does not advertise.
-    let tool_call = ToolCall {
-        id: "tc_2".into(),
-        name: "mcp__stub__does_not_exist".into(),
-        arguments: "{}".to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_2".into(),
+        "mcp__stub__does_not_exist".into(),
+        "{}".to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -246,11 +246,11 @@ async fn execute_tool_truncates_large_response_to_orchestrator_limits() {
 
     // And a large message payload (well over the byte limit we will send).
     let big_message = "x".repeat(500);
-    let tool_call = ToolCall {
-        id: "tc_3".into(),
-        name: "mcp__stub__echo".to_owned(),
-        arguments: format!(r#"{{"message": "{big_message}"}}"#),
-    };
+    let tool_call = ToolCall::new(
+        "tc_3".into(),
+        "mcp__stub__echo".to_owned(),
+        format!(r#"{{"message": "{big_message}"}}"#),
+    );
 
     // When publishing an ExecuteTool with a 100-byte limit.
     harness
@@ -570,11 +570,11 @@ async fn live_disable_cycle_call_succeeds_before_teardown() {
         .publish(ExecuteTool {
             turn: fixture_turn(),
             session_id: session_id.clone(),
-            tool_call: ToolCall {
-                id: "tc_live".into(),
-                name: "mcp__stub__echo".to_owned(),
-                arguments: r#"{"message": "before disable"}"#.to_owned(),
-            },
+            tool_call: ToolCall::new(
+                "tc_live".into(),
+                "mcp__stub__echo".to_owned(),
+                r#"{"message": "before disable"}"#.to_owned(),
+            ),
             dispatched_at: jiff::Timestamp::now(),
             max_output_lines: None,
             max_output_bytes: None,
@@ -637,11 +637,11 @@ async fn disable_cycle_calls_fail_fast_after_teardown() {
         .publish(ExecuteTool {
             turn: fixture_turn(),
             session_id: session_id.clone(),
-            tool_call: ToolCall {
-                id: "tc_dead".into(),
-                name: "mcp__stub__echo".to_owned(),
-                arguments: r#"{"message": "after disable"}"#.to_owned(),
-            },
+            tool_call: ToolCall::new(
+                "tc_dead".into(),
+                "mcp__stub__echo".to_owned(),
+                r#"{"message": "after disable"}"#.to_owned(),
+            ),
             dispatched_at: jiff::Timestamp::now(),
             max_output_lines: None,
             max_output_bytes: None,
@@ -775,11 +775,11 @@ async fn execute_tool_exceeding_timeout_yields_failed_result() {
     }
 
     // When calling slow_echo with a 5-second delay.
-    let tool_call = ToolCall {
-        id: "tc_slow".into(),
-        name: "mcp__stub__slow_echo".to_owned(),
-        arguments: r#"{"message": "late", "delay_ms": 5000}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_slow".into(),
+        "mcp__stub__slow_echo".to_owned(),
+        r#"{"message": "late", "delay_ms": 5000}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -851,11 +851,11 @@ async fn execute_tool_with_disabled_timeout_completes() {
     }
 
     // When calling slow_echo with a 1.5-second delay.
-    let tool_call = ToolCall {
-        id: "tc_unbounded".into(),
-        name: "mcp__stub__slow_echo".to_owned(),
-        arguments: r#"{"message": "patient", "delay_ms": 1500}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_unbounded".into(),
+        "mcp__stub__slow_echo".to_owned(),
+        r#"{"message": "patient", "delay_ms": 1500}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -898,11 +898,11 @@ async fn dump_to_path_call_writes_file_and_publishes_stub() {
     let (_services, _actor_path) = spawn_actor_against_stub(&harness, &session_id).await;
 
     // When calling echo with dump_to_path naming a file in fresh subdirectories.
-    let tool_call = ToolCall {
-        id: "tc_dump".into(),
-        name: "mcp__stub__echo".into(),
-        arguments: r#"{"message": "dump me", "dump_to_path": "research/page.md"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_dump".into(),
+        "mcp__stub__echo".into(),
+        r#"{"message": "dump me", "dump_to_path": "research/page.md"}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -947,11 +947,11 @@ async fn corrective_dump_argument_fails_before_the_server_call() {
     let (_services, _actor_path) = spawn_actor_against_stub(&harness, &session_id).await;
 
     // When calling echo with dump_to_path spelling true.
-    let tool_call = ToolCall {
-        id: "tc_corrective".into(),
-        name: "mcp__stub__echo".into(),
-        arguments: r#"{"message": "never echoed", "dump_to_path": "true"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_corrective".into(),
+        "mcp__stub__echo".into(),
+        r#"{"message": "never echoed", "dump_to_path": "true"}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -1005,11 +1005,11 @@ async fn discard_sink_dump_argument_fails_before_the_server_call() {
     let (_services, _actor_path) = spawn_actor_against_stub(&harness, &session_id).await;
 
     // When calling echo with dump_to_path naming /dev/null.
-    let tool_call = ToolCall {
-        id: "tc_discard_sink".into(),
-        name: "mcp__stub__echo".into(),
-        arguments: r#"{"message": "never echoed", "dump_to_path": "/dev/null"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_discard_sink".into(),
+        "mcp__stub__echo".into(),
+        r#"{"message": "never echoed", "dump_to_path": "/dev/null"}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),
@@ -1052,11 +1052,11 @@ async fn dump_to_path_without_cwd_is_skipped() {
     let (_services, _actor_path) = spawn_actor_against_stub(&harness, &session_id).await;
 
     // When calling echo with dump_to_path set.
-    let tool_call = ToolCall {
-        id: "tc_nodump".into(),
-        name: "mcp__stub__echo".into(),
-        arguments: r#"{"message": "kept in context", "dump_to_path": "page.md"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "tc_nodump".into(),
+        "mcp__stub__echo".into(),
+        r#"{"message": "kept in context", "dump_to_path": "page.md"}"#.to_owned(),
+    );
     harness
         .publish(ExecuteTool {
             turn: fixture_turn(),

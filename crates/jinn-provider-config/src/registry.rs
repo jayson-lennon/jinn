@@ -478,8 +478,18 @@ fn block_loads(name: &str, entry: &ProviderEntry) -> bool {
     true
 }
 
-/// Checks each loaded block on its own: a non-empty models list, and a
-/// `base_url` for the generic adapter, which has no address of its own.
+/// Whether a block may carry an empty `models` list and fill from discovery.
+///
+/// Only the Responses backend: its listing names what the key can call, and
+/// the chat builder needs no placeholder model to ask. Every other backend
+/// needs a model id to build its listing request.
+fn allows_empty_models(backend: &str) -> bool {
+    backend == "openai-responses"
+}
+
+/// Checks each loaded block on its own: a non-empty models list unless the
+/// backend fills it by discovery, and a `base_url` for the generic adapter,
+/// which has no address of its own.
 ///
 /// # Errors
 ///
@@ -493,7 +503,7 @@ fn validate_loaded_blocks(
         .iter()
         .filter(|(name, _)| loaded.contains(*name))
     {
-        if entry.models.is_empty() {
+        if entry.models.is_empty() && !allows_empty_models(&entry.backend) {
             return Err(Report::new(ConfigError::Validation))
                 .attach(format!("provider '{name}' has an empty models list"));
         }

@@ -14,11 +14,22 @@
 # Every provider is a map-keyed table: [providers.<name>]. The table name IS the
 # provider name, and it is the first part of every model id (`zai/glm-5.1`).
 #
-# Two backends exist:
+# Three backends exist:
 #
 #   backend = "openrouter"
 #       OpenRouter. Knows its own address, sends jinn's attribution headers,
 #       and carries endpoint routing, decision models, and web search.
+#
+#   backend = "openai-responses"
+#       The OpenAI Responses API. OpenAI's address is the default; set
+#       base_url only for another vendor that serves the same wire. The key
+#       is the OPENAI_API_KEY environment variable. The models are discovered
+#       from the account, so no models list is needed. Freehand templates
+#       cannot use this backend.
+#
+#           [providers.openai]
+#           backend = "openai-responses"
+#           api_key_env = "OPENAI_API_KEY"
 #
 #   backend = "openai-compat"
 #       Any OpenAI-compatible API (ZAI, Ollama, LM Studio, llama.cpp, ...).
@@ -36,7 +47,8 @@
 #       requires_key = false.
 #
 # Optional per-provider fields (valid on any block):
-#   base_url       - required for openai-compat; overrides OpenRouter's default.
+#   base_url       - required for openai-compat; overrides OpenRouter's and the
+#                    Responses backend's default.
 #   context_length - manual context-window override in tokens for ALL models
 #                    under this block; takes precedence over API-discovered values.
 #
@@ -94,6 +106,13 @@ backend = "openai-compat"
 base_url = "http://localhost:1234/v1"
 requires_key = false
 models = ["local-model"]
+
+# The OpenAI Responses API: OpenAI's address is the default. The models are
+# discovered from the account, so no models list is needed.
+# (uncomment below to activate)
+# [providers.openai]
+# backend = "openai-responses"
+# api_key_env = "OPENAI_API_KEY"
 
 # (uncomment below to activate)
 # Per-model metadata overrides ([[providers.<name>.model_info]]).

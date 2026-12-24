@@ -517,11 +517,11 @@ mod tests {
         // Given an assistant message carrying one tool call.
         let message = LlmMessage::Assistant {
             content: String::new(),
-            tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall {
-                id: "call_1".into(),
-                name: "echo".into(),
-                arguments: r#"{"x":1}"#.into(),
-            }]),
+            tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall::new(
+                "call_1".into(),
+                "echo".into(),
+                r#"{"x":1}"#.into(),
+            )]),
         };
 
         // When converting it to the OpenAI wire shape.
@@ -606,11 +606,11 @@ mod tests {
         let messages = vec![
             LlmMessage::Assistant {
                 content: "checking".into(),
-                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall {
-                    id: "call_1".into(),
-                    name: "echo".into(),
-                    arguments: "{}".into(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall::new(
+                    "call_1".into(),
+                    "echo".into(),
+                    "{}".into(),
+                )]),
             },
             LlmMessage::Assistant {
                 content: "result".into(),
@@ -789,11 +789,11 @@ mod tests {
             },
             LlmMessage::Assistant {
                 content: "looking".into(),
-                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall {
-                    id: "call_1".into(),
-                    name: "get_weather".into(),
-                    arguments: "{}".into(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall::new(
+                    "call_1".into(),
+                    "get_weather".into(),
+                    "{}".into(),
+                )]),
             },
             LlmMessage::User {
                 content: "what about tomorrow?".into(),
@@ -866,11 +866,11 @@ mod tests {
             },
             LlmMessage::Assistant {
                 content: "Let me check.".into(),
-                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall {
-                    id: "call_1".into(),
-                    name: "get_weather".into(),
-                    arguments: r#"{"city":"SF"}"#.into(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall::new(
+                    "call_1".into(),
+                    "get_weather".into(),
+                    r#"{"city":"SF"}"#.into(),
+                )]),
             },
             LlmMessage::Tool {
                 tool_call_id: "call_1".into(),

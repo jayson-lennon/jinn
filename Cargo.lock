@@ -4205,6 +4205,7 @@ dependencies = [
  "serde_json",
  "strip-ansi-escapes",
  "uuid",
+ "wherror",
 ]
 
 [[package]]
@@ -6295,6 +6296,7 @@ dependencies = [
  "jinn-session-turn",
  "jinn-slices",
  "jinn-system-templates",
+ "jinn-system-templates-msg",
  "jinn-testutil",
  "jinn-token-count-msg",
  "jinn-turn-dispatch-msg",

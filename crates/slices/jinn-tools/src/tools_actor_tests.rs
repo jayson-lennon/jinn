@@ -201,11 +201,11 @@ async fn orchestrator_completes_builtin_bash_batch_dispatched_over_the_bus() {
     harness
         .publish(ExecuteToolBatch {
             session_id: session_id.clone(),
-            tool_calls: vec![ToolCall {
-                id: "tc-bash-1".into(),
-                name: "bash".into(),
-                arguments: r#"{"command":"echo fabric-loop-ok"}"#.to_owned(),
-            }],
+            tool_calls: vec![ToolCall::new(
+                "tc-bash-1".into(),
+                "bash".into(),
+                r#"{"command":"echo fabric-loop-ok"}"#.to_owned(),
+            )],
             dispatched_at: jiff::Timestamp::now(),
             turn: services.turn_ledger.live(&session_id).expect("live").turn,
         })
@@ -294,11 +294,11 @@ async fn completion_over_the_bus_continues_the_tool_loop() {
         harness
             .publish(ExecuteToolBatch {
                 session_id: session_id.clone(),
-                tool_calls: vec![ToolCall {
-                    id: "tc-bash-2".into(),
-                    name: "bash".into(),
-                    arguments: r#"{"command":"echo loop-continues"}"#.to_owned(),
-                }],
+                tool_calls: vec![ToolCall::new(
+                    "tc-bash-2".into(),
+                    "bash".into(),
+                    r#"{"command":"echo loop-continues"}"#.to_owned(),
+                )],
                 dispatched_at: jiff::Timestamp::now(),
                 turn: live.turn,
             })
@@ -356,11 +356,11 @@ async fn registered_session_scoped_actor_tool_completes_its_batch() {
     harness
         .publish(ExecuteToolBatch {
             session_id: session_id.clone(),
-            tool_calls: vec![ToolCall {
-                id: "tc-mcp-1".into(),
-                name: "mcp__stub__echo".into(),
-                arguments: r#"{"x":1}"#.to_owned(),
-            }],
+            tool_calls: vec![ToolCall::new(
+                "tc-mcp-1".into(),
+                "mcp__stub__echo".into(),
+                r#"{"x":1}"#.to_owned(),
+            )],
             dispatched_at: jiff::Timestamp::now(),
             turn: services.turn_ledger.live(&session_id).expect("live").turn,
         })

@@ -137,12 +137,14 @@ pub fn entries_to_messages(entries: &[ChatEntry]) -> Vec<LlmMessage> {
                 id,
                 name,
                 arguments,
+                reasoning_item,
                 ..
             } => {
                 let tool_call = ToolCall {
                     id: id.clone(),
                     name: name.clone(),
                     arguments: arguments.clone(),
+                    reasoning_item: reasoning_item.clone(),
                 };
                 push_tool_call_message(&mut messages, tool_call);
             }

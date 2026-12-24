@@ -292,11 +292,11 @@ mod tests {
 
     /// Builds a `skill` call for the named skill.
     fn skill_call(name: &str) -> ToolCall {
-        ToolCall {
-            id: "call_1".into(),
-            name: "skill".into(),
-            arguments: serde_json::json!({ "name": name }).to_string(),
-        }
+        ToolCall::new(
+            "call_1".into(),
+            "skill".into(),
+            serde_json::json!({ "name": name }).to_string(),
+        )
     }
 
     /// A session created in the store, its id, a context bound to it, and the
@@ -505,11 +505,11 @@ mod tests {
     async fn execute_returns_error_on_empty_name() {
         // Given a call with empty name.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_1".into(),
-            name: "skill".into(),
-            arguments: serde_json::json!({"name": ""}).to_string(),
-        };
+        let call = ToolCall::new(
+            "call_1".into(),
+            "skill".into(),
+            serde_json::json!({"name": ""}).to_string(),
+        );
 
         // When executing.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -524,11 +524,7 @@ mod tests {
     async fn execute_returns_error_on_bad_json() {
         // Given a call with invalid JSON.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_1".into(),
-            name: "skill".into(),
-            arguments: "not json".to_owned(),
-        };
+        let call = ToolCall::new("call_1".into(), "skill".into(), "not json".to_owned());
 
         // When executing.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -648,11 +644,11 @@ mod tests {
             session.set_skill_filter(Some(NameFilter::deny(["web-coder".to_owned()])));
         }
 
-        let call = ToolCall {
-            id: "call_1".into(),
-            name: "skill".into(),
-            arguments: serde_json::json!({"name": "web-coder"}).to_string(),
-        };
+        let call = ToolCall::new(
+            "call_1".into(),
+            "skill".into(),
+            serde_json::json!({"name": "web-coder"}).to_string(),
+        );
 
         let ctx = ToolContext {
             state: Some(state),
@@ -696,11 +692,11 @@ mod tests {
                 }));
         }
 
-        let call = ToolCall {
-            id: "call_1".into(),
-            name: "skill".to_owned(),
-            arguments: serde_json::json!({"name": "web-coder"}).to_string(),
-        };
+        let call = ToolCall::new(
+            "call_1".into(),
+            "skill".to_owned(),
+            serde_json::json!({"name": "web-coder"}).to_string(),
+        );
 
         let ctx = ToolContext {
             state: Some(state),

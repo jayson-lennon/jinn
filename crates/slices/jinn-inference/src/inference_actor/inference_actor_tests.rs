@@ -933,11 +933,11 @@ fn tool_only_stream() -> jinn_provider::ToolStream {
             partial_json: r#".rs"}"#.to_owned(),
         },
         StreamEvent::ToolUseComplete {
-            tool_call: ToolCall {
-                id: "tc-1".into(),
-                name: "read".to_owned(),
-                arguments: r#"{"path":"a.rs"}"#.to_owned(),
-            },
+            tool_call: ToolCall::new(
+                "tc-1".into(),
+                "read".to_owned(),
+                r#"{"path":"a.rs"}"#.to_owned(),
+            ),
             index: 0,
         },
         StreamEvent::Done {
@@ -1126,11 +1126,11 @@ async fn handle_done_event_publishes_stream_completed_before_execute_tool_batch(
 
     // And an accumulator carrying one tool call.
     let mut accum = StreamAccumulator::new("test-model");
-    accum.tool_calls.push(ToolCall {
-        id: "tc-1".into(),
-        name: "read".to_owned(),
-        arguments: "{}".to_owned(),
-    });
+    accum.tool_calls.push(ToolCall::new(
+        "tc-1".into(),
+        "read".to_owned(),
+        "{}".to_owned(),
+    ));
     let sid = SessionId::new();
 
     // When handling the Done event for a tool-use turn.
@@ -1426,11 +1426,11 @@ async fn an_intercepted_tool_call_still_reaches_the_chat_log() {
                 partial_json: r#"{"command":"echo FORBIDDEN"#.to_owned(),
             },
             StreamEvent::ToolUseComplete {
-                tool_call: ToolCall {
-                    id: "tc-1".into(),
-                    name: "bash".to_owned(),
-                    arguments: r#"{"command":"echo FORBIDDEN"}"#.to_owned(),
-                },
+                tool_call: ToolCall::new(
+                    "tc-1".into(),
+                    "bash".to_owned(),
+                    r#"{"command":"echo FORBIDDEN"}"#.to_owned(),
+                ),
                 index: 0,
             },
             StreamEvent::Done {
@@ -1490,11 +1490,11 @@ async fn an_intercept_aborts_the_stream_before_the_done_event() {
     let stream = scripted_stream(vec![
         StreamEvent::Text("FORBIDDEN".to_owned()),
         StreamEvent::ToolUseComplete {
-            tool_call: jinn_core_types::tool_types::ToolCall {
-                id: "call_1".into(),
-                name: "read".to_owned(),
-                arguments: "{}".to_owned(),
-            },
+            tool_call: jinn_core_types::tool_types::ToolCall::new(
+                "call_1".into(),
+                "read".to_owned(),
+                "{}".to_owned(),
+            ),
             index: 0,
         },
         StreamEvent::Done {

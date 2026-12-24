@@ -296,6 +296,12 @@ impl QueueActor {
 
         let estimated_tokens = assembled.estimated_tokens();
 
+        if self
+            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin,
@@ -329,6 +335,44 @@ impl QueueActor {
 
     /// Reads the active session's resolved model, reasoning effort, and
     /// routing endpoint for dispatch.
+    /// Refuses a Freehand dispatch to the Responses backend: pushes an
+    /// `Error` entry naming the backend and both fixes, and reports `true`
+    /// so the caller stops before any transcript is written or request
+    /// sent. A no-op returning `false` for every other session.
+    async fn refuse_freehand_on_responses(
+        &self,
+        session_id: &SessionId,
+        model: Option<&str>,
+    ) -> bool {
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        if !self_edit {
+            return false;
+        }
+        let Some(reason) = jinn_llm_support::transcript_export::freehand_refusal(
+            model,
+            &self.services.provider_registry,
+        ) else {
+            return false;
+        };
+        tracing::info!(session_id = %session_id, model = ?model, "freehand dispatch refused: responses backend");
+        let entry = ChatEntry::error(reason);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.push_entry(entry.clone());
+        });
+        self.publish(ChatEntrySubmitted {
+            session_id: session_id.clone(),
+            entry,
+        })
+        .await;
+        self.publish(PersistSession {
+            session_id: session_id.clone(),
+        })
+        .await;
+        true
+    }
+
     /// Writes `transcript.json` for this dispatch when the session is in
     /// Freehand mode on an OpenAI-compatible model, and records what was
     /// written. A no-op for every other session: nothing is written and
@@ -496,6 +540,12 @@ impl QueueActor {
 
         let estimated_tokens = assembled.estimated_tokens();
 
+        if self
+            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin,
@@ -625,6 +675,12 @@ impl QueueActor {
             })
         };
 
+        if self
+            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin: StreamOrigin::User,

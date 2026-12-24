@@ -215,11 +215,11 @@ fn ctx_with_session_override(
 
 /// A `decide` call with the given arguments.
 fn call(arguments: &serde_json::Value) -> ToolCall {
-    ToolCall {
-        id: "tc_decide_1".into(),
-        name: TOOL_NAME.to_owned(),
-        arguments: arguments.to_string(),
-    }
+    ToolCall::new(
+        "tc_decide_1".into(),
+        TOOL_NAME.to_owned(),
+        arguments.to_string(),
+    )
 }
 
 /// One noul question, as the model writes it.

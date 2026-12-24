@@ -2425,6 +2425,108 @@ async fn a_session_saved_before_an_image_completed_loads_it_after() {
     assert_eq!(extract_attachments(&loaded.history()[0].kind).len(), 1);
 }
 
+/// A tool call carrying a provider reasoning item.
+fn tool_call_with_reasoning_item() -> ChatEntry {
+    let mut entry = ChatEntry::tool_call("call_1", "read_file", r#"{"path":"a.rs"}"#);
+    if let ChatEntryKind::ToolCall { reasoning_item, .. } = &mut entry.kind {
+        *reasoning_item = Some(
+            jinn_core_types::ReasoningItem::new(
+                r#"{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"gAAAA"}"#,
+            )
+            .expect("a JSON object"),
+        );
+    }
+    entry
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tool_call_reasoning_item_roundtrips_through_sqlite() {
+    // Given a session with a tool call carrying a reasoning item.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.push_entry(tool_call_with_reasoning_item());
+
+    // When saving and reloading the session.
+    store.save(&session.capture_snapshot()).await.expect("save");
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load_session")
+        .expect("session should exist");
+
+    // Then the reloaded tool call carries the same reasoning item.
+    let Some(ChatEntryKind::ToolCall { reasoning_item, .. }) =
+        loaded.history().first().map(|e| &e.kind)
+    else {
+        panic!("expected a ToolCall entry")
+    };
+    let item = reasoning_item.as_ref().expect("a reasoning item");
+    assert!(item.as_json().contains(r#""id":"rs_1""#));
+    assert!(item.as_json().contains(r#""encrypted_content":"gAAAA""#));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_tool_call_without_a_reasoning_item_reloads_without_one() {
+    // Given a session with a tool call that carries no reasoning item.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.push_entry(ChatEntry::tool_call("call_1", "read_file", "{}"));
+
+    // When saving and reloading the session.
+    store.save(&session.capture_snapshot()).await.expect("save");
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load_session")
+        .expect("session should exist");
+
+    // Then the reloaded tool call carries none.
+    let Some(ChatEntryKind::ToolCall { reasoning_item, .. }) =
+        loaded.history().first().map(|e| &e.kind)
+    else {
+        panic!("expected a ToolCall entry")
+    };
+    assert!(reasoning_item.is_none());
+}
+
+#[rstest::rstest]
+fn tool_call_kind_json_stays_lean_of_the_reasoning_item() {
+    // Given a tool call entry carrying a reasoning item.
+    let entry = tool_call_with_reasoning_item();
+
+    // When serializing the lean kind.
+    let kind_json = serialize_lean_kind(&entry.kind);
+
+    // Then the kind JSON holds no item bytes, and a presence marker remains.
+    assert!(
+        !kind_json.contains("gAAAA"),
+        "kind JSON must not carry the reasoning item: {kind_json}"
+    );
+    assert!(kind_json.contains("has_reasoning_item"));
+}
+
+#[rstest::rstest]
+fn a_legacy_tool_call_kind_without_the_marker_loads_unchanged() {
+    // Given a tool call persisted before reasoning items existed.
+    let legacy =
+        r#"{"ToolCall":{"id":"call_old","name":"bash","arguments":"{}","child_session":null}}"#;
+
+    // When deserializing it.
+    let kind: ChatEntryKind = serde_json::from_str(legacy).expect("legacy kind parses");
+
+    // Then it loads as a tool call with no reasoning item.
+    let Some(ChatEntryKind::ToolCall { reasoning_item, .. }) = Some(kind) else {
+        panic!("expected a ToolCall entry")
+    };
+    assert!(reasoning_item.is_none());
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn tool_result_kind_json_stays_lean_of_attachment_bytes() {

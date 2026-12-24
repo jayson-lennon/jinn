@@ -83,6 +83,9 @@ pub struct ProviderEntry {
     pub backend: String,
     /// Model identifiers available under this provider.
     /// E.g. `["openai/gpt-oss-120b", "anthropic/claude-sonnet-4-20250514"]`.
+    /// Optional on `openai-responses`, whose listing names what the key can
+    /// call: a block with no `models` line fills from discovery.
+    #[serde(default)]
     pub models: Vec<String>,
     /// The provider's address. Required for `openai-compat`, whose adapter
     /// has none of its own; an override for OpenRouter, which does.

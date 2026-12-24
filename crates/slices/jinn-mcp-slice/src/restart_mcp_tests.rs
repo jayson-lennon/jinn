@@ -85,11 +85,11 @@ async fn spawn_coordinator(
 
 /// Builds a tool call targeting the given server.
 fn call(server: &str) -> ToolCall {
-    ToolCall {
-        id: "tc_1".into(),
-        name: "restart_mcp_server".to_owned(),
-        arguments: format!("{{\"server\": \"{server}\"}}"),
-    }
+    ToolCall::new(
+        "tc_1".into(),
+        "restart_mcp_server".to_owned(),
+        format!("{{\"server\": \"{server}\"}}"),
+    )
 }
 
 /// Builds a ToolContext wired to the given coordinator ref + state seeded with
@@ -256,11 +256,11 @@ async fn execute_strips_namespace_and_routes_to_ask() {
 
     // When executing with a namespaced tool name.
     let result = execute(
-        ToolCall {
-            id: "tc_1".into(),
-            name: "restart_mcp_server".to_owned(),
-            arguments: "{\"server\": \"mcp__stub__echo\"}".to_owned(),
-        },
+        ToolCall::new(
+            "tc_1".into(),
+            "restart_mcp_server".to_owned(),
+            "{\"server\": \"mcp__stub__echo\"}".to_owned(),
+        ),
         ctx,
     )
     .await;

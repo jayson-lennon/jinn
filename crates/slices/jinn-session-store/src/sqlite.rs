@@ -29,6 +29,7 @@ use serde_json::Value as JsonValue;
 
 use daow::Param;
 use jinn_bot_msg::{BotBehavior, BotReport, BotTrigger, default_seed_template};
+use jinn_core_types::ReasoningItem;
 use jinn_core_types::SessionProfile;
 use jinn_core_types::{ChatEntry, ChatEntryKind};
 use jinn_core_types::{ChatEntryId, ContextOverride, EntryTiming, SessionId};
@@ -1143,11 +1144,11 @@ fn load_context_in_transaction(
     let entries = joined
         .into_iter()
         .map(|joined| {
-            let attachments = blobs_by_entry
+            let entry_blobs = blobs_by_entry
                 .get(&joined.entry_id)
                 .cloned()
                 .unwrap_or_default();
-            entry_from_joined(&joined, attachments)
+            entry_from_joined(&joined, entry_blobs)
                 .map_err(|report| daow::Error::Custom(report.to_string()))
         })
         .collect::<daow::Result<Vec<_>>>()?;
@@ -1963,6 +1964,9 @@ struct PersistableEntry {
     model_used: Option<String>,
     model_requested: Option<String>,
     attachments: Vec<Attachment>,
+    /// A tool call's provider reasoning item, kept out of the `kind` JSON.
+    /// Persisted as one `entry_blobs` row after the entry's attachments.
+    reasoning_item: Option<String>,
 }
 
 impl PersistableEntry {
@@ -1977,6 +1981,7 @@ impl PersistableEntry {
     fn build(entry: &ChatEntry, ordinal: usize) -> Result<Self, Report<SessionStoreError>> {
         let timing = serde_json::to_string(&entry.timing).unwrap_or_else(|_| "{}".to_owned());
         let attachments = extract_attachments(&entry.kind);
+        let reasoning_item = extract_reasoning_item(&entry.kind);
         let kind = serialize_lean_kind(&entry.kind);
         let context_history =
             serde_json::to_string(&entry.context_history).unwrap_or_else(|_| "[]".to_owned());
@@ -2001,6 +2006,7 @@ impl PersistableEntry {
             model_used: entry.model_used.clone(),
             model_requested: entry.model_requested.clone(),
             attachments,
+            reasoning_item,
         })
     }
 }
@@ -2077,6 +2083,16 @@ fn upsert_session_row(
     Ok(())
 }
 
+/// A tool call's reasoning item, when it carries one.
+fn extract_reasoning_item(kind: &ChatEntryKind) -> Option<String> {
+    match kind {
+        ChatEntryKind::ToolCall { reasoning_item, .. } => reasoning_item
+            .as_ref()
+            .map(|item| item.as_json().to_owned()),
+        _ => None,
+    }
+}
+
 /// Writes an entry's attachment blobs, each once.
 ///
 /// The lean `kind` JSON carries no raw bytes; `entry_blobs` holds them keyed
@@ -2107,6 +2123,22 @@ fn persist_attachment_blobs(
                 i64::try_from(ordinal).unwrap_or(i64::MAX),
                 attachment.media_type(),
                 attachment.data(),
+            ],
+        )?;
+    }
+    // The reasoning item, if any, takes the ordinal after the last attachment.
+    // A tool call never carries attachments today, so that is always 0.
+    if let Some(item) = &entry.reasoning_item {
+        let ordinal = i64::try_from(entry.attachments.len()).unwrap_or(i64::MAX);
+        conn.execute(
+            "INSERT INTO entry_blobs (entry_id, ordinal, media_type, data) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(entry_id, ordinal) DO UPDATE SET media_type = excluded.media_type, data = excluded.data",
+            rusqlite::params![
+                entry.entry_id,
+                ordinal,
+                jinn_core_types::REASONING_ITEM_MEDIA_TYPE,
+                item.as_bytes(),
             ],
         )?;
     }
@@ -2449,12 +2481,26 @@ fn summary_parts(
     })
 }
 
-/// Puts persisted attachment blobs back into the kinds that carry them.
+/// An entry's persisted blob rows, sorted by ordinal and split by kind.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct EntryBlobs {
+    /// Image attachments, in ordinal order.
+    attachments: Vec<Attachment>,
+    /// A tool call's reasoning item, when one was stored.
+    reasoning_item: Option<ReasoningItem>,
+}
+
+/// Puts persisted blob rows back into the kinds that carry them.
 ///
 /// User entries (from `@path` sends) and tool-result entries (e.g. images
-/// from `read_image`) were persisted with empty attachment lists; the blobs
-/// live in `entry_blobs` and ride back in through this function on load.
-fn hydrate_kind_attachments(kind: ChatEntryKind, attachments: Vec<Attachment>) -> ChatEntryKind {
+/// from `read_image`) were persisted with empty attachment lists; a tool
+/// call's reasoning item was persisted with only a presence marker. The
+/// blobs live in `entry_blobs` and ride back in through this function on load.
+fn hydrate_kind_attachments(kind: ChatEntryKind, blobs: EntryBlobs) -> ChatEntryKind {
+    let EntryBlobs {
+        attachments,
+        reasoning_item,
+    } = blobs;
     match kind {
         ChatEntryKind::User {
             display,
@@ -2466,6 +2512,19 @@ fn hydrate_kind_attachments(kind: ChatEntryKind, attachments: Vec<Attachment>) -
             expanded,
             attachments,
             outcome,
+        },
+        ChatEntryKind::ToolCall {
+            id,
+            name,
+            arguments,
+            child_session,
+            ..
+        } => ChatEntryKind::ToolCall {
+            id,
+            name,
+            arguments,
+            child_session,
+            reasoning_item,
         },
         ChatEntryKind::ToolResult {
             id,
@@ -2499,13 +2558,13 @@ fn hydrate_kind_attachments(kind: ChatEntryKind, attachments: Vec<Attachment>) -
 /// Returns an error when the row's `entry_id` is not a parseable entry id.
 fn entry_from_joined(
     joined: &JoinedEntry,
-    attachments: Vec<Attachment>,
+    blobs: EntryBlobs,
 ) -> Result<ChatEntry, Report<SessionStoreError>> {
     let mut kind: ChatEntryKind = serde_json::from_str(&joined.kind).unwrap_or_else(|e| {
         tracing::warn!(entry_id = %joined.entry_id, error = %e, "failed to deserialize entry kind");
         ChatEntryKind::Error(format!("corrupt entry: {e}"))
     });
-    kind = hydrate_kind_attachments(kind, attachments);
+    kind = hydrate_kind_attachments(kind, blobs);
     let pin_position = joined.pin_position.as_deref().and_then(|s| match s {
         "TOP" => Some(jinn_core_types::PinPosition::Top),
         "BOTTOM" => Some(jinn_core_types::PinPosition::Bottom),
@@ -2598,14 +2657,29 @@ struct EntryBlobRow {
     data: Vec<u8>,
 }
 
-/// Groups blob rows into ordered attachment vectors keyed by entry id.
-fn group_blobs_by_entry(mut rows: Vec<EntryBlobRow>) -> HashMap<String, Vec<Attachment>> {
+/// Groups blob rows into per-entry bundles keyed by entry id, routing each
+/// row by its media type: an image row becomes an attachment, a reasoning
+/// item row the entry's item.
+fn group_blobs_by_entry(mut rows: Vec<EntryBlobRow>) -> HashMap<String, EntryBlobs> {
     rows.sort_by_key(|r| r.ordinal);
-    let mut map: HashMap<String, Vec<Attachment>> = HashMap::new();
+    let mut map: HashMap<String, EntryBlobs> = HashMap::new();
     for row in rows {
-        map.entry(row.entry_id)
-            .or_default()
-            .push(Attachment::image(row.media_type, row.data));
+        let entry_id = row.entry_id;
+        let bundle = map.entry(entry_id.clone()).or_default();
+        if row.media_type == jinn_core_types::REASONING_ITEM_MEDIA_TYPE {
+            let text = String::from_utf8_lossy(&row.data).to_string();
+            match ReasoningItem::new(text) {
+                Ok(item) => bundle.reasoning_item = Some(item),
+                Err(_) => tracing::warn!(
+                    entry_id = %entry_id,
+                    "reasoning item row is not a JSON object; dropping it"
+                ),
+            }
+        } else {
+            bundle
+                .attachments
+                .push(Attachment::image(row.media_type, row.data));
+        }
     }
     map
 }
@@ -3384,7 +3458,10 @@ fn build_window(
                     "entry {} has ordinal {} exceeding the platform width",
                     row.joined.entry_id, row.ordinal
                 ))?;
-            let entry = entry_from_joined(&row.joined, Vec::new())?;
+            // A window is a read view: its entries carry no blob bytes, as
+            // the web UI fetches each image by route and no reader of a
+            // window replays a reasoning item.
+            let entry = entry_from_joined(&row.joined, EntryBlobs::default())?;
             let excluded = !entry.is_in_context();
             Ok(TranscriptEntry {
                 ordinal,

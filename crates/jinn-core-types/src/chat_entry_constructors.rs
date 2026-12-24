@@ -308,6 +308,7 @@ impl ChatEntry {
                 name: name.into(),
                 arguments: arguments.into(),
                 child_session: None,
+                reasoning_item: None,
             },
             pin_position: None,
             context_override: ContextOverride::Default,

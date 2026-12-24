@@ -7,6 +7,7 @@ use jinn_context_assembly::inputs::build_assembly_inputs;
 use jinn_context_assembly::inputs_snapshot::assemble_via_service;
 use jinn_context_assembly_msg::ContextOverrideChanged;
 use jinn_core_types::PinPosition;
+use jinn_core_types::ReasoningEffort;
 use jinn_core_types::model_selection::ModelSelection;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_kernel::ProviderRegistryService;
@@ -38,10 +39,11 @@ impl SessionPersistenceActor {
     pub(in crate::session_actor) fn on_tool_call_received(&self, event: &ToolCallReceived) {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&event.session_id);
-            session.finalize_tool_call(
+            session.finalize_tool_call_with_reasoning_item(
                 &event.tool_call.id,
                 &event.tool_call.name,
                 &event.tool_call.arguments,
+                event.tool_call.reasoning_item.clone(),
             );
         });
     }
@@ -233,53 +235,8 @@ impl SessionPersistenceActor {
             }
         };
 
-        // Resolve model under write lock (round-robin mutates index) and
-        // push the token record against the admitted stamp. The phase
-        // transition already happened — the admission above IS the write.
-        let registry = self.services.provider_registry.clone();
-        let (provider_id, model_used, reasoning_effort, endpoint_tag) = {
-            self.state.with_session(|view| {
-                let session = view.session.map().get_or_create(session_id);
-
-                let reasoning_effort = {
-                    let profile = session.profile();
-                    jinn_kernel::resolve_effort(profile.reasoning_effort)
-                };
-                let (provider_id, model_used, endpoint_tag) = {
-                    let is_single = matches!(session.profile().model, ModelSelection::Single(_));
-                    let model = &mut session.profile_mut().model;
-                    let (provider_id, model_used) = if model.is_no_provider() {
-                        (None, None)
-                    } else {
-                        let resolved = model.resolve_model();
-                        (Some(resolved.clone()), Some(resolved))
-                    };
-                    // The routing endpoint is keyed by model, so it is
-                    // resolved from the member `resolve_model` just produced
-                    // — but only for a `Single` selection. An alloy rotates,
-                    // and a row keyed to one of its members would pin
-                    // whichever member this turn landed on. A session-level
-                    // override wins over the pin: the caller asked for that
-                    // route, and a config change underneath must not
-                    // re-route it.
-                    let endpoint_tag =
-                        routing_tag_for_turn(session, &registry, model_used.as_deref(), is_single);
-                    (provider_id, model_used, endpoint_tag)
-                };
-
-                session.push_token_record(TokenRecord {
-                    model_used: model_used.clone(),
-                    timestamp: stamp,
-                    tokens_sent: assembled.estimated_tokens(),
-                    tokens_received: 0,
-                    cost: None,
-                    prompt_tokens: None,
-                    cached_tokens: None,
-                });
-
-                (provider_id, model_used, reasoning_effort, endpoint_tag)
-            })
-        };
+        let (provider_id, model_used, reasoning_effort, endpoint_tag) =
+            self.resolve_continuation_model(session_id, &assembled, stamp);
 
         // Read before the footer is written in: `<c>` is the size of the
         // context the meter describes, not including the meter.
@@ -307,6 +264,12 @@ impl SessionPersistenceActor {
             .is_some_and(jinn_kernel::ChatSessionState::is_handoff_pending)
             .then_some(jinn_inference_msg::ToolChoiceKind::None);
 
+        if self
+            .refuse_freehand_on_responses(session_id, model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
 
         tracing::info!(
@@ -375,6 +338,101 @@ impl SessionPersistenceActor {
             let notice = session.transcript_mut().pending_notice.take();
             Some((footer, notice))
         })
+    }
+
+    /// Resolves the continuation's model under write lock (round-robin
+    /// mutates index) and pushes the token record against the admitted
+    /// stamp. The phase transition already happened — the admission is the
+    /// write.
+    fn resolve_continuation_model(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        assembled: &jinn_slices::AssembledPrompt,
+        stamp: jiff::Timestamp,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<ReasoningEffort>,
+        Option<String>,
+    ) {
+        let registry = self.services.provider_registry.clone();
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+
+            let reasoning_effort = {
+                let profile = session.profile();
+                jinn_kernel::resolve_effort(profile.reasoning_effort)
+            };
+            let (provider_id, model_used, endpoint_tag) = {
+                let is_single = matches!(session.profile().model, ModelSelection::Single(_));
+                let model = &mut session.profile_mut().model;
+                let (provider_id, model_used) = if model.is_no_provider() {
+                    (None, None)
+                } else {
+                    let resolved = model.resolve_model();
+                    (Some(resolved.clone()), Some(resolved))
+                };
+                // The routing endpoint is keyed by model, so it is
+                // resolved from the member `resolve_model` just produced
+                // — but only for a `Single` selection. An alloy rotates,
+                // and a row keyed to one of its members would pin
+                // whichever member this turn landed on. A session-level
+                // override wins over the pin: the caller asked for that
+                // route, and a config change underneath must not
+                // re-route it.
+                let endpoint_tag =
+                    routing_tag_for_turn(session, &registry, model_used.as_deref(), is_single);
+                (provider_id, model_used, endpoint_tag)
+            };
+
+            session.push_token_record(TokenRecord {
+                model_used: model_used.clone(),
+                timestamp: stamp,
+                tokens_sent: assembled.estimated_tokens(),
+                tokens_received: 0,
+                cost: None,
+                prompt_tokens: None,
+                cached_tokens: None,
+            });
+
+            (provider_id, model_used, reasoning_effort, endpoint_tag)
+        })
+    }
+
+    /// Refuses a Freehand continuation to the Responses backend: pushes
+    /// an `Error` entry naming the backend and both fixes, and reports
+    /// `true` so the caller stops before any transcript is written or
+    /// request sent. A no-op returning `false` for every other session.
+    async fn refuse_freehand_on_responses(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        model: Option<&str>,
+    ) -> bool {
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        if !self_edit {
+            return false;
+        }
+        let Some(reason) = jinn_llm_support::transcript_export::freehand_refusal(
+            model,
+            &self.services.provider_registry,
+        ) else {
+            return false;
+        };
+        tracing::info!(session_id = %session_id, model = ?model, "freehand continuation refused: responses backend");
+        let entry = jinn_core_types::ChatEntry::error(reason);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.push_entry(entry.clone());
+        });
+        super::super::helpers::emit_history_appended(self.bus(), session_id).await;
+        self.publish(jinn_chat_input_msg::ChatEntrySubmitted {
+            session_id: session_id.clone(),
+            entry,
+        })
+        .await;
+        self.save_active_session(session_id).await;
+        true
     }
 
     fn stage_transcript_for(
@@ -1765,11 +1823,11 @@ mod tests {
             session_id: session_id.clone(),
             reason: StreamCompletedReason::ToolUse,
             assistant_content: Some("checking".to_owned()),
-            tool_calls: Some(vec![ToolCall {
-                id: "tc-1".into(),
-                name: "bash".to_owned(),
-                arguments: r#"{"command":"ls -la /very/long/path"}"#.to_owned(),
-            }]),
+            tool_calls: Some(vec![ToolCall::new(
+                "tc-1".into(),
+                "bash".to_owned(),
+                r#"{"command":"ls -la /very/long/path"}"#.to_owned(),
+            )]),
             cost: None,
             provider_completion_tokens: None,
             provider_prompt_tokens: None,
@@ -2127,13 +2185,13 @@ mod tests {
         // When the fully-formed tool call arrives.
         actor.on_tool_call_received(&ToolCallReceived {
             session_id: session_id.clone(),
-            tool_call: ToolCall {
-                id: "tc-1".into(),
-                name: "bash".to_owned(),
-                arguments: r#"{"command":"ls"}
+            tool_call: ToolCall::new(
+                "tc-1".into(),
+                "bash".to_owned(),
+                r#"{"command":"ls"}
 "#
                 .to_owned(),
-            },
+            ),
             dispatched_at: jiff::Timestamp::now(),
         });
 

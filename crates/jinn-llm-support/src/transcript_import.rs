@@ -272,11 +272,11 @@ fn parse_tool_call(
         Some(value @ serde_json::Value::Object(_)) => value.to_string(),
         _ => return Err(invalid("without function.arguments")),
     };
-    Ok(jinn_core_types::ToolCall {
-        id: id.into(),
-        name: name.to_owned(),
+    Ok(jinn_core_types::ToolCall::new(
+        id.into(),
+        name.to_owned(),
         arguments,
-    })
+    ))
 }
 
 /// Splits a `user` message's content into text and attachments.
@@ -599,11 +599,11 @@ mod tests {
             },
             LlmMessage::Assistant {
                 content: "checking".to_owned(),
-                tool_calls: Some(vec![jinn_core_types::ToolCall {
-                    id: "c1".into(),
-                    name: "bash".to_owned(),
-                    arguments: r#"{"command":"ls"}"#.to_owned(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::ToolCall::new(
+                    "c1".into(),
+                    "bash".to_owned(),
+                    r#"{"command":"ls"}"#.to_owned(),
+                )]),
             },
             LlmMessage::Tool {
                 tool_call_id: "c1".into(),
@@ -636,11 +636,11 @@ mod tests {
         let mut messages = vec![
             LlmMessage::Assistant {
                 content: String::new(),
-                tool_calls: Some(vec![jinn_core_types::ToolCall {
-                    id: "c1".into(),
-                    name: "bash".to_owned(),
-                    arguments: "{}".to_owned(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::ToolCall::new(
+                    "c1".into(),
+                    "bash".to_owned(),
+                    "{}".to_owned(),
+                )]),
             },
             LlmMessage::Tool {
                 tool_call_id: "c1".into(),

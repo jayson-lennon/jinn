@@ -136,6 +136,7 @@ impl Serialize for ChatEntryKind {
                 name,
                 arguments,
                 child_session,
+                reasoning_item,
             } => {
                 #[derive(Serialize)]
                 struct ToolCallData {
@@ -144,6 +145,11 @@ impl Serialize for ChatEntryKind {
                     arguments: String,
                     #[serde(default, skip_serializing_if = "Option::is_none")]
                     child_session: Option<SessionId>,
+                    // The item's bytes live in `entry_blobs`; this marker is
+                    // what the save diff compares, so a call saved pending
+                    // and saved again with its item is written the second time.
+                    #[serde(skip_serializing_if = "std::ops::Not::not")]
+                    has_reasoning_item: bool,
                 }
                 let mut map = serializer.serialize_map(Some(1))?;
                 map.serialize_entry(
@@ -153,6 +159,7 @@ impl Serialize for ChatEntryKind {
                         name: name.clone(),
                         arguments: arguments.clone(),
                         child_session: child_session.clone(),
+                        has_reasoning_item: reasoning_item.is_some(),
                     },
                 )?;
                 map.end()
@@ -372,6 +379,11 @@ impl<'de> Deserialize<'de> for ChatEntryKind {
                             arguments: String,
                             #[serde(default)]
                             child_session: Option<SessionId>,
+                            // The serialized `has_reasoning_item` marker is
+                            // deliberately not read: the item itself is
+                            // hydrated from `entry_blobs` by the session
+                            // store, the one place that knows an entry's
+                            // blob rows.
                         }
                         let data: ToolCallData = map.next_value()?;
                         Ok(ChatEntryKind::ToolCall {
@@ -379,6 +391,7 @@ impl<'de> Deserialize<'de> for ChatEntryKind {
                             name: data.name,
                             arguments: data.arguments,
                             child_session: data.child_session,
+                            reasoning_item: None,
                         })
                     }
                     "ToolResult" => {

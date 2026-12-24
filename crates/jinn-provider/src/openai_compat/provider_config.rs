@@ -1,9 +1,10 @@
-//! Per-backend configuration for OpenAI-compatible providers.
+//! Per-backend configuration shared by the OpenAI-wire adapters.
 //!
 //! Each [`Backend`] variant maps to a [`ProviderConfig`]: OpenRouter with
-//! its default address and attribution headers, and the generic
-//! OpenAI-compatible adapter with no address of its own. A provider block
-//! on `openai-compat` names its `base_url`; that is what makes a provider.
+//! its default address and attribution headers, the generic OpenAI-compatible
+//! adapter with no address of its own, and the Responses adapter with
+//! OpenAI's address as its default. A provider block on `openai-compat`
+//! names its `base_url`; that is what makes a provider.
 
 use crate::Backend;
 
@@ -32,6 +33,7 @@ impl From<&Backend> for ProviderConfig {
         match backend {
             Backend::OpenRouter => Self::openrouter(),
             Backend::OpenAiCompat => Self::openai_compat(),
+            Backend::OpenAiResponses => Self::openai_responses(),
         }
     }
 }
@@ -71,6 +73,21 @@ impl ProviderConfig {
             name: "OpenAI-compatible",
             default_base_url: "",
             chat_endpoint: "chat/completions",
+            models_endpoint: "models",
+            custom_headers: vec![],
+        }
+    }
+
+    /// The Responses adapter: OpenAI's address by default, and the one
+    /// endpoint it posts to. `base_url` on the provider block serves any
+    /// vendor that speaks the same wire.
+    #[must_use]
+    pub fn openai_responses() -> Self {
+        Self {
+            backend: Backend::OpenAiResponses,
+            name: "OpenAI Responses",
+            default_base_url: "https://api.openai.com/v1/",
+            chat_endpoint: "responses",
             models_endpoint: "models",
             custom_headers: vec![],
         }
@@ -150,6 +167,11 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1/")]
     #[case(Backend::OpenAiCompat, "OpenAI-compatible", "")]
+    #[case(
+        Backend::OpenAiResponses,
+        "OpenAI Responses",
+        "https://api.openai.com/v1/"
+    )]
     fn backend_maps_to_correct_config(
         #[case] backend: Backend,
         #[case] expected_name: &str,

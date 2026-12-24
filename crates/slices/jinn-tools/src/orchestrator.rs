@@ -1387,11 +1387,7 @@ mod timeout_tests {
     use marked_path::MarkedPathBuf;
 
     fn make_call() -> ToolCall {
-        ToolCall {
-            id: "call_1".into(),
-            name: "slow_tool".into(),
-            arguments: "{}".to_owned(),
-        }
+        ToolCall::new("call_1".into(), "slow_tool".into(), "{}".to_owned())
     }
 
     /// Builds a tool context rooted at the test-owned `dir`, so the paths it
@@ -1788,11 +1784,7 @@ mod panic_safety_tests {
 
         // Paths live in a test-owned temp dir; the TempDir cleans up on drop.
         let dir = jinn_testutil::tempdir();
-        let tool_call = ToolCall {
-            id: "call_panic".into(),
-            name: "boom".into(),
-            arguments: "{}".to_owned(),
-        };
+        let tool_call = ToolCall::new("call_panic".into(), "boom".into(), "{}".to_owned());
         // When the builtin future panics and is caught.
         let result: ToolResult = match AssertUnwindSafe(panicking_execute(
             tool_call.clone(),
@@ -2027,11 +2019,7 @@ mod mcp_dispatch_gate_tests {
     }
 
     fn echo_call() -> ToolCall {
-        ToolCall {
-            id: "tc_1".into(),
-            name: "mcp__stub__echo".to_owned(),
-            arguments: "{}".to_owned(),
-        }
+        ToolCall::new("tc_1".into(), "mcp__stub__echo".to_owned(), "{}".to_owned())
     }
 
     /// Registers the stub tool for `session_id` and waits until the
@@ -2527,11 +2515,11 @@ mod mcp_dispatch_gate_tests {
     }
 
     fn get_time_call(arguments: &str) -> ToolCall {
-        ToolCall {
-            id: "tc_time".into(),
-            name: "get_time".to_owned(),
-            arguments: arguments.to_owned(),
-        }
+        ToolCall::new(
+            "tc_time".into(),
+            "get_time".to_owned(),
+            arguments.to_owned(),
+        )
     }
 
     #[rstest::rstest]

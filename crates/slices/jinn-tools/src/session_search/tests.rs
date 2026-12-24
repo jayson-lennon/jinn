@@ -262,11 +262,11 @@ fn stub_ctx(
 }
 
 async fn run(ctx: ToolContext, args: serde_json::Value) -> ToolResult {
-    let call = ToolCall {
-        id: "call-1".into(),
-        name: "session_search".to_owned(),
-        arguments: args.to_string(),
-    };
+    let call = ToolCall::new(
+        "call-1".into(),
+        "session_search".to_owned(),
+        args.to_string(),
+    );
     execute(call, ctx).await
 }
 
@@ -327,11 +327,11 @@ async fn invalid_json_arguments_are_rejected() {
     let (ctx, _stub) = stub_ctx(StubStore::new(), None, &dir.path);
 
     // When invoking with malformed JSON.
-    let call = ToolCall {
-        id: "call-1".into(),
-        name: "session_search".to_owned(),
-        arguments: "{not json".to_owned(),
-    };
+    let call = ToolCall::new(
+        "call-1".into(),
+        "session_search".to_owned(),
+        "{not json".to_owned(),
+    );
     let result = execute(call, ctx).await;
 
     // Then the result fails with the parse error.

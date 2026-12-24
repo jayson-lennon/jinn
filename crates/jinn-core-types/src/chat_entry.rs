@@ -246,6 +246,12 @@ pub enum ChatEntryKind {
         /// otherwise). Persisted with the entry so the link survives
         /// restarts; serde-defaulted so pre-link sessions round-trip.
         child_session: Option<SessionId>,
+        /// The provider reasoning item that preceded this call, when the
+        /// backend returned one. Only the backend that issued it reads it;
+        /// it is replayed verbatim ahead of this call on the next request.
+        /// Its bytes are persisted in `entry_blobs`, never in this entry's
+        /// JSON, which carries only whether it is present.
+        reasoning_item: Option<crate::reasoning_item::ReasoningItem>,
     },
     /// The result of executing a tool call.
     ToolResult {

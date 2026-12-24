@@ -1,9 +1,9 @@
 # Models & Providers
 
-jinn talks to OpenRouter and to any OpenAI-compatible API. A provider that
-is only an address is an `openai-compat` block in `providers.toml` with its
-`base_url`; adding one is one more block, nothing more. The active model is
-chosen per session at runtime.
+jinn talks to OpenRouter, to any OpenAI-compatible API, and to the OpenAI
+Responses API. A provider that is only an address is an `openai-compat`
+block in `providers.toml` with its `base_url`; adding one is one more
+block, nothing more. The active model is chosen per session at runtime.
 
 ## Switch the session's model
 
@@ -150,13 +150,17 @@ OpenRouter**; alloys and every other backend keep their usual auto-routing.
 
 Lives at `~/.config/jinn/providers.toml` (API keys, base URLs, model
 catalogs). Providers are map-keyed tables: list them in any order;
-duplicate names are rejected. Two backends exist:
+duplicate names are rejected. Three backends exist:
 
 - `backend = "openrouter"` — OpenRouter. Knows its own address, sends
   jinn's attribution headers, and carries endpoint routing, decision
   models, and web search.
 - `backend = "openai-compat"` — any OpenAI-compatible API. The adapter has
   no address of its own, so the block **must** name `base_url`.
+- `backend = "openai-responses"` — the OpenAI Responses API. OpenAI's
+  address is the default; name `base_url` only for another vendor that
+  serves the same wire. The models are discovered from the account, so
+  the block needs no `models` list.
 
 A file written by an older jinn still loads: the backend names it shipped
 (`zai`, `ollama`, `lmstudio`, `openai`, `deepseek`, and the rest) are read
@@ -178,6 +182,19 @@ base_url = "https://api.acme.example/v1"
 api_key_env = "ACME_API_KEY"
 models = ["model-v2", "model-v2-mini"]
 ```
+
+The Responses API takes its key from an environment variable and nothing
+else:
+
+```toml
+[providers.openai]
+backend = "openai-responses"
+api_key_env = "OPENAI_API_KEY"
+```
+
+Reasoning models on this backend return a hidden reasoning item with each
+tool call, which the API requires back on the next request. jinn stores it
+with the tool call and replays it; no setting exposes it.
 
 For a local server, drop `api_key_env` and set `requires_key = false` —
 Ollama at `http://localhost:11434/v1` and LM Studio at

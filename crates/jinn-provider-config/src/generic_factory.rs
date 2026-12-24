@@ -1,14 +1,14 @@
 //! Generic LLM service factory - works for any [`Backend`].
 //!
 //! [`GenericLlmServiceFactory`] stores a provider configuration and a resolved
-//! API key, and builds an [`OpenAiCompatibleFactory`] from them. Both backends
-//! speak the OpenAI-compatible wire; the backend decides only which
-//! [`ProviderConfig`] supplies the address and headers. The API key is
-//! provided at construction time (resolved from env vars at startup), not
-//! read from the environment.
+//! API key, and builds the backend's own factory from them: the
+//! OpenAI-compatible one for OpenRouter and `openai-compat`, the Responses one
+//! for `openai-responses`. The API key is provided at construction time
+//! (resolved from env vars at startup), not read from the environment.
 
 use error_stack::Report;
 
+use jinn_provider::openai_responses::ResponsesFactory;
 use jinn_provider::{
     Backend, LlmService, LlmServiceError, LlmServiceFactory, OpenAiCompatibleFactory,
     ProviderConfig, ReasoningEffort,
@@ -66,17 +66,30 @@ impl GenericLlmServiceFactory {
 impl LlmServiceFactory for GenericLlmServiceFactory {
     fn create(&self) -> Result<Box<dyn LlmService>, Report<LlmServiceError>> {
         let api_key = self.api_key.clone().unwrap_or_default();
+        let config = ProviderConfig::from(&self.backend);
 
-        let factory = OpenAiCompatibleFactory::new(
-            ProviderConfig::from(&self.backend),
-            self.model.clone(),
-            self.base_url.clone(),
-            api_key,
-            self.extra_body.clone(),
-            self.reasoning,
-            self.name.clone(),
-        );
-        factory.create()
+        match self.backend {
+            Backend::OpenAiResponses => ResponsesFactory::new(
+                config,
+                self.model.clone(),
+                self.base_url.clone(),
+                api_key,
+                self.extra_body.clone(),
+                self.reasoning,
+                self.name.clone(),
+            )
+            .create(),
+            Backend::OpenRouter | Backend::OpenAiCompat => OpenAiCompatibleFactory::new(
+                config,
+                self.model.clone(),
+                self.base_url.clone(),
+                api_key,
+                self.extra_body.clone(),
+                self.reasoning,
+                self.name.clone(),
+            )
+            .create(),
+        }
     }
 
     fn name(&self) -> &str {
@@ -98,6 +111,7 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter)]
     #[case(Backend::OpenAiCompat)]
+    #[case(Backend::OpenAiResponses)]
     fn create_returns_error_when_no_key_for_keyed_backend(#[case] backend: Backend) {
         // Given a factory with no API key targeting a key-required backend.
         let factory = GenericLlmServiceFactory::new(
@@ -120,6 +134,7 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter)]
     #[case(Backend::OpenAiCompat)]
+    #[case(Backend::OpenAiResponses)]
     fn create_builds_a_service_for_either_backend_with_a_key(#[case] backend: Backend) {
         // Given a factory with an API key and an address for either backend.
         let factory = GenericLlmServiceFactory::new(

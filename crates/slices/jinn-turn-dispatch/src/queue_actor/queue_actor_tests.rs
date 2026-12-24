@@ -583,6 +583,147 @@ async fn dispatch_user_message_keeps_degraded_token_literal_through_re_expand() 
     );
 }
 
+/// Points the services' registry at one `openai-responses` block serving `model`.
+fn register_responses_model(services: &Services, model: &str) {
+    let config = ProvidersConfig {
+        providers: std::collections::BTreeMap::from([(
+            "openai".to_owned(),
+            ProviderEntry {
+                model_info: Vec::new(),
+                backend: "openai-responses".to_owned(),
+                models: vec![model.to_owned()],
+                base_url: None,
+                api_key_env: None,
+                requires_key: false,
+                extra_body: None,
+                context_length: None,
+            },
+        )]),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: vec![],
+    };
+    services
+        .provider_registry
+        .replace(jinn_kernel::ProviderRegistry::from_config(config).expect("registry"));
+}
+
+/// Puts a self-editing `freehand` template into the state's template cell.
+fn catalog_with_freehand(state: &State) {
+    use jinn_system_templates_msg::{SystemTemplate, SystemTemplates, system_templates_slot};
+    let slices = state
+        .read()
+        .frontend
+        .slices()
+        .expect("slices attached")
+        .clone();
+    let cell = slices
+        .reader::<SystemTemplates>(&system_templates_slot())
+        .expect("the catalog registers the template cell");
+    cell.update(|slot| {
+        slot.replace_templates(vec![SystemTemplate {
+            name: "freehand".to_owned(),
+            description: String::new(),
+            source: String::new(),
+            self_edit: true,
+        }]);
+    });
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_refuses_freehand_on_the_responses_backend() {
+    // Given a self-editing session whose model is on the Responses backend.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    catalog_with_freehand(&state);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+        session.profile_mut().system_template = "freehand".to_owned();
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("edit my context"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then an Error entry naming the backend was pushed, and no request went out.
+    let state = state.read();
+    let session = state.session(&sid);
+    let errors: Vec<&str> = session
+        .history()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            jinn_kernel::protocol::ChatEntryKind::Error(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        errors.iter().any(|t| t.contains("OpenAI Responses")),
+        "the refusal names the backend: {errors:?}"
+    );
+    drop(state);
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_is_not_refused_on_the_chat_wire() {
+    // Given a self-editing session whose model is on the Chat Completions wire.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    catalog_with_freehand(&state);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+        session.profile_mut().system_template = "freehand".to_owned();
+    }
+    // Put the model on the Chat Completions wire instead.
+    {
+        let mut registry = actor.services.provider_registry.config_snapshot();
+        let block = registry.providers.get_mut("openai").expect("the block");
+        block.backend = "openai-compat".to_owned();
+        block.base_url = Some("http://localhost:1/v1".to_owned());
+        actor
+            .services
+            .provider_registry
+            .replace(jinn_kernel::ProviderRegistry::from_config(registry).expect("registry"));
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("edit my context"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then no Error entry was pushed for the refusal, and a request went out.
+    let has_refusal = {
+        let state = state.read();
+        state.session(&sid).history().iter().any(|e| {
+            matches!(&e.kind, jinn_kernel::protocol::ChatEntryKind::Error(t) if t.contains("OpenAI Responses"))
+        })
+    };
+    assert!(!has_refusal, "the chat wire is not refused");
+    assert!(!audit.of_type::<SendToLlmProvider>().is_empty());
+}
+
 #[rstest::rstest]
 #[tokio::test]
 async fn dispatch_user_message_blocks_attachment_to_unknown_model() {

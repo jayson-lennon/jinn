@@ -2544,11 +2544,11 @@ mod tests {
         }];
         let with_call = vec![LlmMessage::Assistant {
             content: "thinking".to_owned(),
-            tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall {
-                id: "call-1".into(),
-                name: "bash".to_owned(),
-                arguments: r#"{"command":"ls -la /tmp"}"#.to_owned(),
-            }]),
+            tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall::new(
+                "call-1".into(),
+                "bash".to_owned(),
+                r#"{"command":"ls -la /tmp"}"#.to_owned(),
+            )]),
         }];
 
         // When counting tokens for each message list.

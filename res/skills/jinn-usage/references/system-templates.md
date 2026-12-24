@@ -213,6 +213,10 @@ result, drop a turn, splice in an image.
 - A malformed edit, one the provider refuses, or one whose snapshot
   cannot be saved is refused: the pre-edit context is kept, and the model
   reads why in an error entry.
+- A session whose model is on the OpenAI Responses backend
+  (`backend = "openai-responses"`) does not send: the message is refused
+  with an error entry naming the backend and both fixes — switch template
+  or switch model. Freehand speaks the OpenAI-compatible wire alone.
 - An edit that changes or removes a message that already existed is
   snapshotted first. `<leader>sS` lists this session's snapshots
   newest-first; `<enter>` opens one read-only. A session with snapshots

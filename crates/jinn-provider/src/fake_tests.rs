@@ -78,11 +78,11 @@ async fn fake_service_yields_text_events_and_done() {
 #[tokio::test]
 async fn fake_service_emits_text_events() {
     // Given a fake factory with tool calls.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_calls(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -104,11 +104,11 @@ async fn fake_service_emits_text_events() {
 #[tokio::test]
 async fn fake_service_emits_tool_events() {
     // Given a fake factory with tool calls.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_calls(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -141,11 +141,11 @@ async fn fake_service_emits_tool_events() {
 #[tokio::test]
 async fn fake_service_emits_done_with_tool_use() {
     // Given a fake factory with tool calls.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_calls(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -174,11 +174,11 @@ async fn fake_service_emits_done_with_tool_use() {
 #[tokio::test]
 async fn tool_loop_emits_text_token() {
     // Given a tool loop factory.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_loop(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -205,11 +205,11 @@ async fn tool_loop_emits_text_token() {
 #[tokio::test]
 async fn tool_loop_emits_tool_use_start() {
     // Given a tool loop factory.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_loop(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -239,11 +239,11 @@ async fn tool_loop_emits_tool_use_start() {
 #[tokio::test]
 async fn tool_loop_emits_tool_use_delta() {
     // Given a tool loop factory.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_loop(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -273,11 +273,11 @@ async fn tool_loop_emits_tool_use_delta() {
 #[tokio::test]
 async fn tool_loop_emits_tool_use_complete() {
     // Given a tool loop factory.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_loop(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -307,11 +307,11 @@ async fn tool_loop_emits_tool_use_complete() {
 #[tokio::test]
 async fn tool_loop_emits_done_with_tool_use() {
     // Given a tool loop factory.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_loop(
         vec!["Let me check".to_owned()],
         vec![tool_call.clone()],
@@ -345,11 +345,11 @@ async fn tool_loop_emits_done_with_tool_use() {
 #[tokio::test]
 async fn tool_loop_second_call_returns_text_only() {
     // Given a tool loop factory.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_loop(
         vec!["Let me check".to_owned()],
         vec![tool_call],
@@ -458,11 +458,11 @@ async fn non_trigger_does_not_enter_tool_loop() {
 #[tokio::test]
 async fn with_tool_calls_and_empty_tokens_yields_tool_events_only() {
     // Given a factory with tool calls but no text tokens.
-    let tool_call = ToolCall {
-        id: "call_1".into(),
-        name: "echo".to_owned(),
-        arguments: r#"{"input":"hi"}"#.to_owned(),
-    };
+    let tool_call = ToolCall::new(
+        "call_1".into(),
+        "echo".to_owned(),
+        r#"{"input":"hi"}"#.to_owned(),
+    );
     let factory = FakeLlmServiceFactory::with_tool_calls(vec![], vec![tool_call]);
 
     // When streaming with tools.
@@ -499,16 +499,16 @@ async fn with_tool_calls_and_empty_tokens_yields_tool_events_only() {
 #[tokio::test]
 async fn tool_loop_with_multiple_tool_calls_on_first_response() {
     // Given a tool loop factory with multiple tool calls.
-    let tc1 = ToolCall {
-        id: "call_1".into(),
-        name: "read_file".to_owned(),
-        arguments: r#"{"path":"a.rs"}"#.to_owned(),
-    };
-    let tc2 = ToolCall {
-        id: "call_2".into(),
-        name: "read_file".to_owned(),
-        arguments: r#"{"path":"b.rs"}"#.to_owned(),
-    };
+    let tc1 = ToolCall::new(
+        "call_1".into(),
+        "read_file".to_owned(),
+        r#"{"path":"a.rs"}"#.to_owned(),
+    );
+    let tc2 = ToolCall::new(
+        "call_2".into(),
+        "read_file".to_owned(),
+        r#"{"path":"b.rs"}"#.to_owned(),
+    );
     let factory =
         FakeLlmServiceFactory::with_tool_loop(vec![], vec![tc1, tc2], vec!["Done.".to_owned()]);
 
@@ -610,11 +610,11 @@ async fn scripted_queue_tool_call_uses_tooluse_stop_reason() {
     let factory = FakeLlmServiceFactory::new(vec![]);
     factory.push_scripted_response(crate::fake::ScriptedResponse {
         tokens: vec![],
-        tool_calls: vec![ToolCall {
-            id: "tc1".into(),
-            name: "judgment_failed".to_owned(),
-            arguments: r#"{"message":"bad"}"#.to_owned(),
-        }],
+        tool_calls: vec![ToolCall::new(
+            "tc1".into(),
+            "judgment_failed".to_owned(),
+            r#"{"message":"bad"}"#.to_owned(),
+        )],
     });
 
     // When streaming.

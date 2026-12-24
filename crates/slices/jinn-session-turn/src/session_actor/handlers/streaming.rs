@@ -1105,11 +1105,11 @@ mod tests {
 
     /// Builds a tool call the provider requests from the model.
     fn tool_call(id: &str, name: &str, arguments: &str) -> jinn_core_types::tool_types::ToolCall {
-        jinn_core_types::tool_types::ToolCall {
-            id: id.to_owned().into(),
-            name: name.to_owned(),
-            arguments: arguments.to_owned(),
-        }
+        jinn_core_types::tool_types::ToolCall::new(
+            id.to_owned().into(),
+            name.to_owned(),
+            arguments.to_owned(),
+        )
     }
 
     /// Reads the `finished_at` stamp off the session's thinking entry.
@@ -3708,11 +3708,11 @@ mod tests {
     fn count_tokens_locally_includes_tool_call_arguments_and_names() {
         // Given a char-counting counter, content, and one tool call.
         let counter = CharCounter;
-        let tool_calls = vec![jinn_core_types::tool_types::ToolCall {
-            id: "tc-1".into(),
-            name: "bash".to_owned(),
-            arguments: "ls".to_owned(),
-        }];
+        let tool_calls = vec![jinn_core_types::tool_types::ToolCall::new(
+            "tc-1".into(),
+            "bash".to_owned(),
+            "ls".to_owned(),
+        )];
 
         // When counting locally (content "ab"=2 + name "bash"=4 + args "ls"=2).
         let total = super::count_tokens_locally(&counter, "ab", "", Some(&tool_calls));
@@ -5004,11 +5004,11 @@ mod tool_loop_round_order {
                 session_id: session_id.clone(),
                 reason: jinn_inference_msg::StreamCompletedReason::ToolUse,
                 assistant_content: None,
-                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall {
-                    id: "tc-1".into(),
-                    name: "bash".into(),
-                    arguments: "{}".into(),
-                }]),
+                tool_calls: Some(vec![jinn_core_types::tool_types::ToolCall::new(
+                    "tc-1".into(),
+                    "bash".into(),
+                    "{}".into(),
+                )]),
                 cost: None,
                 provider_completion_tokens: None,
                 provider_prompt_tokens: None,

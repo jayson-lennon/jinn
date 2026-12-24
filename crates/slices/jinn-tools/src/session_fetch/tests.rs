@@ -210,11 +210,11 @@ fn ctx_with(
 }
 
 async fn run(ctx: ToolContext, args: serde_json::Value) -> ToolResult {
-    let call = ToolCall {
-        id: "call-1".into(),
-        name: "session_fetch".to_owned(),
-        arguments: args.to_string(),
-    };
+    let call = ToolCall::new(
+        "call-1".into(),
+        "session_fetch".to_owned(),
+        args.to_string(),
+    );
     execute(call, ctx).await
 }
 

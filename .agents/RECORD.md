@@ -111,7 +111,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) A self-editing session's prompt carries only the self-edit contract and user-enabled skills. BECAUSE: harness-injected context is the cage the paper removes, and identity is the persona's job.
 - (freehand) A self-editing session keeps the skill tool's guidance and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
 - (freehand) Switching to a template without self-edit reverts a pending edit and removes the transcript file. BECAUSE: a pending edit has no acceptance path once the contract is gone.
-- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: every remaining backend speaks it.
+- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the user allows Freehand alone to diverge per backend.
+- (freehand) A self-editing session on the OpenAI Responses backend refuses to send and writes an Error entry. BECAUSE: the transcript is chat-shaped, and the user refused a second wire for it.
+- (session) A tool call's encrypted reasoning item is stored in `entry_blobs` and replayed before its call. BECAUSE: the Responses API rejects a function call whose reasoning item is missing.
+- (session) A reasoning item is sent only while its tool call is in context. BECAUSE: a pruned call's item would name a call the model cannot see.
+- (webui2) The web UI wire never carries a tool call's reasoning item. BECAUSE: the browser never reads it, and it is kilobytes per call.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
 - (context) Context assembly renders the system prompt from a template over optional string slots. BECAUSE: toggles are absent slots, not code branches, so one template serves every configuration.
 - (context) The assembly template context is exactly nine optional string slots. BECAUSE: a template can only arrange sections when there is no state to compute over.
@@ -244,7 +248,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (paths) State/logs live at `~/.local/state/jinn` as `jinn.log`, else data dir without state dir.
 - (persona) Personas are markdown templates with TOML frontmatter.
 - (persona) The persona picker <leader>se switches the active session persona.
-- (providers) The provider crate supports two backends: OpenRouter and OpenAI-compatible. BECAUSE: a provider is a `providers.toml` block, and only OpenRouter has behaviour beyond the wire.
+- (providers) The provider crate supports three backends: OpenRouter, OpenAI-compatible, and OpenAI Responses. BECAUSE: a provider is a `providers.toml` block, and only OpenRouter has behaviour beyond the wire.
+- (providers) An `openai-responses` block with no models list loads and fills from discovery. BECAUSE: the listing names what the key can call, so a hand-written list is redundant.
 - (providers) Model output is text-only: the `StreamEvent` pipeline and assistant chat entries carry no image variant.
 - (providers) `--dump-requests <dir>` writes one JSON file per main dispatch and compaction provider generation send, capturing full assembled request payload verbatim.
 - (providers) `--dump-requests <dir>` CLI flag is off by default.

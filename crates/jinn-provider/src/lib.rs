@@ -22,6 +22,7 @@ mod fake;
 mod input_modalities;
 mod no_providers;
 mod openai_compat;
+pub mod openai_responses;
 mod output_modalities;
 mod retry;
 mod sample;

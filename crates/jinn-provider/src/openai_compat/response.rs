@@ -209,11 +209,11 @@ impl StreamResponseParser {
             if let Some(state) = self.tool_states.remove(&idx).filter(|s| s.started) {
                 results.push(StreamEvent::ToolUseComplete {
                     index: idx,
-                    tool_call: ToolCall {
-                        id: jinn_core_types::ToolCallId::from(state.id),
-                        name: state.name,
-                        arguments: state.arguments_buffer,
-                    },
+                    tool_call: ToolCall::new(
+                        jinn_core_types::ToolCallId::from(state.id),
+                        state.name,
+                        state.arguments_buffer,
+                    ),
                 });
             }
         }

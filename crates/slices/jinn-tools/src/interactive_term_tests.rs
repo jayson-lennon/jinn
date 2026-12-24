@@ -34,11 +34,11 @@ use marked_path::{Absolute, MarkedPathBuf};
 fn action_call(action: &str, args: &serde_json::Value) -> ToolCall {
     let mut object = args.as_object().cloned().unwrap_or_default();
     object.insert("action".to_owned(), serde_json::json!(action));
-    ToolCall {
-        id: "call-1".into(),
-        name: "interactive_term".into(),
-        arguments: serde_json::Value::Object(object).to_string(),
-    }
+    ToolCall::new(
+        "call-1".into(),
+        "interactive_term".into(),
+        serde_json::Value::Object(object).to_string(),
+    )
 }
 
 /// A `spawn` call for `command`.
@@ -198,11 +198,11 @@ async fn missing_action_fails_before_the_coordinator() {
     let dir = jinn_testutil::tempdir();
     let mut ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
     ctx.interactive_term = Some(std::sync::Arc::new(fake.clone()));
-    let call = ToolCall {
-        id: "call-noaction".into(),
-        name: "interactive_term".into(),
-        arguments: serde_json::json!({ "command": "htop" }).to_string(),
-    };
+    let call = ToolCall::new(
+        "call-noaction".into(),
+        "interactive_term".into(),
+        serde_json::json!({ "command": "htop" }).to_string(),
+    );
 
     // When executing a call with no action.
     let result = execute(call, ctx).await;
@@ -722,11 +722,11 @@ async fn max_duration_secs_gate_precedes_action_parsing() {
     // Given a call carrying max_duration_secs but no usable action.
     let dir = jinn_testutil::tempdir();
     let ctx = ctx_with(Some(SessionId::new()), &dir.path, &dir.path);
-    let call = ToolCall {
-        id: "call-mds-action".into(),
-        name: "interactive_term".into(),
-        arguments: serde_json::json!({ "action": "bogus", "max_duration_secs": 30 }).to_string(),
-    };
+    let call = ToolCall::new(
+        "call-mds-action".into(),
+        "interactive_term".into(),
+        serde_json::json!({ "action": "bogus", "max_duration_secs": 30 }).to_string(),
+    );
 
     // When the tool executes.
     let result = execute(call, ctx).await;

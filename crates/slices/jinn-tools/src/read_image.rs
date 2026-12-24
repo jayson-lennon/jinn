@@ -374,11 +374,11 @@ mod tests {
     }
 
     fn call_for(path: &MarkedPathBuf<Absolute>) -> ToolCall {
-        ToolCall {
-            id: "call_1".into(),
-            name: "read_image".into(),
-            arguments: serde_json::json!({ "file_path": path.to_string() }).to_string(),
-        }
+        ToolCall::new(
+            "call_1".into(),
+            "read_image".into(),
+            serde_json::json!({ "file_path": path.to_string() }).to_string(),
+        )
     }
 
     #[rstest::rstest]
@@ -562,11 +562,7 @@ mod tests {
     async fn execute_fails_on_missing_file_path_argument() {
         // Given a call without the file_path argument.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_2".into(),
-            name: "read_image".into(),
-            arguments: "{}".to_owned(),
-        };
+        let call = ToolCall::new("call_2".into(), "read_image".into(), "{}".to_owned());
 
         // When executing.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -605,11 +601,11 @@ mod tests {
             .join("rel.png")
             .expect("temp root joins a bare name");
         std::fs::write(&path, png_bytes()).expect("write png");
-        let call = ToolCall {
-            id: "call_3".into(),
-            name: "read_image".into(),
-            arguments: serde_json::json!({ "file_path": "rel.png" }).to_string(),
-        };
+        let call = ToolCall::new(
+            "call_3".into(),
+            "read_image".into(),
+            serde_json::json!({ "file_path": "rel.png" }).to_string(),
+        );
 
         // When executing.
         let result = execute(call, test_ctx(&dir.path)).await;

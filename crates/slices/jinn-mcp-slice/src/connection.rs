@@ -1476,11 +1476,7 @@ mod tests {
     }
 
     fn sample_tool_call() -> ToolCall {
-        ToolCall {
-            id: "tc_x".into(),
-            name: "mcp__stub__echo".to_owned(),
-            arguments: "{}".to_owned(),
-        }
+        ToolCall::new("tc_x".into(), "mcp__stub__echo".to_owned(), "{}".to_owned())
     }
 
     #[rstest::rstest]

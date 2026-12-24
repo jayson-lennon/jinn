@@ -386,6 +386,22 @@ impl ChatSessionState {
     /// Preserves any existing `child_session` link on the entry — only the
     /// streamed-partial fields are finalized here.
     pub fn finalize_tool_call(&mut self, id: &ToolCallId, name: &str, arguments: &str) {
+        self.finalize_tool_call_with_reasoning_item(id, name, arguments, None);
+    }
+
+    /// [`Self::finalize_tool_call`], landing `reasoning_item` on the call's
+    /// entry in the same write.
+    ///
+    /// A backend that returns a reasoning item ahead of a tool call reports it
+    /// with the completed call; the entry is created earlier, on the call's
+    /// start, so this is where the item first has an entry to land on.
+    pub fn finalize_tool_call_with_reasoning_item(
+        &mut self,
+        id: &ToolCallId,
+        name: &str,
+        arguments: &str,
+        reasoning_item: Option<ReasoningItem>,
+    ) {
         let finalized = self
             .edit_history()
             .with_last_matching_mut(
@@ -400,6 +416,7 @@ impl ChatSessionState {
                         name: name.to_owned(),
                         arguments: arguments.to_owned(),
                         child_session,
+                        reasoning_item: reasoning_item.clone(),
                     };
                     entry.timing.finish();
                 },
@@ -409,7 +426,15 @@ impl ChatSessionState {
             self.core.identity.last_provider_activity_at = Timestamp::now();
         } else {
             // If not found (shouldn't happen), push a new entry.
-            self.push_entry(ChatEntry::tool_call(id.clone(), name, arguments));
+            let mut entry = ChatEntry::tool_call(id.clone(), name, arguments);
+            if let ChatEntryKind::ToolCall {
+                reasoning_item: slot,
+                ..
+            } = &mut entry.kind
+            {
+                *slot = reasoning_item;
+            }
+            self.push_entry(entry);
         }
     }
 

@@ -26,7 +26,8 @@ use jinn_context::{PromptTemplateStore, expand_tokens};
 use jinn_core_types::model_selection::ModelSelection;
 use jinn_core_types::{
     ChangeSource, ChatEntry, ChatEntryId, ChatEntryKind, ContextOverride, EntryTiming,
-    HistoryMutation, NameFilter, PinPosition, SessionId, ToolCallId, ToolResultStatus,
+    HistoryMutation, NameFilter, PinPosition, ReasoningItem, SessionId, ToolCallId,
+    ToolResultStatus,
 };
 use jinn_session_history::history_editor::{
     Chunk, HistoryEditor, Priv, SessionHistoryAccess, SessionHistoryAccessPriv, chunk_containing,

@@ -1720,11 +1720,7 @@ use crate::entries_to_messages::enforce_valid_tool_sequences;
 use jinn_core_types::tool_types::ToolCall;
 
 fn call(id: &str) -> ToolCall {
-    ToolCall {
-        id: id.to_owned().into(),
-        name: "echo".to_owned(),
-        arguments: "{}".to_owned(),
-    }
+    ToolCall::new(id.to_owned().into(), "echo".to_owned(), "{}".to_owned())
 }
 
 fn tool_msg(id: &str, content: &str) -> LlmMessage {

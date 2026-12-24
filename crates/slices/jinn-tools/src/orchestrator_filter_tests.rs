@@ -115,11 +115,11 @@ async fn call_bash(fixture: &FilterFixture) -> ToolResult {
         .harness
         .publish(ExecuteToolBatch {
             session_id: fixture.session_id.clone(),
-            tool_calls: vec![ToolCall {
-                id: "tc-1".into(),
-                name: "bash".to_owned(),
-                arguments: r#"{"command":"echo should-not-run"}"#.to_owned(),
-            }],
+            tool_calls: vec![ToolCall::new(
+                "tc-1".into(),
+                "bash".to_owned(),
+                r#"{"command":"echo should-not-run"}"#.to_owned(),
+            )],
             dispatched_at: jiff::Timestamp::now(),
             turn: fixture.turn(),
         })
@@ -253,11 +253,11 @@ async fn a_glob_withholding_a_whole_mcp_server_refuses_its_tools() {
     fx.harness
         .publish(ExecuteToolBatch {
             session_id: fx.session_id.clone(),
-            tool_calls: vec![ToolCall {
-                id: "tc-mcp".into(),
-                name: "mcp__github__create_pr".to_owned(),
-                arguments: "{}".to_owned(),
-            }],
+            tool_calls: vec![ToolCall::new(
+                "tc-mcp".into(),
+                "mcp__github__create_pr".to_owned(),
+                "{}".to_owned(),
+            )],
             dispatched_at: jiff::Timestamp::now(),
             turn: fx.turn(),
         })
