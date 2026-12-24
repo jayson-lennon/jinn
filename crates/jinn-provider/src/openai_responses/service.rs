@@ -129,7 +129,11 @@ impl ResponsesService {
         for (key, value) in &self.config.custom_headers {
             req = req.header(key.as_str(), value.as_str());
         }
-        tracing::debug!("{} streaming request: POST {}", self.config.name, url);
+        tracing::debug!(
+            "{} streaming request: POST {}",
+            self.config.name,
+            url.split('?').next().unwrap_or(&url)
+        );
 
         let response = req
             .send()

@@ -260,14 +260,15 @@ impl OAuthProvider for OpenAiOAuth {
             email: identity.email.clone(),
             id_token: Secret::new(id_token.to_owned()),
             access_token: Secret::new(reply.access_token),
-            refresh_token: Secret::new(
-                reply
-                    .refresh_token
-                    .clone()
-                    .or_else(|| previous.map(|a| a.refresh_token.expose().to_owned()))
-                    .ok_or_else(|| Report::new(ExchangeError::Token(TokenError::Malformed)))
-                    .attach("no refresh_token")?,
-            ),
+            // A reply without a refresh token keeps the previous account's;
+            // neither is unwrapped to do it.
+            refresh_token: reply
+                .refresh_token
+                .as_deref()
+                .map(Secret::from_slice)
+                .or_else(|| previous.map(|a| a.refresh_token.clone()))
+                .ok_or_else(|| Report::new(ExchangeError::Token(TokenError::Malformed)))
+                .attach("no refresh_token")?,
             expires_at: now + reply.expires_in,
             saved_at: now,
             scopes: reply
@@ -337,5 +338,141 @@ impl OAuthProvider for OpenAiOAuth {
         )
         .await
         .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+
+    use super::*;
+    use crate::jwt::tests::{public_numbers, serve_jwks, sign};
+
+    /// An `OpenAiOAuth` whose token endpoint is a mock and whose JWKS is a
+    /// loopback server holding the test key, plus a `Pkce` whose nonce the
+    /// caller bakes into the ID token it serves.
+    struct Rig {
+        oauth: OpenAiOAuth,
+        pkce: Pkce,
+        /// Kept alive so the mock keeps serving.
+        _server: mockito::ServerGuard,
+    }
+
+    async fn rig(token_reply: serde_json::Value) -> Rig {
+        let (n, e) = public_numbers();
+        let jwks_port =
+            serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]}))
+                .await;
+        let mut server = mockito::Server::new_async().await;
+        let pkce = Pkce::generate();
+        let id_token = sign(
+            &serde_json::json!({"alg": "RS256", "kid": "k1", "typ": "JWT"}),
+            &serde_json::json!({
+                "iss": ISSUER,
+                "sub": "user_1",
+                "aud": "oaiapp_1",
+                "exp": jiff::Timestamp::now().as_second() + 600,
+                "nonce": pkce.nonce,
+                "email": "me@example.com",
+            }),
+        );
+        let reply = {
+            let mut reply = token_reply;
+            reply
+                .as_object_mut()
+                .expect("the reply is an object")
+                .insert("id_token".to_owned(), serde_json::Value::String(id_token));
+            reply
+        };
+        server
+            .mock("POST", "/token")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(reply.to_string())
+            .create_async()
+            .await;
+        let base = server.url().replace("/token", "");
+        let oauth = OpenAiOAuth::with_endpoints(Endpoints {
+            token: format!("{base}/token"),
+            jwks: format!("http://127.0.0.1:{jwks_port}/jwks.json"),
+            ..Endpoints::default()
+        });
+        Rig {
+            oauth,
+            pkce,
+            _server: server,
+        }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn exchange_returns_an_account_from_a_complete_reply() {
+        // Given a token endpoint answering with every field.
+        let rig = rig(serde_json::json!({
+            "access_token": "NEW_ACCESS", "refresh_token": "NEW_REFRESH", "expires_in": 3600,
+            "scope": "openid chatgpt.tokens.use.direct",
+        }))
+        .await;
+        let client = reqwest::Client::new();
+
+        // When exchanging a code for a first sign-in.
+        let account = rig
+            .oauth
+            .exchange(
+                &client,
+                "the-code",
+                &rig.pkce,
+                "http://127.0.0.1:1455/auth/callback",
+                Some("oaiapp_1"),
+                None,
+                "me",
+            )
+            .await
+            .expect("an account");
+
+        // Then the account carries the issued client id, the verified identity, and the new tokens.
+        assert_eq!(account.client_id, "oaiapp_1");
+        assert_eq!(account.email.as_deref(), Some("me@example.com"));
+        assert_eq!(account.access_token.expose(), "NEW_ACCESS");
+        assert_eq!(account.refresh_token.expose(), "NEW_REFRESH");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn exchange_keeps_the_previous_refresh_token_when_the_reply_has_none() {
+        // Given a previous account with a refresh token, and a reply without one.
+        let rig = rig(serde_json::json!({"access_token": "NEW_ACCESS", "expires_in": 3600})).await;
+        let client = reqwest::Client::new();
+        let previous = Account {
+            label: "me".to_owned(),
+            client_id: "oaiapp_1".to_owned(),
+            subject: "user_1".to_owned(),
+            email: Some("me@example.com".to_owned()),
+            id_token: Secret::from_slice("old.id.sig"),
+            access_token: Secret::from_slice("OLD_ACCESS"),
+            refresh_token: Secret::from_slice("OLD_REFRESH"),
+            expires_at: 0,
+            saved_at: 0,
+            scopes: vec![],
+        };
+
+        // When exchanging under that previous account.
+        let account = rig
+            .oauth
+            .exchange(
+                &client,
+                "the-code",
+                &rig.pkce,
+                "http://127.0.0.1:1455/auth/callback",
+                Some("oaiapp_1"),
+                Some(&previous),
+                "me",
+            )
+            .await
+            .expect("an account");
+
+        // Then the new account still carries the old refresh token, as a Secret, never unwrapped.
+        assert_eq!(account.refresh_token, previous.refresh_token);
+        assert_eq!(account.access_token.expose(), "NEW_ACCESS");
     }
 }

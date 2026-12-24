@@ -161,7 +161,7 @@ impl TokenSource {
                             tracing::info!(
                                 provider = %provider.name(),
                                 label = %label,
-                                rotated = next.refresh_token.expose() != current.refresh_token.expose(),
+                                rotated = next.refresh_token != current.refresh_token,
                                 expires_in_s = next.expires_at - Timestamp::now().as_second(),
                                 "access token refreshed"
                             );
@@ -296,7 +296,7 @@ mod tests {
             let text = std::str::from_utf8(buf).unwrap_or_default();
             self.0
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push_str(text);
             Ok(buf.len())
         }

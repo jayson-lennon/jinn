@@ -316,14 +316,14 @@ fn verify_signature(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
     use std::io::Write as _;
 
     /// A 2048-bit RSA key generated for this test and nothing else.
-    const TEST_KEY_PEM: &str = include_str!("../testdata/rsa_test_key.pem");
+    pub(crate) const TEST_KEY_PEM: &str = include_str!("../testdata/rsa_test_key.pem");
 
     const ISS: &str = "https://issuer.example";
     const AUD: &str = "app_1";
@@ -334,7 +334,7 @@ mod tests {
 
     /// The test key's `(modulus, exponent)` as base64url, as a JWKS spells
     /// them, read from `openssl rsa -text`'s hex.
-    fn public_numbers() -> (String, String) {
+    pub(crate) fn public_numbers() -> (String, String) {
         let dir = tempfile::tempdir().expect("tempdir");
         let key = dir.path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
@@ -385,7 +385,7 @@ mod tests {
     }
 
     /// Serves `body` as a JWKS on a loopback port, forever; returns the port.
-    async fn serve_jwks(body: serde_json::Value) -> u16 {
+    pub(crate) async fn serve_jwks(body: serde_json::Value) -> u16 {
         use tokio::io::AsyncWriteExt as _;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -409,7 +409,7 @@ mod tests {
     }
 
     /// Signs `header.claims` with the test key, RS256, via openssl.
-    fn sign(header: &Value, claims: &Value) -> String {
+    pub(crate) fn sign(header: &Value, claims: &Value) -> String {
         let dir = tempfile::tempdir().expect("tempdir");
         let key = dir.path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
