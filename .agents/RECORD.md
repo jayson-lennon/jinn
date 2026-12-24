@@ -172,7 +172,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (discovery) Resource discovery triggers on new session, disk load, cwd change, resource edits, and manual `gcr`, but live sessions are exempt. BECAUSE: Live sessions already hold discovered sets, so rerunning discovery scans to reproduce existing results.
 - (history) Auto-prune protects entries at or below the minimum age boundary.
 - (history) Auto-prune skips entries that are already excluded or forced, avoiding duplicate mutations.
-- (history) A user force-include overrides a worker force-exclude.
+- (history) A user force-include overrides a pruner's force-exclude, but not a compaction's. BECAUSE: `x` is a soft pin against trimming; a fold or clear rebuilds the context.
+- (history) A pin overrides every worker exclude, a compaction's included. BECAUSE: a pin is the user's explicit keep-signal across any context change.
+- (history) A compaction writer is a `ChangeSource::Worker` named `compaction`, `handoff-compaction`, or `continuation`. BECAUSE: the editor's guard matches by worker name, since that is all the variant carries.
 - (history) Auto-prune strategies exclude stale or redundant entries from LLM context.
 - (history) Wired strategies are `anchored_assistant`, `regex`, `todo_prune`, `tool_age_window`, `trivial_assistant`.
 - (history) `min_age` isn't a strategy, but a shared helper `is_within_min_age` gives individual workers an age floor.
@@ -1277,7 +1279,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (compaction) Handoff gate fires on assembled tokens minus the constant floor against workset_trigger_tokens, not context limit. BECAUSE: Schemas in work put a fixed floor at the trigger, firing on an empty workset.
 - (compaction) Compaction-sourced history mutations invalidate the session's cached context and system sizes until honest size recalculation. BECAUSE: a gate reading a pre-compaction size re-fires on the fresh history, the paired-compaction race.
 - (compaction) The handoff gate refuses a second fold until the next User or Intersession entry clears the first fold's armed flag. BECAUSE: a fold with nothing new to summarize would loop on the recap itself.
-- (continuation) A continuation reset keeps pinned entries and excludes everything else before dispatching the continue-prompt. BECAUSE: a pin is the user's explicit keep-signal, and clearing it would discard a decision the user made.
+- (continuation) A continuation reset keeps pinned entries and excludes everything else, user force-includes included. BECAUSE: a pin is the user's explicit keep-signal; a soft pin from 900 entries ago is stale context the user cannot see.
 - (compaction) `[context_curation]` `strategy` defaults to `handoff_compaction`, so a `jinn.toml` with no `strategy` key reads identically to before the key existed. BECAUSE: an existing config must not change behavior on upgrade.
 - (continuation) session_fetch and session_search read the persisted store, so a continuation reset's excluded flags reach them only after the next save. BECAUSE: the reset does not persist, and the next save is the next stream or tool-result event.
 - (context) The continuation prompt names two reads and a stop condition, and presumes no task. BECAUSE: a prompt that says "carry on the work" makes the agent invent work when the thread is conversational.

@@ -237,6 +237,48 @@ async fn fire_invalidates_the_cached_size() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn fire_excludes_a_user_force_included_entry_but_keeps_a_pin() {
+    // Given a loop the user force-included with `x` (a soft pin), a pinned
+    // entry, and one plain entry — the shape of a session where `x` restored
+    // a cancelled call a day before the clear.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    let (soft_id, pin_id, plain_id) = actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&session_id);
+        session.push_entry(ChatEntry::user("run the batch"));
+        let soft =
+            ChatEntry::user("restored by x").with_context_override(ContextOverride::ForcedInclude);
+        let pin = ChatEntry::user("pinned constraint").with_pin(PinPosition::Top);
+        let plain = ChatEntry::assistant("an answer");
+        let ids = (soft.id.clone(), pin.id.clone(), plain.id.clone());
+        session.push_entry(soft);
+        session.push_entry(pin);
+        session.push_entry(plain);
+        ids
+    });
+    set_context_size(&actor, &session_id, 700);
+
+    // When the gate fires.
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .expect("gate should fire");
+
+    // Then the soft pin and the plain entry are out of context, the pin stays.
+    let history = actor.state.read().session(&session_id).history().to_vec();
+    let by_id = |id: &jinn_core_types::ChatEntryId| {
+        history
+            .iter()
+            .find(|e| e.id == *id)
+            .map(ChatEntry::is_in_context)
+    };
+    assert_eq!(by_id(&soft_id), Some(false), "the soft pin is cleared");
+    assert_eq!(by_id(&pin_id), Some(true), "the pin survives");
+    assert_eq!(by_id(&plain_id), Some(false));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn gate_passes_below_the_trigger() {
     // Given a session reading 300 tokens against a 600-token trigger.
     let (actor, _audit) = continuation_actor(600, None).await;
