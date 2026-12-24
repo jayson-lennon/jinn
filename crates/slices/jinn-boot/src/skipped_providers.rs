@@ -35,8 +35,7 @@ pub fn skipped_providers_msg(skipped: &[SkippedProvider]) -> Option<ChatEntry> {
         "**Some providers were not loaded**\n\n\
          These blocks in `{config_path}` name a backend jinn no longer has, \
          and were skipped. Models under them cannot be used until the block \
-         is fixed or removed:\n{}\n\n\
-         Set `backend = \"openai-compat\"` and a `base_url` to keep one.",
+         is fixed or removed:\n{} ",
         lines.join("\n")
     );
     Some(ChatEntry::transient(content))
