@@ -28,11 +28,6 @@ mod sample;
 mod service;
 mod stream_event;
 
-// Custom provider implementations (not OpenAI-compatible).
-pub mod anthropic;
-pub mod google;
-
-pub use anthropic::AnthropicFactory;
 pub use decision::fake::{FakeDecisionService, FakeDecisionServiceFactory, RecordedDecision};
 pub use decision::openrouter::{
     OpenRouterDecisionFactory, OpenRouterDecisionService, decisions_url,
@@ -40,7 +35,6 @@ pub use decision::openrouter::{
 pub use decision::{
     DecisionError, DecisionReply, DecisionRequest, DecisionService, DecisionServiceFactory,
 };
-pub use google::GoogleFactory;
 
 pub use backend::{Backend, BackendError};
 pub use fake::{FakeLlmServiceFactory, HungStreamFactory, ScriptedResponse, TOOL_LOOP_TRIGGER};

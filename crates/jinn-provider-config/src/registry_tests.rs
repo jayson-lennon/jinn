@@ -39,7 +39,7 @@ fn make_config(
 fn ollama_entry() -> ProviderEntry {
     ProviderEntry {
         model_info: Vec::new(),
-        backend: "ollama".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["llama3".to_owned()],
         base_url: Some("http://localhost:11434".to_owned()),
         api_key_env: None,
@@ -82,20 +82,146 @@ fn rejects_unknown_alias_target() {
 }
 
 #[rstest::rstest]
-fn rejects_invalid_backend_string() {
-    // Given a config with an invalid backend string.
-    let bad = ProviderEntry {
-        backend: "not-a-real-backend".to_owned(),
+#[case("anthropic")]
+#[case("google")]
+#[case("not-a-real-backend")]
+fn unknown_backend_skips_its_block_and_loads_the_rest(#[case] backend: &str) {
+    // Given a config with one stale block beside two that load.
+    let stale = ProviderEntry {
+        backend: backend.to_owned(),
         models: vec!["x".to_owned()],
         ..ollama_entry()
     };
-    let config = make_config(one("bad", bad), vec![], None);
+    let config = make_config(
+        two(("stale", stale), ("ollama", ollama_entry())),
+        vec![],
+        None,
+    );
+    let openrouter = openrouter_entry();
+
+    // When building the registry.
+    let registry = ProviderRegistry::from_config(ProvidersConfig {
+        providers: {
+            let mut providers = config.providers;
+            providers.insert("openrouter".to_owned(), openrouter);
+            providers
+        },
+        aliases: config.aliases,
+        default_provider: config.default_provider,
+        endpoint_defaults: config.endpoint_defaults,
+    });
+
+    // Then the registry loads and holds only the two live blocks' models.
+    let registry = registry.expect("stale block does not fail the registry");
+    let ids: Vec<&str> = registry.providers().iter().map(|p| p.id.as_str()).collect();
+    assert!(ids.contains(&"ollama/llama3"), "live block loaded: {ids:?}");
+    assert!(
+        ids.contains(&"openrouter/gpt-4"),
+        "live block loaded: {ids:?}"
+    );
+    assert!(
+        !ids.iter().any(|id| id.starts_with("stale/")),
+        "stale block skipped: {ids:?}"
+    );
+}
+
+#[rstest::rstest]
+fn alias_to_a_skipped_block_is_a_validation_error() {
+    // Given an alias whose target is a block skipped for an unknown backend.
+    let stale = ProviderEntry {
+        backend: "anthropic".to_owned(),
+        models: vec!["x".to_owned()],
+        ..ollama_entry()
+    };
+    let config = make_config(
+        one("stale", stale),
+        vec![AliasEntry {
+            name: "claude".to_owned(),
+            target: "stale/x".to_owned(),
+        }],
+        None,
+    );
 
     // When building the registry.
     let result = ProviderRegistry::from_config(config);
 
     // Then it fails with a validation error.
     assert!(result.is_err());
+}
+
+#[rstest::rstest]
+#[case("openai")]
+#[case("zai")]
+#[case("ollama")]
+#[case("lmstudio")]
+#[case("deepseek")]
+fn a_backend_the_older_jinn_wrote_is_kept_not_skipped(#[case] backend: &str) {
+    // Given a block on a backend the old enum wrote, with no base_url, beside
+    // a block nobody has heard of.
+    let legacy = ProviderEntry {
+        backend: backend.to_owned(),
+        base_url: None,
+        ..ollama_entry()
+    };
+    let stale = ProviderEntry {
+        backend: "not-a-real-backend".to_owned(),
+        ..ollama_entry()
+    };
+    let providers = two(("legacy", legacy), ("stale", stale))
+        .into_iter()
+        .chain([("openrouter".to_owned(), openrouter_entry())])
+        .collect();
+
+    // When building the registry.
+    let registry = ProviderRegistry::from_config(make_config(providers, vec![], None))
+        .expect("one stale block does not fail the registry");
+
+    // Then the legacy block loads and only the unknown one is skipped.
+    let ids: Vec<&str> = registry.providers().iter().map(|p| p.id.as_str()).collect();
+    assert!(ids.contains(&"legacy/llama3"), "{backend} kept: {ids:?}");
+    let skipped: Vec<&str> = registry.skipped().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(skipped, ["stale"]);
+}
+
+#[rstest::rstest]
+fn openai_compat_without_base_url_is_a_validation_error() {
+    // Given an openai-compat block with no base_url.
+    let addressless = ProviderEntry {
+        base_url: None,
+        ..ollama_entry()
+    };
+    let config = make_config(one("addressless", addressless), vec![], None);
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(config);
+
+    // Then it fails naming the block and the missing field.
+    let rendered = format!("{:?}", result.expect_err("addressless block is rejected"));
+    assert!(
+        rendered.contains("addressless"),
+        "names the block: {rendered}"
+    );
+    assert!(rendered.contains("base_url"), "names the field: {rendered}");
+}
+
+#[rstest::rstest]
+fn empty_base_url_is_treated_as_missing_for_openai_compat() {
+    // Given an openai-compat block whose base_url is the empty string.
+    let addressless = ProviderEntry {
+        base_url: Some(String::new()),
+        ..ollama_entry()
+    };
+    let config = make_config(one("addressless", addressless), vec![], None);
+
+    // When building the registry.
+    let result = ProviderRegistry::from_config(config);
+
+    // Then it fails naming the block.
+    let rendered = format!("{:?}", result.expect_err("empty base_url is rejected"));
+    assert!(
+        rendered.contains("addressless"),
+        "names the block: {rendered}"
+    );
 }
 
 #[rstest::rstest]
@@ -302,7 +428,7 @@ fn create_factory_succeeds_for_sample_backend() {
 fn create_factory_succeeds_for_keyless_openai_backend() {
     // Given a registry with an LMStudio-like provider (OpenAI backend, no key required).
     let lmstudio = ProviderEntry {
-        backend: "openai".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["local-model".to_owned()],
         base_url: Some("http://localhost:1234/v1".to_owned()),
         ..ollama_entry()
@@ -469,7 +595,7 @@ fn create_factory_succeeds_for_merged_remote_model() {
     // Given a registry with an LMStudio-like provider that has "local-model" as a
     // static placeholder, and a cache with a runtime-discovered model.
     let lmstudio = ProviderEntry {
-        backend: "openai".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["local-model".to_owned()],
         base_url: Some("http://localhost:1234/v1".to_owned()),
         ..ollama_entry()
@@ -734,6 +860,47 @@ fn merge_cache_ignores_unknown_provider() {
 
     // Then no new entries are added.
     assert_eq!(registry.providers().len(), 1);
+}
+
+#[rstest::rstest]
+fn merge_cache_ignores_a_skipped_block() {
+    // Given a config whose "anthropic" block is skipped for an unknown backend,
+    // beside a live block.
+    let stale = ProviderEntry {
+        backend: "anthropic".to_owned(),
+        models: vec!["claude".to_owned()],
+        ..ollama_entry()
+    };
+    let config = make_config(
+        two(("anthropic", stale), ("ollama", ollama_entry())),
+        vec![],
+        None,
+    );
+    let mut registry = ProviderRegistry::from_config(config).expect("registry");
+
+    let mut cache_entries = std::collections::HashMap::new();
+    cache_entries.insert(
+        "anthropic".to_owned(),
+        vec![crate::ModelInfo {
+            id: "claude-2".to_owned(),
+            context_length: None,
+            input_modalities: crate::InputModalities::text(),
+            output_modalities: crate::OutputModalities::text(),
+        }],
+    );
+    let cache = crate::ModelCache {
+        entries: cache_entries,
+        last_updated_at: None,
+    };
+
+    // When merging a cache that still lists the skipped block.
+    registry.merge_cache(&cache);
+
+    // Then no model from the skipped block enters the registry.
+    assert!(
+        !registry.providers().iter().any(|p| p.name == "anthropic"),
+        "a skipped block must not come back through the cache"
+    );
 }
 
 #[rstest::rstest]
@@ -1139,4 +1306,82 @@ fn clear_endpoint_default_on_an_unpinned_model_is_a_no_op() {
         registry.config().endpoint_defaults,
         [] as [EndpointDefault; 0]
     );
+}
+
+/// The `providers.toml` a user has before the generic adapter existed: every
+/// block on a backend of its own name, exactly as jinn shipped it.
+const PROVIDERS_V1: &str = include_str!("../tests/fixtures/providers_v1.toml");
+
+/// The old default file with every marked example uncommented — the shape a
+/// real user's `providers.toml` has after they follow the comments.
+fn providers_v1_config() -> ProvidersConfig {
+    let expanded = jinn_common::template_check::expand_marked_examples(PROVIDERS_V1);
+    toml::from_str(&expanded).expect("the old default file parses")
+}
+
+#[rstest::rstest]
+#[test]
+fn a_file_from_an_older_jinn_keeps_its_openai_compatible_providers() {
+    // Given the old default file: zai, ollama, lmstudio, openai, deepseek,
+    // groq, xai, mistral, cohere, huggingface, phind, elevenlabs each on a
+    // backend of their own name, with no base_url.
+    // When building the registry.
+    let registry =
+        ProviderRegistry::from_config(providers_v1_config()).expect("the old default file loads");
+
+    // Then every OpenAI-compatible block still has its models.
+    let ids: Vec<&str> = registry.providers().iter().map(|p| p.id.as_str()).collect();
+    for expected in [
+        "zai/glm-4.5-air",
+        "ollama/llama3",
+        "lmstudio/local-model",
+        "openai/gpt-4o",
+        "deepseek/deepseek-chat",
+        "groq/llama-3.3-70b-versatile",
+        "xai/grok-3",
+        "mistral/mistral-large-latest",
+        "cohere/command-r-plus",
+        "huggingface/meta-llama/Llama-3.3-70B-Instruct",
+        "phind/Phind-70B",
+        "elevenlabs/eleven-labs-model",
+    ] {
+        assert!(ids.contains(&expected), "{expected} missing: {ids:?}");
+    }
+}
+
+#[rstest::rstest]
+#[test]
+fn a_file_from_an_older_jinn_restores_zais_address() {
+    // Given the old default file, whose zai block names no base_url.
+    // When building the registry.
+    let registry =
+        ProviderRegistry::from_config(providers_v1_config()).expect("the old default file loads");
+
+    // Then zai is on the generic adapter at the address its variant carried.
+    let zai = registry
+        .get(&ProviderId::new("zai/glm-4.5-air".to_owned()))
+        .expect("zai/glm-4.5-air is in the registry");
+    assert_eq!(zai.backend, "openai-compat");
+    assert_eq!(
+        zai.base_url.as_deref(),
+        Some("https://api.z.ai/api/coding/paas/v4/")
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn a_file_from_an_older_jinn_names_the_blocks_it_skipped() {
+    // Given the old default file, with anthropic and google blocks that have
+    // no adapter to become.
+    // When building the registry.
+    let registry =
+        ProviderRegistry::from_config(providers_v1_config()).expect("the old default file loads");
+
+    // Then exactly those two are reported skipped, by name and backend.
+    let skipped: Vec<(&str, &str)> = registry
+        .skipped()
+        .iter()
+        .map(|s| (s.name.as_str(), s.backend.as_str()))
+        .collect();
+    assert_eq!(skipped, [("anthropic", "anthropic"), ("google", "google")]);
 }

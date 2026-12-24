@@ -13,6 +13,8 @@
 - `session_search` finds entries past the 500th again.
   - The reindex marked a session fully indexed when a 500-entry chunk kept fewer than 500 rows, and the filter that drops `Thinking` entries made the count short. Every long session was searchable only in its first 500 entries.
   - Every session is reindexed once on the next launch
+- Providers are now OpenRouter and any OpenAI-compatible API (`backend = "openai-compat"` plus a `base_url`); a new provider is a `providers.toml` block, not code. The Anthropic and Google adapters are removed, and ZAI, Ollama, and LM Studio are ordinary blocks.
+  - An existing `providers.toml` still loads: the backend names jinn used to write (`zai`, `ollama`, `openai`, …) are read as `openai-compat` at their old address. Only `anthropic` and `google` blocks are skipped, and a startup notice in the chat names them.
 
 ## 2026-12-22 v1.50.0
 

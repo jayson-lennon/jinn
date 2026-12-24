@@ -4,14 +4,15 @@
 //! - **OpenRouter** → nested `"reasoning": { "effort": <value>, "enabled": true }`.
 //!   When effort is `None`, it still emits `{ "enabled": true }` to preserve
 //!   thinking-token capture in streaming responses (today's behavior).
-//! - **All other OpenAI-compatible backends** → flat top-level
-//!   `"reasoning_effort": <value>`. When effort is `None`, the field is omitted.
+//! - **OpenAI-compatible** → flat top-level `"reasoning_effort": <value>`.
+//!   When effort is `None`, the field is omitted.
 //!
 //! A user-provided `reasoning` or `reasoning_effort` key in `extra_body`
 //! (e.g. hand-written in `providers.toml`) is **never** clobbered.
 
 use serde_json::Map;
 
+use crate::Backend;
 use crate::openai_compat::provider_config::ProviderConfig;
 use jinn_core_types::reasoning::ReasoningEffort;
 
@@ -29,7 +30,7 @@ pub fn emit_reasoning_into(
         return;
     }
 
-    if config.name == "OpenRouter" {
+    if config.backend == Backend::OpenRouter {
         let value = match effort {
             Some(e) => serde_json::json!({ "effort": e.as_str(), "enabled": true }),
             None => serde_json::json!({ "enabled": true }),
@@ -57,8 +58,7 @@ mod tests {
     }
 
     fn other_config() -> ProviderConfig {
-        // ZAI is a representative non-OpenRouter OpenAI-compatible backend.
-        ProviderConfig::zai()
+        ProviderConfig::openai_compat()
     }
 
     #[rstest::rstest]

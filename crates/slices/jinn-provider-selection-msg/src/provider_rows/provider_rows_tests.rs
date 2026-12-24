@@ -30,7 +30,7 @@ use jinn_theme::default_theme;
 fn ollama_entry() -> ProviderEntry {
     ProviderEntry {
         model_info: Vec::new(),
-        backend: "ollama".to_owned(),
+        backend: "openai-compat".to_owned(),
         models: vec!["llama3".to_owned()],
         base_url: Some("http://localhost:11434".to_owned()),
         api_key_env: None,
@@ -208,7 +208,7 @@ fn load_provider_entries_alias_count() {
 #[case::provider_id("provider_id", "ollama/llama3")]
 #[case::alias_target("alias_target", "ollama/llama3")]
 #[case::provider_name("provider_name", "ollama")]
-#[case::backend("backend", "ollama")]
+#[case::backend("backend", "openai-compat")]
 #[case::model("model", "llama3")]
 fn load_provider_entries_alias_field_matches(#[case] field: &str, #[case] expected: &str) {
     // Given a registry with one provider and one alias.

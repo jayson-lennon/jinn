@@ -10,7 +10,7 @@ use jinn_provider::{
 };
 
 fn make_factory(server: &mockito::ServerGuard) -> OpenAiCompatibleFactory {
-    let config = ProviderConfig::openai();
+    let config = ProviderConfig::openai_compat();
     OpenAiCompatibleFactory::new(
         config,
         "gpt-4".to_owned(),
@@ -26,7 +26,7 @@ fn make_factory_with_extra(
     server: &mockito::ServerGuard,
     extra: serde_json::Value,
 ) -> OpenAiCompatibleFactory {
-    let config = ProviderConfig::openai();
+    let config = ProviderConfig::openai_compat();
     OpenAiCompatibleFactory::new(
         config,
         "gpt-4".to_owned(),
@@ -365,7 +365,7 @@ async fn list_models_returns_model_ids() {
         .create_async()
         .await;
 
-    let config = ProviderConfig::openai();
+    let config = ProviderConfig::openai_compat();
     let svc = jinn_provider::OpenAiCompatibleService::new(
         config,
         "gpt-4".into(),
@@ -401,7 +401,7 @@ async fn list_models_parses_context_length() {
         .create_async()
         .await;
 
-    let config = ProviderConfig::openai();
+    let config = ProviderConfig::openai_compat();
     let svc = jinn_provider::OpenAiCompatibleService::new(
         config,
         "gpt-4".into(),
@@ -438,7 +438,7 @@ async fn list_models_handles_missing_context_length() {
         .create_async()
         .await;
 
-    let config = ProviderConfig::openai();
+    let config = ProviderConfig::openai_compat();
     let svc = jinn_provider::OpenAiCompatibleService::new(
         config,
         "local-model".into(),
@@ -643,7 +643,7 @@ async fn base_url_override_routes_to_correct_host() {
 #[test]
 fn factory_rejects_empty_api_key() {
     // Given an OpenAI-compatible factory with an empty API key.
-    let config = ProviderConfig::openai();
+    let config = ProviderConfig::openai_compat();
     let factory = OpenAiCompatibleFactory::new(
         config,
         "gpt-4".to_owned(),
@@ -713,6 +713,7 @@ async fn custom_headers_from_config_are_sent() {
     let mut server = mockito::Server::new_async().await;
 
     let config = ProviderConfig {
+        backend: jinn_provider::Backend::OpenAiCompat,
         name: "TestCustom",
         default_base_url: "https://example.com/v1/",
         chat_endpoint: "chat/completions",
@@ -863,7 +864,7 @@ async fn non_openrouter_emits_flat_reasoning_effort_in_request() {
     // Given a mock non-OpenRouter (OpenAI direct) server and a factory with High effort.
     let mut server = mockito::Server::new_async().await;
     let factory = OpenAiCompatibleFactory::new(
-        ProviderConfig::openai(),
+        ProviderConfig::openai_compat(),
         "gpt-4".to_owned(),
         Some(server.url()),
         "test-key".to_owned(),

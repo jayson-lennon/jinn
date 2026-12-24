@@ -435,10 +435,9 @@ pub fn stage_transcript(
 /// Whether a dispatch to `model` goes through the OpenAI-compatible adapter,
 /// whose wire format the transcript is written in.
 ///
-/// Mirrors the production adapter switch exactly: Anthropic and Google have
-/// their own adapters, every other backend is OpenAI-compatible. A `None`
-/// model (no provider configured), or one whose backend string does not
-/// parse, is never eligible.
+/// Every backend speaks the OpenAI-compatible wire, so every model whose
+/// backend parses is eligible. A `None` model (no provider configured), or
+/// one whose backend string does not parse, never is.
 pub fn backend_uses_transcript(
     model: Option<&str>,
     registry: &jinn_provider_config::ProviderRegistryService,
@@ -448,10 +447,5 @@ pub fn backend_uses_transcript(
     };
     registry
         .get(&jinn_provider_config::ProviderId::new(model.to_owned()))
-        .is_some_and(|provider| {
-            matches!(
-                provider.backend.parse::<Backend>(),
-                Ok(backend) if !matches!(backend, Backend::Anthropic | Backend::Google)
-            )
-        })
+        .is_some_and(|provider| provider.backend.parse::<Backend>().is_ok())
 }

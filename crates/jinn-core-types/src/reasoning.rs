@@ -5,11 +5,14 @@
 //! depending on the provider backend:
 //!
 //! - **OpenRouter** → nested `"reasoning": { "effort": <value>, "enabled": true }`
-//! - **All other OpenAI-compatible backends** → flat top-level `"reasoning_effort": <value>`
+//! - **OpenAI-compatible** → flat top-level `"reasoning_effort": <value>`
 //!
-//! The variant set is the **superset** of what OpenAI, OpenRouter, and ZAI
-//! accept. Per the v1 "dumb" design, whatever the user picks is sent verbatim;
-//! the provider returns an error if a value is unsupported for a given model.
+//! The variant set is the **superset** of what OpenRouter and the
+//! OpenAI-compatible providers accept. Per the v1 "dumb" design, whatever the
+//! user picks is sent verbatim; the provider returns an error if a value is
+//! unsupported for a given model. A provider whose vocabulary differs takes
+//! the user's own `reasoning` or `reasoning_effort` key in its block's
+//! `extra_body`, which is never clobbered.
 //!
 //! See [OpenRouter reasoning tokens](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens).
 
@@ -22,10 +25,10 @@ use serde::{Deserialize, Serialize};
 /// silently falling back to `None`, so a malformed preference is surfaced
 /// instead of swallowed.
 ///
-/// Variant set rationale:
-/// - `Max` — ZAI's default (strongest level).
+/// Variant set rationale, across OpenRouter and OpenAI-compatible providers:
+/// - `Max` — the strongest level (ZAI's default).
 /// - `Xhigh` — OpenRouter and ZAI.
-/// - `High`, `Medium`, `Low`, `Minimal` — OpenAI, OpenRouter, and ZAI.
+/// - `High`, `Medium`, `Low`, `Minimal` — OpenRouter, ZAI, and others.
 /// - `None` — OpenRouter and ZAI accept it (skip thinking on ZAI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

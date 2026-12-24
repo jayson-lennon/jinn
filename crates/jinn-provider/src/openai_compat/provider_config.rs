@@ -1,8 +1,9 @@
 //! Per-backend configuration for OpenAI-compatible providers.
 //!
-//! Each [`Backend`] variant maps to a [`ProviderConfig`] with the correct
-//! default base URL, endpoint paths, and custom headers. Anthropic and Google
-//! are intentionally unsupported here - they have their own implementations.
+//! Each [`Backend`] variant maps to a [`ProviderConfig`]: OpenRouter with
+//! its default address and attribution headers, and the generic
+//! OpenAI-compatible adapter with no address of its own. A provider block
+//! on `openai-compat` names its `base_url`; that is what makes a provider.
 
 use crate::Backend;
 
@@ -11,9 +12,12 @@ use crate::Backend;
 /// Constructed via [`ProviderConfig::from`] or the per-backend constructors.
 #[derive(Debug, Clone)]
 pub struct ProviderConfig {
+    /// The backend this configuration describes.
+    pub backend: Backend,
     /// Human-readable provider name (for error messages and logging).
     pub name: &'static str,
-    /// Default base URL for API requests (trailing slash).
+    /// Default base URL for API requests (trailing slash). Empty for the
+    /// generic adapter, whose provider block must supply `base_url`.
     pub default_base_url: &'static str,
     /// Chat completions endpoint path relative to base URL.
     pub chat_endpoint: &'static str,
@@ -26,42 +30,19 @@ pub struct ProviderConfig {
 impl From<&Backend> for ProviderConfig {
     fn from(backend: &Backend) -> Self {
         match backend {
-            Backend::OpenAI | Backend::Anthropic | Backend::Google | Backend::AzureOpenAI => {
-                Self::openai()
-            }
             Backend::OpenRouter => Self::openrouter(),
-            Backend::ZAI => Self::zai(),
-            Backend::DeepSeek => Self::deepseek(),
-            Backend::Groq => Self::groq(),
-            Backend::XAI => Self::xai(),
-            Backend::Mistral => Self::mistral(),
-            Backend::Cohere => Self::cohere(),
-            Backend::HuggingFace => Self::huggingface(),
-            Backend::LmStudio => Self::lmstudio(),
-            Backend::Phind => Self::phind(),
-            Backend::Ollama => Self::ollama(),
-            Backend::ElevenLabs => Self::elevenlabs(),
+            Backend::OpenAiCompat => Self::openai_compat(),
         }
     }
 }
 
 impl ProviderConfig {
-    #[must_use]
-    pub fn openai() -> Self {
-        Self {
-            name: "OpenAI",
-            default_base_url: "https://api.openai.com/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
     /// Static configuration for the OpenRouter backend, including app
     /// attribution headers that identify jinn on openrouter.ai.
     #[must_use]
     pub fn openrouter() -> Self {
         Self {
+            backend: Backend::OpenRouter,
             name: "OpenRouter",
             default_base_url: "https://openrouter.ai/api/v1/",
             chat_endpoint: "chat/completions",
@@ -81,121 +62,14 @@ impl ProviderConfig {
         }
     }
 
+    /// The generic OpenAI-compatible adapter: the wire every such API
+    /// speaks, and no address. The provider block's `base_url` is required.
     #[must_use]
-    pub fn zai() -> Self {
+    pub fn openai_compat() -> Self {
         Self {
-            name: "ZAI",
-            default_base_url: "https://api.z.ai/api/coding/paas/v4/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn deepseek() -> Self {
-        Self {
-            name: "DeepSeek",
-            default_base_url: "https://api.deepseek.com/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn groq() -> Self {
-        Self {
-            name: "Groq",
-            default_base_url: "https://api.groq.com/openai/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn xai() -> Self {
-        Self {
-            name: "XAI",
-            default_base_url: "https://api.x.ai/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn mistral() -> Self {
-        Self {
-            name: "Mistral",
-            default_base_url: "https://api.mistral.ai/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn cohere() -> Self {
-        Self {
-            name: "Cohere",
-            default_base_url: "https://api.cohere.ai/v2/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn huggingface() -> Self {
-        Self {
-            name: "HuggingFace",
-            default_base_url: "https://api-inference.huggingface.co/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn lmstudio() -> Self {
-        Self {
-            name: "LMStudio",
-            default_base_url: "http://localhost:1234/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn phind() -> Self {
-        Self {
-            name: "Phind",
-            default_base_url: "https://https.api.phind.com/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn ollama() -> Self {
-        Self {
-            name: "Ollama",
-            default_base_url: "http://localhost:11434/v1/",
-            chat_endpoint: "chat/completions",
-            models_endpoint: "models",
-            custom_headers: vec![],
-        }
-    }
-
-    #[must_use]
-    pub fn elevenlabs() -> Self {
-        Self {
-            name: "ElevenLabs",
-            default_base_url: "https://api.elevenlabs.io/v1/",
+            backend: Backend::OpenAiCompat,
+            name: "OpenAI-compatible",
+            default_base_url: "",
             chat_endpoint: "chat/completions",
             models_endpoint: "models",
             custom_headers: vec![],
@@ -246,21 +120,9 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(&Backend::OpenAI)]
-    #[case(&Backend::ZAI)]
-    #[case(&Backend::DeepSeek)]
-    #[case(&Backend::Groq)]
-    #[case(&Backend::XAI)]
-    #[case(&Backend::Mistral)]
-    #[case(&Backend::Cohere)]
-    #[case(&Backend::HuggingFace)]
-    #[case(&Backend::LmStudio)]
-    #[case(&Backend::Phind)]
-    #[case(&Backend::Ollama)]
-    #[case(&Backend::ElevenLabs)]
-    fn non_openrouter_backends_carry_no_attribution_headers(#[case] backend: &Backend) {
-        // Given a non-OpenRouter backend's provider config.
-        let config = ProviderConfig::from(backend);
+    fn openai_compat_config_carries_no_attribution_headers() {
+        // Given the generic OpenAI-compatible provider config.
+        let config = ProviderConfig::openai_compat();
 
         // When scanning its custom headers for attribution headers.
         let has_attribution = config.custom_headers.iter().any(|(k, _)| {
@@ -276,34 +138,29 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(&Backend::OpenAI, "OpenAI", "https://api.openai.com/v1/")]
-    #[case(&Backend::OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1/")]
-    #[case(&Backend::ZAI, "ZAI", "https://api.z.ai/api/coding/paas/v4/")]
-    #[case(&Backend::DeepSeek, "DeepSeek", "https://api.deepseek.com/")]
-    #[case(&Backend::Groq, "Groq", "https://api.groq.com/openai/v1/")]
-    #[case(&Backend::XAI, "XAI", "https://api.x.ai/v1/")]
-    #[case(&Backend::Mistral, "Mistral", "https://api.mistral.ai/v1/")]
-    #[case(&Backend::Cohere, "Cohere", "https://api.cohere.ai/v2/")]
-    #[case(&Backend::HuggingFace, "HuggingFace", "https://api-inference.huggingface.co/v1/")]
-    #[case(&Backend::LmStudio, "LMStudio", "http://localhost:1234/v1/")]
-    #[case(&Backend::Phind, "Phind", "https://https.api.phind.com/v1/")]
-    #[case(&Backend::Ollama, "Ollama", "http://localhost:11434/v1/")]
-    #[case(&Backend::ElevenLabs, "ElevenLabs", "https://api.elevenlabs.io/v1/")]
-    #[case(&Backend::Anthropic, "OpenAI", "https://api.openai.com/v1/")]
-    #[case(&Backend::Google, "OpenAI", "https://api.openai.com/v1/")]
-    #[case(&Backend::AzureOpenAI, "OpenAI", "https://api.openai.com/v1/")]
+    fn openai_compat_config_has_no_default_address() {
+        // Given the generic OpenAI-compatible provider config.
+        let config = ProviderConfig::openai_compat();
+
+        // When reading its default base URL.
+        // Then it is empty: the provider block must supply `base_url`.
+        assert_eq!(config.default_base_url, "");
+    }
+
+    #[rstest::rstest]
+    #[case(Backend::OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1/")]
+    #[case(Backend::OpenAiCompat, "OpenAI-compatible", "")]
     fn backend_maps_to_correct_config(
-        #[case] backend: &Backend,
+        #[case] backend: Backend,
         #[case] expected_name: &str,
         #[case] expected_url: &str,
     ) {
         // Given a backend.
-        let backend = backend.clone();
-
         // When mapping it to a provider config.
         let config = ProviderConfig::from(&backend);
 
-        // Then the config carries the expected name and base URL.
+        // Then the config carries the backend, the expected name, and base URL.
+        assert_eq!(config.backend, backend);
         assert_eq!(config.name, expected_name);
         assert_eq!(config.default_base_url, expected_url);
     }
