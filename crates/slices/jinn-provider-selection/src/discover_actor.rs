@@ -187,7 +187,9 @@ impl DiscoverActor {
         // can call and asks with none, so a block with no models list is
         // discovered rather than skipped.
         let placeholder_model = entry.models.first().cloned();
-        if placeholder_model.is_none() && !matches!(backend, Backend::OpenAiApi | Backend::OpenAiSub) {
+        if placeholder_model.is_none()
+            && !matches!(backend, Backend::OpenAiApi | Backend::OpenAiSub)
+        {
             return DiscoveryOutcome::Failed(
                 "no models configured (skipping discovery)".to_owned(),
             );
@@ -199,7 +201,13 @@ impl DiscoverActor {
             let Some(label) = entry.account.as_deref() else {
                 return DiscoveryOutcome::Failed("openai-sub block has no account".to_owned());
             };
-            let Some(source) = self.deps.services.api_keys.read().token_source(jinn_provider_config::OAUTH_PROVIDER, label) else {
+            let Some(source) = self
+                .deps
+                .services
+                .api_keys
+                .read()
+                .token_source(jinn_provider_config::OAUTH_PROVIDER, label)
+            else {
                 return DiscoveryOutcome::Failed("no sign-in store is open".to_owned());
             };
             jinn_provider::Bearer::Resolved(Arc::new(jinn_provider_config::SignInBearer(source)))

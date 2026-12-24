@@ -301,7 +301,7 @@ impl QueueActor {
             .await
             || self
                 .refuse_freehand_on_responses(session_id, model_used.as_deref())
-            .await
+                .await
         {
             return;
         }
@@ -340,11 +340,7 @@ impl QueueActor {
     /// pushes an `Error` entry naming the fix, and reports `true` so the
     /// caller stops before any transcript is written or request sent. A
     /// no-op returning `false` for every other session.
-    async fn refuse_without_sign_in(
-        &self,
-        session_id: &SessionId,
-        model: Option<&str>,
-    ) -> bool {
+    async fn refuse_without_sign_in(&self, session_id: &SessionId, model: Option<&str>) -> bool {
         let Some(reason) = jinn_llm_support::transcript_export::sign_in_refusal(
             model,
             &self.services.provider_registry,
@@ -575,7 +571,7 @@ impl QueueActor {
             .await
             || self
                 .refuse_freehand_on_responses(session_id, model_used.as_deref())
-            .await
+                .await
         {
             return;
         }
@@ -713,7 +709,7 @@ impl QueueActor {
             .await
             || self
                 .refuse_freehand_on_responses(session_id, model_used.as_deref())
-            .await
+                .await
         {
             return;
         }

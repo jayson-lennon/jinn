@@ -32,10 +32,10 @@ impl Credential {
     #[must_use]
     pub fn bearer(&self) -> jinn_provider::Bearer {
         match self {
-            Self::ApiKey(key) => {
-                jinn_provider::Bearer::Static(key.clone().unwrap_or_default())
+            Self::ApiKey(key) => jinn_provider::Bearer::Static(key.clone().unwrap_or_default()),
+            Self::SignIn(source) => {
+                jinn_provider::Bearer::Resolved(Arc::new(SignInBearer(source.clone())))
             }
-            Self::SignIn(source) => jinn_provider::Bearer::Resolved(Arc::new(SignInBearer(source.clone()))),
         }
     }
 }

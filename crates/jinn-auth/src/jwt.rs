@@ -53,14 +53,19 @@ pub struct Jwks {
 
 impl std::fmt::Debug for Jwks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Jwks").field("url", &self.url).finish_non_exhaustive()
+        f.debug_struct("Jwks")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
     }
 }
 
 impl Jwks {
     /// A cache over the keys at `url`.
     #[must_use]
-    pub fn new(url: impl Into<String>) -> Self {
+    pub fn new<S>(url: S) -> Self
+    where
+        S: Into<String>,
+    {
         Self {
             url: url.into(),
             client: reqwest::Client::new(),
@@ -97,13 +102,19 @@ impl Jwks {
         let key = self.key_for(kid).await?;
         verify_signature(&key, &signing_input, &signature)?;
 
-        check_claims(&claims, expected_issuer, expected_audience, expected_nonce, now)?;
+        check_claims(
+            &claims,
+            expected_issuer,
+            expected_audience,
+            expected_nonce,
+            now,
+        )?;
 
         Ok(Identity {
-            issuer: claims["iss"].as_str().unwrap_or_default().to_owned(),
-            subject: claims["sub"].as_str().unwrap_or_default().to_owned(),
-            email: claims["email"].as_str().map(ToOwned::to_owned),
-            name: claims["name"].as_str().map(ToOwned::to_owned),
+            issuer: string_claim(&claims, "iss").unwrap_or_default(),
+            subject: string_claim(&claims, "sub").unwrap_or_default(),
+            email: string_claim(&claims, "email"),
+            name: string_claim(&claims, "name"),
             claims,
         })
     }
@@ -162,8 +173,19 @@ impl Jwks {
     }
 }
 
+/// A top-level string claim, when present and a string.
+fn string_claim(claims: &Value, key: &str) -> Option<String> {
+    claims
+        .get(key)
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+}
+
 /// Splits a JWT into its header, claims, the signed bytes, and the signature.
-fn decode(token: &str) -> Result<(Value, Value, Vec<u8>, Vec<u8>), Report<JwtError>> {
+/// A decoded JWT: header, claims, the signed bytes, and the signature.
+type Decoded = (Value, Value, Vec<u8>, Vec<u8>);
+
+fn decode(token: &str) -> Result<Decoded, Report<JwtError>> {
     let mut parts = token.split('.');
     let (h, p, s) = (
         parts.next().ok_or(JwtError::Malformed)?,
@@ -174,10 +196,20 @@ fn decode(token: &str) -> Result<(Value, Value, Vec<u8>, Vec<u8>), Report<JwtErr
         return Err(Report::new(JwtError::Malformed));
     }
     let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let decode = |part: &str| engine.decode(part).map_err(|_| Report::new(JwtError::Malformed));
-    let header = serde_json::from_slice(&decode(h)?).map_err(|_| Report::new(JwtError::Malformed))?;
-    let claims = serde_json::from_slice(&decode(p)?).map_err(|_| Report::new(JwtError::Malformed))?;
-    Ok((header, claims, format!("{h}.{p}").into_bytes(), decode(s)?))
+    let decode = |part: &str| {
+        engine
+            .decode(part)
+            .map_err(|error| Report::new(JwtError::Malformed).attach(format!("base64: {error}")))
+    };
+    let header = serde_json::from_slice(&decode(h)?)
+        .map_err(|error| Report::new(JwtError::Malformed).attach(format!("header: {error}")))?;
+    let claims = serde_json::from_slice(&decode(p)?)
+        .map_err(|error| Report::new(JwtError::Malformed).attach(format!("claims: {error}")))?;
+    let mut signing_input = String::with_capacity(h.len() + p.len() + 1);
+    signing_input.push_str(h);
+    signing_input.push('.');
+    signing_input.push_str(p);
+    Ok((header, claims, signing_input.into_bytes(), decode(s)?))
 }
 
 /// Checks the claims a sign-in depends on.
@@ -197,14 +229,16 @@ fn check_claims(
         Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
     };
-    if !aud.iter().any(|a| *a == audience) {
+    if !aud.contains(&audience) {
         return Err(Report::new(JwtError::Claims)).attach("audience");
     }
     let exp = claims
         .get("exp")
         .and_then(Value::as_i64)
-        .ok_or_else(|| Report::new(JwtError::Claims)).attach("no exp")?;
-    let exp = jiff::Timestamp::from_second(exp).map_err(|_| Report::new(JwtError::Claims))?;
+        .ok_or_else(|| Report::new(JwtError::Claims))
+        .attach("no exp")?;
+    let exp = jiff::Timestamp::from_second(exp)
+        .map_err(|error| Report::new(JwtError::Claims).attach(format!("exp: {error}")))?;
     if now >= exp {
         return Err(Report::new(JwtError::Claims)).attach("expired");
     }
@@ -242,8 +276,11 @@ mod der {
     /// An `INTEGER` from an unsigned big-endian magnitude, with a leading
     /// zero when the high bit would read as a sign.
     pub fn integer(magnitude: &[u8]) -> Vec<u8> {
-        let first = magnitude.iter().position(|b| *b != 0).unwrap_or(magnitude.len());
-        let trimmed = &magnitude[first..];
+        let first = magnitude
+            .iter()
+            .position(|b| *b != 0)
+            .unwrap_or(magnitude.len());
+        let trimmed = magnitude.get(first..).unwrap_or_default();
         let mut content: Vec<u8> = Vec::new();
         if trimmed.first().is_some_and(|b| b & 0x80 != 0) {
             content.push(0);
@@ -267,10 +304,15 @@ mod der {
     }
 }
 
-fn verify_signature(spki: &[u8], signing_input: &[u8], signature: &[u8]) -> Result<(), Report<JwtError>> {
-    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, spki);
+fn verify_signature(
+    spki: &[u8],
+    signing_input: &[u8],
+    signature: &[u8],
+) -> Result<(), Report<JwtError>> {
+    let key =
+        ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, spki);
     key.verify(signing_input, signature)
-        .map_err(|_| Report::new(JwtError::Signature))
+        .map_err(|error| Report::new(JwtError::Signature).attach(error.to_string()))
 }
 
 #[cfg(test)]
@@ -278,7 +320,7 @@ mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
-    use base64::Engine as _;
+    use std::io::Write as _;
 
     /// A 2048-bit RSA key generated for this test and nothing else.
     const TEST_KEY_PEM: &str = include_str!("../testdata/rsa_test_key.pem");
@@ -315,17 +357,29 @@ mod tests {
             .lines()
             .find_map(|l| l.split_once("publicExponent: "))
             .and_then(|(_, rest)| rest.split_once(" ("))
-            .map(|(_, hex)| hex.trim_end_matches(')').trim_start_matches("0x").to_owned())
+            .map(|(_, hex)| {
+                hex.trim_end_matches(')')
+                    .trim_start_matches("0x")
+                    .to_owned()
+            })
             .expect("exponent");
         (hex_to_b64url(&modulus_hex), hex_to_b64url(&exponent_hex))
     }
 
     fn hex_to_b64url(hex: &str) -> String {
         // Odd-length hex has an implicit leading zero.
-        let hex = if hex.len() % 2 == 1 { format!("0{hex}") } else { hex.to_owned() };
-        let bytes: Vec<u8> = (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        let hex = if hex.len() % 2 == 1 {
+            format!("0{hex}")
+        } else {
+            hex.to_owned()
+        };
+        let bytes: Vec<u8> = hex
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| {
+                let digit = std::str::from_utf8(pair).expect("hex is ascii");
+                u8::from_str_radix(digit, 16).expect("two hex digits")
+            })
             .collect();
         b64(&bytes)
     }
@@ -333,12 +387,16 @@ mod tests {
     /// Serves `body` as a JWKS on a loopback port, forever; returns the port.
     async fn serve_jwks(body: serde_json::Value) -> u16 {
         use tokio::io::AsyncWriteExt as _;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let body = body.to_string();
         tokio::spawn(async move {
             loop {
-                let Ok((mut socket, _)) = listener.accept().await else { continue };
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    continue;
+                };
                 let page = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
@@ -355,7 +413,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let key = dir.path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
-        let input = format!("{}.{}", b64(header.to_string().as_bytes()), b64(claims.to_string().as_bytes()));
+        let input = format!(
+            "{}.{}",
+            b64(header.to_string().as_bytes()),
+            b64(claims.to_string().as_bytes())
+        );
         let input_path = dir.path().join("input");
         std::fs::write(&input_path, &input).expect("write input");
         let sig = std::process::Command::new("openssl")
@@ -364,7 +426,11 @@ mod tests {
             .arg(&input_path)
             .output()
             .expect("openssl dgst");
-        assert!(sig.status.success(), "{}", String::from_utf8_lossy(&sig.stderr));
+        assert!(
+            sig.status.success(),
+            "{}",
+            String::from_utf8_lossy(&sig.stderr)
+        );
         format!("{input}.{}", b64(&sig.stdout))
     }
 
@@ -379,16 +445,28 @@ mod tests {
     /// A verifier over a JWKS serving the test key, plus a token signed by it.
     async fn signed(claims: Value, kid: &str) -> (Jwks, String) {
         let (n, e) = public_numbers();
-        let port = serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]})).await;
-        (Jwks::new(format!("http://127.0.0.1:{port}/jwks.json")), sign(&serde_json::json!({"alg": "RS256", "kid": kid, "typ": "JWT"}), &claims))
+        let port =
+            serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]}))
+                .await;
+        (
+            Jwks::new(format!("http://127.0.0.1:{port}/jwks.json")),
+            sign(
+                &serde_json::json!({"alg": "RS256", "kid": kid, "typ": "JWT"}),
+                &claims,
+            ),
+        )
     }
 
     #[rstest::rstest]
     fn the_hand_rolled_rsa_public_key_matches_openssl() {
         // Given the test key's modulus and exponent as a JWKS spells them.
         let (n, e) = public_numbers();
-        let n = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&n).expect("n");
-        let e = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&e).expect("e");
+        let n = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(&n)
+            .expect("n");
+        let e = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(&e)
+            .expect("e");
 
         // When encoding them as `ring` wants an RSA public key.
         let mine = rsa_public_key_der(&n, &e);
@@ -398,13 +476,24 @@ mod tests {
         let key = dir.path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
         let pub_pem = std::process::Command::new("openssl")
-            .args(["pkey", "-pubout"]).arg("-in").arg(&key).output().expect("pubout").stdout;
-        use std::io::Write as _;
+            .args(["pkey", "-pubout"])
+            .arg("-in")
+            .arg(&key)
+            .output()
+            .expect("pubout")
+            .stdout;
         let mut child = std::process::Command::new("openssl")
             .args(["rsa", "-pubin", "-RSAPublicKey_out", "-outform", "DER"])
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
-            .spawn().expect("openssl rsa");
-        child.stdin.take().expect("stdin").write_all(&pub_pem).expect("write");
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("openssl rsa");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(&pub_pem)
+            .expect("write");
         let openssl = child.wait_with_output().expect("openssl").stdout;
         assert_eq!(mine, openssl);
     }
@@ -416,7 +505,9 @@ mod tests {
         let (jwks, token) = signed(good_claims(), "k1").await;
 
         // When verifying it.
-        let identity = jwks.verify(&token, ISS, AUD, "n1", jiff::Timestamp::now()).await;
+        let identity = jwks
+            .verify(&token, ISS, AUD, "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the identity carries the claims.
         let identity = identity.expect("verifies");
@@ -433,7 +524,9 @@ mod tests {
         parts[1] = b64(br#"{"iss":"https://issuer.example","sub":"attacker","aud":"app_1","exp":9999999999,"nonce":"n1"}"#);
 
         // When verifying it.
-        let result = jwks.verify(&parts.join("."), ISS, AUD, "n1", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify(&parts.join("."), ISS, AUD, "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the signature check refuses it.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::Signature)));
@@ -446,7 +539,9 @@ mod tests {
         let (jwks, token) = signed(good_claims(), "k1").await;
 
         // When verifying it against a different nonce.
-        let result = jwks.verify(&token, ISS, AUD, "n-other", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify(&token, ISS, AUD, "n-other", jiff::Timestamp::now())
+            .await;
 
         // Then the claims check refuses it.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::Claims)));
@@ -461,7 +556,9 @@ mod tests {
         let (jwks, token) = signed(claims, "k1").await;
 
         // When verifying it.
-        let result = jwks.verify(&token, ISS, AUD, "n1", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify(&token, ISS, AUD, "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the claims check refuses it.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::Claims)));
@@ -474,7 +571,9 @@ mod tests {
         let (jwks, token) = signed(good_claims(), "k1").await;
 
         // When verifying it against this client's id.
-        let result = jwks.verify(&token, ISS, "someone_else", "n1", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify(&token, ISS, "someone_else", "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the claims check refuses it.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::Claims)));
@@ -487,7 +586,9 @@ mod tests {
         let (jwks, token) = signed(good_claims(), "k-missing").await;
 
         // When verifying it.
-        let result = jwks.verify(&token, ISS, AUD, "n1", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify(&token, ISS, AUD, "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the key lookup refuses it before any signature is checked.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::KeySet)));
@@ -498,7 +599,9 @@ mod tests {
     async fn a_token_with_a_non_rs256_alg_is_refused() {
         // Given a token whose header says HS256, whatever its signature.
         let (n, e) = public_numbers();
-        let port = serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]})).await;
+        let port =
+            serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]}))
+                .await;
         let jwks = Jwks::new(format!("http://127.0.0.1:{port}/jwks.json"));
         let token = format!(
             "{}.{}.{}",
@@ -508,7 +611,9 @@ mod tests {
         );
 
         // When verifying it.
-        let result = jwks.verify(&token, ISS, AUD, "n1", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify(&token, ISS, AUD, "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the header check refuses it.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::BadHeader)));
@@ -519,11 +624,15 @@ mod tests {
     async fn a_malformed_token_is_refused() {
         // Given a string that is not a JWT.
         let (n, e) = public_numbers();
-        let port = serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]})).await;
+        let port =
+            serve_jwks(serde_json::json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": e}]}))
+                .await;
         let jwks = Jwks::new(format!("http://127.0.0.1:{port}/jwks.json"));
 
         // When verifying it.
-        let result = jwks.verify("not.a.jwt.extra", ISS, AUD, "n1", jiff::Timestamp::now()).await;
+        let result = jwks
+            .verify("not.a.jwt.extra", ISS, AUD, "n1", jiff::Timestamp::now())
+            .await;
 
         // Then the shape check refuses it.
         assert!(matches!(result, Err(ref r) if matches!(r.current_context(), JwtError::Malformed)));

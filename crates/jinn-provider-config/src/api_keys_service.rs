@@ -100,6 +100,12 @@ impl ApiKeysService {
     pub fn is_empty(&self) -> bool {
         self.read().is_empty()
     }
+
+    /// Whether any account is signed in for `provider`.
+    #[must_use]
+    pub fn has_sign_in(&self, provider: &str) -> bool {
+        self.read().has_sign_in(provider)
+    }
 }
 
 #[cfg(test)]

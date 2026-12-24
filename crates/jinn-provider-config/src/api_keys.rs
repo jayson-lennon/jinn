@@ -53,6 +53,17 @@ impl ApiKeys {
             .is_some()
     }
 
+    /// Whether any account is signed in for `provider`.
+    ///
+    /// `false` when no store was given or the file cannot be read.
+    #[must_use]
+    pub fn has_sign_in(&self, provider: &str) -> bool {
+        self.sign_in
+            .as_ref()
+            .and_then(|store| store.accounts(provider).ok())
+            .is_some_and(|accounts| !accounts.is_empty())
+    }
+
     /// A token source for `provider`'s account `label`, when a store was given.
     #[must_use]
     pub fn token_source(&self, provider: &str, label: &str) -> Option<Arc<jinn_auth::TokenSource>> {

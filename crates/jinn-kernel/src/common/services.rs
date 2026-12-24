@@ -235,7 +235,8 @@ impl Services {
 
         let paths = crate::common::app_paths::AppPaths::new_in(&tempdir.path.as_marked_path());
         let sign_in_store = Arc::new(
-            jinn_auth::CredentialStore::open(&paths.app_data_dir().as_marked_path()).expect("a test rig opens its sign-in store"),
+            jinn_auth::CredentialStore::open(&paths.app_data_dir().as_marked_path())
+                .expect("a test rig opens its sign-in store"),
         );
         let resolved_config_path = paths.preferences_path();
         Self {
@@ -313,7 +314,8 @@ impl Services {
 
         let paths = crate::common::app_paths::AppPaths::new_in(&tempdir.path.as_marked_path());
         let sign_in_store = Arc::new(
-            jinn_auth::CredentialStore::open(&paths.app_data_dir().as_marked_path()).expect("a test rig opens its sign-in store"),
+            jinn_auth::CredentialStore::open(&paths.app_data_dir().as_marked_path())
+                .expect("a test rig opens its sign-in store"),
         );
         let resolved_config_path = paths.preferences_path();
         Self {

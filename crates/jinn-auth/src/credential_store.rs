@@ -13,17 +13,20 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use error_stack::{Report, ResultExt as _};
-use marked_path::MarkedPath;
+use marked_path::{MarkedPath, MarkedPathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::secret::Secret;
 
 /// The file name under the app data directory.
 pub const FILE_NAME: &str = "auth.json";
+
+/// The lock beside [`FILE_NAME`], held across a read–refresh–write.
+const LOCK_FILE_NAME: &str = "auth.json.lock";
 
 /// One signed-in account, as the provider's token endpoint last left it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,8 +90,8 @@ pub struct CredentialStore {
 
 #[derive(Debug)]
 struct Inner {
-    path: PathBuf,
-    lock_path: PathBuf,
+    path: MarkedPathBuf<marked_path::Absolute>,
+    lock_path: MarkedPathBuf<marked_path::Absolute>,
 }
 
 /// What can go wrong reading or writing the store.
@@ -121,32 +124,33 @@ impl CredentialStore {
         let path = app_data_dir
             .join(FILE_NAME)
             .change_context(CredentialStoreError::Io)
-            .attach("the credential file path leaves the data dir")?
-            .into_inner();
-        let mut lock_path = path.clone();
-        lock_path.set_extension("json.lock");
+            .attach("the credential file path leaves the data dir")?;
+        let lock_path = path.with_file_name(LOCK_FILE_NAME);
         Ok(Self {
             inner: Arc::new(Inner { path, lock_path }),
         })
     }
 
-    /// A store over an explicit file, for tests and the CLI's `--auth-file`.
-    #[must_use]
-    pub fn open_at(path: &Path) -> Self {
-        let mut lock_path = path.to_path_buf();
-        lock_path.set_extension("lock");
-        Self {
-            inner: Arc::new(Inner {
-                path: path.to_path_buf(),
-                lock_path,
-            }),
-        }
+    /// A store over an explicit file, for tests and the CLI.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CredentialStoreError::Io`] when `path` is relative.
+    pub fn open_at(path: &Path) -> Result<Self, Report<CredentialStoreError>> {
+        let path = MarkedPathBuf::<marked_path::Absolute>::new(path).map_err(|error| {
+            Report::new(CredentialStoreError::Io)
+                .attach(format!("the credential path is not absolute: {error}"))
+        })?;
+        let lock_path = path.with_file_name(LOCK_FILE_NAME);
+        Ok(Self {
+            inner: Arc::new(Inner { path, lock_path }),
+        })
     }
 
     /// The store's file.
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.inner.path
+        self.inner.path.as_ref()
     }
 
     /// Reads the file; an absent file is an empty store.
@@ -160,9 +164,8 @@ impl CredentialStore {
                 return Err(Report::new(CredentialStoreError::Io)).attach(format!("{error}"));
             }
         };
-        serde_json::from_slice(&bytes).map_err(|error| {
-            Report::new(CredentialStoreError::Corrupt).attach(format!("{error}"))
-        })
+        serde_json::from_slice(&bytes)
+            .map_err(|error| Report::new(CredentialStoreError::Corrupt).attach(format!("{error}")))
     }
 
     /// Writes `body` atomically and owner-only.
@@ -171,7 +174,7 @@ impl CredentialStore {
             .map_err(|error| Report::new(CredentialStoreError::Io).attach(format!("{error}")))?;
         let mut temp = self.inner.path.clone();
         temp.set_extension("json.tmp");
-        if let Some(parent) = self.inner.path.parent() {
+        if let Some(parent) = self.inner.path.as_ref().parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
                 Report::new(CredentialStoreError::Io)
                     .attach(format!("creating the credential file's directory: {error}"))
@@ -185,11 +188,13 @@ impl CredentialStore {
             .and_then(|file| write_private(file, &rendered));
         if let Err(error) = write {
             let _ = std::fs::remove_file(&temp);
-            return Err(Report::new(CredentialStoreError::Io)).attach(format!("writing the temp file: {error}"));
+            return Err(Report::new(CredentialStoreError::Io))
+                .attach(format!("writing the temp file: {error}"));
         }
         std::fs::rename(&temp, &self.inner.path).map_err(|error| {
             let _ = std::fs::remove_file(&temp);
-            Report::new(CredentialStoreError::Io).attach(format!("renaming over the credential file: {error}"))
+            Report::new(CredentialStoreError::Io)
+                .attach(format!("renaming over the credential file: {error}"))
         })?;
         Ok(())
     }
@@ -230,12 +235,12 @@ impl CredentialStore {
     /// # Errors
     ///
     /// Returns an error when the file cannot be read.
-    pub fn get(&self, provider: &str, label: &str) -> Result<Option<Account>, Report<CredentialStoreError>> {
-        Ok(self
-            .read()?
-            .accounts
-            .get(&key(provider, label))
-            .cloned())
+    pub fn get(
+        &self,
+        provider: &str,
+        label: &str,
+    ) -> Result<Option<Account>, Report<CredentialStoreError>> {
+        Ok(self.read()?.accounts.get(&key(provider, label)).cloned())
     }
 
     /// Saves `account`, replacing any account of the same label.
@@ -243,9 +248,14 @@ impl CredentialStore {
     /// # Errors
     ///
     /// Returns an error when the file cannot be written.
-    pub fn save(&self, provider: &str, account: &Account) -> Result<(), Report<CredentialStoreError>> {
+    pub fn save(
+        &self,
+        provider: &str,
+        account: &Account,
+    ) -> Result<(), Report<CredentialStoreError>> {
         let mut body = self.read()?;
-        body.accounts.insert(key(provider, &account.label), account.clone());
+        body.accounts
+            .insert(key(provider, &account.label), account.clone());
         self.write(&body)
     }
 
@@ -255,7 +265,11 @@ impl CredentialStore {
     /// # Errors
     ///
     /// Returns an error when the file cannot be read or written.
-    pub fn remove(&self, provider: &str, label: &str) -> Result<bool, Report<CredentialStoreError>> {
+    pub fn remove(
+        &self,
+        provider: &str,
+        label: &str,
+    ) -> Result<bool, Report<CredentialStoreError>> {
         let mut body = self.read()?;
         let removed = body.accounts.remove(&key(provider, label)).is_some();
         if removed {
@@ -330,7 +344,7 @@ impl CredentialStore {
 }
 
 /// A guard that removes the lock file when dropped.
-struct LockGuard(PathBuf);
+struct LockGuard(MarkedPathBuf<marked_path::Absolute>);
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
@@ -388,20 +402,22 @@ mod tests {
     fn a_fresh_store_has_no_accounts() {
         // Given a store over an empty directory.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
 
         // When listing accounts.
         let accounts = store.accounts("openai").expect("read");
 
         // Then there are none.
-        assert!(accounts.is_empty());
+        assert_eq!(accounts, Vec::<Account>::new());
     }
 
     #[rstest::rstest]
     fn a_saved_account_reads_back_with_its_tokens() {
         // Given a store with one saved account.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
 
         // When reading it back.
@@ -416,7 +432,7 @@ mod tests {
         // Given a store with one saved account.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("auth.json");
-        let store = CredentialStore::open_at(&path);
+        let store = CredentialStore::open_at(&path).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
 
         // When reading the file's mode.
@@ -435,7 +451,7 @@ mod tests {
         // Given a store with one saved account, then saved again.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("auth.json");
-        let store = CredentialStore::open_at(&path);
+        let store = CredentialStore::open_at(&path).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
         store.save("openai", &account("me")).expect("save again");
 
@@ -454,7 +470,8 @@ mod tests {
     fn a_remove_takes_the_account_out() {
         // Given a store with one saved account.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
 
         // When removing it.
@@ -469,7 +486,8 @@ mod tests {
     fn accounts_are_keyed_by_provider_and_label() {
         // Given one account for openai and one for another provider.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
         store.save("anthropic", &account("work")).expect("save");
 
@@ -478,7 +496,7 @@ mod tests {
 
         // Then only openai's is listed.
         assert_eq!(accounts.len(), 1);
-        assert_eq!(accounts[0].label, "me");
+        assert_eq!(accounts.first().expect("one account").label, "me");
     }
 
     #[rstest::rstest]
@@ -486,11 +504,14 @@ mod tests {
         // Given a store that has never minted a host id.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("auth.json");
-        let store = CredentialStore::open_at(&path);
+        let store = CredentialStore::open_at(&path).expect("an absolute path");
 
         // When asking twice, the second time through a fresh handle.
         let first = store.host_id().expect("host id");
-        let second = CredentialStore::open_at(&path).host_id().expect("host id");
+        let second = CredentialStore::open_at(&path)
+            .expect("an absolute path")
+            .host_id()
+            .expect("host id");
 
         // Then the same id comes back, in the documented form.
         assert_eq!(first, second);
@@ -501,7 +522,8 @@ mod tests {
     fn no_token_appears_in_the_debug_of_an_account_or_store() {
         // Given a store with a saved account holding a recognisable token.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
         let mut a = account("me");
         a.access_token = Secret::new("ACCESS_SECRET_123".to_owned());
         a.refresh_token = Secret::new("REFRESH_SECRET_456".to_owned());
@@ -522,7 +544,8 @@ mod tests {
     async fn the_lock_lets_one_holder_in_at_a_time() {
         // Given a store and a lock held by one task.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
         let (entered, seen) = tokio::sync::oneshot::channel();
         let holder = {
             let store = store.clone();
@@ -547,7 +570,10 @@ mod tests {
         let waited = waited.elapsed();
 
         // Then it could not get in until the first released.
-        assert!(waited >= std::time::Duration::from_millis(200), "{waited:?}");
+        assert!(
+            waited >= std::time::Duration::from_millis(200),
+            "{waited:?}"
+        );
         holder.await.expect("join").expect("holder");
     }
 
@@ -556,12 +582,18 @@ mod tests {
     async fn a_stale_lock_file_does_not_wedge_the_store() {
         // Given a lock file left behind by a dead holder, older than the stale window.
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = CredentialStore::open_at(&dir.path().join("auth.json"));
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
         let lock_path = dir.path().join("auth.lock");
         std::fs::write(&lock_path, b"lock").expect("write lock");
-        let old = std::time::SystemTime::now() - LOCK_STALE_AFTER - std::time::Duration::from_secs(1);
-        let file = std::fs::File::options().write(true).open(&lock_path).expect("open");
-        file.set_times(std::fs::FileTimes::new().set_modified(old)).expect("set times");
+        let old =
+            std::time::SystemTime::now() - LOCK_STALE_AFTER - std::time::Duration::from_secs(1);
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&lock_path)
+            .expect("open");
+        file.set_times(std::fs::FileTimes::new().set_modified(old))
+            .expect("set times");
 
         // When taking the lock.
         let result = tokio::time::timeout(
@@ -580,13 +612,15 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("auth.json");
         std::fs::write(&path, b"{not json").expect("write");
-        let store = CredentialStore::open_at(&path);
+        let store = CredentialStore::open_at(&path).expect("an absolute path");
 
         // When reading it.
         let result = store.get("openai", "me");
 
         // Then the error says so, and the file is untouched.
-        assert!(matches!(result, Err(ref r) if matches!(r.current_context(), CredentialStoreError::Corrupt)));
+        assert!(
+            matches!(result, Err(ref r) if matches!(r.current_context(), CredentialStoreError::Corrupt))
+        );
         assert_eq!(std::fs::read(&path).expect("read"), b"{not json");
     }
 }

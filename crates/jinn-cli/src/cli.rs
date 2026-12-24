@@ -111,6 +111,7 @@ impl Cli {
                         | Commands::Dictation { .. }
                         | Commands::Lua { .. }
                         | Commands::Browser { .. }
+                        | Commands::Auth { .. }
                 )
             )
         {
@@ -217,6 +218,18 @@ pub enum Commands {
         subcommand: BrowserCommands,
     },
 
+    /// Sign a provider's account in to this jinn, or out of it.
+    ///
+    /// `jinn auth login openai` opens the browser at OpenAI's "Sign in
+    /// with ChatGPT" page, waits for the callback, and saves the account
+    /// under `--label`. Every `openai-sub` block in `providers.toml` names
+    /// the account it uses by that label. Not a TUI command.
+    Auth {
+        /// The auth subcommand to run.
+        #[command(subcommand)]
+        subcommand: AuthCommands,
+    },
+
     /// Run an embedded Lua script.
     ///
     /// jinn carries its own Lua interpreter (the vendored Lua VM), so a
@@ -278,6 +291,40 @@ pub enum BrowserCommands {
 
     /// Stop, then start: the apply path for a `[browser]` config edit.
     Restart,
+}
+
+/// `jinn auth` subcommands.
+#[derive(Debug, Clone, Subcommand)]
+pub enum AuthCommands {
+    /// Sign in to a provider: opens the browser and waits for the callback.
+    Login {
+        /// The provider to sign in to (`openai`).
+        provider: String,
+
+        /// The label this account is saved under, and the name an
+        /// `openai-sub` block's `account` line uses. Defaults to the
+        /// account's email address.
+        #[arg(long)]
+        label: Option<String>,
+
+        /// Do not open a browser; print the URL to visit instead.
+        #[arg(long)]
+        no_browser: bool,
+    },
+
+    /// Sign out of one saved account, revoking it at the provider.
+    Logout {
+        /// The provider to sign out of (`openai`).
+        provider: String,
+
+        /// The label the account was saved under. Required when more than
+        /// one account is saved for the provider.
+        #[arg(long)]
+        label: Option<String>,
+    },
+
+    /// List the saved accounts.
+    List,
 }
 
 /// Embedded-Lua subcommands.

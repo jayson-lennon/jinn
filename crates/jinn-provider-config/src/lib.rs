@@ -49,7 +49,10 @@ pub use jinn_provider::{
 pub use model_cache::{ModelCache, ModelCacheError, cache_path};
 pub use models_dev::ModelsDevData;
 pub use provider_id::ProviderId;
-pub use registry::{ProviderRegistry, SkippedProvider, OAUTH_PROVIDER, SIGN_IN_BACKEND, SUBSCRIPTION_FORBIDDEN_BODY_KEYS};
+pub use registry::{
+    OAUTH_PROVIDER, ProviderRegistry, SIGN_IN_BACKEND, SUBSCRIPTION_FORBIDDEN_BODY_KEYS,
+    SkippedProvider,
+};
 pub use registry_service::ProviderRegistryService;
 pub use resolved_provider::ResolvedProvider;
 pub use retry::request_retry_to_provider_config;

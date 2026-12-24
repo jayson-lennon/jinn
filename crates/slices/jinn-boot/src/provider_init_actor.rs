@@ -187,10 +187,14 @@ impl ProviderInitActor {
         // Check if no API keys were resolved. If so, push a guidance message.
         if self.deps.services.api_keys.is_empty() {
             tracing::warn!("no API keys found, showing guidance message");
+            let signed_in: Vec<&str> = ["openai"]
+                .into_iter()
+                .filter(|provider| self.deps.services.api_keys.has_sign_in(provider))
+                .collect();
             let session_id = self.state.read().session.active_session_id().clone();
             self.publish(PushChatEntry {
                 session_id,
-                entry: crate::no_api_keys::no_api_keys_msg(),
+                entry: crate::no_api_keys::no_api_keys_msg(&signed_in),
                 pin: None,
             })
             .await;

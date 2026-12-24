@@ -51,7 +51,10 @@ pub struct TokenSource {
 impl TokenSource {
     /// A source over `store` for the account saved under `label`.
     #[must_use]
-    pub fn new(store: Arc<CredentialStore>, provider: Arc<OpenAiOAuth>, label: impl Into<String>) -> Self {
+    pub fn new<S>(store: Arc<CredentialStore>, provider: Arc<OpenAiOAuth>, label: S) -> Self
+    where
+        S: Into<String>,
+    {
         Self {
             store,
             provider,
@@ -84,10 +87,11 @@ impl TokenSource {
     ///
     /// Returns [`TokenSourceError::Store`] when the file cannot be read.
     pub fn email(&self) -> Result<Option<String>, Report<TokenSourceError>> {
-        self.store
+        let account = self
+            .store
             .get(self.provider.name(), &self.label)
-            .map(|account| account.and_then(|a| a.email))
-            .map_err(|report| Self::store_error(&report))
+            .map_err(|report| Self::store_error(&report))?;
+        Ok(account.and_then(|a| a.email))
     }
 
     /// A fresh access token, refreshing first when one is due.
@@ -122,12 +126,17 @@ impl TokenSource {
         let seen_saved_at = seen.saved_at;
         self.store
             .lock(move || {
-                let (store, provider, label, client) =
-                    (store.clone(), provider.clone(), label.clone(), client.clone());
+                let (store, provider, label, client) = (
+                    store.clone(),
+                    provider.clone(),
+                    label.clone(),
+                    client.clone(),
+                );
                 async move {
-                    let current = store
-                        .get(provider.name(), &label)?
-                        .ok_or_else(|| Report::new(CredentialStoreError::Corrupt).attach("the account was removed during refresh"))?;
+                    let current = store.get(provider.name(), &label)?.ok_or_else(|| {
+                        Report::new(CredentialStoreError::Corrupt)
+                            .attach("the account was removed during refresh")
+                    })?;
                     // Another process refreshed while this one waited: use
                     // its token when it is still fresh.
                     if current.saved_at != seen_saved_at
@@ -147,7 +156,8 @@ impl TokenSource {
                             Err(Report::new(CredentialStoreError::Corrupt)
                                 .attach(LockedFailure::Lapsed))
                         }
-                        Err(_) => Err(Report::new(CredentialStoreError::Lock).attach(LockedFailure::Transient)),
+                        Err(_) => Err(Report::new(CredentialStoreError::Lock)
+                            .attach(LockedFailure::Transient)),
                     }
                 }
             })
@@ -203,8 +213,10 @@ mod tests {
         store: Arc<CredentialStore>,
         source: TokenSource,
         refreshes: Arc<AtomicUsize>,
-        server: mockito::ServerGuard,
-        dir: tempfile::TempDir,
+        /// Kept alive so the mock keeps serving; read by the test through `source`.
+        _server: mockito::ServerGuard,
+        /// Kept alive so the credential file outlives the test.
+        _dir: tempfile::TempDir,
     }
 
     fn saved_account(expires_at: i64) -> Account {
@@ -229,27 +241,39 @@ mod tests {
         let body = reply.to_string();
         let _mock = server
             .mock("POST", "/token")
-            .match_body(mockito::Matcher::Regex("grant_type=refresh_token".to_owned()))
-            .match_body(mockito::Matcher::Regex("refresh_token=OLD_REFRESH".to_owned()))
+            .match_body(mockito::Matcher::Regex(
+                "grant_type=refresh_token".to_owned(),
+            ))
+            .match_body(mockito::Matcher::Regex(
+                "refresh_token=OLD_REFRESH".to_owned(),
+            ))
             .with_status(status)
             .with_header("content-type", "application/json")
-            .with_body_from_fn(move |w| {
+            .with_chunked_body(move |w| {
                 counter.fetch_add(1, Ordering::SeqCst);
                 w.write_all(body.as_bytes())
             })
             .create_async()
             .await;
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = Arc::new(CredentialStore::open_at(&dir.path().join("auth.json")));
+        let store = Arc::new(
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path"),
+        );
         if let Some(account) = &account {
             store.save("openai", account).expect("save");
         }
         let provider = Arc::new(OpenAiOAuth::with_endpoints(Endpoints {
-            token: server.url().replace("/token", "") + "/token",
+            token: format!("{}/token", server.url().replace("/token", "")),
             ..Endpoints::default()
         }));
         let source = TokenSource::new(store.clone(), provider, "me");
-        Rig { store, source, refreshes, server, dir }
+        Rig {
+            store,
+            source,
+            refreshes,
+            _server: server,
+            _dir: dir,
+        }
     }
 
     fn fresh_reply() -> serde_json::Value {
@@ -266,7 +290,12 @@ mod tests {
     #[tokio::test]
     async fn a_fresh_token_is_returned_without_a_refresh() {
         // Given a saved account whose token has an hour left.
-        let rig = rig(Some(saved_account(jiff::Timestamp::now().as_second() + 3600)), fresh_reply(), 200).await;
+        let rig = rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 3600)),
+            fresh_reply(),
+            200,
+        )
+        .await;
 
         // When asking for a token.
         let token = rig.source.token().await.expect("token");
@@ -280,7 +309,12 @@ mod tests {
     #[tokio::test]
     async fn a_token_within_the_window_is_refreshed_and_saved() {
         // Given a saved account whose token expires in a minute.
-        let rig = rig(Some(saved_account(jiff::Timestamp::now().as_second() + 60)), fresh_reply(), 200).await;
+        let rig = rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
+            fresh_reply(),
+            200,
+        )
+        .await;
 
         // When asking for a token.
         let token = rig.source.token().await.expect("token");
@@ -288,7 +322,11 @@ mod tests {
         // Then a refresh was made and the new token is what's saved.
         assert_eq!(token.expose(), "NEW_ACCESS");
         assert_eq!(rig.refreshes.load(Ordering::SeqCst), 1);
-        let saved = rig.store.get("openai", "me").expect("read").expect("present");
+        let saved = rig
+            .store
+            .get("openai", "me")
+            .expect("read")
+            .expect("present");
         assert_eq!(saved.access_token.expose(), "NEW_ACCESS");
         assert_eq!(saved.refresh_token.expose(), "NEW_REFRESH");
     }
@@ -303,7 +341,9 @@ mod tests {
         let result = rig.source.token().await;
 
         // Then it says so, without touching the network.
-        assert!(matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::NotSignedIn)));
+        assert!(
+            matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::NotSignedIn))
+        );
         assert_eq!(rig.refreshes.load(Ordering::SeqCst), 0);
     }
 
@@ -311,13 +351,20 @@ mod tests {
     #[tokio::test]
     async fn a_terminal_refusal_clears_the_account() {
         // Given a saved account about to expire, and an endpoint that refuses for good.
-        let rig = rig(Some(saved_account(jiff::Timestamp::now().as_second() + 60)), serde_json::json!({"error": "refresh_token_reused"}), 400).await;
+        let rig = rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
+            serde_json::json!({"error": "refresh_token_reused"}),
+            400,
+        )
+        .await;
 
         // When asking for a token.
         let result = rig.source.token().await;
 
         // Then it reports lapsed, and the account is gone.
-        assert!(matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::Lapsed)));
+        assert!(
+            matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::Lapsed))
+        );
         assert!(rig.store.get("openai", "me").expect("read").is_none());
     }
 
@@ -325,7 +372,12 @@ mod tests {
     #[tokio::test]
     async fn two_concurrent_asks_make_one_refresh_call() {
         // Given a saved account about to expire.
-        let rig = rig(Some(saved_account(jiff::Timestamp::now().as_second() + 60)), fresh_reply(), 200).await;
+        let rig = rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
+            fresh_reply(),
+            200,
+        )
+        .await;
 
         // When two tasks ask for a token at the same time.
         let (a, b) = tokio::join!(rig.source.token(), rig.source.token());
@@ -341,15 +393,27 @@ mod tests {
     async fn a_reply_without_a_refresh_token_keeps_the_old_one() {
         // Given a saved account about to expire, and an endpoint that omits the refresh token.
         let mut reply = fresh_reply();
-        reply.as_object_mut().expect("object").remove("refresh_token");
-        let rig = rig(Some(saved_account(jiff::Timestamp::now().as_second() + 60)), reply, 200).await;
+        reply
+            .as_object_mut()
+            .expect("object")
+            .remove("refresh_token");
+        let rig = rig(
+            Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
+            reply,
+            200,
+        )
+        .await;
 
         // When asking for a token.
         let token = rig.source.token().await.expect("token");
 
         // Then the access token is new and the refresh token is the old one.
         assert_eq!(token.expose(), "NEW_ACCESS");
-        let saved = rig.store.get("openai", "me").expect("read").expect("present");
+        let saved = rig
+            .store
+            .get("openai", "me")
+            .expect("read")
+            .expect("present");
         assert_eq!(saved.refresh_token.expose(), "OLD_REFRESH");
     }
 
@@ -359,8 +423,15 @@ mod tests {
         // Given a saved account about to expire, and an endpoint that fails for now.
         let mut server = mockito::Server::new_async().await;
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = Arc::new(CredentialStore::open_at(&dir.path().join("auth.json")));
-        store.save("openai", &saved_account(jiff::Timestamp::now().as_second() + 60)).expect("save");
+        let store = Arc::new(
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path"),
+        );
+        store
+            .save(
+                "openai",
+                &saved_account(jiff::Timestamp::now().as_second() + 60),
+            )
+            .expect("save");
         let _mock = server
             .mock("POST", "/token")
             .with_status(503)
@@ -369,7 +440,7 @@ mod tests {
             .create_async()
             .await;
         let provider = Arc::new(OpenAiOAuth::with_endpoints(Endpoints {
-            token: server.url() + "/token",
+            token: format!("{}/token", server.url()),
             ..Endpoints::default()
         }));
         let source = TokenSource::new(store.clone(), provider, "me");
@@ -378,7 +449,9 @@ mod tests {
         let result = source.token().await;
 
         // Then it reports transient, and the account is still saved.
-        assert!(matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::Transient)));
+        assert!(
+            matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::Transient))
+        );
         assert!(store.get("openai", "me").expect("read").is_some());
     }
 }

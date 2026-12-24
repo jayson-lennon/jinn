@@ -455,7 +455,8 @@ mod tests {
     fn unsigned_keys() -> jinn_provider_config::ApiKeys {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = std::sync::Arc::new(
-            jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json")),
+            jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json"))
+                .expect("an absolute path"),
         );
         jinn_provider_config::ApiKeys::new().with_sign_in_store(store)
     }

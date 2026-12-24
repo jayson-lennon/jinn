@@ -32,7 +32,14 @@ pub enum SignInFailure {
     Store(CredentialStoreError),
     /// The granted scopes lack what inference needs.
     NoInferenceScope,
+    /// No label was given and the ID token carries no email to name the
+    /// account by.
+    NoEmail,
 }
+
+/// The label an account is exchanged under before its email is known.
+/// Never saved: `run_sign_in` renames it, or fails.
+const PENDING_LABEL: &str = "";
 
 /// What opens the browser. The CLI passes the platform opener; tests pass
 /// a closure that records the URL.
@@ -40,6 +47,8 @@ pub type BrowserOpener = Box<dyn FnOnce(&str) -> Result<(), Report<SignInFailure
 
 /// Runs one sign-in to `provider`, saving under `label`.
 ///
+/// `label` of `None` (or blank) saves under the account's email address,
+/// which is only known once the exchange has verified the ID token.
 /// `previous`, when the label already has an account, makes this a
 /// re-authorization: its client id is reused and the same account must
 /// come back. The returned account is saved and returned.
@@ -55,28 +64,34 @@ pub async fn run_sign_in(
     previous: Option<Account>,
     open_browser: BrowserOpener,
 ) -> Result<Account, Report<SignInFailure>> {
+    let label = label.trim();
     let listener = LoopbackListener::bind(&provider.preferred_ports())
         .await
-        .map_err(|_| Report::new(SignInFailure::Bind))?;
+        .map_err(|error| {
+            Report::new(SignInFailure::Bind).attach(format!("{:?}", error.current_context()))
+        })?;
     let pkce = Pkce::generate();
     let host_id = store
         .host_id()
         .map_err(|report| Report::new(SignInFailure::Store(report.current_context().clone())))?;
-    let url = provider.authorize_url(&pkce, &listener.redirect_uri, &host_id, previous.as_ref());
+    let url = provider.authorize_url(&pkce, listener.redirect_uri(), &host_id, previous.as_ref());
     open_browser(&url)?;
-    let redirect_uri = listener.redirect_uri.clone();
-    let callback = listener
-        .wait(&pkce.state)
-        .await
-        .map_err(|report| match report.current_context() {
-            LoopbackError::Timeout => Report::new(SignInFailure::Timeout),
-            LoopbackError::Bind => Report::new(SignInFailure::Bind),
-        })?;
-    let Callback::Granted { code, client_id, .. } = callback else {
-        let Callback::Denied { error } = callback else { unreachable!("granted or denied") };
-        return Err(Report::new(SignInFailure::Denied(error)));
+    let redirect_uri = listener.redirect_uri().to_owned();
+    let callback =
+        listener
+            .wait(&pkce.state)
+            .await
+            .map_err(|report| match report.current_context() {
+                LoopbackError::Timeout => Report::new(SignInFailure::Timeout),
+                LoopbackError::Bind => Report::new(SignInFailure::Bind),
+            })?;
+    let (code, client_id) = match callback {
+        Callback::Granted {
+            code, client_id, ..
+        } => (code, client_id),
+        Callback::Denied { error } => return Err(Report::new(SignInFailure::Denied(error))),
     };
-    let account = provider
+    let mut account = provider
         .exchange(
             &reqwest::Client::new(),
             &code,
@@ -84,12 +99,23 @@ pub async fn run_sign_in(
             &redirect_uri,
             client_id.as_deref(),
             previous.as_ref(),
-            label,
+            if label.is_empty() {
+                PENDING_LABEL
+            } else {
+                label
+            },
         )
         .await
         .map_err(|report| Report::new(SignInFailure::Exchange(report.current_context().clone())))?;
     if !account.has_scope(INFERENCE_SCOPE) {
         return Err(Report::new(SignInFailure::NoInferenceScope));
+    }
+    if label.is_empty() {
+        // No label was given: the verified email names the account.
+        let Some(email) = account.email.clone() else {
+            return Err(Report::new(SignInFailure::NoEmail));
+        };
+        account.label = email;
     }
     store
         .save(provider.name(), &account)
@@ -146,6 +172,9 @@ pub fn describe(error: &Report<SignInFailure>) -> String {
         SignInFailure::NoInferenceScope => format!(
             "Signed in, but your ChatGPT plan did not grant `{INFERENCE_SCOPE}`. Allow jinn to use your ChatGPT plan in ChatGPT Settings, then sign in again."
         ),
+        SignInFailure::NoEmail => {
+            "The account carries no email address to save it under. Pass --label <name>.".to_owned()
+        }
     }
 }
 

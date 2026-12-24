@@ -1475,7 +1475,10 @@ fn an_account_on_a_non_sign_in_backend_is_rejected(#[case] backend: &str) {
     let result = ProviderRegistry::from_config(make_config(one("p", entry), vec![], None));
 
     // Then it fails naming account.
-    let rendered = format!("{:?}", result.expect_err("account on a key backend is rejected"));
+    let rendered = format!(
+        "{:?}",
+        result.expect_err("account on a key backend is rejected")
+    );
     assert!(rendered.contains("account"), "names the key: {rendered}");
 }
 
@@ -1531,9 +1534,18 @@ fn a_sign_in_block_with_a_forbidden_key_on_one_model_is_rejected_naming_the_mode
     let result = ProviderRegistry::from_config(make_config(one("chatgpt", entry), vec![], None));
 
     // Then it fails naming the key and where it sits.
-    let rendered = format!("{:?}", result.expect_err("per-model forbidden key is rejected"));
-    assert!(rendered.contains("temperature"), "names the key: {rendered}");
-    assert!(rendered.contains("model_info"), "names the table: {rendered}");
+    let rendered = format!(
+        "{:?}",
+        result.expect_err("per-model forbidden key is rejected")
+    );
+    assert!(
+        rendered.contains("temperature"),
+        "names the key: {rendered}"
+    );
+    assert!(
+        rendered.contains("model_info"),
+        "names the table: {rendered}"
+    );
 }
 
 #[rstest::rstest]
@@ -1556,7 +1568,10 @@ fn a_sign_in_block_with_an_allowed_body_key_loads() {
 fn a_sign_in_block_is_unavailable_until_its_account_is_signed_in() {
     // Given a registry with an openai-sub block naming 'me', and nobody signed in.
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = Arc::new(jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json")));
+    let store = Arc::new(
+        jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json"))
+            .expect("an absolute path"),
+    );
     let keys = ApiKeys::new().with_sign_in_store(store.clone());
     let entry = ProviderEntry {
         models: vec!["gpt-5".to_owned()],
@@ -1577,7 +1592,10 @@ fn a_sign_in_block_is_unavailable_until_its_account_is_signed_in() {
 fn a_sign_in_block_is_available_once_its_account_is_signed_in() {
     // Given a registry with an openai-sub block naming 'me', and 'me' signed in.
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = Arc::new(jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json")));
+    let store = Arc::new(
+        jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json"))
+            .expect("an absolute path"),
+    );
     let keys = ApiKeys::new().with_sign_in_store(store.clone());
     let entry = ProviderEntry {
         models: vec!["gpt-5".to_owned()],

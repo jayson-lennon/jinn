@@ -77,13 +77,13 @@ pub enum ExchangeError {
 #[async_trait::async_trait]
 pub trait OAuthProvider: Send + Sync {
     /// The name the CLI takes: `jinn auth login <name>`.
-    fn name(&self) -> &str;
+    fn name(&self) -> &'static str;
 
     /// The name shown to the user.
-    fn display_name(&self) -> &str;
+    fn display_name(&self) -> &'static str;
 
     /// The app name sent as a hint at first registration.
-    fn agent_name(&self) -> &str;
+    fn agent_name(&self) -> &'static str;
 
     /// The scopes requested at sign-in.
     fn scopes(&self) -> Vec<String>;
@@ -171,7 +171,10 @@ pub(crate) fn parse_token_reply(body: &Value) -> Result<TokenReply, Report<Token
             .get("id_token")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned),
-        expires_in: body.get("expires_in").and_then(Value::as_i64).unwrap_or(3600),
+        expires_in: body
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .unwrap_or(3600),
         scope: body
             .get("scope")
             .and_then(Value::as_str)

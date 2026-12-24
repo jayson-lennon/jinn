@@ -13,7 +13,9 @@ use jiff::Timestamp;
 use crate::credential_store::Account;
 use crate::jwt::Jwks;
 use crate::pkce::Pkce;
-use crate::provider::{ExchangeError, OAuthProvider, TokenError, check_same_account, parse_token_reply, post_form};
+use crate::provider::{
+    ExchangeError, OAuthProvider, TokenError, check_same_account, parse_token_reply, post_form,
+};
 use crate::secret::Secret;
 
 /// The issuer: every endpoint hangs off it.
@@ -74,6 +76,8 @@ impl Default for Endpoints {
 #[derive(Debug, Clone)]
 pub struct OpenAiOAuth {
     endpoints: Endpoints,
+    /// The authorize endpoint, parsed once so building a URL cannot fail.
+    authorize: reqwest::Url,
     jwks: Jwks,
 }
 
@@ -90,11 +94,29 @@ impl OpenAiOAuth {
         Self::with_endpoints(Endpoints::default())
     }
 
-    /// The flow against other endpoints, for tests.
+    /// The flow against OpenAI's endpoints. A test that needs another
+    /// address sets it on the `Endpoints` this carries; the authorize URL
+    /// is parsed here, once, and a value that does not parse falls back to
+    /// OpenAI's own.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the fallback is the compile-time constant
+    /// [`AUTHORIZE_URL`].
     #[must_use]
     pub fn with_endpoints(endpoints: Endpoints) -> Self {
+        #[expect(
+            clippy::expect_used,
+            reason = "infallible: AUTHORIZE_URL is a constant"
+        )]
+        let authorize = reqwest::Url::parse(&endpoints.authorize)
+            .unwrap_or_else(|_| reqwest::Url::parse(AUTHORIZE_URL).expect(AUTHORIZE_URL));
         let jwks = Jwks::new(endpoints.jwks.clone());
-        Self { endpoints, jwks }
+        Self {
+            endpoints,
+            authorize,
+            jwks,
+        }
     }
 
     /// The endpoints this flow talks to.
@@ -106,15 +128,15 @@ impl OpenAiOAuth {
 
 #[async_trait::async_trait]
 impl OAuthProvider for OpenAiOAuth {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "openai"
     }
 
-    fn display_name(&self) -> &str {
+    fn display_name(&self) -> &'static str {
         "OpenAI"
     }
 
-    fn agent_name(&self) -> &str {
+    fn agent_name(&self) -> &'static str {
         "jinn"
     }
 
@@ -129,11 +151,14 @@ impl OAuthProvider for OpenAiOAuth {
         host_id: &str,
         previous: Option<&Account>,
     ) -> String {
-        let mut url = reqwest::Url::parse(&self.endpoints.authorize).expect("the authorize endpoint is a valid url");
+        let mut url = self.authorize.clone();
         let issuing = previous.is_none();
         {
             let mut q = url.query_pairs_mut();
-            q.append_pair("client_id", previous.map_or(DYNAMIC_CLIENT, |a| a.client_id.as_str()));
+            q.append_pair(
+                "client_id",
+                previous.map_or(DYNAMIC_CLIENT, |a| a.client_id.as_str()),
+            );
             q.append_pair("response_type", "code");
             q.append_pair("redirect_uri", redirect_uri);
             q.append_pair("scope", &self.scopes().join(" "));
@@ -176,12 +201,14 @@ impl OAuthProvider for OpenAiOAuth {
             .ok_or_else(|| Report::new(ExchangeError::Token(TokenError::Malformed)))
             .attach("a first registration returned no client id")?;
         if client_id == DYNAMIC_CLIENT {
-            return Err(Report::new(ExchangeError::Token(TokenError::Malformed))).attach("the callback returned the registration sentinel as the client id");
+            return Err(Report::new(ExchangeError::Token(TokenError::Malformed)))
+                .attach("the callback returned the registration sentinel as the client id");
         }
         if let (Some(previous), Some(issued)) = (previous, issued_client_id)
             && issued != previous.client_id
         {
-            return Err(Report::new(ExchangeError::Token(TokenError::Malformed))).attach("the callback returned a different client id than the saved registration");
+            return Err(Report::new(ExchangeError::Token(TokenError::Malformed)))
+                .attach("the callback returned a different client id than the saved registration");
         }
         let body = post_form(
             client,
@@ -196,8 +223,13 @@ impl OAuthProvider for OpenAiOAuth {
             ],
         )
         .await
-        .map_err(|report| Report::new(ExchangeError::Token(report.current_context().clone())).attach(format!("{report:?}")))?;
-        let reply = parse_token_reply(&body).map_err(|report| Report::new(ExchangeError::Token(report.current_context().clone())))?;
+        .map_err(|report| {
+            Report::new(ExchangeError::Token(report.current_context().clone()))
+                .attach(format!("{report:?}"))
+        })?;
+        let reply = parse_token_reply(&body).map_err(|report| {
+            Report::new(ExchangeError::Token(report.current_context().clone()))
+        })?;
         let id_token = reply
             .id_token
             .as_deref()
@@ -207,7 +239,9 @@ impl OAuthProvider for OpenAiOAuth {
             .jwks
             .verify(id_token, ISSUER, client_id, &pkce.nonce, Timestamp::now())
             .await
-            .map_err(|report| Report::new(ExchangeError::Identity(report.current_context().clone())))?;
+            .map_err(|report| {
+                Report::new(ExchangeError::Identity(report.current_context().clone()))
+            })?;
         check_same_account(&identity, previous)?;
         let now = Timestamp::now().as_second();
         Ok(Account {
@@ -230,8 +264,7 @@ impl OAuthProvider for OpenAiOAuth {
             scopes: reply
                 .scope
                 .as_deref()
-                .map(|s| s.split(' ').map(ToOwned::to_owned).collect())
-                .unwrap_or_default(),
+                .map_or_else(Vec::new, |s| s.split(' ').map(ToOwned::to_owned).collect()),
         })
     }
 
@@ -272,7 +305,11 @@ impl OAuthProvider for OpenAiOAuth {
         Ok(next)
     }
 
-    async fn revoke(&self, client: &reqwest::Client, account: &Account) -> Result<(), Report<TokenError>> {
+    async fn revoke(
+        &self,
+        client: &reqwest::Client,
+        account: &Account,
+    ) -> Result<(), Report<TokenError>> {
         post_form(
             client,
             &self.endpoints.revoke,

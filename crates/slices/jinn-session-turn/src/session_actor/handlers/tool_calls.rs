@@ -269,7 +269,7 @@ impl SessionPersistenceActor {
             .await
             || self
                 .refuse_freehand_on_responses(session_id, model_used.as_deref())
-            .await
+                .await
         {
             return;
         }

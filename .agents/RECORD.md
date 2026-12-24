@@ -1241,7 +1241,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (mcp) Re-adding an identical entry for a running MCP server does not count as an edit. BECAUSE: the entry-hash row tracks what the running process was started with.
 - (config) jinn's own jinn.toml writes pass through the same dedupe-and-reload path as external edits. BECAUSE: readers cannot and should not distinguish the file's writer.
 - (config) A write that changes no content publishes nothing.
-- (boot) A providers.toml change rebuilds the provider registry, re-resolves API keys from scratch, re-merges the model cache, and refreshes the picker. BECAUSE: stale keys make availability checks lie.
+- (boot) A providers.toml change rebuilds the provider registry, re-resolves API keys from scratch, re-merges the model cache, and refreshes the picker; saved sign-in credentials are not API keys and survive it. BECAUSE: stale keys make availability checks lie, but a sign-in is the user's session, not a key.
 - (boot) In-flight streams keep their already-created factory. BECAUSE: a live stream holds its own service.
 - (dictation) Dictation applies [dictation] config changes at the next arm, never mid-recording. BECAUSE: tearing down a live capture and model mid-utterance loses the user's speech.
 - (discord) Discord enablement applies at gateway's idle boundary and dashboard row names pending change until applied. BECAUSE: a live conversation must not be interrupted by a config edit.
@@ -1757,3 +1757,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (providers) A backend an older jinn wrote loads as `openai-compat` at its old address; any other unknown one is skipped with a startup notice. BECAUSE: a stale block must not take working providers down, and a skip must not be silent.
 - (providers) An `openai-compat` block needs `base_url`; the adapter has no default URL. BECAUSE: the adapter is generic, so the file carries every provider's address.
 - (providers) Reasoning effort emits nested for OpenRouter and flat for OpenAI-compatible, never clobbering a user `extra_body` key. BECAUSE: `extra_body` is the escape hatch for any provider's vocabulary.
+- (auth) `jinn auth login <provider>` runs a loopback OAuth sign-in and stores one credential per account in a 0600 file under the app data dir; `ApiKeysService` never holds one. BECAUSE: the env-key store is rebuilt on every providers.toml reload and would wipe it.
+- (auth) An OAuth-backed request resolves its token at send time and refreshes within 5 minutes of expiry under an exclusive lock on the credential file, so two jinn processes never race a rotating refresh token.
+- (providers) `openai-api` is the API-key Responses backend and `openai-sub` the subscription one; an `openai-sub` block names its account with `account` and refuses to load when `extra_body` names a field the subscription route rejects.
+- (auth) A missing or lapsed sign-in surfaces as an Error entry naming the fix and marks the block unavailable in the picker; a lapsed credential is cleared so the next launch shows the same error.
+- (freehand) Both OpenAI Responses backends refuse Freehand. BECAUSE: the subscription route rejects the system role message the transcript carries, and the API-key route would ignore it.

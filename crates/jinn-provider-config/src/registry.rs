@@ -385,22 +385,23 @@ impl ProviderRegistry {
 
         // Resolve the credential: a sign-in backend holds a token source
         // it asks at send time; every other backend holds an API key.
-        let credential = if resolved.backend == SIGN_IN_BACKEND {
-            let label = resolved.account.as_deref().unwrap_or("");
-            Credential::SignIn(
-                api_keys
-                    .token_source(OAUTH_PROVIDER, label)
-                    .ok_or_else(|| Report::new(LlmServiceError::Config).attach(format!(
-                        "provider '{}' signs in, but no sign-in store is open",
-                        resolved.name
-                    )))?,
-            )
-        } else if resolved.requires_key {
-            let env_var = resolved.api_key_env.as_deref().unwrap_or("");
-            Credential::ApiKey(api_keys.get(env_var).map(String::from))
-        } else {
-            Credential::ApiKey(Some("dummy-key".to_owned()))
-        };
+        let credential =
+            if resolved.backend == SIGN_IN_BACKEND {
+                let label = resolved.account.as_deref().unwrap_or("");
+                Credential::SignIn(api_keys.token_source(OAUTH_PROVIDER, label).ok_or_else(
+                    || {
+                        Report::new(LlmServiceError::Config).attach(format!(
+                            "provider '{}' signs in, but no sign-in store is open",
+                            resolved.name
+                        ))
+                    },
+                )?)
+            } else if resolved.requires_key {
+                let env_var = resolved.api_key_env.as_deref().unwrap_or("");
+                Credential::ApiKey(api_keys.get(env_var).map(String::from))
+            } else {
+                Credential::ApiKey(Some("dummy-key".to_owned()))
+            };
 
         // When the backend is OpenRouter and a routing endpoint is seeded,
         // force that single upstream so every turn of the session lands on the
@@ -545,11 +546,16 @@ fn validate_loaded_blocks(
                 .attach(format!("provider '{name}' has an empty models list"));
         }
         if entry.backend == SIGN_IN_BACKEND {
-            if entry.account.as_deref().map(str::trim).is_none_or(str::is_empty) {
+            if entry
+                .account
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
                 return Err(Report::new(ConfigError::Validation)).attach(format!(
                     "provider '{name}' uses backend '{SIGN_IN_BACKEND}' and needs account = \"<label>\" naming a signed-in account"
                 ));
-            };
+            }
             if entry.api_key_env.is_some() {
                 return Err(Report::new(ConfigError::Validation)).attach(format!(
                     "provider '{name}' uses backend '{SIGN_IN_BACKEND}', which signs in rather than reads an API key: remove api_key_env"
@@ -558,7 +564,9 @@ fn validate_loaded_blocks(
             let extra_body: Option<(&str, &serde_json::Value)> =
                 entry.extra_body.as_ref().map(|b| ("extra_body", b));
             let per_model = entry.model_info.iter().filter_map(|info| {
-                info.extra_body.as_ref().map(|b| ("model_info extra_body", b))
+                info.extra_body
+                    .as_ref()
+                    .map(|b| ("model_info extra_body", b))
             });
             let bodies = extra_body.into_iter().chain(per_model);
             for (where_, body) in bodies {
@@ -574,7 +582,8 @@ fn validate_loaded_blocks(
                     ));
                 }
             }
-        } else if entry.account.is_some() {
+        }
+        if entry.account.is_some() && entry.backend != SIGN_IN_BACKEND {
             return Err(Report::new(ConfigError::Validation)).attach(format!(
                 "provider '{name}' sets account, but only backend '{SIGN_IN_BACKEND}' signs in: use api_key_env"
             ));

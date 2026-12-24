@@ -52,7 +52,8 @@ fn main() {
             | jinn_cli::cli::Commands::Mcp { .. }
             | jinn_cli::cli::Commands::Browser { .. }
             | jinn_cli::cli::Commands::Remote { .. }
-            | jinn_cli::cli::Commands::Lua { .. },
+            | jinn_cli::cli::Commands::Lua { .. }
+            | jinn_cli::cli::Commands::Auth { .. },
         ) => TracingMode::Headless { log_path },
         #[cfg(debug_assertions)]
         Some(jinn_cli::cli::Commands::Headless { .. }) => TracingMode::Headless { log_path },

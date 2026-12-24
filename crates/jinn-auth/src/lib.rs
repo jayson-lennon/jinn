@@ -48,4 +48,23 @@ pub mod token_source;
 
 pub use credential_store::{Account, CredentialStore, CredentialStoreError};
 pub use provider::OAuthProvider;
+pub use sign_in::{SignInFailure, run_sign_in, run_sign_out};
 pub use token_source::{TokenSource, TokenSourceError};
+
+/// A report on one line — every context and printable attachment — for a
+/// terminal sentence. Never carries a token: the store's attachments are
+/// its own messages.
+#[must_use]
+pub fn describe_report(report: &error_stack::Report<CredentialStoreError>) -> String {
+    let mut lines = Vec::new();
+    for frame in report.frames() {
+        match frame.kind() {
+            error_stack::FrameKind::Context(context) => lines.push(context.to_string()),
+            error_stack::FrameKind::Attachment(error_stack::AttachmentKind::Printable(message)) => {
+                lines.push(message.to_string());
+            }
+            _ => {}
+        }
+    }
+    lines.join(": ")
+}

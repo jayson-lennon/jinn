@@ -205,6 +205,23 @@ backend = "openai-sub"
 account = "me@example.com"
 ```
 
+### Sign in with ChatGPT
+
+`jinn auth login openai` opens your browser at OpenAI's "Sign in with
+ChatGPT" page; once you allow jinn, the terminal prints who you signed in
+as and the `account = "…"` line to paste into the block above. The account
+is saved under its email address; pass `--label work` to name it
+something else. `--no-browser` prints the URL instead of opening it, for
+a machine with no desktop. The sign-in is saved in jinn's data directory
+(`0600`) and refreshed silently, so you run the command once per machine
+and again only if the sign-in lapses. `jinn auth list` shows the saved
+accounts; `jinn auth logout openai` revokes and removes one.
+
+A send to an `openai-sub` model with no sign-in, or after the sign-in has
+lapsed, is refused with an error entry naming the command; the block is
+unavailable in the model picker until you have signed in. A sign-in is
+not an API key: editing `providers.toml` does not clear it.
+
 Reasoning models on this backend return a hidden reasoning item with each
 tool call, which the API requires back on the next request. jinn stores it
 with the tool call and replays it; no setting exposes it.

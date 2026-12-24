@@ -41,7 +41,7 @@ pub enum Callback {
 pub struct LoopbackListener {
     listener: TcpListener,
     /// The full `http://127.0.0.1:<port>/auth/callback` URL.
-    pub redirect_uri: String,
+    redirect_uri: String,
 }
 
 /// Why a callback never arrived.
@@ -64,12 +64,18 @@ impl LoopbackListener {
         let listener = bind_any(preferred).await.ok_or(LoopbackError::Bind)?;
         let port = listener
             .local_addr()
-            .map_err(|_| Report::new(LoopbackError::Bind))?
+            .map_err(|error| Report::new(LoopbackError::Bind).attach(error.to_string()))?
             .port();
         Ok(Self {
             listener,
             redirect_uri: format!("http://127.0.0.1:{port}{CALLBACK_PATH}"),
         })
+    }
+
+    /// The URL the browser is sent back to.
+    #[must_use]
+    pub fn redirect_uri(&self) -> &str {
+        &self.redirect_uri
     }
 
     /// Waits for the callback whose `state` matches `expected`.
@@ -84,11 +90,12 @@ impl LoopbackListener {
     pub async fn wait(self, expected_state: &str) -> Result<Callback, Report<LoopbackError>> {
         let deadline = tokio::time::Instant::now() + CALLBACK_TIMEOUT;
         loop {
-            let (mut socket, _) = match tokio::time::timeout_at(deadline, self.listener.accept()).await {
-                Ok(Ok(accepted)) => accepted,
-                Ok(Err(_)) => continue,
-                Err(_) => return Err(Report::new(LoopbackError::Timeout)),
-            };
+            let (mut socket, _) =
+                match tokio::time::timeout_at(deadline, self.listener.accept()).await {
+                    Ok(Ok(accepted)) => accepted,
+                    Ok(Err(_)) => continue,
+                    Err(_) => return Err(Report::new(LoopbackError::Timeout)),
+                };
             let Some(request) = read_request(&mut socket).await else {
                 continue;
             };
@@ -102,7 +109,12 @@ impl LoopbackListener {
             }
             let params = parse_query(query);
             if let Some(error) = params.get("error") {
-                respond(&mut socket, 200, "Sign-in cancelled. You can close this tab.").await;
+                respond(
+                    &mut socket,
+                    200,
+                    "Sign-in cancelled. You can close this tab.",
+                )
+                .await;
                 return Ok(Callback::Denied {
                     error: error.clone(),
                 });
@@ -120,7 +132,12 @@ impl LoopbackListener {
                 respond(&mut socket, 400, "Missing code.").await;
                 continue;
             };
-            respond(&mut socket, 200, "Signed in. You can close this tab and return to jinn.").await;
+            respond(
+                &mut socket,
+                200,
+                "Signed in. You can close this tab and return to jinn.",
+            )
+            .await;
             return Ok(Callback::Granted {
                 code: code.clone(),
                 state: state.clone(),
@@ -149,7 +166,9 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<String> {
         if n == 0 {
             return None;
         }
-        buf.extend_from_slice(&chunk[..n]);
+        if let Some(read) = chunk.get(..n) {
+            buf.extend_from_slice(read);
+        }
         if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 16 * 1024 {
             break;
         }
@@ -200,7 +219,7 @@ mod tests {
     async fn a_callback_with_the_right_state_is_granted() {
         // Given a listener and a pending attempt.
         let listener = LoopbackListener::bind(&[0]).await.expect("bind");
-        let url = listener.redirect_uri.clone();
+        let url = listener.redirect_uri().to_owned();
         let waiter = tokio::spawn(async move { listener.wait("s1").await });
 
         // When the browser redirects back with the state sent out.
@@ -224,7 +243,7 @@ mod tests {
     async fn a_callback_with_another_state_is_ignored_and_the_listener_keeps_waiting() {
         // Given a listener and a pending attempt.
         let listener = LoopbackListener::bind(&[0]).await.expect("bind");
-        let url = listener.redirect_uri.clone();
+        let url = listener.redirect_uri().to_owned();
         let waiter = tokio::spawn(async move { listener.wait("s1").await });
 
         // When a callback arrives with the wrong state, then the right one.
@@ -241,7 +260,7 @@ mod tests {
     async fn a_declined_callback_reports_denied() {
         // Given a listener and a pending attempt.
         let listener = LoopbackListener::bind(&[0]).await.expect("bind");
-        let url = listener.redirect_uri.clone();
+        let url = listener.redirect_uri().to_owned();
         let waiter = tokio::spawn(async move { listener.wait("s1").await });
 
         // When the provider redirects back with an error.
@@ -264,7 +283,7 @@ mod tests {
         let listener = LoopbackListener::bind(&[0]).await.expect("bind");
 
         // When reading its redirect URI.
-        let uri = listener.redirect_uri.clone();
+        let uri = listener.redirect_uri().to_owned();
         drop(listener);
 
         // Then it is 127.0.0.1, not localhost, on the callback path.

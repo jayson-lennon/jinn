@@ -12,7 +12,9 @@ use std::fmt;
 /// Equality and ordering compare the held value, so two records carrying the
 /// same token compare equal. Serialisation writes the value: the one place
 /// a token is persisted is the credential file.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, Default)]
+#[derive(
+    Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, Default,
+)]
 pub struct Secret(String);
 
 impl Secret {
@@ -22,9 +24,9 @@ impl Secret {
         Self(value)
     }
 
-    /// Wraps a value without allocating.
+    /// Wraps a copy of a string slice.
     #[must_use]
-    pub fn from_str(value: &str) -> Self {
+    pub fn from_slice(value: &str) -> Self {
         Self(value.to_owned())
     }
 
@@ -88,6 +90,7 @@ mod tests {
     fn a_struct_deriving_debug_redacts_its_secret_field() {
         // Given a record that derives Debug and holds a secret.
         #[derive(Debug)]
+        #[expect(dead_code, reason = "the field is what Debug must redact")]
         struct Holder {
             token: Secret,
         }

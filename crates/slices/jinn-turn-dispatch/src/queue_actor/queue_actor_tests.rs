@@ -722,11 +722,13 @@ async fn dispatch_user_message_is_not_refused_on_the_chat_wire() {
             jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
         session.profile_mut().system_template = "freehand".to_owned();
     }
-    // Put the model on the Chat Completions wire instead.
+    // Put the model on the Chat Completions wire instead: a key backend,
+    // so the sign-in account goes with the backend it belongs to.
     {
         let mut registry = actor.services.provider_registry.config_snapshot();
         let block = registry.providers.get_mut("openai").expect("the block");
         block.backend = "openai-compat".to_owned();
+        block.account = None;
         block.base_url = Some("http://localhost:1/v1".to_owned());
         actor
             .services
@@ -1852,19 +1854,13 @@ async fn dispatch_user_message_refuses_a_sign_in_model_with_no_sign_in() {
 
     // When dispatching a user message.
     actor
-        .dispatch_user_message(
-            &sid,
-            &ChatEntry::user("hello"),
-            StreamOrigin::User,
-        )
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
         .await;
 
     // Then an Error entry names the fix, and no request went out.
     let errors = error_texts(&state, &sid);
     assert!(
-        errors
-            .iter()
-            .any(|t| t.contains("jinn auth login openai")),
+        errors.iter().any(|t| t.contains("jinn auth login openai")),
         "the refusal names the fix: {errors:?}"
     );
     assert!(
@@ -1890,11 +1886,7 @@ async fn dispatch_user_message_is_not_refused_once_the_account_is_signed_in() {
 
     // When dispatching a user message.
     actor
-        .dispatch_user_message(
-            &sid,
-            &ChatEntry::user("hello"),
-            StreamOrigin::User,
-        )
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
         .await;
 
     // Then no sign-in error was pushed, and the request went out.
