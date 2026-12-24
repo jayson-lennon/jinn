@@ -3,15 +3,16 @@
 ## (development)
 
 - Canvas now hosts static files from the same directory as `index.html`.
-- `session_fetch` gains a `view` for reading the thread without tool noise.
-  - `view: "user"` returns only what the user said; `view: "conversation"` returns user, assistant, system, error, compaction, continuation, intersession and rule_interrupt entries, an assistant turn that was only a tool call omitted. Both default to 20 entries.
-  - `before` (an entry id) pages backwards. `entry_id`, `view`, and `before` never combine; a mixed call is refused.
-- The continuation prompt (`_continuation.md`) now tells the agent the window was cleared, names the two reads, and says to stop when nothing is pending. It no longer tells the agent to carry on the work or check the task list.
+- `session_fetch` reads a session's thread without the tool noise.
+  - `view: "user"` returns only the user's messages; `view: "conversation"` returns the thread with tool calls, results, and thinking omitted. Both return the most recent 20, and `before` pages further back.
+  - `entry_id`, `view`, and `before` never combine; a mixed call is refused.
+- The continuation prompt now says the window was cleared, names the two reads, and tells the agent to stop when nothing is pending.
+  - It no longer tells the agent to carry on the work or check the task list.
 - A context fold or clear now removes entries you force-included with `x`; only an actual pin survives.
+  - `x` is a soft pin: it holds an entry against the auto-pruners. It used to survive every fold and clear too, so a loop restored a day earlier stayed in context as a stale task.
 - `session_search` finds entries past the 500th again.
-  - The reindex walked a session in chunks of 500 and decided it had reached the end by counting the entries it kept. A `Thinking` or `Annotation` entry in the chunk made the count short, so the walk stopped after one chunk and marked the session indexed — every long session was searchable only in its first 500 entries.
-  - Every existing session is reindexed once on the next launch. The search-index actor's pending count will show the full queue while it drains.
-  - `x` is a soft pin: it holds an entry against the auto-pruners. Previously it also survived every fold and clear with no expiry, so a loop restored a day earlier stayed in the model's context as a stale task.
+  - The reindex decided it had reached a session's end by counting the entries it kept, and a `Thinking` entry in a chunk made the count short. Every long session was searchable only in its first 500 entries.
+  - Every session is reindexed once on the next launch; the search-index actor's pending count shows the queue while it drains.
 
 ## 2026-12-22 v1.50.0
 
