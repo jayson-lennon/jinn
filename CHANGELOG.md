@@ -3,7 +3,7 @@
 ## (development)
 
 - Canvas now hosts static files from the same directory as `index.html`.
-- `session_fetch` reads a session's thread without the tool noise.
+- `session_fetch` tool reads a session's thread without the tool noise.
   - `view: "user"` returns only the user's messages; `view: "conversation"` returns the thread with tool calls, results, and thinking omitted. Both return the most recent 20, and `before` pages further back.
   - `entry_id`, `view`, and `before` never combine; a mixed call is refused.
 - The continuation prompt now says the window was cleared, names the two reads, and tells the agent to stop when nothing is pending.
@@ -12,7 +12,7 @@
   - `x` is a soft pin: it holds an entry against the auto-pruners. It used to survive every fold and clear too, so a loop restored a day earlier stayed in context as a stale task.
 - `session_search` finds entries past the 500th again.
   - The reindex marked a session fully indexed when a 500-entry chunk kept fewer than 500 rows, and the filter that drops `Thinking` entries made the count short. Every long session was searchable only in its first 500 entries.
-  - Every session is reindexed once on the next launch; the search-index actor's pending count shows the queue while it drains.
+  - Every session is reindexed once on the next launch
 
 ## 2026-12-22 v1.50.0
 
