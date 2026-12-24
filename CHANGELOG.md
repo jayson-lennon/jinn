@@ -3,6 +3,12 @@
 ## (development)
 
 - Canvas now hosts static files from the same directory as `index.html`.
+- `session_fetch` gains a `view` for reading the thread without tool noise.
+  - `view: "user"` returns only what the user said; `view: "conversation"` returns user, assistant, system, error, compaction, continuation, intersession and rule_interrupt entries, an assistant turn that was only a tool call omitted. Both default to 20 entries.
+  - `before` (an entry id) pages backwards. `entry_id`, `view`, and `before` never combine; a mixed call is refused.
+- The continuation prompt (`_continuation.md`) now tells the agent the window was cleared, names the two reads, and says to stop when nothing is pending. It no longer tells the agent to carry on the work or check the task list.
+- A context fold or clear now removes entries you force-included with `x`; only an actual pin survives.
+  - `x` is a soft pin: it holds an entry against the auto-pruners. Previously it also survived every fold and clear with no expiry, so a loop restored a day earlier stayed in the model's context as a stale task.
 
 ## 2026-12-22 v1.50.0
 
