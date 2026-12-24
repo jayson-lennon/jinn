@@ -975,6 +975,51 @@ async fn restored_session_is_marked_loaded() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn a_loaded_session_reports_no_unsaved_entries() {
+    // Given a session persisted to storage with one entry.
+    let fixture = actor_fixture().await;
+    let session_id = SessionId::new();
+    let mut stored = ChatSessionState::new();
+    stored.set_session_id(session_id.clone());
+    stored.set_model(jinn_core_types::ModelSelection::Single(
+        "ollama/llama3".to_owned(),
+    ));
+    stored.push_entry(jinn_core_types::ChatEntry::user("on disk"));
+    fixture
+        .store
+        .save(&stored.capture_snapshot())
+        .await
+        .expect("save session");
+
+    // When the session is loaded back.
+    fixture
+        .harness
+        .publish(SessionLoadRequested {
+            session_id: session_id.clone(),
+            content_width: Some(60),
+        })
+        .await;
+    let restored = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+        fixture
+            .state
+            .read()
+            .session
+            .get(&session_id)
+            .is_some_and(|session| session.session_state() == SessionState::Loaded)
+    })
+    .await;
+    assert!(restored, "the session must load");
+
+    // Then every entry counts as saved — the unsaved count is zero, not
+    // the whole history.
+    let guard = fixture.state.read();
+    let session = guard.session.get(&session_id).expect("loaded session");
+    assert_eq!(session.history().len(), 1);
+    assert_eq!(session.unsaved_entry_count(), Some(0));
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn loaded_from_archive_appears_in_the_session_list() {
     // Given a session archived in storage and absent from the live map.
     let fixture = actor_fixture().await;

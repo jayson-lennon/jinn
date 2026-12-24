@@ -107,6 +107,92 @@ fn worker_exclude_refused_for_pinned_member() {
     );
 }
 
+/// A loop the user force-included with the `x` key — a soft pin.
+fn user_included_loop() -> (ChatSessionState, Vec<ChatEntryId>) {
+    let mut session = session_with(simple_loop());
+    let ids = entry_ids(&session);
+    session.edit_history().set_context(
+        &ids[2],
+        ContextOverride::ForcedInclude,
+        &ChangeSource::User,
+    );
+    (session, ids)
+}
+
+#[rstest::rstest]
+#[test]
+fn pruner_exclude_refused_for_user_included_chunk() {
+    // Given a loop the user force-included, and a pruner as the writer.
+    let (mut session, ids) = user_included_loop();
+
+    // When the pruner excludes the call.
+    let changed = session.edit_history().set_context(
+        &ids[2],
+        ContextOverride::ForcedExclude,
+        &worker_source(),
+    );
+
+    // Then nothing changed — a soft pin holds against trimming.
+    assert!(changed.is_empty(), "{changed:?}");
+    assert!(
+        session.history()[1..4]
+            .iter()
+            .all(|e| e.context_override() == ContextOverride::ForcedInclude)
+    );
+}
+
+#[rstest::rstest]
+#[case::handoff("handoff-compaction")]
+#[case::continuation("continuation")]
+#[case::background("compaction")]
+fn compaction_exclude_lands_on_a_user_included_chunk(#[case] worker: &str) {
+    // Given a loop the user force-included, and a compaction as the writer.
+    let (mut session, ids) = user_included_loop();
+
+    // When the compaction excludes the call.
+    let changed = session.edit_history().set_context(
+        &ids[2],
+        ContextOverride::ForcedExclude,
+        &ChangeSource::Worker {
+            name: worker.to_owned(),
+        },
+    );
+
+    // Then the whole loop is excluded — a compaction rebuilds the context.
+    assert_eq!(changed.len(), 3, "{changed:?}");
+    assert!(
+        session.history()[1..4]
+            .iter()
+            .all(|e| e.context_override() == ContextOverride::ForcedExclude)
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn compaction_exclude_still_refused_for_pinned_member() {
+    // Given a loop whose result is pinned.
+    let mut session = session_with(simple_loop());
+    let ids = entry_ids(&session);
+    session.edit_history().pin(&ids[3], PinPosition::Relative);
+
+    // When the continuation clear excludes the call.
+    let changed = session.edit_history().set_context(
+        &ids[2],
+        ContextOverride::ForcedExclude,
+        &ChangeSource::Worker {
+            name: "continuation".to_owned(),
+        },
+    );
+
+    // Then nothing changed — an actual pin outranks a compaction.
+    assert!(changed.is_empty(), "{changed:?}");
+    assert!(
+        session.history()[1..4]
+            .iter()
+            .all(|e| e.context_override() == ContextOverride::Default)
+    );
+}
+
 #[rstest::rstest]
 #[test]
 fn worker_include_refused_for_user_excluded_chunk() {

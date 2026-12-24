@@ -623,11 +623,13 @@ where
             let Some(entry) = self.session.history_get_mut(index) else {
                 continue;
             };
-            // A worker/internal ForcedInclude sticks against a later
-            // ForcedExclude; the user's `x` key may always flip it.
+            // A ForcedInclude sticks against a later worker/internal
+            // ForcedExclude — unless that exclude is a compaction, which
+            // rebuilds the context. The user's `x` key may always flip it.
             let protected_include = entry.context_override() == ContextOverride::ForcedInclude
                 && value == ContextOverride::ForcedExclude
-                && !matches!(source, ChangeSource::User);
+                && !matches!(source, ChangeSource::User)
+                && !source.is_compaction();
             if protected_include {
                 continue;
             }
@@ -714,9 +716,11 @@ fn evaluate_exclusion_guard(
     let pinned = members.iter().any(ChatEntry::is_pinned);
     let user_included = members.iter().any(is_user_forced_include);
     match (&value, source) {
-        // Worker exclusion cannot remove a pinned or user-included chunk.
+        // A prune cannot remove a pinned or user-included chunk; a
+        // compaction can remove a user-included one — it rebuilds the
+        // context, and a soft pin only holds against trimming.
         (ContextOverride::ForcedExclude, ChangeSource::Worker { .. })
-            if pinned || user_included =>
+            if pinned || (user_included && !source.is_compaction()) =>
         {
             Err("worker exclude refused: pin or user include wins")
         }

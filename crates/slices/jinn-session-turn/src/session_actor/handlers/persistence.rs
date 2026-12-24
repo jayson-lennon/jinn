@@ -216,6 +216,41 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn a_failed_save_reports_only_the_entries_added_since_the_last_accepted_save() {
+        // Given a session with one entry the store accepted, then two more.
+        let (actor, store, _audit) = test_actor_with_store_recording(vec![]).await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+        {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            session.mark_interacted();
+            session.push_entry(jinn_core_types::ChatEntry::user("saved"));
+        }
+        actor.save_active_session(&session_id).await;
+        {
+            let mut state = actor.state.write();
+            let session = state.active_session_mut();
+            session.push_entry(jinn_core_types::ChatEntry::user("unsaved one"));
+            session.push_entry(jinn_core_types::ChatEntry::user("unsaved two"));
+        }
+        store.set_fail_save(true);
+
+        // When the session is saved and the store refuses.
+        actor.save_active_session(&session_id).await;
+
+        // Then the termination entry names exactly the two unsaved
+        // entries, not the whole three-entry history.
+        let state = actor.state.read();
+        let history = state.active_session().history();
+        let last = history.last().expect("termination entry");
+        assert!(
+            matches!(&last.kind, jinn_core_types::ChatEntryKind::Error(text) if text.contains("2 entries were never written")),
+            "the count must be the entries past the accepted save: {last:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn a_failed_save_cancels_the_live_turn() {
         // Given an interacted session with a live turn, and a store that
         // refuses every save.

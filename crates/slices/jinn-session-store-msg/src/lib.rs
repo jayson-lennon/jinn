@@ -31,7 +31,7 @@ pub use projections::{FrozenTreeNode, SessionSummary};
 pub use session_entries::{session_tree_entries, sort_entries_tree_aware};
 pub use session_search::{
     SearchHit, SearchOutcome, SearchParams, SearchableEntry, SearchableRole, TranscriptEntry,
-    TranscriptWindow, entry_ts_key, extract_searchable,
+    TranscriptView, TranscriptWindow, entry_ts_key, extract_searchable,
 };
 pub use session_state::SessionState;
 pub use session_tree_entry::{SessionTreeEntry, apply_project_column_width, session_row};

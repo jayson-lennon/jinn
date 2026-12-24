@@ -108,6 +108,11 @@ impl SessionStoreActor {
     /// counter starts at zero. Without this floor the first save after a load
     /// is silently skipped and the first archive is rejected — a session that
     /// can be read but never written again.
+    ///
+    /// The rebuilt session also starts with every loaded entry counted as
+    /// saved: what the snapshot holds is by definition on disk, so the
+    /// unsaved-entry count a failed save reports is the number added since
+    /// the load, never the whole history.
     async fn restore_seeded(&self, snapshot: SessionSnapshot) -> ChatSessionState {
         let floor = match self
             .services
@@ -129,7 +134,9 @@ impl SessionStoreActor {
                 jinn_session_state::SessionRevision::new(0)
             }
         };
-        snapshot.restore_live_above(floor)
+        let mut session = snapshot.restore_live_above(floor);
+        session.mark_saved();
+        session
     }
 
     /// Rewrites a loaded session's persona against the persona catalog.

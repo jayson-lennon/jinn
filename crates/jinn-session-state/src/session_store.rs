@@ -21,7 +21,9 @@ use crate::snapshot::SessionSnapshot;
 use jinn_core_types::ChatEntryId;
 use jinn_core_types::SessionId;
 use jinn_session_store_msg::SessionSummary;
-use jinn_session_store_msg::{SearchOutcome, SearchParams, TranscriptWindow};
+use jinn_session_store_msg::{
+    SearchOutcome, SearchParams, TranscriptEntry, TranscriptView, TranscriptWindow,
+};
 
 /// Error type for session store operations.
 #[derive(Debug, Error)]
@@ -412,6 +414,75 @@ pub trait SessionStore: Send + Sync + 'static {
         limit: usize,
     ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>>;
 
+    /// Load the most recent `limit` entries of a session that belong to
+    /// `view`, oldest first. With `before`, only entries strictly older than
+    /// that entry are considered.
+    ///
+    /// Returns `None` if the session does not exist. A `before` anchor that
+    /// is not part of the session is a legible error, as in
+    /// [`Self::fetch_window`].
+    ///
+    /// The default pages backwards through [`Self::fetch_tail`] and filters
+    /// by kind, so every store answers a view read without implementing
+    /// anything. A store that can filter at the source overrides it: the
+    /// default reads every entry a view drops on the way to the ones it keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionStoreError`] if a read fails, or if `before` names an
+    /// entry outside the session.
+    async fn fetch_view(
+        &self,
+        session_id: &SessionId,
+        view: TranscriptView,
+        before: Option<&ChatEntryId>,
+        limit: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        /// Raw entries the first page reads; each later page doubles.
+        const FIRST_PAGE: usize = 256;
+
+        let Some(probe) = self.fetch_tail(session_id, 1).await? else {
+            return Ok(None);
+        };
+        let newest = probe.entries.last().map_or(0, |e| e.ordinal);
+        let ceiling = match before {
+            None => Some(newest),
+            Some(anchor) => anchor_ordinal(self, session_id, anchor)
+                .await?
+                .checked_sub(1),
+        };
+        // A `before` anchor at the first entry leaves nothing older: an
+        // empty window, not an error, exactly as a tail read of a session
+        // with no matching entries is empty.
+        let Some(ceiling) = ceiling else {
+            return Ok(Some(TranscriptWindow {
+                session_id: session_id.clone(),
+                title: probe.title,
+                total_entries: probe.total_entries,
+                entries: Vec::new(),
+            }));
+        };
+        let mut page = FIRST_PAGE.min(ceiling + 1).max(1);
+        loop {
+            let span = (newest - ceiling) + page;
+            let Some(tail) = self.fetch_tail(session_id, span).await? else {
+                return Ok(None);
+            };
+            let reached_start = tail.entries.first().is_none_or(|e| e.ordinal == 0);
+            let exhausted = tail.entries.len() < span;
+            let matched = view_matches(tail.entries, view, ceiling, limit);
+            if matched.len() >= limit || reached_start || exhausted {
+                return Ok(Some(TranscriptWindow {
+                    session_id: tail.session_id,
+                    title: tail.title,
+                    total_entries: tail.total_entries,
+                    entries: matched,
+                }));
+            }
+            page = page.saturating_mul(2);
+        }
+    }
+
     /// Shut down the store, performing any cleanup or flush operations.
     ///
     /// Called once during application shutdown. Implementations may use
@@ -424,6 +495,46 @@ pub trait SessionStore: Send + Sync + 'static {
     async fn shutdown(&self) -> Result<(), Report<SessionStoreError>> {
         Ok(())
     }
+}
+
+/// Resolves an entry's ordinal within a session through the window read
+/// every store already implements.
+///
+/// # Errors
+///
+/// Returns [`SessionStoreError`] when the entry is not part of the session.
+async fn anchor_ordinal<S: SessionStore + ?Sized>(
+    store: &S,
+    session_id: &SessionId,
+    anchor: &ChatEntryId,
+) -> Result<usize, Report<SessionStoreError>> {
+    let window = store.fetch_window(session_id, anchor, 1).await?;
+    window
+        .and_then(|w| w.entries.into_iter().find(|e| e.entry.id == *anchor))
+        .map(|e| e.ordinal)
+        .ok_or_else(|| {
+            Report::new(SessionStoreError).attach(format!(
+                "entry {anchor} was not found in session {session_id} - it may belong to another \
+                 session; re-run session_search to locate an entry in this session"
+            ))
+        })
+}
+
+/// Keeps the `limit` most recent entries at or below `ceiling` that belong to
+/// `view`, oldest first.
+fn view_matches(
+    entries: Vec<TranscriptEntry>,
+    view: TranscriptView,
+    ceiling: usize,
+    limit: usize,
+) -> Vec<TranscriptEntry> {
+    let mut kept: Vec<_> = entries
+        .into_iter()
+        .filter(|item| item.ordinal <= ceiling && view.includes(&item.entry.kind))
+        .collect();
+    let overflow = kept.len().saturating_sub(limit.max(1));
+    kept.drain(..overflow).for_each(drop);
+    kept
 }
 
 impl std::fmt::Debug for dyn SessionStore {

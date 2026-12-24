@@ -4,7 +4,7 @@
 //! `session_fetch`) and the store backends. Params are plain data; outcomes
 //! carry everything the formatter needs so formatting stays a pure function.
 
-use jinn_core_types::{ChatEntry, ChatEntryId, SessionId};
+use jinn_core_types::{ChatEntry, ChatEntryId, ChatEntryKind, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// A role filter / role label for a searchable entry.
@@ -149,6 +149,88 @@ pub struct TranscriptEntry {
     pub entry: ChatEntry,
     /// Whether the entry is currently excluded from LLM context.
     pub excluded: bool,
+}
+
+/// A filter over a session's entries by kind, for reading the thread
+/// rather than the raw transcript.
+///
+/// A tail of a long session is mostly tool noise: every tool call paired
+/// with its result, interleaved with the thinking that produced it. A view
+/// keeps the entries that carry the conversation itself and drops the rest.
+/// It selects by [`ChatEntryKind`] alone — never by whether an entry is in
+/// the model's context — so a `System` or `Error` entry a clear excluded
+/// still reads back, because it is exactly what tells a reader what happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TranscriptView {
+    /// The thread: what the user and the assistant said to each other, plus
+    /// the harness entries that bookend it. An assistant turn renders as its
+    /// text; its tool calls, their results, and its thinking are dropped.
+    Conversation,
+    /// What the user said, and nothing else.
+    User,
+}
+
+impl TranscriptView {
+    /// Every view, in the order presented in tool docs.
+    #[must_use]
+    pub fn all() -> &'static [Self] {
+        &[Self::Conversation, Self::User]
+    }
+
+    /// The stable snake_case label accepted by the `session_fetch` `view`
+    /// argument and echoed in tool docs.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Conversation => "conversation",
+            Self::User => "user",
+        }
+    }
+
+    /// Parses a view label (the `view` values accepted by `session_fetch`).
+    #[must_use]
+    pub fn parse(label: &str) -> Option<Self> {
+        match label {
+            "conversation" => Some(Self::Conversation),
+            "user" => Some(Self::User),
+            _ => None,
+        }
+    }
+
+    /// Whether an entry of this kind belongs to the view.
+    ///
+    /// An assistant entry with no text is the shell a tool call rides in:
+    /// it exists so a tool loop stays well-formed for the model, and it has
+    /// nothing to say to a reader. The conversation view drops it along with
+    /// the call it carried.
+    #[must_use]
+    pub fn includes(self, kind: &ChatEntryKind) -> bool {
+        match self {
+            Self::User => matches!(kind, ChatEntryKind::User { .. }),
+            Self::Conversation => match kind {
+                ChatEntryKind::Assistant(text) => !text.is_empty(),
+                ChatEntryKind::User { .. }
+                | ChatEntryKind::System(_)
+                | ChatEntryKind::Error(_)
+                | ChatEntryKind::Compaction { .. }
+                | ChatEntryKind::Continuation { .. }
+                | ChatEntryKind::Intersession { .. }
+                | ChatEntryKind::RuleInterrupt { .. } => true,
+                ChatEntryKind::Actor { .. }
+                | ChatEntryKind::Thinking(_)
+                | ChatEntryKind::ToolCall { .. }
+                | ChatEntryKind::ToolResult { .. }
+                | ChatEntryKind::Transient(_)
+                | ChatEntryKind::Annotation { .. } => false,
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for TranscriptView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// A contiguous slice of a session's transcript.

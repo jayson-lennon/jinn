@@ -154,6 +154,12 @@ mod tests {
         (26, "add_fts_search_index"),
         (27, "add_fts_dirty_resume_offset"),
         (28, "add_fts_rowid_map"),
+        (29, "add_entries_model_used_columns"),
+        (30, "add_sessions_in_library_column"),
+        (31, "add_sessions_is_bot_column"),
+        (32, "convert_database_to_incremental_auto_vacuum"),
+        (33, "index_session_history_entry_id"),
+        (34, "remark_all_sessions_fts_dirty"),
     ];
 
     /// Reads every `(version, name)` row from the `_migrations` table.
@@ -997,6 +1003,86 @@ mod tests {
         .await
         .expect("seed legacy row");
         pool
+    }
+
+    /// A v33 database with two sessions in the state the truncated-index bug
+    /// left behind: both marked fully indexed, so neither carries a dirty
+    /// marker. A third is mid-rebuild at offset 1500.
+    async fn make_v33_pool_with_clean_fts_markers() -> Pool {
+        let (pool, _dir) = apply_migrations_up_to(33).await;
+        pool.with_conn(move |conn| {
+            for id in [
+                "01a00000-0000-7000-8000-00000000000a",
+                "01a00000-0000-7000-8000-00000000000b",
+                "01a00000-0000-7000-8000-00000000000c",
+            ] {
+                conn.execute(
+                    "INSERT INTO sessions (id, title, updated_at, created_at, archived, in_library, is_bot, \
+                     metadata, persist) VALUES (?1, 's', '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z', 0, 0, 0, '{}', 1)",
+                    params![id],
+                )?;
+            }
+            // The insert trigger marks every new session dirty; replay the
+            // bug by clearing two of them as a finished walk would have.
+            conn.execute(
+                "DELETE FROM fts_dirty WHERE session_id IN ('01a00000-0000-7000-8000-00000000000a', '01a00000-0000-7000-8000-00000000000b')",
+                [],
+            )?;
+            // The third is mid-rebuild at 1500: the migration must not reset it.
+            conn.execute(
+                "UPDATE fts_dirty SET resume_offset = 1500 WHERE session_id = '01a00000-0000-7000-8000-00000000000c'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed v33 rows");
+        pool
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn migrate_v34_marks_every_session_dirty() {
+        // Given a v33 database whose sessions all read as fully indexed.
+        let pool = make_v33_pool_with_clean_fts_markers().await;
+
+        // When migrating to the latest version.
+        run_migrations(&pool).await.expect("run migrations");
+
+        // Then every session is queued for a full rebuild, the two the bug
+        // had marked clean included.
+        let dirty: i64 = pool
+            .with_conn(|conn| {
+                Ok(conn.query_row("SELECT COUNT(*) FROM fts_dirty", [], |r| r.get(0))?)
+            })
+            .await
+            .expect("count dirty");
+        assert_eq!(dirty, 3);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn migrate_v34_keeps_an_in_progress_resume_offset() {
+        // Given a v33 database with one session already mid-rebuild at 1500
+        // and no marker to speak of for the other two.
+        let pool = make_v33_pool_with_clean_fts_markers().await;
+
+        // When migrating to the latest version.
+        run_migrations(&pool).await.expect("run migrations");
+
+        // Then that session's resume point survives — the conflict clause
+        // leaves an existing marker alone.
+        let offset: i64 = pool
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT resume_offset FROM fts_dirty WHERE session_id = '01a00000-0000-7000-8000-00000000000c'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .expect("read offset");
+        assert_eq!(offset, 1500);
     }
 
     #[rstest::rstest]

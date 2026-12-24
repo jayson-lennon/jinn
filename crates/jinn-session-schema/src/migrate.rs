@@ -1,4 +1,4 @@
-//! The migration runner and individual migrations (v0..=v33).
+//! The migration runner and individual migrations (v0..=v34).
 //!
 //! This crate is the single source of truth for the session schema. Note the
 //! deliberate version pins, which keep the migrations immutable:
@@ -118,14 +118,14 @@ pub(crate) fn run_pending(
     }
 
     // Phase 3: everything above the vacuum migration, second transaction.
-    if chain_has_pending_in(VACUUM_MIGRATION_VERSION, i32::MAX) {
+    // The lower bound is the database's own version when it already sits
+    // past the vacuum migration: a database at v33 upgrading to a newer
+    // chain must not re-apply v33. (Phase 2's bound is the vacuum version
+    // because that phase only runs when `current` is still below it.)
+    let phase_3_lower = current.max(VACUUM_MIGRATION_VERSION);
+    if chain_has_pending_in(phase_3_lower, i32::MAX) {
         run_in_transaction(conn, |conn| {
-            apply_migration_range(
-                conn,
-                VACUUM_MIGRATION_VERSION,
-                i32::MAX,
-                &announce_migration,
-            )
+            apply_migration_range(conn, phase_3_lower, i32::MAX, &announce_migration)
         })?;
     }
 
@@ -388,12 +388,17 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "index_session_history_entry_id",
         apply: migrate_v33,
     },
+    Migration {
+        version: 34,
+        name: "remark_all_sessions_fts_dirty",
+        apply: migrate_v34,
+    },
 ];
 
 /// The newest migration in [`MIGRATIONS`], kept in lockstep with
 /// [`LATEST_VERSION`] (which is asserted equal to this by
 /// `latest_version_matches_chain`).
-pub const CHAIN_LATEST_VERSION: i32 = 33;
+pub const CHAIN_LATEST_VERSION: i32 = 34;
 
 /// Applies every migration in `(lower_exclusive, upper_exclusive)` under the
 /// given announcer.
@@ -1573,6 +1578,37 @@ pub fn migrate_v33(conn: &mut rusqlite::Connection) -> Result<(), Report<SchemaM
     Ok(())
 }
 
+/// v34: mark every session dirty so the FTS index is rebuilt in full.
+///
+/// The chunked reindex decided it had reached a session's end by counting
+/// the entries it *kept* rather than the entries it *read*. The searchable
+/// filter drops every `Thinking`, `Annotation`, `Transient`, `Actor`,
+/// `RuleInterrupt`, and `Continuation` entry, so a chunk holding any of
+/// those looked like a short final chunk: the walk stopped after its first
+/// chunk, cleared the dirty marker, and left the rest of the session
+/// unindexed. Nearly every session past 500 entries was therefore
+/// searchable only in its first 500 entries, and carried no marker to say
+/// so — nothing would ever revisit it.
+///
+/// This re-arms the marker for every session once. The rebuilt index
+/// deletes each session's old rows first, so a session that was already
+/// complete is simply rebuilt to the same content. `INSERT OR IGNORE` keeps
+/// the resume point of any session already mid-rebuild, since a session
+/// already in the table is left untouched.
+///
+/// # Errors
+///
+/// Returns an error if the marker rows cannot be inserted.
+pub fn migrate_v34(conn: &mut rusqlite::Connection) -> Result<(), Report<SchemaMigrationError>> {
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO fts_dirty (session_id, resume_offset) \
+         SELECT id, 0 FROM sessions",
+    )
+    .change_context(SchemaMigrationError)
+    .attach("v34: mark every session dirty for a full FTS rebuild")?;
+    Ok(())
+}
+
 /// The body of migration v32: flip the database to incremental auto-vacuum
 /// and pay for it with a full `VACUUM`.
 ///
@@ -1789,7 +1825,7 @@ pub mod testing {
         CHAIN_LATEST_VERSION, LATEST_VERSION, MIGRATIONS, announcement_line,
         apply_migrations_inner, bootstrap_tracking_table, migrate_v10, migrate_v15, migrate_v16,
         migrate_v17, migrate_v18, migrate_v19, migrate_v21, migrate_v22, migrate_v23, migrate_v25,
-        migrate_v26, migrate_v31, migrate_v32, migrate_v33, record_version,
+        migrate_v26, migrate_v31, migrate_v32, migrate_v33, migrate_v34, record_version,
     };
 
     /// The debug-build integrity-walk announcement, re-exported for the

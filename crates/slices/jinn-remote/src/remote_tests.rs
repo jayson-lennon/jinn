@@ -316,6 +316,43 @@ mod send {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn a_send_to_a_read_only_session_is_refused_with_409_and_nothing_is_published() {
+        // Given a session the store refused to save, so it is read-only.
+        let (state, _audit, router) = harness().await;
+        let id = seed_session(&state);
+        state
+            .write()
+            .session
+            .get_mut(&id)
+            .expect("seeded")
+            .terminate_in_place();
+
+        // When a send is delivered.
+        let request = SendRequest {
+            session_id: id.to_string(),
+            text: "wake up".to_owned(),
+            mode: None,
+        };
+        let (status, body) =
+            post_send(&router, &serde_json::to_string(&request).expect("json")).await;
+
+        // Then the request is refused as a conflict naming read-only, and
+        // the session was not marked interacted by a message it never took.
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("read-only"), "{body}");
+        assert!(
+            !state
+                .read()
+                .session
+                .get(&id)
+                .expect("seeded")
+                .has_interacted(),
+            "a refused send must not mark the target interacted"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn a_send_marks_the_target_session_interacted() {
         // Given a fresh session that has never been touched.
         let (state, _audit, router) = harness().await;

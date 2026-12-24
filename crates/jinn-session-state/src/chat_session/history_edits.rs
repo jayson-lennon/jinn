@@ -5,11 +5,34 @@ use super::*;
 impl ChatSessionState {
     /// Raw tail push used by the history editor. Applies user-entry token
     /// expansion and cursor/scroll bookkeeping. Do not call directly.
+    ///
+    /// An entry whose id is already in this history is not appended: the
+    /// invariant is one id, one slot, and the store's primary key on
+    /// `(session_id, entry_id)` is the only thing downstream that would
+    /// notice — by refusing the whole save. The duplicate is logged at
+    /// `error` with both positions and the existing entry's index is
+    /// returned, so a caller that re-pushed a returned entry reads the
+    /// index of the entry that is actually in history.
     #[expect(
         clippy::same_name_method,
         reason = "trait impl delegates to this inherent method; callers use both"
     )]
     pub(crate) fn push_entry_raw(&mut self, entry: &mut ChatEntry) -> usize {
+        if let Some(existing) = self
+            .core
+            .history_work
+            .history
+            .iter()
+            .position(|held| held.id == entry.id)
+        {
+            tracing::error!(
+                session_id = %self.core.identity.session_id,
+                entry_id = %entry.id,
+                existing_index = existing,
+                "refused to append an entry id already in history"
+            );
+            return existing;
+        }
         self.core.identity.last_history_activity_at = Timestamp::now();
         let (cwd_view, home_view) = (
             self.core.lifecycle.cwd.as_marked_path(),

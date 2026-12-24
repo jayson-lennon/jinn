@@ -172,7 +172,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (discovery) Resource discovery triggers on new session, disk load, cwd change, resource edits, and manual `gcr`, but live sessions are exempt. BECAUSE: Live sessions already hold discovered sets, so rerunning discovery scans to reproduce existing results.
 - (history) Auto-prune protects entries at or below the minimum age boundary.
 - (history) Auto-prune skips entries that are already excluded or forced, avoiding duplicate mutations.
-- (history) A user force-include overrides a worker force-exclude.
+- (history) A user force-include overrides a pruner's force-exclude, but not a compaction's. BECAUSE: `x` is a soft pin against trimming; a fold or clear rebuilds the context.
+- (history) A pin overrides every worker exclude, a compaction's included. BECAUSE: a pin is the user's explicit keep-signal across any context change.
+- (history) A compaction writer is a `ChangeSource::Worker` named `compaction`, `handoff-compaction`, or `continuation`. BECAUSE: the editor's guard matches by worker name, since that is all the variant carries.
 - (history) Auto-prune strategies exclude stale or redundant entries from LLM context.
 - (history) Wired strategies are `anchored_assistant`, `regex`, `todo_prune`, `tool_age_window`, `trivial_assistant`.
 - (history) `min_age` isn't a strategy, but a shared helper `is_within_min_age` gives individual workers an age floor.
@@ -393,6 +395,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (search) A failed reindex leaves the session's dirty marker set as durable pending work, so a later drain retries it.
 - (search) A failed reindex logs a warning with the session id.
 - (search) A failed reindex never blocks the rest of the drain batch.
+- (search) `session_fetch` views select entries by kind, never by `is_in_context`. BECAUSE: the context-overlap filter drops System and Error entries, and those say what happened.
+- (search) The FTS reindex decides it reached a session's end by rows read, never rows kept. BECAUSE: the searchable filter drops Thinking entries, so a kept-count made a full chunk look final and left the session marked clean but half indexed.
+- (search) A `conversation` view renders an assistant entry as text only, never its tool calls or thinking. BECAUSE: a thousand-call loop collapses to the few messages that bookend it.
+- (search) `session_fetch` with `before` returns matching entries strictly older than that entry. BECAUSE: a tail of a long tool loop is tool noise, and the thread is only reachable by paging back through it.
 - (logs) -v controls only the verbosity of jinn\* crates.
 - (logs) Third-party crates always show WARN and ERROR, and show only ERROR at -q.
 - (logs) Setting RUST_LOG overrides the automatic filter entirely.
@@ -1274,9 +1280,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (compaction) Handoff gate fires on assembled tokens minus the constant floor against workset_trigger_tokens, not context limit. BECAUSE: Schemas in work put a fixed floor at the trigger, firing on an empty workset.
 - (compaction) Compaction-sourced history mutations invalidate the session's cached context and system sizes until honest size recalculation. BECAUSE: a gate reading a pre-compaction size re-fires on the fresh history, the paired-compaction race.
 - (compaction) The handoff gate refuses a second fold until the next User or Intersession entry clears the first fold's armed flag. BECAUSE: a fold with nothing new to summarize would loop on the recap itself.
-- (continuation) A continuation reset keeps pinned entries and excludes everything else before dispatching the continue-prompt. BECAUSE: a pin is the user's explicit keep-signal, and clearing it would discard a decision the user made.
+- (continuation) A continuation reset keeps pinned entries and excludes everything else, user force-includes included. BECAUSE: a pin is the user's explicit keep-signal; a soft pin from 900 entries ago is stale context the user cannot see.
 - (compaction) `[context_curation]` `strategy` defaults to `handoff_compaction`, so a `jinn.toml` with no `strategy` key reads identically to before the key existed. BECAUSE: an existing config must not change behavior on upgrade.
 - (continuation) session_fetch and session_search read the persisted store, so a continuation reset's excluded flags reach them only after the next save. BECAUSE: the reset does not persist, and the next save is the next stream or tool-result event.
+- (context) The continuation prompt names two reads and a stop condition, and presumes no task. BECAUSE: a prompt that says "carry on the work" makes the agent invent work when the thread is conversational.
+- (context) After a clear, a task already in the window is completed if unfinished and ignored if finished; the agent never asks whether to start it. BECAUSE: asking is handoff's behavior, and continuation exists so the agent picks the work up.
 - (session) Derived turn counter treats an immediately post-RuleInterrupt assistant response as the same turn, not new. BECAUSE: Harness steering including the handoff recap is same-turn work, and the agent never yields control.
 - (cwd) The `<leader>cd` popup ghosts a fuzzy-matched subdirectory completion after the cursor in muted_text, ranked by SkimMatcherV2 score with shorter-then-alphabetical tiebreaks. BECAUSE: blind path typing pushed users to the external fzf flow.
 - (cwd) The `<leader>cd` popup reads exactly one directory per suggestion and never recurses. BECAUSE: unbounded search would make keystrokes hit the disk recursively.
@@ -1749,6 +1757,12 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) An idle poll wakes no more than ten times a second and sends nothing when it finds no ring. BECAUSE: a suspend waits on the poll, and a quarter second was a visible delay.
 - (ui) `EventThreadGuard::stop` is noticed at the poll's next timeout, bounded by the idle poll cap. BECAUSE: a blocking poll has no bell to hear.
 - (lua) No host function converts bytes lossily; a non-text byte crosses unchanged or raises. BECAUSE: Lua strings are 8-bit clean, and silent U+FFFD substitution corrupted every binary a script touched.
+- (session) A continuation gate fire from an idle session pushes its marker once, inside `continuation_marker_if_gated`. BECAUSE: the idle callers receive an already-pushed entry, and re-pushing it duplicated the id the store refuses.
+- (storage) A snapshot with a duplicate entry id is rejected before any SQL runs. BECAUSE: the full-snapshot fallback cannot repair invalid data, only a wrong diff.
+- (session) Every save failure class terminates the session in place, whatever the store's error. BECAUSE: a live session that cannot persist loses every entry it adds.
+- (session) Every user-originated entry point refuses a read-only session before pushing or minting a turn. BECAUSE: the TUI validator was the only guard, so `/send`, bots, and the web UI kept a dead session dispatching.
+- (session) A loaded session starts with every entry counted as saved. BECAUSE: the floor was never set on load, so a termination reported the whole history as lost.
+- (session) A decision session is writable until its first `decide` call lands. BECAUSE: read-only is derived from that entry, not from the `Automated` origin.
 - (providers) A backend an older jinn wrote loads as `openai-compat` at its old address; any other unknown one is skipped with a startup notice. BECAUSE: a stale block must not take working providers down, and a skip must not be silent.
 - (providers) An `openai-compat` block needs `base_url`; the adapter has no default URL. BECAUSE: the adapter is generic, so the file carries every provider's address.
 - (providers) Reasoning effort emits nested for OpenRouter and flat for OpenAI-compatible, never clobbering a user `extra_body` key. BECAUSE: `extra_body` is the escape hatch for any provider's vocabulary.

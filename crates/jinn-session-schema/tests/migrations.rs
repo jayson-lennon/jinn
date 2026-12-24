@@ -881,13 +881,17 @@ fn v28_backfills_rowid_map_from_existing_fts() {
         "one map row per FTS row, sessions preserved"
     );
 
-    // And the recorded migration version is the chain's latest (33) —
+    // And the recorded migration version is the chain's latest —
     // `run_migrations` runs the full chain, so every later version has
     // landed on top of v28.
     let version: i64 = conn
         .query_row("SELECT MAX(version) FROM _migrations", [], |r| r.get(0))
         .expect("current version");
-    assert_eq!(version, 33, "v28 and later recorded");
+    assert_eq!(
+        version,
+        i64::from(jinn_session_schema::LATEST_VERSION),
+        "v28 and every later version recorded"
+    );
 }
 
 /// v32 converts the database to incremental auto-vacuum so freed pages can
@@ -1020,10 +1024,15 @@ fn upgrade_from_v32_creates_the_entry_id_index() {
     let version: i64 = conn
         .query_row("SELECT MAX(version) FROM _migrations", [], |r| r.get(0))
         .expect("current version");
-    assert_eq!(version, 33, "v33 recorded after the index build");
+    assert_eq!(
+        version,
+        i64::from(jinn_session_schema::LATEST_VERSION),
+        "the latest version is recorded after the index build"
+    );
 }
 
-/// A fresh database lands on v33 with the entry-id index already in place —
+/// A fresh database lands on the chain's latest version with the entry-id index
+/// already in place —
 /// the delete paths that need it exist from the first session ever stored.
 #[rstest::rstest]
 #[test]
@@ -1042,7 +1051,11 @@ fn fresh_database_has_the_entry_id_index() {
     let version: i64 = conn
         .query_row("SELECT MAX(version) FROM _migrations", [], |r| r.get(0))
         .expect("current version");
-    assert_eq!(version, 33, "fresh db records v33");
+    assert_eq!(
+        version,
+        i64::from(jinn_session_schema::LATEST_VERSION),
+        "fresh db records the latest version"
+    );
 }
 
 /// The v33 index is `IF NOT EXISTS`, so a database that already carries it
@@ -1067,7 +1080,42 @@ fn upgrade_from_v32_tolerates_a_preexisting_entry_id_index() {
     let version: i64 = conn
         .query_row("SELECT MAX(version) FROM _migrations", [], |r| r.get(0))
         .expect("current version");
-    assert_eq!(version, 33, "v33 recorded despite the preexisting index");
+    assert_eq!(
+        version,
+        i64::from(jinn_session_schema::LATEST_VERSION),
+        "the upgrade completes despite the preexisting index"
+    );
+}
+
+/// A database already sitting past the vacuum migration upgrades without
+/// re-applying anything it already has. The runner's last phase starts at
+/// the database's own version there, not at the vacuum version — with the
+/// bound pinned to the vacuum version, a database at exactly the chain's
+/// previous latest would re-apply that version on upgrade, and record it
+/// twice.
+#[rstest::rstest]
+#[test]
+fn upgrade_from_past_the_vacuum_migration_records_each_version_once() {
+    use jinn_session_schema::testing::{apply_migrations_inner, bootstrap_tracking_table};
+
+    // Given a database migrated to exactly the version before the newest.
+    let previous = jinn_session_schema::LATEST_VERSION - 1;
+    let mut conn = rusqlite::Connection::open_in_memory().expect("open db");
+    bootstrap_tracking_table(&mut conn).expect("bootstrap");
+    apply_migrations_inner(&mut conn, previous);
+
+    // When running the pending migrations.
+    run_migrations(&mut conn).expect("upgrade from one behind latest");
+
+    // Then every version is recorded exactly once: no re-application.
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM _migrations", [], |r| r.get(0))
+        .expect("count rows");
+    assert_eq!(
+        count,
+        i64::from(jinn_session_schema::LATEST_VERSION) + 1,
+        "one row per version, the version the database already had included"
+    );
 }
 
 /// A fresh run records `_migrations` in chain order: the table's rowid order

@@ -120,6 +120,21 @@ fn push_entry_adds_to_history() {
 }
 
 #[rstest::rstest]
+fn push_entry_drops_an_entry_whose_id_is_already_in_history() {
+    // Given a session already holding one entry.
+    let mut session = ChatSessionState::new();
+    let entry = ChatEntry::user("hello");
+    let first = session.push_entry(entry.clone());
+
+    // When the same entry is pushed again.
+    let second = session.push_entry(entry);
+
+    // Then history still holds one entry and the existing index came back.
+    assert_eq!(session.history().len(), 1);
+    assert_eq!(second, first);
+}
+
+#[rstest::rstest]
 fn push_entry_expands_known_prompt_token_in_user_entry() {
     // Given a session whose store has a `#name` template.
     use jinn_context::PromptTemplate;
@@ -3451,6 +3466,21 @@ fn a_fork_of_a_snapshot_is_not_read_only() {
     // When asking whether a message may be submitted in it.
     // Then it may: the fork is a live session of its own, whatever its source.
     assert!(!fork.is_read_only());
+}
+
+#[rstest::rstest]
+#[test]
+fn an_automated_session_with_no_history_is_not_read_only() {
+    // Given an automated session the moment it is created, before its
+    // first entry — the state a decision session starts in.
+    let mut session = ChatSessionState::new();
+    session.set_origin(SessionOrigin::Automated);
+
+    // When asking whether a message may be submitted here.
+    // Then it may: read-only is derived from the decide call landing, not
+    // from the origin, so the first call is admitted.
+    assert!(!session.is_read_only());
+    assert!(!session.is_decision_record());
 }
 
 #[rstest::rstest]

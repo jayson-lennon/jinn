@@ -249,6 +249,10 @@ async fn publish_delivery(
     }
 }
 
+/// The refusal reason a read-only target gets, in the tool result.
+const READ_ONLY_REFUSAL_REASON: &str =
+    "session is read-only; nothing further can be written to it, so the message was not delivered";
+
 /// The delivery a target session takes for an inbound message.
 enum Delivery {
     /// An idle bot: dispatch a seeded run now.
@@ -297,6 +301,11 @@ fn delivery_for(
     message: &str,
     mode: Mode,
 ) -> Delivery {
+    // A read-only session takes nothing — no run, no queue, no steer — and
+    // the caller reports the refusal instead of a delivery that vanished.
+    if target.is_read_only() {
+        return Delivery::Refused(READ_ONLY_REFUSAL_REASON);
+    }
     if target.is_bot() {
         if target.bot_is_prepping() {
             return Delivery::Refused("bot is in prep mode; nothing runs for it yet");

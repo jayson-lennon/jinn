@@ -159,6 +159,14 @@ every session.
   X": a ranked query across all sessions, returning the best matches with
   per-session counts. The agent then pulls a specific transcript with
   **`session_fetch`**.
+- **`session_fetch` reads a transcript three ways.** An `entry_id` returns
+  that entry in context. No arguments returns the tail, tools included. A
+  `view` returns the thread instead: `"user"` is what you said, and
+  `"conversation"` is the thread without tool calls, tool results, or
+  thinking — so a session that ended in a long tool loop reads as the few
+  messages that bookend it. Both views default to 20 entries and take
+  `limit`; pass `before` with an entry id to page backwards through the
+  thread.
 - **Queries reach SQLite FTS5 unmodified**: plain words, `"quoted phrases"`,
   `prefix*`, `AND` / `OR` / `NOT`. A malformed query returns the SQLite
   error verbatim.

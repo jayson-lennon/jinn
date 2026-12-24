@@ -11,7 +11,7 @@ use crate::snapshot::SessionSnapshot;
 use jinn_core_types::ChatEntryId;
 use jinn_core_types::SessionId;
 use jinn_session_store_msg::SessionSummary;
-use jinn_session_store_msg::{SearchOutcome, SearchParams, TranscriptWindow};
+use jinn_session_store_msg::{SearchOutcome, SearchParams, TranscriptView, TranscriptWindow};
 
 use crate::session_store::{SessionStore, SessionStoreError};
 
@@ -298,6 +298,22 @@ impl SessionStoreService {
         limit: usize,
     ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
         self.svc.fetch_tail(session_id, limit).await
+    }
+
+    /// Load the last `limit` entries of a session that belong to `view`,
+    /// stopping at `before` when given.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionStoreError`] if the read fails.
+    pub async fn fetch_view(
+        &self,
+        session_id: &SessionId,
+        view: TranscriptView,
+        before: Option<&ChatEntryId>,
+        limit: usize,
+    ) -> Result<Option<TranscriptWindow>, Report<SessionStoreError>> {
+        self.svc.fetch_view(session_id, view, before, limit).await
     }
 
     /// Loads all non-archived judge sessions targeting the given origin.
