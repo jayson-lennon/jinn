@@ -10,7 +10,7 @@
 - A context fold or clear now removes entries you force-included with `x`; only an actual pin survives.
 - `session_search` finds entries past the 500th again.
   - The reindex walked a session in chunks of 500 and decided it had reached the end by counting the entries it kept. A `Thinking` or `Annotation` entry in the chunk made the count short, so the walk stopped after one chunk and marked the session indexed — every long session was searchable only in its first 500 entries.
-  - Affected sessions rebuild on their next save.
+  - Every existing session is reindexed once on the next launch. The search-index actor's pending count will show the full queue while it drains.
   - `x` is a soft pin: it holds an entry against the auto-pruners. Previously it also survived every fold and clear with no expiry, so a loop restored a day earlier stayed in the model's context as a stale task.
 
 ## 2026-12-22 v1.50.0

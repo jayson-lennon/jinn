@@ -396,6 +396,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (search) A failed reindex logs a warning with the session id.
 - (search) A failed reindex never blocks the rest of the drain batch.
 - (search) `session_fetch` views select entries by kind, never by `is_in_context`. BECAUSE: the context-overlap filter drops System and Error entries, and those say what happened.
+- (search) The FTS reindex decides it reached a session's end by rows read, never rows kept. BECAUSE: the searchable filter drops Thinking entries, so a kept-count made a full chunk look final and left the session marked clean but half indexed.
 - (search) A `conversation` view renders an assistant entry as text only, never its tool calls or thinking. BECAUSE: a thousand-call loop collapses to the few messages that bookend it.
 - (search) `session_fetch` with `before` returns matching entries strictly older than that entry. BECAUSE: a tail of a long tool loop is tool noise, and the thread is only reachable by paging back through it.
 - (logs) -v controls only the verbosity of jinn\* crates.
