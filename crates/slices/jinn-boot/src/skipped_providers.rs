@@ -125,17 +125,15 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn the_notice_says_how_to_fix_a_block() {
+    fn the_notice_recommends_no_fix() {
         // Given one skipped block.
         // When building the notice.
         let text = skipped_providers_msg(&[skipped("acme", "acme")])
             .expect("a notice")
             .text();
 
-        // Then it names the fields that make a block load.
-        assert!(
-            text.contains("openai-compat") && text.contains("base_url"),
-            "{text}"
-        );
+        // Then it names the skip and no fix: a stale block is the user's
+        // to repair, and the notice does not prescribe how.
+        assert!(!text.contains("openai-compat"), "{text}");
     }
 }

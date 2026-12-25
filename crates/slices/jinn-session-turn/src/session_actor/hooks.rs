@@ -36,10 +36,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::SessionPersistenceActor;
 
-pub use reply::{HookInputSkill, HookReply};
+pub use reply::{HookInputSkill, HookLandPosition, HookLandRequest, HookReply};
 pub use runner::{
-    HookRun, HookRunRequest, HookRunner, HookSessionCapabilities, ProcessHookRunner,
-    SharedHookRunner,
+    HookRun, HookRunOutcome, HookRunRequest, HookRunner, HookSessionCapabilities,
+    ProcessHookRunner, SharedHookRunner,
 };
 
 /// The message a hold kept, settled: what the hooks decided about it.
@@ -75,6 +75,10 @@ pub struct HoldProceed {
     pub text: String,
     /// Skills to load before the message, in the order the hooks named them.
     pub load_skills: Vec<String>,
+    /// Whether the hooks asked to pin the message.
+    pub pin: bool,
+    /// Entries the hooks asked to land before the message, in order.
+    pub land: Vec<HookLandRequest>,
 }
 
 /// One `[[hooks]]` entry as the runner reads it.
@@ -255,7 +259,12 @@ impl SessionPersistenceActor {
             )
             .await;
             let outcome = match outcome {
-                Ok((text, load_skills)) => Ok(HoldProceed { text, load_skills }),
+                Ok(run) => Ok(HoldProceed {
+                    text: run.text,
+                    load_skills: run.load_skills,
+                    pin: run.pin,
+                    land: run.land,
+                }),
                 Err(reason) => Err(HoldAbort::Error(reason)),
             };
             bus.publish(MessageHoldSettled {
@@ -362,19 +371,33 @@ impl SessionPersistenceActor {
         }
     }
 
-    /// A proceed: load the skills, then send the message — as amended —
-    /// through today's path, with the mark off so nothing re-hooks it.
+    /// A proceed: load the skills, land the hook-written entries, then send
+    /// the message — as amended, and pinned if a hook asked — through
+    /// today's path, with the mark off so nothing re-hooks it.
+    ///
+    /// The landed entries come after the skill loop on purpose: a skill
+    /// that fails to load aborts the send, and an abort must leave none of
+    /// them in history.
     async fn proceed_held(&self, message: &EnqueueUserMessage, proceed: &HoldProceed) {
-        let mut entry = message.entry.clone();
-        if let ChatEntryKind::User {
-            display, expanded, ..
-        } = &mut entry.kind
-        {
-            // `display` is the text the push re-expands from; `expanded`
-            // follows so the entry is coherent before that.
-            display.clone_from(&proceed.text);
-            expanded.clone_from(&proceed.text);
-        }
+        let entry = {
+            let mut entry = message.entry.clone();
+            if let ChatEntryKind::User {
+                display, expanded, ..
+            } = &mut entry.kind
+            {
+                // `display` is the text the push re-expands from; `expanded`
+                // follows so the entry is coherent before that.
+                display.clone_from(&proceed.text);
+                expanded.clone_from(&proceed.text);
+            }
+            // Set on the entry before the push: the message has no id in
+            // history yet, so `pin_entry` has nothing to find, while the
+            // push re-expands the text and leaves `pin_position` alone.
+            if proceed.pin {
+                entry.pin_position = Some(PinPosition::Relative);
+            }
+            entry
+        };
         let session_id = message.session_id.clone();
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&session_id);
@@ -386,12 +409,29 @@ impl SessionPersistenceActor {
                 return;
             }
         }
+        self.land_hook_entries(&session_id, &proceed.land);
         self.handle_enqueue_user_message(&EnqueueUserMessage {
             session_id,
             entry,
             human_typed: false,
         })
         .await;
+    }
+
+    /// Pushes each hook-written entry into history, in the order the
+    /// replies named them, each pinned at `Relative` or unpinned as it
+    /// asked. Every one lands before the message, which is enqueued after.
+    fn land_hook_entries(&self, session_id: &SessionId, land: &[HookLandRequest]) {
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            for request in land {
+                let mut entry = ChatEntry::user(request.text.clone());
+                if request.pinned {
+                    entry.pin_position = Some(PinPosition::Relative);
+                }
+                session.push_entry(entry);
+            }
+        });
     }
 
     /// An abort: the user entry followed by an `Error` entry — the shape
