@@ -21,7 +21,9 @@ use jinn_slices::PhaseView;
 use jinn_turn_dispatch_msg::DispatchTurn;
 
 use super::runner::{HookRun, RecordingHookRunner};
-use super::{HookReply, MessageHoldSettled, SessionPersistenceActor};
+use super::{
+    HookLandPosition, HookLandRequest, HookReply, MessageHoldSettled, SessionPersistenceActor,
+};
 
 const ONE_HOOK: &str =
     "[[hooks]]\nevent = \"user_prompt_submit\"\ncommand = \"choose-skills\"\ntimeout_secs = 0\n";
@@ -84,6 +86,31 @@ fn history_kinds(
 fn history_len(actor: &SessionPersistenceActor, id: &jinn_core_types::SessionId) -> usize {
     let guard = actor.state.read();
     guard.session.get(id).expect("session").history().len()
+}
+
+/// The display text and pin state of the history entry at `index`.
+fn user_entry_at(
+    actor: &SessionPersistenceActor,
+    id: &jinn_core_types::SessionId,
+    index: usize,
+) -> (String, Option<jinn_core_types::PinPosition>) {
+    let guard = actor.state.read();
+    match &guard.session.get(id).expect("session").history()[index].kind {
+        ChatEntryKind::User { display, .. } => (
+            display.clone(),
+            guard.session.get(id).expect("session").history()[index].pin_position,
+        ),
+        other => panic!("expected a user entry at {index}, found {other:?}"),
+    }
+}
+
+/// A landed-entry request whose position is `before`, as every one is today.
+fn land(text: &str, pinned: bool) -> HookLandRequest {
+    HookLandRequest {
+        text: text.to_owned(),
+        pinned,
+        position: HookLandPosition::Before,
+    }
 }
 
 fn phase(actor: &SessionPersistenceActor, id: &jinn_core_types::SessionId) -> PhaseView {
@@ -656,6 +683,240 @@ async fn replace_text_sends_the_rewritten_message() {
         }
     };
     assert_eq!(display, "rewritten");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_pin_reply_pins_the_message_at_relative() {
+    let mut delivered = 0;
+    // Given a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook asks to pin the message and proceeds.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                pin: Some(true),
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the user entry in history is pinned at relative.
+    let (_, pin) = user_entry_at(&actor, &id, 0);
+    assert_eq!(pin, Some(jinn_core_types::PinPosition::Relative));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_land_reply_lands_a_pinned_entry_before_the_message() {
+    let mut delivered = 0;
+    // Given a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook lands one pinned entry and proceeds.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                land: vec![land("keep this", true)],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then history is the pinned entry, then the unpinned message.
+    assert_eq!(history_kinds(&actor, &id), vec!["User", "User"]);
+    let (text, pin) = user_entry_at(&actor, &id, 0);
+    assert_eq!(text, "keep this");
+    assert_eq!(pin, Some(jinn_core_types::PinPosition::Relative));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_land_reply_lands_an_unpinned_entry_before_the_message() {
+    let mut delivered = 0;
+    // Given a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook lands one unpinned entry and proceeds.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                land: vec![land("for now", false)],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the landed entry is unpinned, and the message is too.
+    assert_eq!(history_kinds(&actor, &id), vec!["User", "User"]);
+    let (_, landed_pin) = user_entry_at(&actor, &id, 0);
+    assert_eq!(landed_pin, None);
+    let (_, message_pin) = user_entry_at(&actor, &id, 1);
+    assert_eq!(message_pin, None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_reply_pinning_the_message_and_landing_an_entry_does_both() {
+    let mut delivered = 0;
+    // Given a held message.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook pins the message and lands one unpinned entry.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                pin: Some(true),
+                land: vec![land("for now", false)],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the landed entry is unpinned, before a message that is pinned.
+    assert_eq!(history_kinds(&actor, &id), vec!["User", "User"]);
+    let (_, landed_pin) = user_entry_at(&actor, &id, 0);
+    assert_eq!(landed_pin, None);
+    let (_, message_pin) = user_entry_at(&actor, &id, 1);
+    assert_eq!(message_pin, Some(jinn_core_types::PinPosition::Relative));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_aborting_hook_lands_no_entry_and_pins_nothing() {
+    let mut delivered = 0;
+    // Given a held message, and a hook whose earlier reply asked to land
+    // one entry and pin the message.
+    let (actor, audit, runner) = actor_with_hooks(TWO_HOOKS).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                pin: Some(true),
+                land: vec![land("keep this", true)],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+
+    // When the second entry aborts the run.
+    let second = runner.request(1).await;
+    assert_eq!(second.prompt, "hello");
+    runner
+        .answer(1, HookRun::Abort("not here".to_owned()))
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then history is the user entry and the error alone: nothing landed
+    // and nothing was pinned.
+    assert_eq!(history_kinds(&actor, &id), vec!["User", "Error"]);
+    let (_, pin) = user_entry_at(&actor, &id, 0);
+    assert_eq!(pin, None);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_failing_skill_load_lands_no_entry_and_pins_nothing() {
+    let mut delivered = 0;
+    // Given a held message, and a hook that lands an entry, pins the
+    // message, and names a skill the session never discovered.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "hello"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook replies.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                pin: Some(true),
+                land: vec![land("keep this", true)],
+                load_skills: vec!["never-discovered".to_owned()],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the send aborted: the entry did not land and nothing is pinned.
+    assert_eq!(history_kinds(&actor, &id), vec!["User", "Error"]);
+    let (_, pin) = user_entry_at(&actor, &id, 0);
+    assert_eq!(pin, None);
+    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_hook_written_entry_never_mints_the_session_title() {
+    let mut delivered = 0;
+    // Given a held message, in a session that has no title yet.
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let id = session_id(&actor);
+    actor
+        .handle_enqueue_user_message(&human(&id, "the real question"))
+        .await;
+    runner.request(0).await;
+
+    // When the hook lands an entry and proceeds.
+    runner
+        .answer(
+            0,
+            HookRun::Replied(HookReply {
+                land: vec![land("a hook wrote this", true)],
+                ..HookReply::PROCEED
+            }),
+        )
+        .await;
+    settle(&actor, &audit, &mut delivered).await;
+
+    // Then the session's title is the message's words, not the landed
+    // entry's.
+    let title = actor
+        .state
+        .read()
+        .session
+        .get(&id)
+        .expect("session")
+        .title()
+        .map(ToOwned::to_owned);
+    assert_eq!(title.as_deref(), Some("the real question"));
 }
 
 #[rstest::rstest]

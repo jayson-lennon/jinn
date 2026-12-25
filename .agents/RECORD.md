@@ -1708,6 +1708,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) `load_skills` skips a skill already pinned in the session and sends the message on. BECAUSE: a second pinned body per skill would repeat its call id and its content.
 - (hooks) A hook's `tools` lists the session's registered tools that pass the provider and bot gates. BECAUSE: one list with the prompt keeps a hook from naming a tool the session cannot call.
 - (hooks) A hook's `mcp_servers` names every configured server, `enabled_mcp_servers` the session's enabled subset. BECAUSE: a hook choosing by server needs both the catalog and the session's on set.
+- (hooks) A `user_prompt_submit` hook's `pin` reply pins the hooked message at `Relative`. BECAUSE: the entry stays where it sits in history, and the hook chooses only whether to pin.
+- (hooks) A hook's landed entry is a `User` entry, pinned or not as the hook says. BECAUSE: `User` is in context by default, so an unpinned entry still reaches the model.
+- (hooks) A hook's landed entries and its `load_skills` entries land in the same window, before the message re-enters enqueue. BECAUSE: the message may be queued on a busy session, so nothing can land relative to it later.
+- (hooks) A hook-written entry never mints the session title. BECAUSE: the title is minted from a genuine user entry, and the hook's is not one.
 - (session) An image's bytes are held once in memory and shared; cloning a history, snapshot, or entry copies no image bytes. BECAUSE: about a dozen per-turn paths clone the whole history, and each copy was a full image set.
 - (session) A session leaving memory frees its images' bytes unless another loaded session shows the same entry.
 - (webui2) A session leaving memory drops the web UI's signatures, held ids, streaming lengths, and watermark for it.

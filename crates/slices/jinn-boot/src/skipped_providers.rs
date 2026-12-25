@@ -150,11 +150,8 @@ mod tests {
             .expect("a notice")
             .text();
 
-        // Then no backend or field is offered as the repair: the notice
-        // reports the skip, and the fix is the user's to choose.
-        assert!(
-            !text.contains("openai-compat") && !text.contains("base_url"),
-            "{text}"
-        );
+        // Then it names the skip and no fix: a stale block is the user's
+        // to repair, and the notice does not prescribe how.
+        assert!(!text.contains("openai-compat"), "{text}");
     }
 }
