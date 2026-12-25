@@ -18,7 +18,7 @@
 //!   names a flow's endpoints and token shapes, with [`openai`] as the first
 //!   implementation.
 //! - [`sign_in`] — the orchestration: authorize URL, callback, exchange,
-//!   verification, save.
+//!   verification, save; and the sign-out with its three outcomes.
 //! - [`token_source`] — what a request calls at send time to hold a fresh
 //!   access token, refreshing under the store's lock when one is due.
 //!
@@ -48,7 +48,7 @@ pub mod token_source;
 
 pub use credential_store::{Account, CredentialStore, CredentialStoreError};
 pub use provider::OAuthProvider;
-pub use sign_in::{SignInFailure, run_sign_in, run_sign_out};
+pub use sign_in::{SignInFailure, SignOutOutcome, describe_sign_out, run_sign_in, run_sign_out};
 pub use token_source::{TokenSource, TokenSourceError};
 
 /// A report on one line — every context and printable attachment — for a

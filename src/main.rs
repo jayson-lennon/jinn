@@ -72,8 +72,14 @@ fn main() {
         }
     };
 
-    if let Err(e) = app.dispatch(cli) {
-        eprintln!("error: {e:?}");
-        std::process::exit(1);
+    let exit_code = match app.dispatch(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:?}");
+            std::process::exit(1);
+        }
+    };
+    if let Some(code) = exit_code {
+        std::process::exit(code.0);
     }
 }

@@ -1,0 +1,13 @@
+# Files whose committed bytes a build script pins or embeds.
+#
+# `core.autocrlf=true` (Git for Windows' default) rewrites LF to CRLF in the
+# working tree on checkout, and the canvas and applets build scripts verify
+# every vendor asset against the sha256 in vendor-manifest.toml — a pin on
+# the exact committed bytes. A rewritten LICENSE fails that build with a hash
+# mismatch before any Rust compiles. `-text` tells git to leave these alone
+# in every checkout; the pin then holds on every platform.
+#
+# A new hashed path without a line here fails
+# `every_manifest_asset_is_marked_text_unset` in jinn-canvas.
+crates/slices/jinn-canvas/resources/vendor/** -text
+crates/slices/jinn-webui2/resources/* -text

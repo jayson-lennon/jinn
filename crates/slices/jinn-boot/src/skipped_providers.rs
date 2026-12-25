@@ -125,17 +125,32 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn the_notice_says_how_to_fix_a_block() {
+    fn the_notice_says_what_unblocks_the_models() {
         // Given one skipped block.
         // When building the notice.
         let text = skipped_providers_msg(&[skipped("acme", "acme")])
             .expect("a notice")
             .text();
 
-        // Then it names the fields that make a block load.
+        // Then it says the models stay unusable until the block is fixed
+        // or removed, and names no fix of its own.
         assert!(
-            text.contains("openai-compat") && text.contains("base_url"),
+            text.contains("until the block is fixed or removed"),
             "{text}"
         );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_notice_recommends_no_backend() {
+        // Given one skipped block.
+        // When building the notice.
+        let text = skipped_providers_msg(&[skipped("acme", "acme")])
+            .expect("a notice")
+            .text();
+
+        // Then it names no backend to switch to: which one fits is the
+        // user's call, and a wrong guess here would be a fix that breaks.
+        assert!(!text.contains("openai-compat"), "{text}");
     }
 }

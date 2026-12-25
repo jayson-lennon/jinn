@@ -215,7 +215,11 @@ something else. `--no-browser` prints the URL instead of opening it, for
 a machine with no desktop. The sign-in is saved in jinn's data directory
 (`0600`) and refreshed silently, so you run the command once per machine
 and again only if the sign-in lapses. `jinn auth list` shows the saved
-accounts; `jinn auth logout openai` revokes and removes one.
+accounts. `jinn auth logout openai` removes one and says how the revoke
+went: "Signed out" when OpenAI accepted it; "OpenAI refused to revoke it"
+with the error code when it did not, in which case the token may still
+be live at OpenAI; or "could not be reached" when the request never
+completed. The account is removed locally in every case.
 
 A send to an `openai-sub` model with no sign-in, or after the sign-in has
 lapsed, is refused with an error entry naming the command; the block is

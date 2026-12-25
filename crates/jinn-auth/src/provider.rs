@@ -133,6 +133,13 @@ pub trait OAuthProvider: Send + Sync {
     ) -> Result<Account, Report<TokenError>>;
 
     /// Revokes `account`'s session at the provider, best effort.
+    ///
+    /// # Errors
+    ///
+    /// [`TokenError::Refused`] when the endpoint answered a non-2xx
+    /// status, whatever the shape of its body — the account was reached
+    /// and declined. [`TokenError::Transport`] only when no answer
+    /// arrived at all.
     async fn revoke(
         &self,
         client: &reqwest::Client,
@@ -182,12 +189,49 @@ pub(crate) fn parse_token_reply(body: &Value) -> Result<TokenReply, Report<Token
     })
 }
 
-/// Sends a form-encoded POST and reads the reply, classifying a refusal.
-pub(crate) async fn post_form(
+/// A token endpoint's answer: the HTTP status it answered with and the
+/// body it sent, when that body parsed as JSON.
+///
+/// Returned by [`post_form_answered`], for the callers that must tell
+/// "the endpoint answered no" from "the request did not complete" by
+/// the status alone. [`post_form`] folds this into a [`TokenError`] for
+/// the exchange and refresh paths, where a non-JSON reply is a malformed
+/// one either way.
+pub(crate) struct TokenAnswer {
+    /// The HTTP status.
+    pub status: u16,
+    /// The `error` field the body carried, `None` when it carried none
+    /// or was not JSON.
+    pub error: Option<String>,
+    /// The whole body, `None` when it did not parse as JSON.
+    pub body: Option<Value>,
+}
+
+impl TokenAnswer {
+    /// Whether the status is a success.
+    #[must_use]
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// The endpoint's `error` code, or `"unknown"` when it sent none.
+    #[must_use]
+    pub fn error_or_unknown(&self) -> &str {
+        self.error.as_deref().unwrap_or("unknown")
+    }
+}
+
+/// Sends a form-encoded POST and returns what the endpoint answered.
+///
+/// A [`TokenError::Transport`] means only that no answer arrived: the
+/// connection failed, or the reply's body could not be read. A reply
+/// that arrived with any status — and a body of any shape — is an
+/// [`Ok(TokenAnswer)`]; the caller decides what the status means.
+pub(crate) async fn post_form_answered(
     client: &reqwest::Client,
     url: &str,
     form: &[(&str, &str)],
-) -> Result<Value, Report<TokenError>> {
+) -> Result<TokenAnswer, Report<TokenError>> {
     let response = client
         .post(url)
         .header("accept", "application/json")
@@ -196,23 +240,49 @@ pub(crate) async fn post_form(
         .await
         .map_err(|error| Report::new(TokenError::Transport).attach(format!("{error}")))?;
     let status = response.status().as_u16();
-    let body: Value = response
-        .json()
+    // The body is read as text and parsed loosely: an endpoint that
+    // answers a refusal with an empty or HTML body still *answered*, and
+    // that fact must survive the parse.
+    let text = response
+        .text()
         .await
         .map_err(|error| Report::new(TokenError::Transport).attach(format!("{error}")))?;
-    if !(200..300).contains(&status) {
-        let error = body
-            .get("error")
-            .and_then(|e| match e {
-                Value::String(s) => Some(s.as_str()),
-                Value::Object(o) => o.get("code").and_then(Value::as_str),
-                _ => None,
-            })
-            .unwrap_or("unknown")
-            .to_owned();
-        return Err(Report::new(TokenError::Refused { error, status }));
+    let body = serde_json::from_str::<Value>(&text).ok();
+    let error = body
+        .as_ref()
+        .and_then(|body| body.get("error"))
+        .and_then(|e| match e {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(o) => o.get("code").and_then(Value::as_str),
+            _ => None,
+        })
+        .map(ToOwned::to_owned);
+    Ok(TokenAnswer {
+        status,
+        error,
+        body,
+    })
+}
+
+/// Sends a form-encoded POST and reads the reply, classifying a refusal.
+pub(crate) async fn post_form(
+    client: &reqwest::Client,
+    url: &str,
+    form: &[(&str, &str)],
+) -> Result<Value, Report<TokenError>> {
+    let answer = post_form_answered(client, url, form).await?;
+    if !answer.is_success() {
+        return Err(Report::new(TokenError::Refused {
+            error: answer.error_or_unknown().to_owned(),
+            status: answer.status,
+        }));
     }
-    Ok(body)
+    // A success whose body is not JSON could not be read as the reply the
+    // token endpoint promises: the same Transport classification a body
+    // read failure has always carried on this path.
+    answer
+        .body
+        .ok_or_else(|| Report::new(TokenError::Transport).attach("the reply body was not JSON"))
 }
 
 /// Verifies `identity` against `previous`, when re-authorizing: the same

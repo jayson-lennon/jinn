@@ -12,7 +12,7 @@ use crate::credential_store::{Account, CredentialStore, CredentialStoreError};
 use crate::loopback::{Callback, LoopbackError, LoopbackListener};
 use crate::openai::{INFERENCE_SCOPE, OpenAiOAuth};
 use crate::pkce::Pkce;
-use crate::provider::{ExchangeError, OAuthProvider};
+use crate::provider::{ExchangeError, OAuthProvider, TokenError};
 
 /// Why a sign-in did not complete.
 #[derive(Debug, wherror::Error)]
@@ -123,26 +123,74 @@ pub async fn run_sign_in(
     Ok(account)
 }
 
+/// How a sign-out ended. The account is gone from the store in every
+/// variant; what differs is whether the provider agreed to forget its
+/// token, and so whether that token may still be live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignOutOutcome {
+    /// The provider revoked the token.
+    Revoked,
+    /// The provider answered the revocation with a non-2xx status and
+    /// declined it: `error` is its error code (or `"unknown"` when it
+    /// sent none) and `status` the HTTP status. The token may still be
+    /// valid at the provider.
+    Refused {
+        /// The provider's error code, or `"unknown"`.
+        error: String,
+        /// The HTTP status the provider answered with.
+        status: u16,
+    },
+    /// The revocation request did not complete: the provider was not
+    /// reached. The token may still be valid at the provider.
+    Unreachable,
+}
+
 /// Signs out: revokes at the provider, best effort, then removes the
-/// account from the store. `false` when revocation could not be confirmed.
+/// account from the store. The [`SignOutOutcome`] says how the revocation
+/// went; a label with no account signs out as [`SignOutOutcome::Revoked`].
 ///
 /// # Errors
 ///
-/// Returns an error only when the store cannot be written.
+/// Returns an error only when the store cannot be read or written.
 pub async fn run_sign_out(
     store: &CredentialStore,
     provider: &OpenAiOAuth,
     label: &str,
-) -> Result<bool, Report<CredentialStoreError>> {
+) -> Result<SignOutOutcome, Report<CredentialStoreError>> {
     let Some(account) = store.get(provider.name(), label)? else {
-        return Ok(true);
+        return Ok(SignOutOutcome::Revoked);
     };
-    let revoked = provider
-        .revoke(&reqwest::Client::new(), &account)
-        .await
-        .is_ok();
+    let outcome = match provider.revoke(&reqwest::Client::new(), &account).await {
+        Ok(()) => SignOutOutcome::Revoked,
+        Err(report) => match report.current_context() {
+            TokenError::Refused { error, status } => SignOutOutcome::Refused {
+                error: error.clone(),
+                status: *status,
+            },
+            // No answer arrived, or the answer's body could not be read
+            // as JSON: the request did not complete. Either way the
+            // provider was not reached in a way that let it revoke.
+            TokenError::Transport | TokenError::Malformed => SignOutOutcome::Unreachable,
+        },
+    };
     store.remove(provider.name(), label)?;
-    Ok(revoked)
+    Ok(outcome)
+}
+
+/// Puts a sign-out outcome into one sentence for the terminal. The
+/// provider's display name and the label are the only identifiers; the
+/// outcome carries no token, and neither does the sentence.
+#[must_use]
+pub fn describe_sign_out(outcome: &SignOutOutcome, provider: &str, label: &str) -> String {
+    match outcome {
+        SignOutOutcome::Revoked => format!("Signed out of {provider} account `{label}`."),
+        SignOutOutcome::Refused { error, status } => format!(
+            "Removed {provider} account `{label}` (OpenAI refused to revoke it: {error}, HTTP {status}). The token may still be valid at OpenAI."
+        ),
+        SignOutOutcome::Unreachable => format!(
+            "Removed {provider} account `{label}` (the provider could not be reached to revoke it)."
+        ),
+    }
 }
 
 /// Puts a sign-in failure into one sentence for the terminal.
@@ -182,4 +230,258 @@ pub fn describe(error: &Report<SignInFailure>) -> String {
 #[must_use]
 pub fn expires_at(account: &Account) -> Timestamp {
     Timestamp::from_second(account.expires_at).unwrap_or(Timestamp::MIN)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test code")]
+
+    use super::*;
+    use crate::credential_store::Account;
+    use crate::openai::{Endpoints, OpenAiOAuth};
+    use crate::secret::Secret;
+
+    /// The refresh token every fixture account carries; the one value no
+    /// sign-out sentence may ever print.
+    const FIXTURE_REFRESH_TOKEN: &str = "FIXTURE_REFRESH_TOKEN_VALUE";
+
+    /// A store holding one saved account, with `revoke_url` the only
+    /// endpoint the provider is pointed at — the sign-out touches no
+    /// other.
+    struct Rig {
+        store: CredentialStore,
+        oauth: OpenAiOAuth,
+        /// Kept alive so the credential file outlives the test.
+        _dir: tempfile::TempDir,
+    }
+
+    fn rig(revoke_url: String) -> Rig {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store =
+            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let account = Account {
+            label: "me".to_owned(),
+            client_id: "oaiapp_1".to_owned(),
+            subject: "user_1".to_owned(),
+            email: Some("me@example.com".to_owned()),
+            id_token: Secret::new("idt".to_owned()),
+            access_token: Secret::new("FIXTURE_ACCESS_TOKEN_VALUE".to_owned()),
+            refresh_token: Secret::new(FIXTURE_REFRESH_TOKEN.to_owned()),
+            expires_at: 0,
+            saved_at: 1,
+            scopes: vec![],
+        };
+        store.save("openai", &account).expect("save");
+        let oauth = OpenAiOAuth::with_endpoints(Endpoints {
+            revoke: revoke_url,
+            ..Endpoints::default()
+        });
+        Rig {
+            store,
+            oauth,
+            _dir: dir,
+        }
+    }
+
+    /// Runs the sign-out on the rig's account, blocking on a current-thread
+    /// runtime so the mock and the request share one thread.
+    fn sign_out(rig: &Rig) -> SignOutOutcome {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(run_sign_out(&rig.store, &rig.oauth, "me"))
+            .expect("the store is writable")
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn sign_out_reports_revoked_when_the_endpoint_accepts() {
+        // Given a revoke endpoint that answers 200.
+        let mut server = mockito::Server::new();
+        let _mock = server.mock("POST", "/revoke").with_status(200).create();
+        let rig = rig(format!("{}/revoke", server.url()));
+
+        // When signing out.
+        let outcome = sign_out(&rig);
+
+        // Then the outcome says the token was revoked.
+        assert_eq!(outcome, SignOutOutcome::Revoked);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn sign_out_reports_refused_with_the_code_and_status_on_a_json_refusal() {
+        // Given a revoke endpoint that answers 400 with OpenAI's error code.
+        let mut server = mockito::Server::new();
+        let _mock = server
+            .mock("POST", "/revoke")
+            .with_status(400)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"error":"invalid_client"}"#)
+            .create();
+        let rig = rig(format!("{}/revoke", server.url()));
+
+        // When signing out.
+        let outcome = sign_out(&rig);
+
+        // Then the outcome carries the code and the status verbatim.
+        assert_eq!(
+            outcome,
+            SignOutOutcome::Refused {
+                error: "invalid_client".to_owned(),
+                status: 400,
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn sign_out_reports_refused_when_the_refusal_body_is_not_json() {
+        // Given a revoke endpoint that answers 403 with an HTML body: it
+        // was reached and declined, which is not a network fault.
+        let mut server = mockito::Server::new();
+        let _mock = server
+            .mock("POST", "/revoke")
+            .with_status(403)
+            .with_header("content-type", "text/html")
+            .with_body("<html>Forbidden</html>")
+            .create();
+        let rig = rig(format!("{}/revoke", server.url()));
+
+        // When signing out.
+        let outcome = sign_out(&rig);
+
+        // Then the outcome is a refusal with no code, not an unreachable provider.
+        assert_eq!(
+            outcome,
+            SignOutOutcome::Refused {
+                error: "unknown".to_owned(),
+                status: 403,
+            }
+        );
+    }
+
+    /// A revoke URL on a loopback port nothing listens on: a listener is
+    /// bound for its address and closed before the request is made.
+    fn closed_port_url() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
+        let port = listener.local_addr().expect("a bound address").port();
+        drop(listener);
+        format!("http://127.0.0.1:{port}/revoke")
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn sign_out_reports_unreachable_when_no_answer_arrives() {
+        // Given a revoke endpoint on a port nothing listens on.
+        let rig = rig(closed_port_url());
+
+        // When signing out.
+        let outcome = sign_out(&rig);
+
+        // Then the outcome says the provider could not be reached.
+        assert_eq!(outcome, SignOutOutcome::Unreachable);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn sign_out_removes_the_account_on_a_refused_revoke() {
+        // Given a revoke endpoint that refuses.
+        let mut server = mockito::Server::new();
+        let _mock = server
+            .mock("POST", "/revoke")
+            .with_status(400)
+            .with_body(r#"{"error":"invalid_client"}"#)
+            .create();
+        let rig = rig(format!("{}/revoke", server.url()));
+
+        // When signing out.
+        sign_out(&rig);
+
+        // Then the account is gone from the store.
+        assert!(rig.store.get("openai", "me").expect("read").is_none());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn sign_out_removes_the_account_when_unreachable() {
+        // Given a revoke endpoint nothing answers.
+        let rig = rig(closed_port_url());
+
+        // When signing out.
+        sign_out(&rig);
+
+        // Then the account is gone from the store.
+        assert!(rig.store.get("openai", "me").expect("read").is_none());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn no_sign_out_sentence_carries_a_token() {
+        // Given every outcome, described.
+        let outcomes = [
+            SignOutOutcome::Revoked,
+            SignOutOutcome::Refused {
+                error: "invalid_client".to_owned(),
+                status: 400,
+            },
+            SignOutOutcome::Unreachable,
+        ];
+
+        // When putting each into its sentence.
+        // Then none names the refresh token or the access token.
+        for outcome in outcomes {
+            let sentence = describe_sign_out(&outcome, "openai", "me");
+            assert!(
+                !sentence.contains(FIXTURE_REFRESH_TOKEN)
+                    && !sentence.contains("FIXTURE_ACCESS_TOKEN_VALUE"),
+                "a token reached the sentence: {sentence}"
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_revoked_sign_out_says_signed_out() {
+        // Given a revoked outcome.
+        // When describing it.
+        let sentence = describe_sign_out(&SignOutOutcome::Revoked, "openai", "work");
+
+        // Then the sentence says so, naming the provider and the label.
+        assert_eq!(sentence, "Signed out of openai account `work`.");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_refused_sign_out_says_openai_refused_with_its_code() {
+        // Given a refused outcome.
+        let outcome = SignOutOutcome::Refused {
+            error: "invalid_client".to_owned(),
+            status: 400,
+        };
+
+        // When describing it.
+        let sentence = describe_sign_out(&outcome, "openai", "work");
+
+        // Then the sentence names the refusal, the code, and the status.
+        assert_eq!(
+            sentence,
+            "Removed openai account `work` (OpenAI refused to revoke it: invalid_client, HTTP 400). The token may still be valid at OpenAI."
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_unreachable_sign_out_says_the_provider_could_not_be_reached() {
+        // Given an unreachable outcome.
+        // When describing it.
+        let sentence = describe_sign_out(&SignOutOutcome::Unreachable, "openai", "work");
+
+        // Then the sentence says so.
+        assert_eq!(
+            sentence,
+            "Removed openai account `work` (the provider could not be reached to revoke it)."
+        );
+    }
 }

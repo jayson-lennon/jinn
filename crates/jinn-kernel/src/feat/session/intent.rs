@@ -10,10 +10,7 @@ use crate::session_lifecycle::validator;
 
 /// Refreshes the model list from the active provider.
 pub fn handle_refresh_models(state: &mut AppState) -> IntentResult {
-    if validator::validate_refresh_models(state).is_err() {
-        return IntentResult::empty();
-    }
-
+    validator::validate_refresh_models(state);
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));
@@ -178,15 +175,17 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn refresh_models_noop_with_no_provider() {
-        // Given a state with no provider.
+    fn refresh_models_publishes_with_no_model_selected() {
+        // Given a state with no model selected: a fresh provider block
+        // before any model is picked.
         let mut state = AppState::default_with_scope_focus();
 
         // When handling RefreshModels.
         let result = handle_refresh_models(&mut state);
 
-        // Then no commands.
-        assert_eq!(result.message_names, [] as [&str; 0]);
+        // Then the command is published: discovery is how that state gets
+        // its model list.
+        assert_eq!(result.message_names, ["RefreshModels"]);
     }
 
     #[rstest::rstest]

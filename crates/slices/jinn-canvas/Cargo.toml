@@ -50,6 +50,9 @@ toml = { workspace = true }
 [dev-dependencies]
 rstest = { workspace = true }
 jinn-testutil = { workspace = true }
+# The gitattributes guard test parses the vendor manifest itself, the same
+# document the build script's pin gate reads.
+toml = { workspace = true }
 # Test-side gzip decoding for the committed-gzip vendor assets; never a
 # production dependency (the server forwards compressed bytes verbatim).
 flate2 = "1"

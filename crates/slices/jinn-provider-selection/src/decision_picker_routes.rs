@@ -293,16 +293,14 @@ fn open_decision_picker(ctx: &mut ActionCtx<'_>, cell: &DecisionPickerCell) -> I
 /// transient note explaining the pause — the provider picker's refresh,
 /// on the picker that lists decision models.
 ///
-/// Gated on a provider being configured, exactly as the provider picker's
-/// is. The actor re-seeds this picker's rows when the new cache lands, so
-/// the open picker fills without being reopened.
+/// Ungated, exactly as the provider picker's is: the refresh runs over
+/// every configured block. The actor re-seeds this picker's rows when the
+/// new cache lands, so the open picker fills without being reopened.
 fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &DecisionPickerCell) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
-    if jinn_kernel::session_lifecycle::validator::validate_refresh_models(state).is_err() {
-        return IntentResult::empty();
-    }
+    jinn_kernel::session_lifecycle::validator::validate_refresh_models(state);
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));

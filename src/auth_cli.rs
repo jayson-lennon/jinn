@@ -110,7 +110,8 @@ fn login(
 }
 
 /// `jinn auth logout <provider>`: revokes the account at the provider and
-/// removes it from the store.
+/// removes it from the store, saying which of the three ways the
+/// revocation went — revoked, refused by the provider, or never reached.
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -149,7 +150,7 @@ fn logout(runtime: &tokio::runtime::Runtime, provider: &str, label: Option<Strin
             }
         }
     };
-    let revoked = runtime
+    let outcome = runtime
         .block_on(jinn_auth::sign_in::run_sign_out(&store, &oauth, &label))
         .unwrap_or_else(|report| {
             eprintln!(
@@ -158,13 +159,10 @@ fn logout(runtime: &tokio::runtime::Runtime, provider: &str, label: Option<Strin
             );
             std::process::exit(1);
         });
-    if revoked {
-        println!("Signed out of {provider} account `{label}`.");
-    } else {
-        println!(
-            "Removed {provider} account `{label}` (the provider could not be reached to revoke it)."
-        );
-    }
+    println!(
+        "{}",
+        jinn_auth::sign_in::describe_sign_out(&outcome, provider, &label)
+    );
 }
 
 /// `jinn auth list`: one line per saved account.

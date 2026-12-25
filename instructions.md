@@ -2,6 +2,13 @@
 
 Branch `openai-oauth`, commit `8b4a107c7`. Build with `just build`. Binary: `target\debug\jinn.exe` (Windows) or `target/debug/jinn` (Linux/macOS).
 
+**Windows, once, before the first build:** this branch adds a `.gitattributes` that stops git rewriting line endings in files the build hashes. It does not fix a working tree that was already checked out with the rewrite applied. After pulling, run:
+
+- PowerShell: `git rm --cached -r . | Out-Null; git reset --hard`
+- bash: `git rm --cached -r . >/dev/null && git reset --hard`
+
+(Or clone fresh.) Without this the first build fails in `jinn-canvas` with a sha256 mismatch on a `LICENSE` file.
+
 Every step has a **PowerShell** and a **bash** version. Use yours.
 
 ## Do these two things first
@@ -12,6 +19,8 @@ Every step has a **PowerShell** and a **bash** version. Use yours.
 - bash: `cp ~/.config/jinn/providers.toml ~/.config/jinn/providers.toml.bak`
 
 **2. Set up an isolated jinn.** Copy the block for your shell **once per terminal window**. After that, type `jinn <anything>` as normal. Nothing touches your real jinn files.
+
+`JINN_PATHS_ROOT` is what isolates the run: without it jinn falls back to your real config and data directories, and a `jinn auth login` would land in your real `auth.json`. Set it in every terminal before the first `jinn` command, and run `§4` with **no** `api_key_env` variable exported (see §4).
 
 **PowerShell:**
 ```powershell
@@ -61,7 +70,7 @@ Check:
 - `auth.json` has `client_id` starting `oaiapp_`, plus `access_token` and `refresh_token`.
 - bash only: `ls -l "$R/root/data/jinn/auth.json"` shows `-rw-------`. (No Windows equivalent.)
 
-Log: one `INFO` line `sign-in exchanged: access token received` with `issued_client_id=true rotated=true expires_in_s=3600`.
+Log (needs `jinn -v …`; see **Logs** below): one `INFO` line `sign-in exchanged: access token received` with `issued_client_id=true rotated=true expires_in_s=3600`.
 
 Variants: `--no-browser` prints the URL instead of opening it. `--label work` saves under a name (used in §5). Closing the tab without Allow → after 10 min: "The browser did not come back in time."
 
@@ -93,7 +102,9 @@ If you get `… is not signed in to OpenAI`, the `account` value doesn't match `
 
 ## 4. No sign-in yet
 
-Fresh scratch root, block present, no sign-in: launch `jinn`. A notice names `jinn auth login openai`; `chatgpt` models are greyed out. Pick one and send → an `Error` entry naming the command. Then run `jinn auth login openai` in another terminal and resend — works without restart.
+Run this with **no** `api_key_env` variable exported (`unset OPENAI_API_KEY` / `Remove-Item Env:OPENAI_API_KEY`). The "no API keys" notice is keyed on resolved API keys, so any exported one suppresses it.
+
+Fresh scratch root, block present, no sign-in: launch `jinn -v`. A notice names `jinn auth login openai`, and `chatgpt` models are marked `✗` in the picker — **those rows cannot be selected** (Enter on one does nothing), which is the picker's half of the contract. To see the send-time half, put the model in the session by hand: in `$R\root\state\jinn\state.toml` (bash: `$R/root/state/jinn/state.toml`) write `last_model = {single = "chatgpt/gpt-5"}`, relaunch, and send. You get an `Error` entry naming the command, and the log carries `INFO dispatch refused: not signed in`. Then run `jinn auth login openai` in another terminal and resend — works without restart.
 
 ## 5. Refresh
 
@@ -101,22 +112,24 @@ Fresh scratch root, block present, no sign-in: launch `jinn`. A notice names `ji
 - PowerShell: `[DateTimeOffset]::UtcNow.AddMinutes(3).ToUnixTimeSeconds()`
 - bash: `date -d '+3 min' +%s` (macOS: `date -v+3M +%s`)
 
-Send a message. Log shows `DEBUG access token near expiry: refreshing` then `INFO access token refreshed rotated=true expires_in_s=3600`. `auth.json` now has a new `expires_at` ~60 min out and a different `refresh_token`.
+Send a message. Launch with `-vv` for this step. Log shows `DEBUG access token near expiry: refreshing` then `INFO access token refreshed rotated=true expires_in_s=3600`. `auth.json` now has a new `expires_at` ~60 min out and a different `refresh_token`.
 
-**5b. Two jinn windows.** Do 5a, then send from both within a minute. Both succeed. Log shows one `access token refreshed` and one `refresh skipped: another jinn refreshed this account while we waited`.
+**5b. Two jinn windows.** The web UI binds a fixed port (`8388` by default), so a second instance on the same config fails at launch. Give the second its own: copy `$R\root` to `$R\root2` (bash: `$R/root` → `$R/root2`), and in `$R\root2\config\jinn\jinn.toml` set `[webui] bind = "127.0.0.1:8389"`. Point a second terminal's `JINN_PATHS_ROOT` at `$R\root2` (and its own `--db-path`). Do 5a, then send from both within a minute. Both succeed. Log shows one `access token refreshed` and one `refresh skipped: another jinn refreshed this account while we waited`.
 
 **5c. Dead credential.** In `auth.json` set `refresh_token` to `"garbage"`. Send. Expect an `Error` entry naming `jinn auth login openai`, and in the log:
 ```
-WARN token endpoint refused the refresh   status=400 code=refresh_token_invalidated terminal=true
+WARN token endpoint refused the refresh   status=400 code=invalid_grant terminal=true
 WARN sign-in cleared: the refresh token is dead, the user must sign in again
 ```
 The account is gone from `auth.json`; `jinn auth list` is empty.
+
+The refresh only runs when the **access** token is near expiry. A garbage `refresh_token` with a fresh `expires_at` is not detected: do 5a first so the next send refreshes.
 
 **5d. Stale lock.** No jinn running. Create `$R\root\data\jinn\auth.json.lock` (bash: `$R/root/data/jinn/auth.json.lock`) and set its mtime 3 min back:
 - PowerShell: `(Get-Item "$R\root\data\jinn\auth.json.lock").LastWriteTime = (Get-Date).AddMinutes(-3)`
 - bash: `touch -d '-3 min' "$R/root/data/jinn/auth.json.lock"`
 
-Do 5a and send. Log shows `WARN clearing a credential lock left by a jinn that died holding it lock_age_s=180`, then a normal refresh.
+Do 5a and send. Log shows `WARN clearing a credential lock left by a jinn that died holding it lock_age_s=180`, then a normal refresh (launch with `-vv` for the refresh line).
 
 ## 6. Two accounts
 
@@ -139,10 +152,26 @@ Two providers in the picker. Signing in as account B under label `personal` is r
 
 ## 7. Logout, API key, retired backend
 
-- `jinn auth logout openai` (add `--label work` with two accounts) → `Signed out of openai account …`. Offline: "Removed openai account … (the provider could not be reached to revoke it)."
+- `jinn auth logout openai` (add `--label work` with two accounts) has three outcomes, all removing the account from `auth.json`:
+  ```
+  Signed out of openai account `<label>`.                                            ← revoke accepted
+  Removed openai account `<label>` (OpenAI refused to revoke it: <code>, HTTP <status>). The token may still be valid at OpenAI.   ← OpenAI refused
+  Removed openai account `<label>` (the provider could not be reached to revoke it). ← no answer (pull the network, then run it)
+  ```
 - API key still works: `[providers.openai]` / `backend = "openai-api"` / `api_key_env = "OPENAI_API_KEY"`.
 - `backend = "openai-responses"` → "Some providers were not loaded" notice.
 - Freehand template + any OpenAI Responses model → `Error` entry refusing it.
+
+---
+
+## Logs
+
+Every "log shows X" above needs a verbosity flag; the default writes only `WARN` and above.
+
+- `-v` — `INFO` lines (`access token refreshed`, `dispatch refused: not signed in`, `sign-in exchanged`).
+- `-vv` — `DEBUG` lines (`access token near expiry: refreshing`).
+
+`RUST_LOG` is honoured but, in TUI mode, goes to the log **file** only — jinn prints a notice saying so. You do not need it: `-v`/`-vv` control the file too.
 
 ---
 

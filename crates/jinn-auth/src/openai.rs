@@ -15,6 +15,7 @@ use crate::jwt::Jwks;
 use crate::pkce::Pkce;
 use crate::provider::{
     ExchangeError, OAuthProvider, TokenError, check_same_account, parse_token_reply, post_form,
+    post_form_answered,
 };
 use crate::secret::Secret;
 
@@ -327,7 +328,11 @@ impl OAuthProvider for OpenAiOAuth {
         client: &reqwest::Client,
         account: &Account,
     ) -> Result<(), Report<TokenError>> {
-        post_form(
+        // Read by status, not through `post_form`: a revocation the
+        // endpoint declines with an empty or HTML body was still
+        // answered, and the sign-out must report it as a refusal rather
+        // than as an endpoint that could not be reached.
+        let answer = post_form_answered(
             client,
             &self.endpoints.revoke,
             &[
@@ -336,8 +341,14 @@ impl OAuthProvider for OpenAiOAuth {
                 ("client_id", account.client_id.as_str()),
             ],
         )
-        .await
-        .map(|_| ())
+        .await?;
+        if answer.is_success() {
+            return Ok(());
+        }
+        Err(Report::new(TokenError::Refused {
+            error: answer.error_or_unknown().to_owned(),
+            status: answer.status,
+        }))
     }
 }
 

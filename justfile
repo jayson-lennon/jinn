@@ -135,6 +135,12 @@ build-tests-windows:
     echo "==> Windows test exes cross-built (exact suite list: win-test-suites.txt)"
     wc -l < win-test-suites.txt | sed 's/^/    /' | sed 's/$/ suite(s)/'
 
+# Build the debug binary. `cargo build` resolves the `default-run` jinn
+# bin; the recipe exists so the command is a name, not a flag to remember.
+[doc("Build the debug jinn binary to target/debug/jinn.")]
+build:
+    cargo build --bin jinn
+
 # Fast compile check of the whole workspace (no codegen).
 check:
     cargo check --workspace
