@@ -1,5 +1,6 @@
-//! Tests for the continuation gate: fire shape, clear invariants, re-fire
-//! guard, and precedence over the handoff gate.
+//! Tests for the continuation gate: fire shape, where the triggering
+//! request lands, clear invariants, re-fire guard, and precedence over the
+//! handoff gate.
 
 #![allow(
     clippy::expect_used,
@@ -19,7 +20,6 @@ use jinn_kernel::common::app_state::AppState;
 use jinn_kernel::protocol::ChatEntryKind;
 use jinn_preferences_config::schemas::ContinuationConfig;
 use jinn_preferences_config::schemas::HandoffCompactionConfig;
-use jinn_turn_dispatch_msg::QueueItem;
 
 /// Builds a recording-bus actor with `strategy = "continuation"` and the
 /// given work-token trigger; the handoff section is given a trigger only
@@ -111,28 +111,98 @@ fn seed_history(actor: &SessionPersistenceActor, session_id: &jinn_core_types::S
 
 #[rstest::rstest]
 #[tokio::test]
-async fn fire_pushes_marker_sets_flag_and_holds_the_replaced_request() {
+async fn fire_pushes_marker_sets_flag_and_lands_the_replaced_request_after_it() {
     // Given a continuation-enabled actor past its trigger.
     let (actor, _audit) = continuation_actor(600, None).await;
     let session_id = actor.state.read().session.active_session_id().clone();
     seed_history(&actor, &session_id);
     set_context_size(&actor, &session_id, 700);
-    let held = QueueItem::UserMessage(Box::new(ChatEntry::user("the pending ask")));
+    let ask = ChatEntry::user("the pending ask");
 
-    // When the gate runs at an idle-direct boundary holding that request.
+    // When the gate runs at an idle-direct boundary with that request to land.
     let marker = actor
-        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, Some(held))
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, Some(ask.clone()))
         .await;
 
-    // Then a marker came back, the flag is set, the held entry waits at
-    // the queue front, and the loop-owed flag is not — this is not mid-loop.
+    // Then a marker came back, the flag is set, the request is in history
+    // directly after the marker, the queue is empty, and the loop-owed flag
+    // is not — this is not mid-loop.
     let marker = marker.expect("gate should fire");
     assert!(matches!(marker.kind, ChatEntryKind::Continuation { .. }));
     let state = actor.state.read();
     let session = state.session(&session_id);
     assert!(session.is_continuation_pending());
     assert!(!session.continuation_loop_owed());
-    assert_eq!(session.queue_len(), 1);
+    let history = session.history();
+    assert_eq!(history.last().map(|e| e.id.clone()), Some(ask.id.clone()));
+    assert_eq!(
+        history.iter().rev().nth(1).map(|e| e.id.clone()),
+        Some(marker.id.clone()),
+        "the marker sits directly before the landed request"
+    );
+    assert_eq!(session.queue_len(), 0, "nothing waits at the queue front");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_fire_leaves_the_progress_guard_armed_under_the_landed_request() {
+    // Given a fire at an idle-direct boundary that landed a user request.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let _ = actor
+        .continuation_marker_if_gated(
+            &session_id,
+            HandoffBoundary::IdleDirect,
+            Some(ChatEntry::user("the pending ask")),
+        )
+        .await
+        .expect("gate should fire");
+
+    // When the prompt's turn has settled (the pending flag cleared) and an
+    // honest recalc still reads past the trigger.
+    actor.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&session_id);
+        session.end_continuation();
+        session.set_context_sizes(900, 0);
+    });
+
+    // Then the gate refuses — the landed request is the work the clear was
+    // made for, not new work since it, so it must not re-arm the fire line.
+    let refired = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, None)
+        .await
+        .is_some();
+    assert!(!refired, "the landed request must not re-arm the gate");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_landed_request_is_in_context_with_the_marker() {
+    // Given a fire at an idle-direct boundary that landed a user request.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    let ask = ChatEntry::user("the pending ask");
+
+    // When the gate runs.
+    let _ = actor
+        .continuation_marker_if_gated(&session_id, HandoffBoundary::IdleDirect, Some(ask.clone()))
+        .await
+        .expect("gate should fire");
+
+    // Then the landed request is in context — the clear ran before it
+    // landed, so it is not among the entries the clear excluded.
+    let state = actor.state.read();
+    let landed = state
+        .session(&session_id)
+        .history()
+        .iter()
+        .find(|e| e.id == ask.id)
+        .expect("the request landed");
+    assert!(landed.is_in_context());
 }
 
 #[rstest::rstest]
@@ -638,6 +708,260 @@ async fn idle_direct_fire_through_enqueue_leaves_exactly_one_marker_in_history()
         ids.len(),
         session.history().len(),
         "every entry id appears once"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_fire_lands_the_message_directly_after_the_marker() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a user message is enqueued on the idle session and the gate
+    // fires in its place.
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+
+    // Then the transcript ends marker, message: the message is the history
+    // entry directly after the Context cleared marker, with nothing between.
+    let history = actor.state.read().session(&session_id).history().to_vec();
+    let continuation = history
+        .iter()
+        .rposition(|e| matches!(e.kind, ChatEntryKind::Continuation { .. }))
+        .expect("continuation marker");
+    let message = history
+        .iter()
+        .rposition(
+            |e| matches!(&e.kind, ChatEntryKind::User { display, .. } if display == "the ask"),
+        )
+        .expect("the landed message");
+    assert_eq!(message, continuation + 1);
+    assert_eq!(message, history.len() - 1, "nothing follows the message");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_fire_parks_nothing_in_the_turn_queue() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a user message is enqueued on the idle session and the gate
+    // fires in its place.
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+
+    // Then the turn queue is empty — the message landed in history, so no
+    // second dispatch of it can follow the continuation's turn.
+    assert_eq!(
+        actor.state.read().session(&session_id).queue_len(),
+        0,
+        "the triggering message must not wait in the turn queue"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_fire_publishes_exactly_one_dispatch() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a user message is enqueued on the idle session and the gate
+    // fires in its place.
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+
+    // Then one turn was handed off — the continuation's, with the message
+    // riding in its request rather than as a dispatch of its own.
+    assert_eq!(
+        audit
+            .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+            .len(),
+        1
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_fire_announces_the_landed_message_once() {
+    // Given a continuation-enabled actor past its trigger.
+    let (actor, audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+
+    // When a user message is enqueued on the idle session and the gate
+    // fires in its place.
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+
+    // Then exactly one ChatEntrySubmitted carried the marker — the landed
+    // message is announced with the history append, never as a dispatch of
+    // its own.
+    let submitted: Vec<_> = audit
+        .of_type::<jinn_chat_input_msg::ChatEntrySubmitted>()
+        .into_iter()
+        .filter(|event| matches!(event.entry.kind, ChatEntryKind::Continuation { .. }))
+        .collect();
+    assert_eq!(submitted.len(), 1);
+    let user_submits = audit
+        .of_type::<jinn_chat_input_msg::ChatEntrySubmitted>()
+        .into_iter()
+        .filter(|event| matches!(event.entry.kind, ChatEntryKind::User { .. }))
+        .count();
+    assert_eq!(
+        user_submits, 0,
+        "the landed message is not a submitted dispatch"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_fire_settles_with_no_second_dispatch_of_the_message() {
+    // Given a continuation fire caused by a user message on an idle session.
+    let (actor, audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+    let live = actor
+        .services
+        .turn_ledger
+        .live(&session_id)
+        .expect("the continuation's turn is live");
+
+    // When the continuation prompt's stream finishes and the turn settles.
+    actor
+        .on_stream_completed(&jinn_inference_msg::StreamCompleted {
+            model_used: None,
+            session_id: session_id.clone(),
+            reason: jinn_inference_msg::StreamCompletedReason::Finished,
+            assistant_content: Some("Picking up where we left off.".to_owned()),
+            tool_calls: None,
+            cost: None,
+            provider_completion_tokens: None,
+            provider_prompt_tokens: None,
+            cached_tokens: None,
+            thinking_content: None,
+            dispatched_at: jiff::Timestamp::now(),
+            turn: live.turn,
+            stream: live.stream.unwrap_or_default(),
+            retryable: false,
+        })
+        .await;
+
+    // Then the session is Idle, the pending flag is clear, and the turn
+    // queue is empty — the idle drain that follows finds nothing to
+    // dispatch, so the message rides only in the continuation's request.
+    let state = actor.state.read();
+    let session = state.session(&session_id);
+    assert_eq!(session.phase(), jinn_slices::PhaseView::Idle);
+    assert!(!session.is_continuation_pending());
+    assert_eq!(session.queue_len(), 0);
+    drop(state);
+    assert_eq!(
+        audit
+            .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+            .len(),
+        1,
+        "exactly the continuation's dispatch was handed off"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_settled_continuation_turn_does_not_re_fire_at_the_next_boundary() {
+    // Given a continuation fire whose prompt turn has settled, then an honest
+    // recalc that still reads past the trigger.
+    let (actor, _audit) = continuation_actor(600, None).await;
+    let session_id = actor.state.read().session.active_session_id().clone();
+    seed_history(&actor, &session_id);
+    set_context_size(&actor, &session_id, 700);
+    actor
+        .handle_enqueue_user_message(&jinn_chat_input_msg::EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user("the ask"),
+            human_typed: true,
+        })
+        .await;
+    let live = actor
+        .services
+        .turn_ledger
+        .live(&session_id)
+        .expect("the continuation's turn is live");
+    actor
+        .on_stream_completed(&jinn_inference_msg::StreamCompleted {
+            model_used: None,
+            session_id: session_id.clone(),
+            reason: jinn_inference_msg::StreamCompletedReason::Finished,
+            assistant_content: Some("Ready.".to_owned()),
+            tool_calls: None,
+            cost: None,
+            provider_completion_tokens: None,
+            provider_prompt_tokens: None,
+            cached_tokens: None,
+            thinking_content: None,
+            dispatched_at: jiff::Timestamp::now(),
+            turn: live.turn,
+            stream: live.stream.unwrap_or_default(),
+            retryable: false,
+        })
+        .await;
+    set_context_size(&actor, &session_id, 900);
+
+    // When a resume is requested — a boundary with no new user work.
+    actor
+        .handle_enqueue_resume_turn(&jinn_chat_input_msg::EnqueueResumeTurn {
+            session_id: session_id.clone(),
+        })
+        .await;
+
+    // Then no second continuation fired: the marker count is unchanged.
+    let markers = actor
+        .state
+        .read()
+        .session(&session_id)
+        .history()
+        .iter()
+        .filter(|e| matches!(e.kind, ChatEntryKind::Continuation { .. }))
+        .count();
+    assert_eq!(
+        markers, 1,
+        "a resume with no new user work must not re-fire"
     );
 }
 

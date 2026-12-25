@@ -125,6 +125,24 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn the_notice_names_the_blocks_file_and_the_consequence() {
+        // Given one skipped block.
+        // When building the notice.
+        let text = skipped_providers_msg(&[skipped("acme", "acme")])
+            .expect("a notice")
+            .text();
+
+        // Then it says where the block lives and what the skip costs, so the
+        // user knows what to look at without being told how to edit it.
+        let config_path = jinn_provider_config::config_path().to_string();
+        assert!(
+            text.contains(&config_path) && text.contains("cannot be used"),
+            "{text}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn the_notice_recommends_no_fix() {
         // Given one skipped block.
         // When building the notice.
