@@ -207,35 +207,32 @@ impl SessionPersistenceActor {
                 // Context-continuation gate, then handoff gate: every
                 // model-request boundary passes through here, and the
                 // continuation is evaluated first — with both enabled the
-                // clear wins. Either fire swaps this entry for its marker;
-                // the user entry waits at the queue front and re-dispatches
-                // through the ordinary idle drain after the fired strategy
-                // settles. The marker dispatches as an ordinary fresh turn
-                // below.
+                // clear wins. A continuation fire lands this entry directly
+                // after its marker and dispatches the marker in place of
+                // the message, as an ordinary fresh turn below. A handoff
+                // fire swaps this entry for its nudge and parks the entry
+                // at the queue front, to re-dispatch through the ordinary
+                // idle drain after the fold.
                 let continuation_entry = self
                     .continuation_marker_if_gated(
                         &payload.session_id,
                         HandoffBoundary::IdleDirect,
-                        Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                            entry.clone(),
-                        ))),
+                        Some(entry.clone()),
                     )
                     .await;
-                let handoff_entry = if continuation_entry.is_some() {
-                    None
-                } else {
-                    self.handoff_nudge_if_gated(
-                        &payload.session_id,
-                        HandoffBoundary::IdleDirect,
-                        Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                            entry.clone(),
-                        ))),
-                    )
+                let (entry, entry_already_landed) = match continuation_entry {
+                    Some(marker) => (marker, true),
+                    None => {
+                        let handoff_entry = self.handoff_nudge_if_gated(
+                            &payload.session_id,
+                            HandoffBoundary::IdleDirect,
+                            Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+                                entry.clone(),
+                            ))),
+                        );
+                        (handoff_entry.unwrap_or(entry), false)
+                    }
                 };
-                // A fired continuation pushed its own marker before it
-                // returned; the caller must not push that entry again.
-                let marker_already_pushed = continuation_entry.is_some();
-                let entry = continuation_entry.or(handoff_entry).unwrap_or(entry);
                 // Admission before the entry lands: a user message mints a
                 // fresh turn (`FreshTurn`), so the only refusal is a cancel
                 // drain in progress — in which case history stays untouched
@@ -256,7 +253,7 @@ impl SessionPersistenceActor {
                     return;
                 };
 
-                self.land_user_entry(&payload.session_id, &entry, marker_already_pushed);
+                self.land_user_entry(&payload.session_id, &entry, entry_already_landed);
                 super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
 
                 self.publish(ChatEntrySubmitted {
@@ -295,7 +292,9 @@ impl SessionPersistenceActor {
     ///
     /// `already_pushed` is set for an entry a gate pushed before returning
     /// it (a fired continuation marker): pushing it again put one id in two
-    /// history slots, which the store's primary key refuses.
+    /// history slots, which the store's primary key refuses. On that path
+    /// the user message the gate replaced is already in history too,
+    /// directly after the marker, so this call only mints the title.
     fn land_user_entry(
         &self,
         session_id: &jinn_core_types::SessionId,

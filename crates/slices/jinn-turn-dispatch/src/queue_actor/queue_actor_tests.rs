@@ -838,6 +838,107 @@ async fn dispatch_resume_does_not_emit_chat_entry_submitted_or_persist() {
     assert!(audit.of_type::<PersistSession>().is_empty());
 }
 
+// ── A continuation turn's request ──────────────────────────────────
+
+/// Seeds a session the way a continuation fire leaves it: one prior entry
+/// the clear excluded, the Context cleared marker carrying the prompt, and
+/// the user message that caused the fire directly after it.
+fn seed_continuation_fire(session: &mut jinn_kernel::ChatSessionState) {
+    use jinn_core_types::ContextOverride;
+
+    session.push_entry(
+        ChatEntry::user("yesterday's question")
+            .with_context_override(ContextOverride::ForcedExclude),
+    );
+    session.push_entry(ChatEntry::continuation(
+        "Note to agent: Continue session abc. The context window was just cleared.",
+        1,
+    ));
+    session.push_entry(ChatEntry::user("the new task"));
+}
+
+/// The text of every user turn in a published request, in request order.
+fn user_texts(send: &SendToLlmProvider) -> Vec<&str> {
+    send.messages
+        .iter()
+        .filter_map(|message| match message {
+            jinn_core_types::LlmMessage::User { content, .. } => Some(content.as_str()),
+            jinn_core_types::LlmMessage::Assistant { .. }
+            | jinn_core_types::LlmMessage::Tool { .. } => None,
+        })
+        .collect()
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn a_continuation_request_ends_with_the_marker_then_the_users_message() {
+    // Given a continuation fire's history — a cleared entry, the marker, the
+    // message — and a live turn the enqueue path minted for the marker.
+    let (actor, state, audit) = create_actor().await;
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        seed_continuation_fire(session);
+    }
+    mint_live_generation(&actor.services, &sid);
+
+    // When the prepared continuation turn is dispatched.
+    actor.dispatch_prepared(&sid).await;
+
+    // Then the request's last user turn is the user's message, the marker's
+    // prompt is the user turn directly before it, and the cleared entry is
+    // nowhere in the request.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert_eq!(sends.len(), 1);
+    let texts = user_texts(sends.first().expect("one send"));
+    assert_eq!(
+        texts.last().copied(),
+        Some("the new task"),
+        "the user's message is the request's last user turn: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .rev()
+            .nth(1)
+            .is_some_and(|text| text.starts_with("Note to agent: Continue session")),
+        "the marker's prompt is the user turn before it: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .all(|text| !text.contains("yesterday's question")),
+        "the cleared entry must not ride in the request: {texts:?}"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_continuation_request_carries_the_users_message_once() {
+    // Given a continuation fire's history and a live turn.
+    let (actor, state, audit) = create_actor().await;
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        seed_continuation_fire(session);
+    }
+    mint_live_generation(&actor.services, &sid);
+
+    // When the prepared continuation turn is dispatched.
+    actor.dispatch_prepared(&sid).await;
+
+    // Then the user's message appears exactly once in the request.
+    let sends: Vec<SendToLlmProvider> = audit.of_type::<SendToLlmProvider>();
+    assert_eq!(sends.len(), 1);
+    let count = user_texts(sends.first().expect("one send"))
+        .iter()
+        .filter(|text| **text == "the new task")
+        .count();
+    assert_eq!(count, 1);
+}
+
 // ── DispatchTurn command ─────────────────────────────────────────────
 
 #[rstest::rstest]

@@ -112,11 +112,12 @@ pub struct SessionCoreEphemeral {
     pub handoff_continuation_owed: bool,
     /// A context continuation is in flight for this session: the gate
     /// fired, every non-pinned entry was excluded, and the continuation
-    /// prompt was dispatched in place of the pending request. Cleared when
-    /// the continuation prompt's turn reaches a terminal outcome or the
-    /// cancel sweep retires it. Process-local: never persisted, so a
-    /// restart mid-continuation resumes with the gate simply re-firing at
-    /// the next boundary.
+    /// prompt was dispatched in place of the pending request (which, for a
+    /// user message on an idle session, landed directly after the marker).
+    /// Cleared when the continuation prompt's turn reaches a terminal
+    /// outcome or the cancel sweep retires it. Process-local: never
+    /// persisted, so a restart mid-continuation resumes with the gate
+    /// simply re-firing at the next boundary.
     #[serde(skip)]
     pub continuation_pending: bool,
     /// The continuation replaced a mid-loop continuation: the prompt's
