@@ -2,6 +2,9 @@
 
 ## (development)
 
+- When `continuation` context curation strategy is triggered with a user message, the user message will land immediately after the continuation.
+  - The old behavior queued the message and waited until the agent finished before sending the user message.
+
 ## 2026-12-24 v1.51.0
 
 - Canvas now hosts static files from the same directory as `index.html`.
