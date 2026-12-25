@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-24 v1.52.0
+
 - When `continuation` context curation strategy is triggered with a user message, the user message will land immediately after the continuation.
   - The old behavior queued the message and waited until the agent finished before sending the user message.
 - `user_prompt_submit` hooks can now pin the message or land pinned entries before it.
