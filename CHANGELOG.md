@@ -2,6 +2,8 @@
 
 ## (development)
 
+- `user_prompt_submit` hooks can now pin the message or land pinned entries before it.
+
 ## 2026-12-24 v1.51.0
 
 - Canvas now hosts static files from the same directory as `index.html`.

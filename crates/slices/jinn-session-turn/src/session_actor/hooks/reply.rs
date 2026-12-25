@@ -63,6 +63,10 @@ pub struct HookReply {
     /// The text to send in place of the message.
     #[serde(rename = "replace_text")]
     pub replace_text: Option<String>,
+    /// Pin the message being sent. Absent leaves it unpinned.
+    pub pin: Option<bool>,
+    /// Entries to land in history before the message, hook-written.
+    pub land: Vec<HookLandRequest>,
 }
 
 impl HookReply {
@@ -72,18 +76,50 @@ impl HookReply {
         reason: None,
         load_skills: Vec::new(),
         replace_text: None,
+        pin: None,
+        land: Vec::new(),
     };
+}
+
+/// One entry a hook asked to land in history.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct HookLandRequest {
+    /// The entry's text, stored verbatim.
+    pub text: String,
+    /// Whether the entry is pinned. Absent means `false`.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Where the entry lands relative to the hooked message. Absent means
+    /// before it.
+    #[serde(default)]
+    pub position: HookLandPosition,
+}
+
+/// Where a hook-landed entry sits relative to the hooked message.
+///
+/// One variant today; the reply names it anyway, so an "after" is one more
+/// variant rather than a new key or a reshaped reply.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookLandPosition {
+    /// Before the hooked message.
+    #[default]
+    Before,
 }
 
 /// What a hook's run did to the message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HookOutcome {
-    /// Go on. The text and the skills to load, as this hook left them.
+    /// Go on. The message as this hook left it, and what it asked for.
     Proceed {
         /// The message's text after this hook's `replace_text`, if any.
         text: String,
         /// Skills this hook asked to load, in the order it named them.
         load_skills: Vec<String>,
+        /// Whether this hook asked to pin the message.
+        pin: bool,
+        /// Entries this hook asked to land, in the order it named them.
+        land: Vec<HookLandRequest>,
     },
     /// Stop the send, for the reason carried.
     Abort(String),
@@ -110,7 +146,9 @@ pub fn parse_reply(stdout: &str) -> HookReply {
 /// Applies a reply to the message as the previous hooks left it.
 ///
 /// `continue` defaults to true; `replace_text` replaces the text; a
-/// `false` `continue` aborts with `reason`, or a default sentence.
+/// `false` `continue` aborts with `reason`, or a default sentence. A `pin`
+/// of `true` pins the message; `land` is carried through as named, every
+/// entry with the position it asked for.
 #[must_use]
 pub fn apply_reply(reply: &HookReply, text: &str) -> HookOutcome {
     if reply.r#continue == Some(false) {
@@ -127,12 +165,19 @@ pub fn apply_reply(reply: &HookReply, text: &str) -> HookOutcome {
             .clone()
             .unwrap_or_else(|| text.to_owned()),
         load_skills: reply.load_skills.clone(),
+        pin: reply.pin == Some(true),
+        land: reply.land.clone(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "test code")]
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        reason = "test code"
+    )]
 
     use super::*;
 
@@ -150,7 +195,9 @@ mod tests {
             outcome,
             HookOutcome::Proceed {
                 text: "hello".to_owned(),
-                load_skills: Vec::new()
+                load_skills: Vec::new(),
+                pin: false,
+                land: Vec::new()
             }
         );
     }
@@ -208,7 +255,9 @@ mod tests {
             outcome,
             HookOutcome::Proceed {
                 text: "rewritten".to_owned(),
-                load_skills: Vec::new()
+                load_skills: Vec::new(),
+                pin: false,
+                land: Vec::new()
             }
         );
     }
@@ -227,9 +276,116 @@ mod tests {
             outcome,
             HookOutcome::Proceed {
                 text: "hello".to_owned(),
-                load_skills: vec!["b".to_owned(), "a".to_owned()]
+                load_skills: vec!["b".to_owned(), "a".to_owned()],
+                pin: false,
+                land: Vec::new()
             }
         );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_pin_reply_asks_to_pin_the_message() {
+        // Given a reply that pins the message.
+        let reply = parse_reply(r#"{"pin": true}"#);
+
+        // When applying it to a message.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then the outcome pins, with the text unchanged.
+        assert_eq!(
+            outcome,
+            HookOutcome::Proceed {
+                text: "hello".to_owned(),
+                load_skills: Vec::new(),
+                pin: true,
+                land: Vec::new()
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_land_reply_carries_its_entries_in_order() {
+        // Given a reply that lands two entries, one pinned and one not.
+        let reply = parse_reply(
+            r#"{"land": [{"text": "keep this", "pinned": true}, {"text": "and this"}]}"#,
+        );
+
+        // When applying it to a message.
+        let outcome = apply_reply(&reply, "hello");
+
+        // Then both entries are carried, in the reply's order, each with
+        // the pinned state it asked for.
+        let HookOutcome::Proceed { land, .. } = outcome else {
+            panic!("expected a proceed");
+        };
+        assert_eq!(
+            land,
+            vec![
+                HookLandRequest {
+                    text: "keep this".to_owned(),
+                    pinned: true,
+                    position: HookLandPosition::Before,
+                },
+                HookLandRequest {
+                    text: "and this".to_owned(),
+                    pinned: false,
+                    position: HookLandPosition::Before,
+                },
+            ]
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_land_entry_without_a_position_lands_before_the_message() {
+        // Given a reply whose entry names no position.
+        let reply = parse_reply(r#"{"land": [{"text": "note"}]}"#);
+
+        // When parsing it.
+        let HookReply { land, .. } = reply;
+
+        // Then the entry's position is `before`.
+        assert_eq!(land[0].position, HookLandPosition::Before);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_land_position_reads_its_lowercase_name() {
+        // Given a reply whose entry names the position in lowercase.
+        let reply = parse_reply(r#"{"land": [{"text": "note", "position": "before"}]}"#);
+
+        // When parsing it.
+        let HookReply { land, .. } = reply;
+
+        // Then it deserializes to the `before` variant.
+        assert_eq!(land[0].position, HookLandPosition::Before);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_unknown_land_position_is_no_reply() {
+        // Given a reply whose entry names a position jinn does not know.
+        let stdout = r#"{"land": [{"text": "note", "position": "sideways"}], "replace_text": "x"}"#;
+
+        // When parsing it.
+        let reply = parse_reply(stdout);
+
+        // Then the whole reply is unreadable, so it reads as no opinion —
+        // the same rule every malformed reply follows, and nothing of it
+        // applies.
+        assert_eq!(reply, HookReply::PROCEED);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_malformed_land_key_is_no_reply() {
+        // Given a reply whose `land` is not an array of entries.
+        let reply = parse_reply(r#"{"land": "not a list", "pin": true}"#);
+
+        // Then it reads as no opinion, pin included.
+        assert_eq!(reply, HookReply::PROCEED);
     }
 
     #[rstest::rstest]
@@ -246,7 +402,9 @@ mod tests {
             outcome,
             HookOutcome::Proceed {
                 text: "x".to_owned(),
-                load_skills: Vec::new()
+                load_skills: Vec::new(),
+                pin: false,
+                land: Vec::new()
             }
         );
     }
