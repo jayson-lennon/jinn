@@ -19,11 +19,14 @@
 //!
 //! **Letting a program run is `wait_secs`.** A call carrying it holds for
 //! that long before its screen is taken, so one call does the
-//! start-it-and-come-back-later job. The wait runs here, in the tool's own
-//! task, never inside the terminal actor: the actor serves every session's
-//! terminal from one mailbox, and a long wait there would hold them all.
-//! While it waits the tool polls the terminal's liveness, so a program that
-//! exits or a user who takes control ends the wait early.
+//! start-it-and-come-back-later job. The wait has no ceiling and no timer of
+//! its own, so a call's result never depends on how long it waited: a
+//! ten-minute wait returns what a five-second wait returns for the same
+//! terminal. The wait runs here, in the tool's own task, never inside the
+//! terminal actor: the actor serves every session's terminal from one
+//! mailbox, and a long wait there would hold them all. While it waits the
+//! tool polls the terminal's liveness, so a program that exits or a user who
+//! takes control ends the wait early.
 //!
 //! Every action targets the **calling chat session's** terminal — there is no
 //! model-facing terminal id and no cross-session addressing. An agent input
@@ -34,6 +37,9 @@
 //! terminal (a PTY) — the deliberate inverse of the bash tool's isolation.
 
 use std::time::Duration;
+
+#[cfg(test)]
+use std::cell::Cell;
 
 use futures::FutureExt;
 
@@ -508,7 +514,8 @@ impl Call<'_> {
     /// The program is started first, under the ordinary settle: there is
     /// nothing to poll before it exists, and a command that fails to start
     /// is reported at once instead of after the wait. A wait then lets it
-    /// run, and a second ask takes the screen it reached.
+    /// run, and a second ask takes the screen it reached. One heartbeat
+    /// covers the start, the wait, and the screen ask.
     async fn spawn(
         &self,
         chat_session_id: jinn_core_types::SessionId,
@@ -517,14 +524,14 @@ impl Call<'_> {
         size: (u16, u16),
         wait: Option<WaitSecs>,
     ) -> ToolResult {
-        let started = self
-            .under_heartbeat(self.coordinator.spawn_term(
-                chat_session_id.clone(),
-                command.clone(),
-                cwd,
-                size,
-            ))
-            .await;
+        let heartbeat = Heartbeat::start(self.bus.clone(), self.stream_ctx.clone());
+        let started = under_settle_bound(self.coordinator.spawn_term(
+            chat_session_id.clone(),
+            command.clone(),
+            cwd,
+            size,
+        ))
+        .await;
         let started = match started {
             AskOutcome::Replied(started) => started,
             AskOutcome::Unreachable => return self.failure(COORDINATOR_UNREACHABLE),
@@ -539,7 +546,7 @@ impl Call<'_> {
             }
             Ok(SpawnTermOutcome::Started { .. }) => {}
         }
-        self.wait_then_screen(chat_session_id, None, Vec::new(), false, wait)
+        self.wait_then_screen(heartbeat, chat_session_id, None, Vec::new(), false, wait)
             .await
     }
 
@@ -552,7 +559,8 @@ impl Call<'_> {
         enter: bool,
         wait: Option<WaitSecs>,
     ) -> ToolResult {
-        self.wait_then_screen(chat_session_id, text, keys, enter, wait)
+        let heartbeat = Heartbeat::start(self.bus.clone(), self.stream_ctx.clone());
+        self.wait_then_screen(heartbeat, chat_session_id, text, keys, enter, wait)
             .await
     }
 
@@ -561,24 +569,31 @@ impl Call<'_> {
     /// The wait ends early once the terminal is no longer the agent's to
     /// read — the program exited, or the user took control — and the screen
     /// ask that follows reports which: an exit summary, or the wait notice.
+    ///
+    /// `heartbeat` was started by the caller and lives until this returns,
+    /// so it covers the wait as well as the ask. Only the screen ask is
+    /// under the settle bound: a wait is the caller's chosen hold, not a
+    /// settle, and no timer runs across it.
     async fn wait_then_screen(
         &self,
+        heartbeat: Heartbeat,
         chat_session_id: jinn_core_types::SessionId,
         text: Option<String>,
         keys: Vec<String>,
         enter: bool,
         wait: Option<WaitSecs>,
     ) -> ToolResult {
-        let asked = self
-            .under_heartbeat(async {
-                if let Some(wait) = wait {
-                    self.wait_for_term(&chat_session_id, wait).await;
-                }
-                self.coordinator
-                    .send_input(chat_session_id.clone(), text, keys, enter)
-                    .await
-            })
-            .await;
+        if let Some(wait) = wait {
+            self.wait_for_term(&chat_session_id, wait).await;
+        }
+        let asked = under_settle_bound(self.coordinator.send_input(
+            chat_session_id.clone(),
+            text,
+            keys,
+            enter,
+        ))
+        .await;
+        drop(heartbeat);
         match asked {
             AskOutcome::Unreachable | AskOutcome::Replied(Err(_)) => {
                 self.failure(COORDINATOR_UNREACHABLE)
@@ -697,21 +712,6 @@ impl Call<'_> {
     fn failure(&self, msg: &str) -> ToolResult {
         failure_result(self.tool_call_id, self.tool_name, msg)
     }
-
-    /// Runs one coordinator ask under the call's heartbeat, with the settle
-    /// already accounted for inside the actor.
-    async fn under_heartbeat<F, T>(&self, ask: F) -> AskOutcome<T>
-    where
-        F: std::future::Future<Output = Result<T, TermAskError>>,
-    {
-        under_heartbeat(
-            self.bus.clone(),
-            self.stream_ctx.clone(),
-            SETTLING_ASK_TIMEOUT,
-            ask,
-        )
-        .await
-    }
 }
 
 /// How a coordinator ask under the heartbeat concluded.
@@ -728,7 +728,61 @@ enum AskOutcome<T> {
 /// the configured `[term] settle_max_wait_ms` inside the actor, and the
 /// transport below adds its own margin from the same setting, so this is the
 /// last-resort bound for a coordinator that has stopped replying altogether.
+///
+/// It bounds the ask alone, never a `wait_secs` hold: a wait is unbounded by
+/// design, and the heartbeat is what keeps a long one reading as live.
+///
+/// Tests shorten it through [`SettleAskTimeoutForTest`], so a wait that
+/// outlives the bound is provable inside the per-test budget.
 const SETTLING_ASK_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// The bound [`under_settle_bound`] applies to one ask.
+///
+/// The production value is [`SETTLING_ASK_TIMEOUT`]. Under `cfg(test)` a
+/// test may shorten it, so "no timer spans the wait" is provable with a
+/// wait longer than the bound, without a test that itself runs for 75
+/// seconds.
+#[must_use]
+fn settle_ask_timeout() -> Duration {
+    #[cfg(not(test))]
+    {
+        SETTLING_ASK_TIMEOUT
+    }
+    #[cfg(test)]
+    {
+        TEST_SETTLE_ASK_TIMEOUT.with(Cell::get)
+    }
+}
+
+// Thread-local because `#[tokio::test]` gives each test its own runtime
+// thread: a shortened bound cannot leak from one test into another.
+#[cfg(test)]
+thread_local! {
+    /// The per-thread settle bound a test sets.
+    static TEST_SETTLE_ASK_TIMEOUT: Cell<Duration> = const { Cell::new(SETTLING_ASK_TIMEOUT) };
+}
+
+/// Shortens the settle bound for the rest of the enclosing test, restoring
+/// the production value when dropped.
+#[cfg(test)]
+pub(crate) struct SettleAskTimeoutForTest(());
+
+#[cfg(test)]
+impl SettleAskTimeoutForTest {
+    /// Makes [`under_settle_bound`] bound an ask at `timeout` until the
+    /// returned guard is dropped.
+    pub(crate) fn set(timeout: Duration) -> Self {
+        TEST_SETTLE_ASK_TIMEOUT.with(|cell| cell.set(timeout));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for SettleAskTimeoutForTest {
+    fn drop(&mut self) {
+        TEST_SETTLE_ASK_TIMEOUT.with(|cell| cell.set(SETTLING_ASK_TIMEOUT));
+    }
+}
 
 /// Defensive outer bound on the kill ask. Killing is not a settle wait, so it
 /// keeps its own flat bound.
@@ -743,58 +797,68 @@ const NO_LIVE_TERMINAL: &str =
 fn exit_summary(exited: Option<&TermExitInfo>) -> String {
     exited.map_or_else(|| "exited".to_owned(), TermExitInfo::summary)
 }
-/// Runs `ask`, publishing a heartbeat [`ToolExecutionOutput`] every second
-/// so the stall watchdog sees the interactive call as active.
+/// Runs one coordinator ask under [`settle_ask_timeout`], mapping the
+/// transport outcome to the tool's three-way result.
 ///
-/// This is the tool-layer counterpart of the bash tool's output streaming:
-/// the keepalive must originate where `tool_call_id` lives (the tool), not in
-/// the coordinator actor. The pacer is aborted when the ask completes, and a
-/// call with no bus or no stream context simply runs the ask bare.
-async fn under_heartbeat<T, F>(
-    bus: Option<jinn_kernel::common::services::bus_service::BusService>,
-    stream_ctx: Option<StreamCtx>,
-    ask_timeout: Duration,
-    ask: F,
-) -> AskOutcome<T>
+/// This bounds an ask, and only an ask: nothing here reaches a `wait_secs`
+/// hold, which runs unbounded before the ask is made.
+async fn under_settle_bound<T, F>(ask: F) -> AskOutcome<T>
 where
     F: std::future::Future<Output = Result<T, TermAskError>>,
 {
-    let pacer = heartbeat_pacer(bus, stream_ctx);
-    let result = tokio::time::timeout(ask_timeout, ask).await;
-    if let Some(pacer) = &pacer {
-        pacer.abort();
-    }
-    match result {
+    match tokio::time::timeout(settle_ask_timeout(), ask).await {
         Ok(Ok(replied)) => AskOutcome::Replied(Ok(replied)),
         Ok(Err(_)) => AskOutcome::Unreachable,
         Err(_) => AskOutcome::TimedOut,
     }
 }
 
-/// Spawns the heartbeat task, when there is somewhere for it to publish.
-fn heartbeat_pacer(
-    bus: Option<jinn_kernel::common::services::bus_service::BusService>,
-    stream_ctx: Option<StreamCtx>,
-) -> Option<tokio::task::JoinHandle<()>> {
-    bus.zip(stream_ctx).map(|(bus, ctx)| {
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(1));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // First tick fires immediately; skip it (the call just started).
-            tick.tick().await;
-            loop {
+/// A running heartbeat: a [`ToolExecutionOutput`] every second, for as long
+/// as this value lives, so a long interactive call reads as live to
+/// everything watching the session.
+///
+/// This is the tool-layer counterpart of the bash tool's output streaming:
+/// the keepalive must originate where `tool_call_id` lives (the tool), not in
+/// the coordinator actor. One heartbeat spans a whole call — a spawn's
+/// start, a `wait_secs` hold, and the screen ask after it — so its lifetime
+/// is a call's, never a single ask's. A call with no bus or no stream context
+/// gets none and runs bare.
+struct Heartbeat(Option<tokio::task::JoinHandle<()>>);
+
+impl Heartbeat {
+    /// Starts the heartbeat, when there is somewhere for it to publish.
+    fn start(
+        bus: Option<jinn_kernel::common::services::bus_service::BusService>,
+        stream_ctx: Option<StreamCtx>,
+    ) -> Self {
+        Self(bus.zip(stream_ctx).map(|(bus, ctx)| {
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                // First tick fires immediately; skip it (the call just started).
                 tick.tick().await;
-                bus.publish(jinn_tools_msg::ToolExecutionOutput {
-                    session_id: ctx.session_id.clone(),
-                    turn: ctx.turn,
-                    tool_call_id: ctx.tool_call_id.clone(),
-                    output: "…".to_owned(),
-                    kind: jinn_tools_msg::ToolOutputKind::Normal,
-                })
-                .await;
-            }
-        })
-    })
+                loop {
+                    tick.tick().await;
+                    bus.publish(jinn_tools_msg::ToolExecutionOutput {
+                        session_id: ctx.session_id.clone(),
+                        turn: ctx.turn,
+                        tool_call_id: ctx.tool_call_id.clone(),
+                        output: "…".to_owned(),
+                        kind: jinn_tools_msg::ToolOutputKind::Normal,
+                    })
+                    .await;
+                }
+            })
+        }))
+    }
+}
+
+impl Drop for Heartbeat {
+    fn drop(&mut self) {
+        if let Some(pacer) = &self.0 {
+            pacer.abort();
+        }
+    }
 }
 
 /// Builds a success [`ToolResult`] with the screen, exit info, and usage hints.
@@ -853,38 +917,34 @@ pub(crate) fn failure_result(tool_call_id: &ToolCallId, tool_name: &str, msg: &s
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, reason = "test code")]
     use super::StreamCtx;
     use std::time::Duration;
 
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn keepalive_publishes_heartbeats_during_long_ask() {
-        // Given a recording bus and a stream context.
-        let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
-        let ctx = Some(StreamCtx {
+    /// A stream context for a heartbeat to publish under.
+    fn stream_ctx() -> StreamCtx {
+        StreamCtx {
             session_id: jinn_core_types::SessionId::new(),
             turn: crate::tool_types::test_turn(),
             tool_call_id: "call-1".into(),
-        });
+        }
+    }
 
-        // When running an ask that takes longer than two heartbeat ticks.
-        let result = super::under_heartbeat(
-            Some(bus),
-            ctx,
-            Duration::from_secs(10),
-            // wall-clock-under-test: the heartbeat interval is the subject —
-            // the test asserts that heartbeats were published over a span
-            // of real time.
-            async {
-                tokio::time::sleep(Duration::from_millis(2500)).await;
-                Ok::<(), super::TermAskError>(())
-            },
-        )
-        .await;
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn heartbeat_publishes_for_as_long_as_it_lives() {
+        // Given a recording bus and a stream context.
+        let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
 
-        // Then the ask's reply passes through.
-        assert!(matches!(result, super::AskOutcome::Replied(Ok(()))));
-        // And the watchdog saw at least two heartbeat outputs.
+        // When a heartbeat lives for longer than two ticks.
+        // wall-clock-under-test: the heartbeat interval is the subject —
+        // the test asserts that heartbeats were published over a span of
+        // real time.
+        let heartbeat = super::Heartbeat::start(Some(bus), Some(stream_ctx()));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        drop(heartbeat);
+
+        // Then the session saw at least two heartbeat outputs.
         let beats = audit.of_type::<jinn_tools_msg::ToolExecutionOutput>();
         assert!(
             beats.len() >= 2,
@@ -895,32 +955,41 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn keepalive_without_session_publishes_nothing() {
+    async fn heartbeat_without_a_session_publishes_nothing() {
         // Given a recording bus and no stream context (no chat session).
         let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
 
-        // When running the same long ask.
-        let result = super::under_heartbeat(
-            Some(bus),
-            None,
-            Duration::from_secs(10),
-            // wall-clock-under-test: as above — the span over which no
-            // heartbeat should appear is the subject.
-            async {
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                Ok::<(), super::TermAskError>(())
-            },
-        )
-        .await;
+        // When a heartbeat lives for longer than two ticks.
+        // wall-clock-under-test: as above — the span over which no
+        // heartbeat should appear is the subject.
+        let heartbeat = super::Heartbeat::start(Some(bus), None);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        drop(heartbeat);
 
-        // Then the ask's reply passes through.
-        assert!(matches!(result, super::AskOutcome::Replied(Ok(()))));
-        // And no heartbeat was published.
+        // Then no heartbeat was published.
         assert!(
             audit
                 .of_type::<jinn_tools_msg::ToolExecutionOutput>()
                 .is_empty()
         );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn heartbeat_stops_when_the_call_ends() {
+        // Given a heartbeat that has beaten at least once.
+        let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
+        let heartbeat = super::Heartbeat::start(Some(bus), Some(stream_ctx()));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+
+        // When the call ends and a further tick's worth of time passes.
+        drop(heartbeat);
+        let beats_at_end = audit.of_type::<jinn_tools_msg::ToolExecutionOutput>().len();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+
+        // Then no further heartbeat was published.
+        let beats_after = audit.of_type::<jinn_tools_msg::ToolExecutionOutput>().len();
+        assert_eq!(beats_after, beats_at_end, "the pacer outlived its call");
     }
 }
 

@@ -2,6 +2,8 @@
 
 ## (development)
 
+- `interactive_term` tool now doesn't time out when using long `wait_secs`.
+
 ## 2026-12-24 v1.52.0
 
 - When `continuation` context curation strategy is triggered with a user message, the user message will land immediately after the continuation.

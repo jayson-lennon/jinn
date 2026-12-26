@@ -9,6 +9,8 @@
 //!   - `max_duration_secs` is refused for every action before any PTY write,
 //!   - `wait_secs` holds the call, ends early on exit or takeover, and never
 //!     applies to `kill`,
+//!   - no timer spans a `wait_secs` hold: a wait longer than the settle
+//!     bound still succeeds, and the heartbeat covers it,
 //!   - the tool's schema and guidance describe the wait and nothing else.
 //!
 //! Paths that need the real coordinator are covered by the actor tests in
@@ -1079,6 +1081,109 @@ async fn the_wait_polls_the_terminals_liveness() {
     // Then the terminal's liveness was polled more than once during it.
     let polls = fake.liveness_asks.lock().unwrap().len();
     assert!(polls >= 2, "expected repeated liveness polls, got {polls}");
+}
+
+// ---------------------------------------------------------------------------
+// No timer spans the wait.
+// ---------------------------------------------------------------------------
+
+/// A settle bound far shorter than the waits below, so a wait that outlives
+/// it reproduces the shape that failed at the old 75-second bound without a
+/// test that runs for 75 seconds.
+const SHORT_SETTLE_BOUND: std::time::Duration = std::time::Duration::from_millis(300);
+
+#[rstest::rstest]
+#[case("spawn")]
+#[case("send")]
+#[case("snapshot")]
+#[tokio::test]
+async fn a_wait_longer_than_the_settle_bound_succeeds(#[case] action: &str) {
+    // Given a running terminal, a settle bound of 300 ms, and a call whose
+    // wait outlives that bound several times over.
+    let _bound = super::interactive_term::SettleAskTimeoutForTest::set(SHORT_SETTLE_BOUND);
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _session) = ctx_with_handle(&dir, FakeTermHandle::running());
+    let call = action_call(
+        action,
+        &serde_json::json!({ "command": "htop", "wait_secs": 2 }),
+    );
+
+    // When the call runs.
+    // wall-clock-under-test: the wait's outliving the bound is the subject.
+    let result = execute(call, ctx).await;
+
+    // Then it succeeded and carried the screen, not a timeout.
+    assert!(result.success, "{action}: {}", result.content);
+    assert!(
+        result.content.contains("fake screen"),
+        "{action}: no screen in {:?}",
+        result.content
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn the_call_is_still_pending_after_the_settle_bound_has_passed() {
+    // Given a running terminal, a settle bound of 300 ms, and a snapshot
+    // asking to wait well past it.
+    let _bound = super::interactive_term::SettleAskTimeoutForTest::set(SHORT_SETTLE_BOUND);
+    let dir = jinn_testutil::tempdir();
+    let (ctx, _session) = ctx_with_handle(&dir, FakeTermHandle::running());
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 2 }));
+
+    // When the call has been running for several times the settle bound.
+    let pending = tokio::spawn(execute(call, ctx));
+    tokio::time::sleep(SHORT_SETTLE_BOUND * 4).await;
+    let settled_early = pending.is_finished();
+
+    // Then it was still waiting: nothing had ended it at the bound.
+    assert!(
+        !settled_early,
+        "the call ended before its wait did — a timer still spans the wait"
+    );
+    let _ = pending.await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn heartbeats_continue_past_the_settle_bound_during_a_wait() {
+    // Given a recording bus, a settle bound of 300 ms, and a snapshot asking
+    // to wait well past it.
+    let _bound = super::interactive_term::SettleAskTimeoutForTest::set(SHORT_SETTLE_BOUND);
+    let (bus, audit) = jinn_kernel::common::services::bus_service::BusService::new_recording();
+    let dir = jinn_testutil::tempdir();
+    let (mut ctx, session) = ctx_with_handle(&dir, FakeTermHandle::running());
+    ctx.bus = Some(bus);
+    ctx.session_id = Some(session);
+    let call = action_call("snapshot", &serde_json::json!({ "wait_secs": 3 }));
+
+    // When the snapshot runs to completion.
+    // wall-clock-under-test: the heartbeat cadence across the bound is the
+    // subject.
+    let _ = execute(call, ctx).await;
+
+    // Then heartbeats were published after the bound had passed, not just
+    // before it: a 3-second wait at one beat a second yields at least 2.
+    let beats = audit.of_type::<jinn_tools_msg::ToolExecutionOutput>();
+    assert!(
+        beats.len() >= 2,
+        "expected heartbeats past the 300ms bound over a 3s wait, got {}",
+        beats.len()
+    );
+}
+
+#[rstest::rstest]
+#[case(r#"{"wait_secs": 600}"#, Some(600))]
+#[case(r#"{"wait_secs": 86400}"#, Some(86400))]
+#[case(r#"{"wait_secs": 4294967296}"#, Some(4_294_967_296))]
+fn wait_secs_has_no_ceiling(#[case] raw: &str, #[case] expected: Option<u64>) {
+    // Given tool-call arguments carrying a large wait.
+    // When reading the wait.
+    let got =
+        super::interactive_term::parse::wait_secs(raw).map(super::interactive_term::WaitSecs::secs);
+
+    // Then it is honored in full, with no ceiling applied.
+    assert_eq!(got, expected, "arguments: {raw}");
 }
 
 // ---------------------------------------------------------------------------

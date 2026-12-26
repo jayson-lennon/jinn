@@ -1672,6 +1672,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) `interactive_term` has no `settle_time_ms`. BECAUSE: agents read it as a wait, and it returns in half a second unless the screen redraws.
 - (tools) An `interactive_term` wait runs in the tool's own task, never in the terminal actor's mailbox. BECAUSE: a wait in the mailbox would delay every other session's terminal calls.
 - (tools) An `interactive_term` wait ends early on user takeover or program exit. BECAUSE: a crash at ten seconds must not hold a nine-minute wait.
+- (tools) An `interactive_term` call's result does not depend on the value of `wait_secs`: a long wait returns what a short wait returns for the same terminal state. BECAUSE: the 75-second settle bound wrapped the wait and failed every call that waited longer, while the program was still running.
+- (tools) `wait_secs` has no ceiling. BECAUSE: the wait ends early on exit or takeover and cancel aborts it, so nothing can hang and a ceiling reintroduces the failure it would guard against.
+- (tools) No timer spans an `interactive_term` wait; the screen ask after it is bounded as a screen ask with no wait is. BECAUSE: the wait is the tool's own and the coordinator is not consulted for it.
+- (tools) The interactive-terminal heartbeat runs for the whole call, the wait included. BECAUSE: the pacer was aborted with the old timer at 75 seconds, so a live call read as dead.
 - (tools) The terminal actor's one mailbox is held by any settle in flight, for at most `[term] settle_max_wait_ms`. BECAUSE: messages are handled one at a time, so a longer wait there would stall every session's terminal.
 - (pickers) Model, persona, decision, reasoning, and endpoint pickers share one confirm rule: plain sets the session value, modified seeds and sets session. BECAUSE: one gesture meaning means a habit learned once transfers.
 - (pickers) Every picker row marks seed with a star and session with a circle in two fixed columns. BECAUSE: one glyph vocabulary lets a user read any picker without learning its markers.
