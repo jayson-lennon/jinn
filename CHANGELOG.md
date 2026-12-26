@@ -3,7 +3,6 @@
 ## (development)
 
 - `interactive_term` tool now doesn't time out when using long `wait_secs`.
-  - The old behavior wrapped the whole call in the 75-second settle bound, so a `snapshot` with `wait_secs: 600` failed after 75 seconds with "interactive_term timed out with no reply from the coordinator" while the program was still running, and the heartbeat stopped with it.
 
 ## 2026-12-24 v1.52.0
 
