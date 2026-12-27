@@ -673,7 +673,7 @@ mod tests {
 
         // When that session's own turn finishes and the escape confirms.
         // The old finish is now the two actor halves: the session actor's
-        // entry fold, then the phase actor's machine edge.
+        // entry fold, then the turn coordinator's machine edge.
         state
             .active_session_mut()
             .finalize_entries_for_finish(false, jiff::Timestamp::now());
@@ -702,7 +702,7 @@ mod tests {
 
         // When the turn finishes and the app polls. The old finish is now
         // the two actor halves: the session actor's entry fold, then the
-        // phase actor's machine edge.
+        // turn coordinator's machine edge.
         state
             .active_session_mut()
             .finalize_entries_for_finish(false, jiff::Timestamp::now());

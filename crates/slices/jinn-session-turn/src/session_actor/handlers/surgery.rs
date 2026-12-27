@@ -14,10 +14,10 @@ use jinn_core_types::ChatEntry;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_llm_support::token_estimator::TokenCounter;
 use jinn_turn_coordinator_msg::{
-    AdoptTranscriptEdit, ContinuationFooter, DrainCancelledWork, DrainPendingMutations, FireContinuation, FireHandoff,
-    GiveUpProviderError, RewindForRetry, RunHandoffFold, SettleTurnHistory, SettlementOutcome,
+    AdoptTranscriptEdit, BuildContinuationFooter, ContinuationFooter, ContinuationPrepared, DrainPendingMutations, FireContinuation, FireHandoff, GateLanded,
+    GiveUpProviderError, RewindApplied, RewindForRetry, RunHandoffFold, SettleTurnHistory, SettlementOutcome,
 };
-use jinn_turn_dispatch_msg::QueueItem;
+use jinn_session_state::QueueItem;
 
 use super::super::SessionPersistenceActor;
 use super::super::helpers::emit_history_appended;
@@ -27,15 +27,25 @@ impl SessionPersistenceActor {
     /// A settled turn's history half: the `Idle` projection, the fold a
     /// successful recap owes, the cancel sweep, the flag clears.
     pub(in crate::session_actor) async fn on_settle_turn_history(&self, msg: &SettleTurnHistory) {
-        self.state.with_session(|view| {
+        let (old, new) = self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&msg.session_id);
+            // The drain lands first: the idle transition below re-dispatches
+            // whatever is queued, and the ESC-ESC asked for the input box.
+            if msg.drain_to_input {
+                session.drain_cancelled_work_to_input();
+            }
             if msg.outcome == SettlementOutcome::Canceled {
                 session.sweep_pending_tool_results_to_failure();
             }
+            let old = session.phase();
             session.settle_to_idle();
             session.clear_stream_generation();
             session.clear_stream_request_model();
+            (old, session.phase())
         });
+        if old != new {
+            jinn_kernel::common::phase_events::publish_phase_change(self.bus(), &msg.session_id, old, new).await;
+        }
         self.save_active_session(&msg.session_id).await;
     }
 
@@ -66,10 +76,11 @@ impl SessionPersistenceActor {
         });
         if !rewound {
             tracing::warn!(session_id = %msg.session_id, turn = %msg.turn.get(), "rewind refused: no in-flight stream");
-            return;
+        } else {
+            emit_history_appended(self.bus(), &msg.session_id).await;
+            self.save_active_session(&msg.session_id).await;
         }
-        emit_history_appended(self.bus(), &msg.session_id).await;
-        self.save_active_session(&msg.session_id).await;
+        self.publish(RewindApplied { session_id: msg.session_id.clone(), turn: msg.turn, rewound }).await;
     }
 
     /// A provider-error give-up's history effects: finalize the partial
@@ -124,12 +135,6 @@ impl SessionPersistenceActor {
 
     /// The ESC-ESC drain: the steering buffer and turn queue come back as
     /// editable input-box text, steering fragments first.
-    pub(in crate::session_actor) async fn on_drain_cancelled_work(&self, msg: &DrainCancelledWork) {
-        self.state.with_session(|view| {
-            view.session.map().get_or_create(&msg.session_id).drain_cancelled_work_to_input();
-        });
-    }
-
     /// The handoff fold: exclude every non-pinned entry, insert the recap
     /// built from the last assistant entry, apply the batch, and mark that
     /// the fold ran since the last user turn.
@@ -169,10 +174,18 @@ impl SessionPersistenceActor {
     }
 
     /// The continuation's pre-dispatch history step: adopt the model's
-    /// edit of `transcript.json`, then report the Freehand footer its
-    /// request carries. The coordinator dispatches on the footer's arrival.
+    /// edit of `transcript.json`. The coordinator stages and receipts the
+    /// request on this, then asks for the footer separately — after the
+    /// receipt is on the ledger, so `<t>` counts the request being made.
     pub(in crate::session_actor) async fn on_adopt_transcript_edit(&self, msg: &AdoptTranscriptEdit) {
         self.adopt_transcript_edit(&msg.session_id).await;
+        self.publish(ContinuationPrepared { session_id: msg.session_id.clone(), turn: msg.turn }).await;
+    }
+
+    /// Reports the Freehand footer a continuation's request carries, read
+    /// once the dispatch's receipt is on the token ledger. The coordinator
+    /// sends on the footer's arrival.
+    pub(in crate::session_actor) async fn on_build_continuation_footer(&self, msg: &BuildContinuationFooter) {
         let footer = self.footer_locked(&msg.session_id);
         self.publish(ContinuationFooter { session_id: msg.session_id.clone(), turn: msg.turn, footer }).await;
     }
@@ -233,6 +246,7 @@ impl SessionPersistenceActor {
         self.publish(jinn_chat_input_msg::ChatEntrySubmitted { session_id: msg.session_id.clone(), entry: nudge }).await;
         emit_history_appended(self.bus(), &msg.session_id).await;
         self.save_active_session(&msg.session_id).await;
+        self.publish(GateLanded { session_id: msg.session_id.clone(), turn: msg.turn }).await;
     }
 
     /// The entry an idle-direct user send lands when no gate replaced it:
@@ -271,6 +285,7 @@ impl SessionPersistenceActor {
         }
         emit_history_appended(self.bus(), &msg.session_id).await;
         self.save_active_session(&msg.session_id).await;
+        self.publish(GateLanded { session_id: msg.session_id.clone(), turn: msg.turn }).await;
     }
 }
 

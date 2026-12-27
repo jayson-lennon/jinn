@@ -190,12 +190,13 @@ impl SessionPersistenceActor {
             // history half. The session actor remains the only writer of
             // chat history; the coordinator never writes an entry.
             .handles::<jinn_turn_coordinator_msg::RecordDispatch>()
+            .handles::<jinn_turn_coordinator_msg::RecordTranscriptExport>()
             .handles::<jinn_turn_coordinator_msg::SettleTurnHistory>()
             .handles::<jinn_turn_coordinator_msg::RewindForRetry>()
             .handles::<jinn_turn_coordinator_msg::GiveUpProviderError>()
             .handles::<jinn_turn_coordinator_msg::DrainPendingMutations>()
             .handles::<jinn_turn_coordinator_msg::AdoptTranscriptEdit>()
-            .handles::<jinn_turn_coordinator_msg::DrainCancelledWork>()
+            .handles::<jinn_turn_coordinator_msg::BuildContinuationFooter>()
             .handles::<jinn_turn_coordinator_msg::RunHandoffFold>()
             .handles::<jinn_turn_coordinator_msg::FireHandoff>()
             .handles::<jinn_turn_coordinator_msg::FireContinuation>()
@@ -421,15 +422,21 @@ impl MsgHandler<jinn_turn_coordinator_msg::DrainPendingMutations> for SessionPer
     }
 }
 
+impl MsgHandler<jinn_turn_coordinator_msg::RecordTranscriptExport> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RecordTranscriptExport, _ctx: &mut MsgCtx<'_>) {
+        self.on_record_transcript_export(msg).await;
+    }
+}
+
 impl MsgHandler<jinn_turn_coordinator_msg::AdoptTranscriptEdit> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::AdoptTranscriptEdit, _ctx: &mut MsgCtx<'_>) {
         self.on_adopt_transcript_edit(msg).await;
     }
 }
 
-impl MsgHandler<jinn_turn_coordinator_msg::DrainCancelledWork> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::DrainCancelledWork, _ctx: &mut MsgCtx<'_>) {
-        self.on_drain_cancelled_work(msg).await;
+impl MsgHandler<jinn_turn_coordinator_msg::BuildContinuationFooter> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::BuildContinuationFooter, _ctx: &mut MsgCtx<'_>) {
+        self.on_build_continuation_footer(msg).await;
     }
 }
 

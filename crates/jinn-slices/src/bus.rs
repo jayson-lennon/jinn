@@ -218,6 +218,14 @@ impl BusAudit {
     }
 
     /// Returns the total number of captured messages.
+    /// Runs `f` over the entry at `index`, under the audit's lock, without
+    /// cloning the payload. The ordered-index companion to `of_type`: a test
+    /// harness that replays the audit as the bus would — every message
+    /// once, in publish order — walks it with a cursor over this.
+    pub fn with_entry<R>(&self, index: usize, f: impl FnOnce(&RecordedMessage) -> R) -> Option<R> {
+        self.messages.lock().get(index).map(f)
+    }
+
     pub fn len(&self) -> usize {
         self.messages.lock().len()
     }

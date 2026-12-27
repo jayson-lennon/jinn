@@ -65,8 +65,7 @@ impl CoordinatorActor {
         match self.services.turn_ledger.ack_stream_with_calls(&msg.session_id, &live.turn, &live.stream.unwrap_or_default(), Next::End, vec![]) {
             Err(refused) => tracing::warn!(session_id = %msg.session_id, reason = ?refused, "provider-error give-up ack refused by the turn ledger"),
             Ok(Some(_settlement)) => {
-                self.projection_to_idle(&msg.session_id).await;
-                self.turns.remove(&msg.session_id);
+                self.settle_history(&msg.session_id, live.turn, jinn_turn_coordinator_msg::SettlementOutcome::Error, false).await;
                 self.publish(TurnCompleted { session_id: msg.session_id.clone(), turn: live.turn, outcome: TurnOutcome::Error }).await;
             }
             Ok(None) => {}

@@ -1522,7 +1522,7 @@ fn waiting_line_disappears_when_child_finishes_without_manual_invalidation() {
     // invalidation.
     let child = state.session.get_mut(&child_id).expect("child");
     // The old finish is now the two actor halves: the session actor's entry
-    // fold, then the phase actor's machine edge.
+    // fold, then the turn coordinator's machine edge.
     child.finalize_entries_for_finish(false, jiff::Timestamp::now());
     child.settle_to_idle();
     redraw_element(&mut element, &state, &slices, &mut terminal, area);

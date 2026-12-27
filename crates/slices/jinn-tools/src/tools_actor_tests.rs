@@ -62,12 +62,18 @@ async fn spawn_session_actor_with(
                     services: services.clone(),
                 }
             },
-            state,
+            state: state.clone(),
             counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::unavailable(),
             hook_runner: None,
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services,
+        String::new(),
     );
 }
 

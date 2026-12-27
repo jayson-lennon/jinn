@@ -12,7 +12,7 @@
 //! This is the full integration the unit suites cannot be: the watchdog's
 //! marker text is not asserted anywhere else against the *published*
 //! [`PushChatEntry`], and the queue's `Resume` mint — the step that turns
-//! the retry handler's `DispatchTurn` into a fresh `SendToLlmProvider` —
+//! the coordinator's `Resume` mint of a loop retry into a fresh `SendToLlmProvider` —
 //! runs nowhere else at all.
 
 #![allow(
@@ -35,8 +35,7 @@ use jinn_session_msg::{TurnCompleted, TurnOutcome};
 use jinn_session_turn::session_actor::SessionPersistenceActor;
 use jinn_testutil::bus_harness::{TestHarness, await_recorded};
 use jinn_token_count_msg::HistoryWorkerChatEntryTokenCache;
-use jinn_turn_dispatch::queue_actor::QueueActor;
-use jinn_turn_dispatch_msg::DispatchTurn;
+use jinn_turn_coordinator::coordinator_actor::CoordinatorActor;
 use jinn_watchdog::stuck_loop_watchdog_actor::{
     StuckLoopWatchdogActor, StuckLoopWatchdogActorDeps,
 };
@@ -90,12 +89,12 @@ async fn pipeline(scripted: Vec<ScriptedResponse>) -> Pipeline {
     let state = State::new(jinn_kernel::AppState::default_with_scope_focus());
 
     register_all_cells(&services.slices);
-    // The queue's assembly ask addresses `services.trouper_system` — the
+    // The coordinator's assembly ask addresses `services.trouper_system` — the
     // system `Services` carries, not the harness bus's broadcast system.
     // Pipeline actors subscribe on the harness system (bus broadcasts);
     // the ask service lives where asks are addressed.
     let _ = jinn_context_assembly::service::ensure_spawned(&services.trouper_system);
-    QueueActor::spawn(harness.system(), state.clone(), services.clone());
+    CoordinatorActor::spawn(harness.system(), state.clone(), services.clone(), String::new());
     SessionPersistenceActor::spawn(
         harness.system(),
         jinn_session_turn::session_actor::SessionPersistenceActorDeps {
@@ -196,7 +195,6 @@ async fn a_looping_turn_retries_silently_with_a_visible_marker() {
     .await;
     let completions = pipeline.harness.spawn_recorder::<StreamCompleted>().await;
     let entries = pipeline.harness.spawn_recorder::<PushChatEntry>().await;
-    let dispatches = pipeline.harness.spawn_recorder::<DispatchTurn>().await;
     let outcomes = pipeline.harness.spawn_recorder::<TurnCompleted>().await;
     let sends = pipeline.harness.spawn_recorder::<SendToLlmProvider>().await;
 
@@ -220,7 +218,6 @@ async fn a_looping_turn_retries_silently_with_a_visible_marker() {
     // only enqueued when LoopRetried fires, so its provider send still has
     // the dispatch queue and a full context assembly ahead of it: wait for
     // it rather than draining whatever has landed.
-    let handed = drain_all(&dispatches);
     let sent = await_recorded(&sends, 2, std::time::Duration::from_secs(10)).await;
     let completed = drain_all(&completions);
     let recorded = drain_all(&entries);
@@ -228,11 +225,7 @@ async fn a_looping_turn_retries_silently_with_a_visible_marker() {
     // Then the turn reached the dispatch queue twice — the enqueue's
     // dispatch and the retry's.
     assert!(
-        handed.len() >= 2,
-        "enqueue dispatch + retry dispatch, got {handed:?}"
-    );
-    assert!(
-        handed.iter().all(|d| d.session_id == pipeline.session_id),
+        sent.iter().all(|s| s.session_id == pipeline.session_id),
         "both dispatches are for the looping session"
     );
 

@@ -36,15 +36,6 @@ impl CoordinatorActor {
         if self.turns.get(session_id).handoff_pending {
             self.run_handoff_fold(session_id, turn).await;
         }
-        if self.turns.with(session_id, |flags| std::mem::take(&mut flags.tool_loop_disabled)) {
-            // A judge verdict ended the loop: retire the stream and end the
-            // turn here, with the work set empty by construction.
-            if let Some(_settlement) = self.services.turn_ledger.finish_streaming(session_id) {
-                // Boxed for the type-level cycle `settle` → here → `settle`.
-                Box::pin(self.settle(session_id, turn, Next::End)).await;
-            }
-            return;
-        }
         // The continuation's pre-dispatch history steps are the session
         // actor's: apply pending mutations and drain steering, then adopt
         // the model's transcript edit and report the Freehand footer. The
@@ -57,76 +48,134 @@ impl CoordinatorActor {
     /// The footer for this continuation arrived: the transcript edit is
     /// adopted and the mutations drained. Evaluate the two gates and
     /// dispatch the continuation with the footer decorating its request.
-    pub(in crate) async fn on_continuation_footer(&self, msg: &jinn_turn_coordinator_msg::ContinuationFooter) {
+    /// The session actor drained the pending mutations and adopted the
+    /// edit. The gates run now, on the history they will decorate: one
+    /// that fires publishes its `Fire*`, and the continuation stages when
+    /// the session actor reports the write landed. None firing stages at
+    /// once.
+    pub(in crate) async fn on_continuation_prepared(&self, msg: &jinn_turn_coordinator_msg::ContinuationPrepared) {
         let (session_id, turn) = (&msg.session_id, msg.turn);
-        let continued = self.continuation_marker_if_gated(session_id, turn, jinn_turn_coordinator_msg::Boundary::MidLoop, None).await;
-        if !continued {
-            // When the gate pushes its nudge and holds the replaced
-            // request, the recap dispatches below in its place.
-            let _ = self.handoff_nudge_if_gated(session_id, turn, jinn_turn_coordinator_msg::Boundary::MidLoop, None).await;
+        let boundary = jinn_turn_coordinator_msg::Boundary::MidLoop;
+        if self.continuation_marker_if_gated(session_id, turn, boundary, None).await
+            || self.handoff_nudge_if_gated(session_id, turn, boundary, None).await
+        {
+            return;
         }
-        // Boxed: a continuation that fails to assemble settles through
-        // `Next::End`, which never re-enters a dispatch — but the
-        // type-level cycle `settle` → here → `dispatch` → settle needs one
-        // boxed edge, and this is the edge that closes it.
-        Box::pin(self.dispatch_with_footer(session_id, Dispatch::ToolContinuation, msg.footer.clone())).await;
+        self.stage_continuation(session_id, turn).await;
     }
 
-    /// `Next::End`: the `Idle` projection, the fold a successful recap owes,
-    /// `TurnCompleted` with the tail-derived outcome.
+    /// A fired gate's history half is in history. The continuation
+    /// assembles against it.
+    pub(in crate) async fn on_gate_landed(&self, msg: &jinn_turn_coordinator_msg::GateLanded) {
+        self.stage_continuation(&msg.session_id, msg.turn).await;
+    }
+
+    /// Admits the continuation against the live turn and stages it: the
+    /// request is assembled, receipted, and held for its footer.
+    async fn stage_continuation(&self, session_id: &SessionId, _turn: TurnToken) {
+        self.dispatch_with_footer(session_id, Dispatch::ToolContinuation).await;
+    }
+
+    /// The continuation's footer, read after its receipt landed so `<t>`
+    /// counts the request being made. The staged request sends decorated.
+    pub(in crate) async fn on_continuation_footer(&self, msg: &jinn_turn_coordinator_msg::ContinuationFooter) {
+        let (session_id, turn) = (&msg.session_id, msg.turn);
+        let Some(staged) = self.pending_sends.lock().remove(&(session_id.clone(), turn)) else {
+            tracing::debug!(session_id = %session_id, turn = %turn.get(), "continuation footer for a turn with nothing staged; nothing sends");
+            return;
+        };
+        self.send(session_id, staged, msg.footer.clone()).await;
+    }
+
+    /// The history half is one command so the session actor does drain,
+    /// sweep, and the `Idle` edge in one handler — a separate drain raced
+    /// the idle transition's re-dispatch across the two mailboxes.
+
+    pub(in crate) async fn settle_history(&self, session_id: &SessionId, turn: TurnToken, outcome: SettlementOutcome, drain_to_input: bool) {
+        self.publish(SettleTurnHistory { session_id: session_id.clone(), turn, outcome, drain_to_input }).await;
+        self.turns.remove(session_id);
+    }
+
+    /// `Next::End`: the history half, then `TurnCompleted` with the
+    /// tail-derived outcome.
     async fn settle_end(&self, session_id: &SessionId, turn: TurnToken) {
         let outcome = self.outcome_from_history(session_id);
-        self.publish(SettleTurnHistory { session_id: session_id.clone(), turn, outcome: match outcome {
+        self.settle_history(session_id, turn, match outcome {
             TurnOutcome::Succeeded => SettlementOutcome::Succeeded,
             TurnOutcome::Error => SettlementOutcome::Error,
             // The tail-derived outcome never names these at an `End` settle:
             // a cancel settles through `Cancel`, and the non-terminal
             // outcomes never settle at all.
             TurnOutcome::Canceled | TurnOutcome::RuleIntercepted | TurnOutcome::LoopRetried => SettlementOutcome::Error,
-        }}).await;
-        self.projection_to_idle(session_id).await;
-        self.turns.remove(session_id);
+        }, false).await;
         self.publish(TurnCompleted { session_id: session_id.clone(), turn, outcome }).await;
     }
 
-    /// `Next::Cancel`: the buffered-work drain the ESC-ESC asked for, the
-    /// sweep, the `Idle` projection, `TurnCompleted(Canceled)`.
+    /// `Next::Cancel`: the history half, carrying the ESC-ESC's drain
+    /// request, then `TurnCompleted(Canceled)`.
     async fn settle_cancel(&self, session_id: &SessionId, turn: TurnToken) {
         let drain_requested = self.turns.with(session_id, |flags| std::mem::take(&mut flags.pending_cancel_drain));
-        self.publish(SettleTurnHistory { session_id: session_id.clone(), turn, outcome: SettlementOutcome::Canceled }).await;
-        if drain_requested {
-            self.publish(jinn_turn_coordinator_msg::DrainCancelledWork { session_id: session_id.clone(), turn }).await;
-        }
-        self.projection_to_idle(session_id).await;
-        self.turns.remove(session_id);
+        self.settle_history(session_id, turn, SettlementOutcome::Canceled, drain_requested).await;
         self.publish(TurnCompleted { session_id: session_id.clone(), turn, outcome: TurnOutcome::Canceled }).await;
     }
-
-    /// Writes the `Idle` projection and broadcasts the phase change — the
-    /// projection half of the ledger's settle, which the queue drain and
-    /// every display read.
-    pub(in crate) async fn projection_to_idle(&self, session_id: &SessionId) {
-        let (old, new) = self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            let old = session.phase();
-            session.settle_to_idle();
-            session.clear_stream_generation();
-            (old, session.phase())
-        });
-        if old != new {
-            jinn_kernel::common::phase_events::publish_phase_change(self.bus(), session_id, old, new).await;
-        }
-    }
-
     /// The outcome the history tail names, read fresh at settle time.
     fn outcome_from_history(&self, session_id: &SessionId) -> TurnOutcome {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
-            match session.history().last().map(|e| &e.kind) {
-                Some(jinn_core_types::ChatEntryKind::Error(text)) if text == "Cancelled" => TurnOutcome::Canceled,
-                Some(jinn_core_types::ChatEntryKind::Error(_)) => TurnOutcome::Error,
-                Some(_) | None => TurnOutcome::Succeeded,
-            }
+            outcome_from_last_entry(session.history().last())
         })
+    }
+}
+
+/// The outcome a history's last entry names: the literal "Cancelled" is a
+/// cancel, any other error a failure, everything else — and no entry at
+/// all — a success.
+pub(in crate) fn outcome_from_last_entry(last: Option<&jinn_core_types::ChatEntry>) -> TurnOutcome {
+    match last.map(|e| &e.kind) {
+        Some(jinn_core_types::ChatEntryKind::Error(text)) if text == "Cancelled" => TurnOutcome::Canceled,
+        Some(jinn_core_types::ChatEntryKind::Error(_)) => TurnOutcome::Error,
+        Some(_) | None => TurnOutcome::Succeeded,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::panic)]
+    use super::outcome_from_last_entry;
+    use jinn_core_types::{ChatEntry, ChatEntryKind};
+
+    #[rstest::rstest]
+    #[case(ChatEntryKind::Error("Cancelled".to_owned()), jinn_session_msg::TurnOutcome::Canceled)]
+    #[case(ChatEntryKind::Error("provider unreachable".to_owned()), jinn_session_msg::TurnOutcome::Error)]
+    #[case(ChatEntryKind::Assistant("done".to_owned()), jinn_session_msg::TurnOutcome::Succeeded)]
+    #[case(ChatEntryKind::System("note".to_owned()), jinn_session_msg::TurnOutcome::Succeeded)]
+    fn outcome_from_history_reads_the_last_entry(
+        #[case] last_kind: ChatEntryKind,
+        #[case] expected: jinn_session_msg::TurnOutcome,
+    ) {
+        // Given a history whose last entry carries the terminal kind.
+        let entry = ChatEntry {
+            kind: last_kind,
+            ..ChatEntry::assistant("base")
+        };
+
+        // When the outcome is derived from that entry.
+        let outcome = outcome_from_last_entry(Some(&entry));
+
+        // Then it matches the policy: the literal "Cancelled" is a cancel,
+        // any other error is a failure, everything else succeeded.
+        assert_eq!(outcome, expected);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn outcome_from_empty_history_is_success() {
+        // Given a session with no entries at all.
+
+        // When the outcome is derived.
+        let outcome = outcome_from_last_entry(None);
+
+        // Then the turn counts as succeeded — no error means no failure.
+        assert_eq!(outcome, jinn_session_msg::TurnOutcome::Succeeded);
     }
 }

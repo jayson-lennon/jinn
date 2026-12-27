@@ -33,9 +33,6 @@ pub struct TurnFlags {
     /// The cancel asked that the settle drain the steering buffer and turn
     /// queue into the input box instead of re-dispatching them.
     pub pending_cancel_drain: bool,
-    /// When the work set empties, settle to `Idle` instead of continuing
-    /// the tool loop. Set by judge verdict tools; consumed on read.
-    pub tool_loop_disabled: bool,
 }
 
 impl TurnFlags {
@@ -46,7 +43,6 @@ impl TurnFlags {
         self.continuation_pending = false;
         self.continuation_loop_owed = false;
         self.pending_cancel_drain = false;
-        self.tool_loop_disabled = false;
     }
 }
 

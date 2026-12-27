@@ -611,7 +611,7 @@ fn enqueue_message_adds_to_queue() {
     assert_eq!(session.queue_len(), 0);
 
     // When enqueuing a message.
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("hello"),
     )));
 
@@ -619,7 +619,7 @@ fn enqueue_message_adds_to_queue() {
     assert_eq!(session.queue_len(), 1);
     assert!(matches!(
         &session.message_queue().items()[0],
-        jinn_turn_dispatch_msg::QueueItem::UserMessage(e) if e.kind == ChatEntryKind::User {
+        crate::QueueItem::UserMessage(e) if e.kind == ChatEntryKind::User {
             display: "hello".to_owned(),
             expanded: "hello".to_owned(),
             attachments: Vec::new(),
@@ -632,10 +632,10 @@ fn enqueue_message_adds_to_queue() {
 fn dequeue_message_returns_first_in_order() {
     // Given a session with two queued messages.
     let mut session = ChatSessionState::new();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("first"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("second"),
     )));
 
@@ -645,7 +645,7 @@ fn dequeue_message_returns_first_in_order() {
     // Then it returns the first message and the queue has one left.
     assert!(msg.is_some());
     let item = msg.unwrap();
-    let jinn_turn_dispatch_msg::QueueItem::UserMessage(entry) = item else {
+    let crate::QueueItem::UserMessage(entry) = item else {
         panic!("expected UserMessage")
     };
     assert_eq!(
@@ -676,13 +676,13 @@ fn dequeue_message_returns_none_when_empty() {
 fn drain_returns_all_in_order() {
     // Given a session with three queued messages.
     let mut session = ChatSessionState::new();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("a"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("b"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("c"),
     )));
 
@@ -694,8 +694,8 @@ fn drain_returns_all_in_order() {
     let entries: Vec<ChatEntry> = drained
         .into_iter()
         .map(|item| match item {
-            jinn_turn_dispatch_msg::QueueItem::UserMessage(e) => *e,
-            jinn_turn_dispatch_msg::QueueItem::ToolContinuation => {
+            crate::QueueItem::UserMessage(e) => *e,
+            crate::QueueItem::ToolContinuation => {
                 panic!("expected UserMessage")
             }
         })
@@ -734,13 +734,13 @@ fn drain_returns_all_in_order() {
 fn drain_empties_queue() {
     // Given a session with three queued messages.
     let mut session = ChatSessionState::new();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("a"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("b"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("c"),
     )));
 
@@ -794,15 +794,14 @@ fn begin_sending_projects_working_over_streaming() {
 
 #[rstest::rstest]
 fn finish_turn_from_busy_settles_sending_to_idle() {
-    // Given a session that is sending with tool_loop_disabled set.
+    // Given a session that is sending.
     let mut session = ChatSessionState::new();
     session.begin_sending();
-    session.set_tool_loop_disabled();
 
     // When the turn is finished from the busy phase.
     session.settle_to_idle();
 
-    // Then the session is Idle (the tool-loop stop settled Sending → Idle).
+    // Then the session is Idle.
     assert_eq!(session.phase(), PhaseView::Idle);
 }
 
@@ -4611,10 +4610,10 @@ fn cancel_stream_and_drain_puts_user_display_text_in_input() {
     // Given a streaming session with queued user messages.
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("hello world"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("second message"),
     )));
 
@@ -4633,8 +4632,8 @@ fn cancel_stream_and_drain_discards_non_user_items() {
     // Given a streaming session with mixed queue items.
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::ToolContinuation);
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::ToolContinuation);
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("keep this"),
     )));
 
@@ -4669,7 +4668,7 @@ fn cancel_stream_and_drain_skips_tool_continuation() {
     // Given a streaming session with a tool continuation in the queue.
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::ToolContinuation);
+    session.enqueue(crate::QueueItem::ToolContinuation);
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -4692,7 +4691,7 @@ fn cancel_stream_and_drain_uses_display_not_expanded() {
     }
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         entry,
     )));
 
@@ -4775,10 +4774,10 @@ fn cancel_stream_and_drain_flattens_steering_and_queue() {
     session.begin_streaming();
     session.steering_buffer_mut().push_fragment("s1".to_owned());
     session.steering_buffer_mut().push_fragment("s2".to_owned());
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("m1"),
     )));
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("m2"),
     )));
 
@@ -4816,7 +4815,7 @@ fn cancel_stream_and_drain_single_queue_message_no_separator() {
     // Given a streaming session with one queued user message.
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("keep this"),
     )));
 
@@ -4838,7 +4837,7 @@ fn cancel_stream_and_drain_steering_with_only_tool_continuation() {
     session
         .steering_buffer_mut()
         .push_fragment("frag1".to_owned());
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::ToolContinuation);
+    session.enqueue(crate::QueueItem::ToolContinuation);
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -5949,18 +5948,18 @@ fn enqueue_front_puts_item_at_front_of_queue() {
     let _first_id = session.history()[0].id.clone();
 
     // Enqueue a user message normally (back of queue).
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         session.history()[0].clone(),
     )));
 
     // When enqueuing a ToolContinuation at the front.
-    session.enqueue_front(jinn_turn_dispatch_msg::QueueItem::ToolContinuation);
+    session.enqueue_front(crate::QueueItem::ToolContinuation);
 
     // Then dequeue returns ToolContinuation first.
     let front = session.dequeue();
     assert!(matches!(
         front,
-        Some(jinn_turn_dispatch_msg::QueueItem::ToolContinuation)
+        Some(crate::QueueItem::ToolContinuation)
     ));
 }
 
@@ -7707,7 +7706,7 @@ fn a_queued_message_is_handed_back_to_the_user_as_an_editable_draft() {
     session.attach_slices(slices.clone());
     session.push_entry(ChatEntry::user("in flight"));
     session.begin_streaming();
-    session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(
         ChatEntry::user("seeded: prior report"),
     )));
 

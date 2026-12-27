@@ -143,6 +143,8 @@ mod tests {
         clippy::indexing_slicing,
         reason = "test code"
     )]
+    use jinn_token_count_msg::TokenRecord;
+    use jinn_inference_msg::SendToLlmProvider;
     use super::super::super::helpers::{ensure_context_assembly, test_actor, test_actor_recording};
     use jinn_core_types::ToolResultStatus;
     use jinn_core_types::tool_types::{ToolCall, ToolResult};
@@ -189,6 +191,15 @@ mod tests {
                         jinn_llm_support::image_convert::ImageConverterService::unavailable(),
                         hook_runner: None,
                 },
+            );
+            // The turn's decisions are the coordinator's on the real bus
+            // too: a work-set settlement's continuation is published by
+            // it, not by the session actor.
+            jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+                harness.system(),
+                state.clone(),
+                services.clone(),
+                String::new(),
             );
             Self { harness, services }
         }
@@ -564,14 +575,9 @@ mod tests {
                 synthesized: false,
             })
             .await;
-        let settlement = actor
-            .services
-            .turn_ledger
-            .close_call(&session_id, &jinn_core_types::ToolCallId::from("tc-1"))
-            .expect("the call was open");
-        actor
-            .on_turn_work_settled(&session_id, settlement.next)
-            .await;
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_tool_execution_completed(&session_id, &jinn_core_types::ToolCallId::from("tc-1")).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then a SendToLlmProvider command is emitted.
         assert!(
@@ -882,13 +888,14 @@ mod tests {
         // ESC-ESC meets when the user cancels a long-running command.
         let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
-        actor
-            .on_cancel_turn(&CancelTurn {
+        let cancel_msg = CancelTurn {
                 session_id: session_id.clone(),
                 turn: Default::default(),
                 drain_buffers_to_input: false,
-            })
-            .await;
+        };
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_cancel_turn(&cancel_msg).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // When the synthesized completion closes the last open call — the
         // cancel drain's own bookkeeping, delivered through the ordinary
@@ -922,9 +929,10 @@ mod tests {
             "the last close must report the cancel settlement"
         );
         if let Some(settlement) = settlement {
-            actor
-                .on_turn_work_settled(&session_id, settlement.next)
-                .await;
+            let turn = actor.services.live_turn_token(&session_id);
+            let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         {
             let state = actor.state.read();
@@ -948,15 +956,16 @@ mod tests {
     async fn close_driven_cancel_sweeps_pending_results_to_failure() {
         // Given a mid-tool-loop session whose bash call pushed a pending
         // result entry — output streamed, result never finalized.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
-        actor
-            .on_cancel_turn(&CancelTurn {
+        let cancel_msg = CancelTurn {
                 session_id: session_id.clone(),
                 turn: Default::default(),
                 drain_buffers_to_input: false,
-            })
-            .await;
+        };
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_cancel_turn(&cancel_msg).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         actor.on_tool_execution_started(&ToolExecutionStarted {
             turn: actor
                 .services
@@ -991,9 +1000,10 @@ mod tests {
             .turn_ledger
             .close_call(&session_id, &jinn_core_types::ToolCallId::from("tc-1"))
         {
-            actor
-                .on_turn_work_settled(&session_id, settlement.next)
-                .await;
+            let turn = actor.services.live_turn_token(&session_id);
+            let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
 
         // Then the pending result was swept to Failure — an unresolved batch
@@ -1010,20 +1020,21 @@ mod tests {
     async fn close_driven_esc_esc_drain_applies_at_settle() {
         // Given a mid-tool-loop session holding a steering fragment and a
         // queued message, cancelled with the ESC-ESC drain flag.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
-        actor
-            .on_cancel_turn(&CancelTurn {
+        let cancel_msg = CancelTurn {
                 session_id: session_id.clone(),
                 turn: Default::default(),
                 drain_buffers_to_input: true,
-            })
-            .await;
+        };
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_cancel_turn(&cancel_msg).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         {
             let mut state = actor.state.write();
             let session = state.session.get_mut(&session_id).expect("session exists");
             session.steering_buffer_mut().push_fragment("steer this");
-            session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+            session.enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
                 ChatEntry::user("queued work"),
             )));
         }
@@ -1049,9 +1060,10 @@ mod tests {
             .turn_ledger
             .close_call(&session_id, &jinn_core_types::ToolCallId::from("tc-1"))
         {
-            actor
-                .on_turn_work_settled(&session_id, settlement.next)
-                .await;
+            let turn = actor.services.live_turn_token(&session_id);
+            let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
 
         // Then the buffered work landed in the input box at the settle —
@@ -1073,13 +1085,14 @@ mod tests {
         // the close was the last fact, exactly once.
         let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
-        actor
-            .on_cancel_turn(&CancelTurn {
+        let cancel_msg = CancelTurn {
                 session_id: session_id.clone(),
                 turn: Default::default(),
                 drain_buffers_to_input: false,
-            })
-            .await;
+        };
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_cancel_turn(&cancel_msg).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         let turn = actor
             .services
             .turn_ledger
@@ -1099,9 +1112,10 @@ mod tests {
             .turn_ledger
             .close_call(&session_id, &jinn_core_types::ToolCallId::from("tc-1"))
         {
-            actor
-                .on_turn_work_settled(&session_id, settlement.next)
-                .await;
+            let turn = actor.services.live_turn_token(&session_id);
+            let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         audit.clear();
 
@@ -1141,16 +1155,14 @@ mod tests {
     #[tokio::test]
     async fn on_turn_work_settled_transitions_session_to_streaming() {
         // Given a session mid-tool-loop with no open calls.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = begin_sending_session(&actor);
 
         // When the work settlement dispatches the continuation.
-        actor
-            .on_turn_work_settled(
-                &session_id,
-                jinn_kernel::common::turn_ledger::Next::Continue,
-            )
-            .await;
+        let turn = actor.services.live_turn_token(&session_id);
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the session is Streaming again, waiting for the response —
         // derived from the ledger: the continuation joined the live turn
@@ -1216,9 +1228,10 @@ mod tests {
             "the retirement that empties the work set settles: {ack:?}"
         );
         if let Ok(Some(settlement)) = ack {
-            actor
-                .on_turn_work_settled(&session_id, settlement.next)
-                .await;
+            let turn = actor.services.live_turn_token(&session_id);
+            let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         assert!(
             audit.contains_name("SendToLlmProvider"),
@@ -1274,9 +1287,10 @@ mod tests {
             .turn_ledger
             .close_call(&session_id, &jinn_core_types::ToolCallId::from("tc-1"))
         {
-            actor
-                .on_turn_work_settled(&session_id, settlement.next)
-                .await;
+            let turn = actor.services.live_turn_token(&session_id);
+            let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         assert!(
             audit.contains_name("SendToLlmProvider"),
@@ -1288,7 +1302,7 @@ mod tests {
     #[tokio::test]
     async fn on_stream_completed_tool_use_counts_tool_call_arguments() {
         // Given a streaming session with a token record pending finalization.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1379,6 +1393,7 @@ mod tests {
             result: tool_result("tc-1", "bash", "file1.txt", true),
         };
         actor.on_tool_execution_completed(&event).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then HistoryAppended is emitted.
         assert!(
@@ -1432,6 +1447,7 @@ mod tests {
             },
         };
         actor.on_tool_execution_completed(&event).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then no finalized ToolResult entry is added to history.
         {
@@ -1505,6 +1521,7 @@ mod tests {
         // When a stale completion arrives post-cancel — no live turn to
         // admit it, so the ledger refuses.
         actor.on_tool_execution_completed(&event).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the loop is not restarted: phase stays Idle.
         {
@@ -1526,67 +1543,21 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn work_settled_skips_send_when_tool_loop_disabled() {
-        // Given a mid-tool-loop session whose tool loop is disabled — the
-        // shape a `StreamCompleted(ToolUse)` leaves before the next batch.
-        let (actor, audit) = test_actor_recording().await;
-        let session_id = begin_sending_session(&actor);
-        {
-            let mut state = actor.state.write();
-            let session = state.active_session_mut();
-            session.set_tool_loop_disabled();
-        }
-
-        // When the tool loop stops at the work settlement.
-        actor
-            .on_turn_work_settled(
-                &session_id,
-                jinn_kernel::common::turn_ledger::Next::Continue,
-            )
-            .await;
-
-        // Then the turn ends in Idle without dispatching a continuation.
-        let state = actor.state.read();
-        let session = state.session.get(&session_id).expect("session exists");
-        assert!(
-            matches!(session.phase(), PhaseView::Idle),
-            "expected Idle after tool_loop_disabled, got {:?}",
-            session.phase()
-        );
-
-        assert!(
-            !audit.contains_name("SendToLlmProvider"),
-            "expected no SendToLlmProvider when tool_loop_disabled"
-        );
-
-        drop(state);
-        let mut state = actor.state.write();
-        let session = state.session_mut_or_create(&session_id);
-        assert!(
-            !session.take_tool_loop_disabled(),
-            "tool_loop_disabled should be cleared after the work settlement"
-        );
-    }
-
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn on_turn_work_settled_unaffected_without_tool_loop_disabled() {
+    async fn work_settled_dispatches_the_continuation() {
         // Given a normal mid-tool-loop session holding a completed tool call.
         let (actor, audit) = test_actor_recording().await;
         let session_id = begin_sending_session_with_tool_call(&actor);
 
         // When the work settlement dispatches the continuation.
-        actor
-            .on_turn_work_settled(
-                &session_id,
-                jinn_kernel::common::turn_ledger::Next::Continue,
-            )
-            .await;
+        let turn = actor.services.live_turn_token(&session_id);
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the continuation is dispatched as usual.
         assert!(
             audit.contains_name("SendToLlmProvider"),
-            "expected SendToLlmProvider for normal session without tool_loop_disabled"
+            "expected SendToLlmProvider for the continuation"
         );
     }
 
@@ -1594,7 +1565,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_use_started_creates_tool_call_entry() {
         // Given a session in streaming phase.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1662,7 +1633,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_call_received_finalizes_arguments() {
         // Given a streaming session with a tool call whose arguments are pending.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1711,7 +1682,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_call_streaming_appends_delta() {
         // Given a streaming session with a tool call whose arguments are pending.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1799,7 +1770,7 @@ mod tests {
 
         // Given a session with a turn in flight but no registration for index 7.
         let (actor, session_id, capture, _guard) = {
-            let (actor, _audit) = test_actor_recording().await;
+            let (actor, audit) = test_actor_recording().await;
             let session_id = {
                 let mut state = actor.state.write();
                 let session = state.active_session_mut();
@@ -1844,7 +1815,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_execution_started_creates_pending_result() {
         // Given a session in streaming phase.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1881,7 +1852,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_execution_output_appends_to_pending_result() {
         // Given a streaming session with a pending tool result.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1939,12 +1910,10 @@ mod tests {
         let (entry_id, session_id) = seed_sending_session_with_pending_mutation(&actor);
 
         // When the work settlement dispatches the continuation.
-        actor
-            .on_turn_work_settled(
-                &session_id,
-                jinn_kernel::common::turn_ledger::Next::Continue,
-            )
-            .await;
+        let turn = actor.services.live_turn_token(&session_id);
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the queued mutation is applied to the assistant entry.
         let state = actor.state.read();
@@ -1974,12 +1943,10 @@ mod tests {
         let session_id = begin_sending_session_with_tool_call(&actor);
 
         // When the work settlement dispatches the continuation.
-        actor
-            .on_turn_work_settled(
-                &session_id,
-                jinn_kernel::common::turn_ledger::Next::Continue,
-            )
-            .await;
+        let turn = actor.services.live_turn_token(&session_id);
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the continuation is still dispatched.
         assert!(
@@ -1993,16 +1960,14 @@ mod tests {
     async fn work_settled_drained_steering_entry_lands_after_tool_results() {
         // Given a sending session holding a complete tool loop and a buffered
         // steering fragment the user typed while the tools ran.
-        let (actor, _audit) = test_actor_recording().await;
+        let (actor, audit) = test_actor_recording().await;
         let session_id = seed_sending_session_with_steering_fragment(&actor);
 
         // When the work settlement dispatches the continuation.
-        actor
-            .on_turn_work_settled(
-                &session_id,
-                jinn_kernel::common::turn_ledger::Next::Continue,
-            )
-            .await;
+        let turn = actor.services.live_turn_token(&session_id);
+        let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
+        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the drained steering entry lands after every tool result.
         let state = actor.state.read();

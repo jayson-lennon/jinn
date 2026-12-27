@@ -41,7 +41,6 @@ jinn-session-msg = { workspace = true }
 jinn-session-history-msg = { workspace = true }
 jinn-session-state = { workspace = true }
 jinn-session-store-msg = { workspace = true }
-jinn-turn-dispatch-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
 jinn-preferences-config = { workspace = true }
 jinn-config = { workspace = true }

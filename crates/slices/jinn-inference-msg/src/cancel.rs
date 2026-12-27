@@ -7,12 +7,12 @@
 //! still armed.
 //!
 //! It is a schema broadcast, so both actors that must act on a cancel act on
-//! the same message: the inference actor stops the stream, and the session
-//! actor applies the cancel through the phase actor, which ends the turn for
-//! every component observing it. Nothing else is duplicated.
+//! the same message: the inference actor stops the stream, and the turn
+//! coordinator ends the turn for every component observing it. Nothing else
+//! is duplicated.
 //!
 //! It carries no cause. Whether the dispatch queued behind a cancel dies with
-//! it is not a property of the cancel — it falls out of the phase actor's
+//! it is not a property of the cancel — it falls out of the turn coordinator's
 //! turn record: a cancel kills the live generation, and a queued resume or
 //! continuation with no live generation behind it is refused at mint.
 
@@ -24,20 +24,24 @@ use serde::{Deserialize, Serialize};
 ///
 /// One command, one settle path. The inference actor tears the provider stream
 /// down — cancels pending tool batches, aborts the task — and publishes
-/// nothing. The session actor routes the cancel through the phase actor,
-/// which settles the phase, kills the generation, and publishes exactly one
-/// `StreamCompleted(Canceled)` report via the session actor if the turn had
+/// nothing. The turn coordinator settles the phase, kills the generation, and
+/// publishes exactly one `StreamCompleted(Canceled)` report if the turn had
 /// not already ended.
 ///
 /// Two actors publishing a completion for one cancel is what produced the
 /// double-settle, so exactly one of them does.
 ///
+/// `turn` names the turn being cancelled. The coordinator drops a cancel whose
+/// token is not the live turn's, so a watchdog's cancel landing after the turn
+/// it watched already settled touches nothing. Zero names "whatever is live",
+/// which is what a user's escape sends.
+///
 /// The kind is an event, deliberately. Two actors declare the schema — the
-/// inference actor stops the stream, the session actor reports the turn's
-/// end — and a command reaches one route per publish, round-robining
-/// between them: one press killed the stream, the next settled the phase,
-/// which is where "ESC four times" came from. An event broadcasts to every
-/// declarant, so both halves of the cancel happen on the same press.
+/// inference actor stops the stream, the turn coordinator ends the turn — and
+/// a command reaches one route per publish, round-robining between them: one
+/// press killed the stream, the next settled the phase, which is where "ESC
+/// four times" came from. An event broadcasts to every declarant, so both
+/// halves of the cancel happen on the same press.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
 #[schema(description = "A session's turn was cancelled.")]
 pub struct CancelTurn {

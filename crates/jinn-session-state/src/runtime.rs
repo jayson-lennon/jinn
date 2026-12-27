@@ -8,7 +8,7 @@ use jinn_core_types::HistoryMutation;
 use jinn_core_types::ToolCallId;
 use jinn_skills_msg::Skill;
 use jinn_slices::PhaseView;
-use jinn_turn_dispatch_msg::TurnQueue;
+use crate::TurnQueue;
 use jinn_workflows_msg::Workflow;
 use serde::{Deserialize, Serialize};
 
@@ -51,10 +51,6 @@ pub struct SessionCoreEphemeral {
     /// Maps `tool_call_id` to history index for the in-flight tool batch's
     /// `Pending` result entries. Cleared at settle.
     pub streaming_tool_result_indices: HashMap<ToolCallId, usize>,
-    /// When `true`, the turn settles to `Idle` instead of continuing the
-    /// tool loop. Set by judge verdict tools; self-clearing on read.
-    #[serde(default)]
-    pub tool_loop_disabled: bool,
     /// When `true`, the settle's `Cancel` arm drains the steering buffer and
     /// the turn queue into the input box before reporting `Idle`, instead of
     /// leaving them for the queue actor to re-dispatch. Set when a
@@ -188,25 +184,6 @@ impl Clone for SessionUi {
 }
 
 impl SessionCoreEphemeral {
-    /// Disable the tool loop for this session's current turn.
-    ///
-    /// The turn settles to `Idle` instead of continuing the tool loop.
-    /// Survives every phase swap; the flag is consumed (cleared) by
-    /// [`Self::take_tool_loop_disabled`].
-    pub fn set_tool_loop_disabled(&mut self) {
-        self.tool_loop_disabled = true;
-    }
-
-    /// Take the tool-loop-disabled flag, clearing it.
-    pub fn take_tool_loop_disabled(&mut self) -> bool {
-        std::mem::take(&mut self.tool_loop_disabled)
-    }
-
-    /// Returns `true` if the tool loop is disabled, without clearing.
-    pub fn is_tool_loop_disabled(&self) -> bool {
-        self.tool_loop_disabled
-    }
-
     /// Request a buffer drain at this turn's cancel settle.
     ///
     /// Set by the session actor when the handled `CancelTurn` carries the

@@ -31,6 +31,8 @@ use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseC
 use jinn_tools_msg::ToolExecutionCompleted;
 use jinn_turn_coordinator_msg::{DispatchPrepared, RegisterToolBatch};
 
+use jinn_core_types::turn_identity::TurnToken;
+
 use crate::turns::TurnStates;
 
 /// The coordinator's static trouper path.
@@ -55,6 +57,10 @@ pub struct CoordinatorActor {
     /// The handoff recap prompt: the launch copy, re-read at point of use
     /// with this as the last-good fallback.
     pub(super) handoff_prompt: String,
+    /// Continuations staged and receipted, waiting on the session actor's
+    /// footer reply before they send. Keyed by session and turn so a
+    /// footer for a settled turn finds nothing to send.
+    pub(super) pending_sends: parking_lot::Mutex<std::collections::HashMap<(jinn_core_types::SessionId, TurnToken), crate::handlers::dispatch::Staged>>,
 }
 
 impl BusPublish for CoordinatorActor {
@@ -109,7 +115,7 @@ impl CoordinatorActor {
                     let services = services.clone();
                     let handoff_prompt = handoff_prompt.clone();
                     Box::pin(async move {
-                        Ok(Self { state, services, turns: TurnStates::default(), handoff_prompt })
+                        Ok(Self { state, services, turns: TurnStates::default(), handoff_prompt, pending_sends: Default::default() })
                     })
                 }
             })
@@ -129,6 +135,11 @@ impl CoordinatorActor {
             // The continuation's pre-dispatch history step answers with
             // the footer its request carries.
             .handles::<jinn_turn_coordinator_msg::ContinuationFooter>()
+            // The continuation's history step and any fired gate answer
+            // with these; the continuation stages on them.
+            .handles::<jinn_turn_coordinator_msg::ContinuationPrepared>()
+            .handles::<jinn_turn_coordinator_msg::GateLanded>()
+            .handles::<jinn_turn_coordinator_msg::RewindApplied>()
             .mailbox(COORDINATOR_MAILBOX_CAPACITY, trouper::inbox::OverloadPolicy::Block)
             .start()
     }
@@ -145,6 +156,24 @@ impl MsgHandler<DispatchPrepared> for CoordinatorActor {
     }
 }
 
+impl MsgHandler<jinn_turn_coordinator_msg::ContinuationPrepared> for CoordinatorActor {
+    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::ContinuationPrepared, _ctx: &mut MsgCtx<'_>) {
+        self.on_continuation_prepared(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::GateLanded> for CoordinatorActor {
+    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::GateLanded, _ctx: &mut MsgCtx<'_>) {
+        self.on_gate_landed(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::RewindApplied> for CoordinatorActor {
+    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RewindApplied, _ctx: &mut MsgCtx<'_>) {
+        self.on_rewind_applied(msg).await;
+    }
+}
+
 impl MsgHandler<jinn_turn_coordinator_msg::ContinuationFooter> for CoordinatorActor {
     async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::ContinuationFooter, _ctx: &mut MsgCtx<'_>) {
         self.on_continuation_footer(msg).await;
@@ -155,9 +184,7 @@ impl MsgHandler<SessionPhaseChanged> for CoordinatorActor {
     /// An `→ Idle` transition drains the session's queued work: steering
     /// first, then the turn queue.
     async fn handle(&mut self, msg: &SessionPhaseChanged, _ctx: &mut MsgCtx<'_>) {
-        if msg.new_phase == jinn_slices::PhaseView::Idle {
-            self.on_idle(&msg.session_id).await;
-        }
+        self.on_session_phase_changed(msg).await;
     }
 }
 
@@ -194,5 +221,131 @@ impl MsgHandler<RetryStalledSession> for CoordinatorActor {
 impl MsgHandler<GiveUpProviderRetries> for CoordinatorActor {
     async fn handle(&mut self, msg: &GiveUpProviderRetries, _ctx: &mut MsgCtx<'_>) {
         self.on_give_up_provider_retries(msg).await;
+    }
+}
+
+/// The in-process surface the session actor's tests drive.
+///
+/// The session-turn crate holds most of the turn's behavioral contract
+/// tests, and a turn is now settled by this actor. Under the
+/// `test-support` feature those tests construct the coordinator in
+/// process on the same `Services` (and so the same ledger) as the
+/// session actor, call a handler directly, and hand the session actor
+/// the commands the handler published, read back from the recording
+/// bus audit — which is what the bus would have delivered.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    use super::CoordinatorActor;
+    use jinn_core_types::turn_identity::TurnToken;
+
+    use crate::turns::TurnStates;
+    use jinn_kernel::common::services::Services;
+    use jinn_kernel::common::state::State;
+    use jinn_inference_msg::{CancelTurn, StreamCompleted};
+    use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseChanged};
+    use jinn_tools_msg::ToolExecutionCompleted;
+    use jinn_turn_coordinator_msg::RegisterToolBatch;
+    use crate::handlers::dispatch::Dispatch;
+    use jinn_turn_coordinator_msg::DispatchPrepared;
+
+    impl CoordinatorActor {
+        /// A coordinator over the given state and services, holding no
+        /// per-session flags and the empty recap prompt.
+        #[must_use]
+        pub fn for_test(state: State, services: Services) -> Self {
+            Self { state, services, turns: TurnStates::default(), handoff_prompt: String::new(), pending_sends: Default::default() }
+        }
+
+        /// [`super::CoordinatorActor::on_cancel_turn`] for an in-process test.
+        /// Routes one bus message to the coordinator the way its
+        /// `MsgHandler` impls would, for an in-process test that runs the
+        /// two-actor world by hand. Returns whether the type is handled.
+        pub async fn test_handle(&self, msg: &(dyn std::any::Any + Send)) -> bool {
+            macro_rules! route {
+                ($($t:ty => |$s:ident, $m:ident| $call:expr),* $(,)?) => {
+                    $(if let Some($m) = msg.downcast_ref::<$t>() { let $s = self; $call.await; return true; })*
+                };
+            }
+            route!(
+                jinn_turn_coordinator_msg::DispatchPrepared => |s, m| s.on_dispatch_prepared(m),
+                CancelTurn => |s, m| s.on_cancel_turn(m),
+                StreamCompleted => |s, m| s.on_stream_completed(m),
+                ToolExecutionCompleted => |s, m| s.on_tool_execution_completed(&m.session_id, &m.result.tool_call_id),
+                RegisterToolBatch => |s, m| s.on_register_tool_batch(m),
+                RetryStalledSession => |s, m| s.on_retry_stalled_session(m),
+                GiveUpProviderRetries => |s, m| s.on_give_up_provider_retries(m),
+                SessionPhaseChanged => |s, m| s.on_session_phase_changed(m),
+                jinn_turn_coordinator_msg::ContinuationFooter => |s, m| s.on_continuation_footer(m),
+                jinn_turn_coordinator_msg::ContinuationPrepared => |s, m| s.on_continuation_prepared(m),
+                jinn_turn_coordinator_msg::GateLanded => |s, m| s.on_gate_landed(m),
+            );
+            false
+        }
+
+        pub async fn test_cancel_turn(&self, msg: &CancelTurn) {
+            self.on_cancel_turn(msg).await;
+        }
+
+        /// [`super::CoordinatorActor::on_stream_completed`] for an in-process test.
+        pub async fn test_stream_completed(&self, event: &StreamCompleted) {
+            self.on_stream_completed(event).await;
+        }
+
+        /// [`super::CoordinatorActor::on_retry_stalled_session`] for an in-process test.
+        pub async fn test_retry_stalled_session(&self, msg: &RetryStalledSession) {
+            self.on_retry_stalled_session(msg).await;
+        }
+
+        /// [`super::CoordinatorActor::on_give_up_provider_retries`] for an in-process test.
+        pub async fn test_give_up_provider_retries(&self, msg: &GiveUpProviderRetries) {
+            self.on_give_up_provider_retries(msg).await;
+        }
+
+        /// [`super::CoordinatorActor::settle`] for an in-process test.
+        pub async fn test_settle(&self, session_id: &jinn_core_types::SessionId, turn: TurnToken, next: jinn_kernel::common::turn_ledger::Next) {
+            self.settle(session_id, turn, next).await;
+        }
+
+        /// [`super::CoordinatorActor::continue_tool_loop`] for an in-process test.
+        pub async fn test_continue_tool_loop(&self, session_id: &jinn_core_types::SessionId, turn: TurnToken) {
+            self.continue_tool_loop(session_id, turn).await;
+        }
+
+        /// [`super::CoordinatorActor::dispatch`] for an in-process test.
+        pub async fn test_dispatch(&self, session_id: &jinn_core_types::SessionId, dispatch: Dispatch) {
+            self.dispatch(session_id, dispatch).await;
+        }
+
+        /// [`super::CoordinatorActor::on_dispatch_prepared`] for an in-process test.
+        pub async fn test_dispatch_prepared(&self, msg: &DispatchPrepared) {
+            self.on_dispatch_prepared(msg).await;
+        }
+
+        /// Writes a per-session lifecycle flag the way a gate's fire would,
+        /// for a test that starts mid-flight.
+        pub fn test_set_flag(&self, session_id: &jinn_core_types::SessionId, f: impl FnOnce(&mut crate::turns::TurnFlags)) {
+            self.turns.with(session_id, f);
+        }
+
+        /// Reads a per-session lifecycle flag, for a test's assertion.
+        pub fn test_flag<R>(&self, session_id: &jinn_core_types::SessionId, f: impl FnOnce(&crate::turns::TurnFlags) -> R) -> R {
+            f(&self.turns.get(session_id))
+        }
+
+        /// [`super::CoordinatorActor::on_continuation_footer`] for an in-process test.
+        pub async fn test_continuation_footer(&self, msg: &jinn_turn_coordinator_msg::ContinuationFooter) {
+            self.on_continuation_footer(msg).await;
+        }
+
+        /// [`super::CoordinatorActor::defer_provider_error_settle`] for an in-process test:
+        /// whether the retryable error is held for the watchdog.
+        pub fn test_defer_provider_error_settle(&self, event: &StreamCompleted) -> bool {
+            self.defer_provider_error_settle(event)
+        }
+
+        /// [`super::CoordinatorActor::on_tool_execution_completed`] for an in-process test.
+        pub async fn test_tool_execution_completed(&self, session_id: &jinn_core_types::SessionId, tool_call_id: &jinn_core_types::ToolCallId) {
+            self.on_tool_execution_completed(session_id, tool_call_id).await;
+        }
     }
 }

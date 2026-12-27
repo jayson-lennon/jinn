@@ -10,6 +10,7 @@
 //! abandoned it.
 
 use jinn_context_assembly::inputs::build_assembly_inputs;
+
 use jinn_core_types::{ChatEntry, SessionId};
 use jinn_context_assembly::inputs_snapshot::assemble_via_service;
 use jinn_inference_msg::{SendToLlmProvider, StreamOrigin, ToolChoiceKind};
@@ -49,6 +50,19 @@ impl Dispatch {
             Self::ToolContinuation => StreamOrigin::ToolContinuation,
         }
     }
+}
+
+/// Everything a staged request needs after the session actor has
+/// acknowledged the dispatch's receipt — the request, minus the footer,
+/// which is read after the receipt lands.
+pub(in crate) struct Staged {
+    pub(in crate) grant: TurnGrant,
+    pub(in crate) dispatch: Dispatch,
+    pub(in crate) assembled: AssembledPrompt,
+    pub(in crate) provider_id: Option<String>,
+    pub(in crate) model_used: Option<String>,
+    pub(in crate) reasoning_effort: Option<jinn_core_types::ReasoningEffort>,
+    pub(in crate) endpoint_tag: Option<String>,
 }
 
 impl CoordinatorActor {
@@ -101,23 +115,63 @@ impl CoordinatorActor {
     /// settle, stage the transcript, publish. Every turn's provider request
     /// leaves from here.
     pub(in crate) async fn dispatch(&self, session_id: &SessionId, dispatch: Dispatch) {
-        self.dispatch_with_footer(session_id, dispatch, None).await;
+        self.dispatch_with_footer(session_id, dispatch).await;
     }
 
     /// The dispatch with a Freehand footer decorating the request: the
     /// notice rides the last tool result, the footer trails it.
-    pub(in crate) async fn dispatch_with_footer(&self, session_id: &SessionId, dispatch: Dispatch, footer: Option<(String, Option<String>)>) {
+    pub(in crate) async fn dispatch_with_footer(&self, session_id: &SessionId, dispatch: Dispatch) {
         let Some(grant) = self.admit(session_id, dispatch).await else {
             return;
         };
-        self.dispatch_admitted(session_id, grant, dispatch, footer).await;
+        self.dispatch_admitted(session_id, grant, dispatch).await;
     }
 
+    /// Everything a staged request needs after the session actor has
+    /// acknowledged the dispatch's receipt — the request, minus the
+    /// footer, which is read after the receipt lands.
     /// The dispatch body for a turn already admitted — the gates ran
-    /// between the mint and the dispatch, so the grant is in hand.
-    pub(in crate) async fn dispatch_admitted(&self, session_id: &SessionId, grant: TurnGrant, dispatch: Dispatch, footer: Option<(String, Option<String>)>) {
+    /// between the mint and the dispatch, so the grant is in hand. A
+    /// continuation's footer is read only after its receipt is on the
+    /// ledger, so `<t>` counts the request being made: the send waits for
+    /// the session actor's `ContinuationFooter` reply. Every other dispatch
+    /// sends at once.
+    pub(in crate) async fn dispatch_admitted(&self, session_id: &SessionId, grant: TurnGrant, dispatch: Dispatch) {
+        let Some(staged) = self.stage(session_id, grant, dispatch).await else { return };
+        match dispatch {
+            Dispatch::ToolContinuation => {
+                self.publish(jinn_turn_coordinator_msg::BuildContinuationFooter { session_id: session_id.clone(), turn: grant.turn }).await;
+                self.pending_sends.lock().insert((session_id.clone(), grant.turn), staged);
+            }
+            _ => self.send(session_id, staged, None).await,
+        }
+    }
+
+    /// Admits nothing further: assembles, resolves the model, refuses or
+    /// settles, stages the transcript, and lands the receipt. `None` when
+    /// the turn settled on the way.
+    async fn stage(&self, session_id: &SessionId, grant: TurnGrant, dispatch: Dispatch) -> Option<Staged> {
         let assembled = self.assemble_or_settle(session_id, dispatch, grant).await;
-        let Some(mut assembled) = assembled else { return };
+        let assembled = assembled?;
+        let (provider_id, model_used, reasoning_effort, endpoint_tag, token_record) = self.resolve_dispatch_model(session_id, &assembled);
+        // The outgoing token record is the session actor's write, on
+        // command. Ordered first: the token ledger shows the request
+        // before any response can land against it, and the continuation's
+        // footer counts it. The transcript-export record lands with the
+        // send, once the footer has decorated what it exports.
+        self.publish(jinn_turn_coordinator_msg::RecordDispatch {
+            session_id: session_id.clone(),
+            token_record,
+        })
+        .await;
+        Some(Staged { grant, dispatch, assembled, provider_id, model_used, reasoning_effort, endpoint_tag })
+    }
+
+    /// Publishes the staged request, decorated with the Freehand footer
+    /// when the session carries one. The export is staged after the
+    /// decoration so what it records is what was sent.
+    pub(in crate) async fn send(&self, session_id: &SessionId, staged: Staged, footer: Option<(String, Option<String>)>) {
+        let Staged { grant, dispatch, mut assembled, provider_id, model_used, reasoning_effort, endpoint_tag } = staged;
         if let Some((footer, notice)) = footer {
             // Read before the footer is written in: `<c>` is the size of
             // the context the meter describes, not including the meter.
@@ -126,22 +180,17 @@ impl CoordinatorActor {
             }
             jinn_llm_support::status_footer_decoration::decorate_status_footer(&mut assembled.messages, &footer);
         }
-
-        let (provider_id, model_used, reasoning_effort, endpoint_tag, token_record) = self.resolve_dispatch_model(session_id, &assembled);
         if self.refuse_or_settle(session_id, grant, model_used.as_deref()).await {
             return;
         }
         let transcript_export = self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
-        // The session bookkeeping a receipt owes — the outgoing token
-        // record and the transcript-export record — is the session actor's
-        // write, on command. Ordered before the request: the token ledger
-        // shows the request before any response can land against it.
-        self.publish(jinn_turn_coordinator_msg::RecordDispatch {
-            session_id: session_id.clone(),
-            token_record,
-            transcript_export,
-        })
-        .await;
+        if let Some(transcript_export) = transcript_export {
+            self.publish(jinn_turn_coordinator_msg::RecordTranscriptExport {
+                session_id: session_id.clone(),
+                transcript_export,
+            })
+            .await;
+        }
         let estimated_tokens = assembled.estimated_tokens();
         self.publish(SendToLlmProvider {
             origin: dispatch.origin(),

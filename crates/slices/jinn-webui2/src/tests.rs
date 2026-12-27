@@ -2303,7 +2303,7 @@ fn queue_messages(page: &Page, texts: &[&str]) {
     let mut guard = page.state.write();
     let session = guard.session.active_session_mut();
     for text in texts {
-        session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+        session.enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
             jinn_core_types::ChatEntry::user(*text),
         )));
     }

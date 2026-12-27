@@ -14,7 +14,7 @@
 //!   history is ready: [`DispatchPrepared`].
 //! - **Surgery commands** the coordinator sends the session actor:
 //!   [`SettleTurnHistory`], [`RewindForRetry`], [`GiveUpProviderError`],
-//!   [`DrainPendingMutations`], [`DrainCancelledWork`], [`RunHandoffFold`],
+//!   [`DrainPendingMutations`], [`RunHandoffFold`],
 //!   [`FireHandoff`], [`FireContinuation`].
 //! - **Registration** the tools orchestrator asks of the coordinator before
 //!   it runs a batch: [`RegisterToolBatch`], answered by
@@ -61,6 +61,10 @@ pub struct SettleTurnHistory {
     pub turn: TurnToken,
     /// How the turn ended; `Canceled` sweeps, anything else may fold.
     pub outcome: SettlementOutcome,
+    /// `true` when the cancel was flagged to drain: the steering buffer and
+    /// the turn queue land in the input box before the session returns to
+    /// `Idle`, so the idle transition finds nothing to re-dispatch.
+    pub drain_to_input: bool,
 }
 
 /// How a settled turn ended, as the history half needs to know it.
@@ -102,7 +106,7 @@ pub struct DispatchPrepared {
     pub entry: Option<jinn_core_types::ChatEntry>,
     /// The replaced request a handoff fire holds at the queue front. `None`
     /// for every path but an idle-direct user send.
-    pub held: Option<jinn_turn_dispatch_msg::QueueItem>,
+    pub held: Option<jinn_session_state::QueueItem>,
 }
 
 /// How a prepared dispatch joins the turn.
@@ -139,23 +143,7 @@ pub struct LandUserEntry {
     pub refusal: Option<jinn_core_types::ChatEntry>,
 }
 
-impl jinn_slices::BusMessage for LandUserEntry {}
 
-/// Drain a cancelled turn's buffered work into the input box.
-///
-/// The ESC-ESC cancel asked that the steering buffer and the turn queue
-/// come back as editable draft text at the settle, instead of
-/// re-dispatching after it. Steering fragments land first. An unflagged
-/// cancel — a bot re-run, a watchdog, a cascade child — never sends this,
-/// and its buffered work re-dispatches as before.
-#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Drain a cancelled turn's steering and queue into the input box as draft text.")]
-pub struct DrainCancelledWork {
-    /// The session whose buffered work returns as draft text.
-    pub session_id: SessionId,
-    /// The cancelled turn, for the log line.
-    pub turn: TurnToken,
-}
 
 /// Rewind the session's streaming entries for a re-dispatch of the live turn.
 ///
@@ -243,7 +231,7 @@ pub struct FireHandoff {
     pub recap_prompt: String,
     /// The replaced request, re-queued at the queue front so it re-dispatches
     /// first after the fold.
-    pub held: Option<jinn_turn_dispatch_msg::QueueItem>,
+    pub held: Option<jinn_session_state::QueueItem>,
 }
 
 /// Fire the context-continuation gate's history half.
@@ -288,7 +276,6 @@ pub struct RegisterToolBatch {
     pub call_ids: Vec<jinn_core_types::ToolCallId>,
 }
 
-impl jinn_slices::BusMessage for RegisterToolBatch {}
 
 /// The coordinator's answer: every call in the batch is registered as the
 /// turn's open work, and the batch may run.
@@ -306,28 +293,37 @@ pub struct ToolBatchRegistered {
     pub call_ids: Vec<jinn_core_types::ToolCallId>,
 }
 
-impl jinn_slices::BusMessage for ToolBatchRegistered {}
 
 /// The session bookkeeping a dispatch's receipt owes, performed by the
 /// session actor on the coordinator's command: the outgoing token record
 /// and the Freehand transcript-export record. The coordinator resolves
 /// the model and stages the transcript — reads — and this command carries
 /// the writes, so the session actor stays the only writer of session state.
+/// The transcript-export record for a sent request — the hash, the text,
+/// and the span it covers — written after the footer decorated what was
+/// sent. Rides separately from the token record so the record lands before
+/// the footer is read and the export lands after.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Record a dispatch's token record and transcript export in session state.")]
+#[schema(description = "Record a sent request's transcript export.")]
+pub struct RecordTranscriptExport {
+    /// The session whose transcript was exported.
+    pub session_id: SessionId,
+    /// The export's hash, text, and span.
+    pub transcript_export: (String, String, usize, usize),
+}
+
+/// The outgoing token record for a dispatched request, pushed before the
+/// request is published: the token ledger shows the request before any
+/// response can land against it.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Record a dispatch's outgoing token record in session state.")]
 pub struct RecordDispatch {
     /// The session the dispatch belongs to.
     pub session_id: SessionId,
     /// The token record to push.
     pub token_record: jinn_token_count_msg::TokenRecord,
-    /// The transcript export to record, when one was written: its hash,
-    /// its text, and the `[start, end)` history span it stood for.
-    pub transcript_export: Option<(String, String, usize, usize)>,
 }
 
-impl jinn_slices::BusMessage for DispatchPrepared {}
-impl jinn_slices::BusMessage for SettleTurnHistory {}
-impl jinn_slices::BusMessage for RecordDispatch {}
 /// Adopt the model's edit of `transcript.json` before a Freehand
 /// continuation dispatches, then report the status footer its request
 /// carries. The coordinator asks this at the top of the tool loop's next
@@ -339,6 +335,42 @@ pub struct AdoptTranscriptEdit {
     /// The session to adopt the edit in.
     pub session_id: SessionId,
     /// The turn whose continuation this prepares, for the log line.
+    pub turn: TurnToken,
+}
+
+/// The session actor's reply to `AdoptTranscriptEdit`: the pending
+/// mutations are drained and the model's edit adopted. The coordinator
+/// evaluates the gates on it and stages the continuation.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The continuation's history step is done; the gates may run.")]
+pub struct ContinuationPrepared {
+    /// The session the continuation is for.
+    pub session_id: SessionId,
+    /// The turn whose continuation this prepares.
+    pub turn: TurnToken,
+}
+
+/// The session actor's reply to a fired gate: the nudge or marker is in
+/// history, so a request assembled now carries it. The coordinator stages
+/// the continuation on it.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "A fired gate's history half landed; the continuation may assemble.")]
+pub struct GateLanded {
+    /// The session the gate wrote to.
+    pub session_id: SessionId,
+    /// The turn the gate fired for.
+    pub turn: TurnToken,
+}
+
+/// Read the Freehand footer for a continuation whose receipt is already
+/// on the ledger — so `<t>` counts the request being made. The session
+/// actor answers with a `ContinuationFooter`.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Read the continuation footer after the dispatch receipt landed.")]
+pub struct BuildContinuationFooter {
+    /// The session the footer is for.
+    pub session_id: SessionId,
+    /// The turn whose continuation this decorates.
     pub turn: TurnToken,
 }
 
@@ -357,11 +389,40 @@ pub struct ContinuationFooter {
 }
 
 impl jinn_slices::BusMessage for AdoptTranscriptEdit {}
+impl jinn_slices::BusMessage for BuildContinuationFooter {}
 impl jinn_slices::BusMessage for ContinuationFooter {}
-impl jinn_slices::BusMessage for RewindForRetry {}
-impl jinn_slices::BusMessage for DrainCancelledWork {}
+impl jinn_slices::BusMessage for ContinuationPrepared {}
+impl jinn_slices::BusMessage for DispatchPrepared {}
 impl jinn_slices::BusMessage for DrainPendingMutations {}
-impl jinn_slices::BusMessage for RunHandoffFold {}
-impl jinn_slices::BusMessage for GiveUpProviderError {}
-impl jinn_slices::BusMessage for FireHandoff {}
 impl jinn_slices::BusMessage for FireContinuation {}
+impl jinn_slices::BusMessage for FireHandoff {}
+impl jinn_slices::BusMessage for GateLanded {}
+impl jinn_slices::BusMessage for GiveUpProviderError {}
+impl jinn_slices::BusMessage for LandUserEntry {}
+impl jinn_slices::BusMessage for RecordDispatch {}
+impl jinn_slices::BusMessage for RegisterToolBatch {}
+impl jinn_slices::BusMessage for RewindForRetry {}
+
+/// The session actor's reply to [`RewindForRetry`]: the history is rewound
+/// (or the rewind was refused), and the resume may mint.
+///
+/// The resume's mint writes the `Streaming` projection, so it must run
+/// after the rewind wrote `Working` — two mailboxes have no order between
+/// them, and this reply is the one.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The retry rewind's history half landed; the resume may mint.")]
+pub struct RewindApplied {
+    /// The session whose history was rewound.
+    pub session_id: SessionId,
+    /// The turn being resumed.
+    pub turn: TurnToken,
+    /// Whether the rewind happened; `false` when nothing was in flight,
+    /// and the resume must not dispatch.
+    pub rewound: bool,
+}
+
+impl jinn_slices::BusMessage for RewindApplied {}
+impl jinn_slices::BusMessage for RunHandoffFold {}
+impl jinn_slices::BusMessage for SettleTurnHistory {}
+impl jinn_slices::BusMessage for ToolBatchRegistered {}
+impl jinn_slices::BusMessage for RecordTranscriptExport {}

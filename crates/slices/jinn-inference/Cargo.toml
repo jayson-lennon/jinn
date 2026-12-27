@@ -5,6 +5,8 @@ edition.workspace = true
 description = "The inference slice: the actor that drives LLM provider streams."
 
 [dependencies]
+jinn-turn-coordinator-msg = { workspace = true }
+jinn-turn-coordinator = { workspace = true }
 wherror = { workspace = true }
 parking_lot = { workspace = true }
 throbber-widgets-tui = { workspace = true }
@@ -62,11 +64,9 @@ jinn-session-store-msg = { workspace = true }
 # jinn-inference's messages; none depends on the jinn-inference impl.
 jinn-watchdog = { workspace = true }
 jinn-session-turn = { workspace = true }
-jinn-turn-dispatch = { workspace = true }
 jinn-context-assembly = { workspace = true }
 jinn-llm-support = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
-jinn-turn-dispatch-msg = { workspace = true }
 jinn-token-count-msg = { workspace = true }
 
 rstest = { workspace = true }

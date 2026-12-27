@@ -16,7 +16,7 @@ impl SessionPersistenceActor {
     /// publisher (user message, queued/steered dispatch, direct dispatch,
     /// tool-loop continuation, stall retry) flows through the bus, so receipt
     /// here covers all dispatch paths — present and future. The in-flight
-    /// guard itself is armed by the phase actor at admission (`BeginStream`),
+    /// guard itself is armed by the turn coordinator at admission (`BeginStream`),
     /// not here — a dispatch that was refused never reaches the bus, and an
     /// armed guard with no stream behind it was exactly the wedge.
     ///
@@ -31,7 +31,7 @@ impl SessionPersistenceActor {
             session_id = %payload.session_id,
             dispatched_at = %payload.dispatched_at,
             origin = ?payload.origin,
-            "dispatch receipt (guard armed by the phase actor at admission)"
+            "dispatch receipt (guard armed by the turn coordinator at admission)"
         );
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&payload.session_id);
@@ -47,9 +47,19 @@ impl SessionPersistenceActor {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&msg.session_id);
             session.push_token_record(msg.token_record.clone());
-            if let Some((hash, text, start, end)) = msg.transcript_export.clone() {
-                session.record_transcript_export(hash, text, jinn_session_state::TranscriptSpan { start, end });
-            }
+        });
+        self.save_active_session(&msg.session_id).await;
+    }
+}
+
+impl SessionPersistenceActor {
+    /// The export record for a sent request: staged after the footer
+    /// decorated it, so the record is what was sent.
+    pub(in crate::session_actor) async fn on_record_transcript_export(&self, msg: &jinn_turn_coordinator_msg::RecordTranscriptExport) {
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(&msg.session_id);
+            let (hash, text, start, end) = msg.transcript_export.clone();
+            session.record_transcript_export(hash, text, jinn_session_state::TranscriptSpan { start, end });
         });
         self.save_active_session(&msg.session_id).await;
     }

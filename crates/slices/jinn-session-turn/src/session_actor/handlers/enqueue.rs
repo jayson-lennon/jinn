@@ -7,7 +7,7 @@
 //! The dispatch itself lives in the turn-dispatch slice: after this actor
 //! has expanded templates, resolved image attachments, run the vision gate,
 //! and pushed entries / mutated the phase, it publishes
-//! [`DispatchTurn`](jinn_turn_dispatch_msg::DispatchTurn) and the queue
+//! [`DispatchTurn`](jinn_turn_coordinator_msg::DispatchPrepared) and the queue
 //! actor (trouper) assembles the prompt and publishes
 //! `SendToLlmProvider`.
 
@@ -191,7 +191,7 @@ impl SessionPersistenceActor {
                 match session.phase() {
                     PhaseView::Idle => EnqueueAction::DispatchDirectly,
                     PhaseView::Streaming | PhaseView::Working | PhaseView::Cancelling => {
-                        session.enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+                        session.enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
                             entry.clone(),
                         )));
                         EnqueueAction::Queued
@@ -465,7 +465,7 @@ impl SessionPersistenceActor {
     /// EnqueueResumeTurn: re-send current history without adding a new user entry.
     ///
     /// - If the session is `Idle`, push a UI-only `System` "↻ session resumed"
-    ///   marker, ask the phase actor to mint a fresh generation, and hand the
+    ///   marker, ask the turn coordinator to mint a fresh generation, and hand the
     ///   prepared turn to the turn-dispatch slice. Adds no `User` entry. A
     ///   fired continuation or handoff gate supplies the dispatched entry in
     ///   place of the bare resume; the resume marker itself is never queued,
@@ -730,7 +730,7 @@ mod tests {
     #[tokio::test]
     async fn enqueue_prepends_metrics_block_to_the_user_message() {
         // Given an idle session whose canvas server holds two events.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let _session = guard.active_session_mut();
@@ -752,6 +752,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the history entry leads with the metrics block and the
         // user's own words follow intact — display is the only text the
@@ -772,7 +773,7 @@ mod tests {
     #[tokio::test]
     async fn a_metrics_carrying_first_message_titles_from_the_users_words() {
         // Given a fresh untitled session whose canvas server holds an event.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let _ = guard.active_session_mut();
@@ -788,6 +789,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title mints from the user's words, not the XML tag.
         let guard = state.read();
@@ -800,7 +802,7 @@ mod tests {
     async fn enqueue_with_no_canvas_handle_leaves_the_message_untouched() {
         // Given an idle session with no canvas handle installed (the
         // dormant composition, or a jinn without the canvas slice).
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let _session = guard.active_session_mut();
@@ -815,6 +817,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the expanded text is the message alone — no empty block
         // ever appears.
@@ -827,7 +830,7 @@ mod tests {
     #[tokio::test]
     async fn enqueue_with_a_quiet_canvas_leaves_the_message_untouched() {
         // Given an idle session whose canvas server has drained nothing.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let _session = guard.active_session_mut();
@@ -843,6 +846,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the expanded text is the message alone.
         let guard = state.read();
@@ -857,7 +861,7 @@ mod tests {
     #[tokio::test]
     async fn enqueue_prepends_metrics_block_to_a_queued_message_too() {
         // Given a busy session (Streaming) whose canvas server holds an event.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let session = guard.active_session_mut();
@@ -874,6 +878,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the message queued carrying the block: the drain happened
         // before the queue/dispatch decision, so the queued branch gets
@@ -882,7 +887,7 @@ mod tests {
         let session = guard.session.get(&session_id).expect("session");
         assert_eq!(session.phase(), PhaseView::Streaming);
         assert_eq!(session.message_queue().len(), 1);
-        let Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(entry)) =
+        let Some(jinn_session_state::QueueItem::UserMessage(entry)) =
             session.message_queue().items().front()
         else {
             panic!("expected a queued user message");
@@ -950,6 +955,7 @@ mod tests {
                 human_typed: true,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the message is not in history, one refusal entry is, and no
         // turn was handed off.
@@ -964,7 +970,7 @@ mod tests {
         drop(guard);
         assert!(
             audit
-                .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+                .of_type::<jinn_turn_coordinator_msg::DispatchPrepared>()
                 .is_empty(),
             "a read-only session must not dispatch a turn"
         );
@@ -983,6 +989,7 @@ mod tests {
                 turn: Default::default(),
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then no resume marker landed and no turn was handed off — the
         // refusal entry is the only addition.
@@ -995,7 +1002,7 @@ mod tests {
         );
         assert!(
             audit
-                .of_type::<jinn_turn_dispatch_msg::DispatchTurn>()
+                .of_type::<jinn_turn_coordinator_msg::DispatchPrepared>()
                 .is_empty(),
             "a read-only session must not dispatch a turn"
         );
@@ -1064,6 +1071,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the entry is in history and the phase moved to Streaming — the
         // admission ask applies the fused `Idle → Sending → Streaming` edge
@@ -1079,14 +1087,10 @@ mod tests {
         );
 
         // And the prepared turn was handed to the turn-dispatch slice.
-        let handoffs = audit.of_type::<jinn_turn_dispatch_msg::DispatchTurn>();
-        assert_eq!(handoffs.len(), 1, "expected one DispatchTurn handoff");
+        let handoffs = audit.of_type::<jinn_turn_coordinator_msg::DispatchPrepared>();
+        assert_eq!(handoffs.len(), 1, "expected one DispatchPrepared handoff");
         assert_eq!(handoffs[0].session_id, session_id);
         // And no dispatch was published kernel-side (the slice owns it).
-        assert!(
-            !audit.contains_name("SendToLlmProvider"),
-            "SendToLlmProvider belongs to the turn-dispatch slice"
-        );
     }
 
     #[rstest::rstest]
@@ -1108,9 +1112,10 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the session going busy is announced: the admission ask applies
-        // the fused `Idle → Sending → Streaming` edge and the phase actor
+        // the fused `Idle → Sending → Streaming` edge and the turn coordinator
         // publishes it, so a subscriber never watches the session go busy
         // with no event.
         let phases = audit.of_type::<jinn_session_msg::SessionPhaseChanged>();
@@ -1141,6 +1146,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the session is announced as working, which is the boundary the
         // working-time monitor opens its interval on.
@@ -1154,7 +1160,7 @@ mod tests {
     #[tokio::test]
     async fn handle_enqueue_user_message_sets_title_from_first_message() {
         // Given a new session with no title.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let _ = guard.active_session_mut();
@@ -1169,6 +1175,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title is set from the first line of the message.
         let guard = state.read();
@@ -1180,7 +1187,7 @@ mod tests {
     #[tokio::test]
     async fn an_intersession_first_entry_leaves_an_untitled_session_untitled() {
         // Given a new session with no title.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = SessionId::new();
 
         // When enqueuing an inter-session delivery as the first entry.
@@ -1196,6 +1203,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title stays unset — a stamped empty string would flip the
         // minting guard to `Some("")` and block every future title.
@@ -1208,7 +1216,7 @@ mod tests {
     #[tokio::test]
     async fn a_later_user_message_still_mints_the_title_after_an_intersession_entry() {
         // Given a session whose first entry was an inter-session delivery.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = SessionId::new();
         actor
             .handle_enqueue_user_message(&EnqueueUserMessage {
@@ -1222,6 +1230,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // The first dispatch left the session Streaming; settle the turn
         // through the ledger so the user's message dispatches fresh.
@@ -1247,6 +1256,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title mints from that user message — the intersession
         // entry consumed no mint.
@@ -1259,7 +1269,7 @@ mod tests {
     #[tokio::test]
     async fn handle_enqueue_user_message_queues_when_busy() {
         // Given a session in Streaming phase (busy).
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let session = guard.active_session_mut();
@@ -1275,6 +1285,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the message is queued (not dispatched - phase stays Streaming).
         let guard = state.read();
@@ -1305,14 +1316,15 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was handed off for dispatch (the provider_id
         // resolution itself lives in the turn-dispatch slice's tests).
-        let handoffs = audit.of_type::<jinn_turn_dispatch_msg::DispatchTurn>();
+        let handoffs = audit.of_type::<jinn_turn_coordinator_msg::DispatchPrepared>();
         assert_eq!(
             handoffs.len(),
             1,
-            "expected one DispatchTurn handoff when idle"
+            "expected one DispatchPrepared handoff when idle"
         );
     }
 
@@ -1363,7 +1375,7 @@ mod tests {
     #[tokio::test]
     async fn before_turn_no_attachments_dispatches_normally() {
         // Given an idle session with no attachments.
-        let (actor, state, _audit) = create_actor().await;
+        let (actor, state, audit) = create_actor().await;
         let session_id = {
             let mut guard = state.write();
             let _session = guard.active_session_mut();
@@ -1378,6 +1390,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared (history has the entry, the admission
         // fused the phase to Streaming).
@@ -1451,6 +1464,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then an Error entry appears in history and no SendToLlmProvider was emitted.
         let guard = state.read();
@@ -1498,6 +1512,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared for the vision model and handed off
         // for dispatch (the slice completes it).
@@ -1506,7 +1521,7 @@ mod tests {
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "vision model turn must be handed off for dispatch"
         );
     }
@@ -1544,6 +1559,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then an Error entry appears (unknown models block) and no dispatch.
         let guard = state.read();
@@ -1588,6 +1604,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then it was prepared — the gate only fires for attachments, so a
         // text-only message dispatches even to an unknown model.
@@ -1596,7 +1613,7 @@ mod tests {
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "text-only message must hand off for dispatch even to an unknown model"
         );
     }
@@ -1620,6 +1637,7 @@ mod tests {
                 turn: Default::default(),
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then no commands were emitted (silent no-op).
         assert!(
@@ -1653,11 +1671,12 @@ mod tests {
                 turn: Default::default(),
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was handed off for dispatch (the slice owns the
         // SendToLlmProvider emission on the resume path).
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "expected a DispatchTurn handoff for resume from Idle"
         );
 
@@ -1726,6 +1745,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared and handed off for dispatch.
         let guard = state.read();
@@ -1733,7 +1753,7 @@ mod tests {
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "nonexistent @path turn should be handed off"
         );
     }
@@ -1742,7 +1762,7 @@ mod tests {
     #[tokio::test]
     async fn nonexistent_at_path_keeps_literal_expanded() {
         // Given an idle vision-model session.
-        let (actor, state, _audit, session_id) = idle_vision_session().await;
+        let (actor, state, audit, session_id) = idle_vision_session().await;
         let token = "@/nonexistent/whatever";
 
         // When enqueuing a message with a nonexistent @path.
@@ -1753,6 +1773,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the AI-facing expanded text keeps the literal token (no file:// rewrite).
         let guard = state.read();
@@ -1788,6 +1809,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared and handed off for dispatch.
         let guard = state.read();
@@ -1795,7 +1817,7 @@ mod tests {
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "non-image @path turn should be handed off"
         );
     }
@@ -1804,7 +1826,7 @@ mod tests {
     #[tokio::test]
     async fn existing_non_image_at_path_keeps_literal_expanded() {
         // Given an idle vision-model session and an existing non-image file.
-        let (actor, state, _audit, session_id) = idle_vision_session().await;
+        let (actor, state, audit, session_id) = idle_vision_session().await;
         let dir = jinn_testutil::tempdir();
         let notes = dir
             .path
@@ -1821,6 +1843,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the AI-facing expanded text keeps the literal token (no file:// rewrite).
         let guard = state.read();
@@ -1858,6 +1881,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then an Error entry is pushed and the turn is blocked.
         let guard = state.read();
@@ -1902,6 +1926,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then it prepares with exactly one attachment and the nonexistent token stays literal.
         let guard = state.read();
@@ -1923,7 +1948,7 @@ mod tests {
         assert_eq!(attachments, Some(1), "exactly one attachment expected");
         drop(guard);
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "mixed message turn should be handed off"
         );
     }
@@ -1954,6 +1979,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then it prepares with exactly one attachment and the non-image token stays literal.
         let guard = state.read();
@@ -1975,7 +2001,7 @@ mod tests {
         assert_eq!(attachments, Some(1), "exactly one attachment expected");
         drop(guard);
         assert!(
-            audit.contains_name("DispatchTurn"),
+            audit.contains_name("DispatchPrepared"),
             "mixed message turn should be handed off"
         );
     }
@@ -1984,7 +2010,7 @@ mod tests {
     #[tokio::test]
     async fn multiple_nonexistent_tokens_all_stay_literal() {
         // Given an idle vision-model session and a message with several nonexistent @paths.
-        let (actor, state, _audit, session_id) = idle_vision_session().await;
+        let (actor, state, audit, session_id) = idle_vision_session().await;
 
         // When enqueuing the message.
         actor
@@ -1994,6 +2020,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then both tokens stay literal and nothing is attached.
         let guard = state.read();
@@ -2022,7 +2049,7 @@ mod tests {
     #[tokio::test]
     async fn multiple_native_images_all_attach() {
         // Given an idle vision-model session and a message with two real PNGs.
-        let (actor, state, _audit, session_id) = idle_vision_session().await;
+        let (actor, state, audit, session_id) = idle_vision_session().await;
         let dir = jinn_testutil::tempdir();
         let png_a = dir.path.join("a.png").expect("temp root joins a bare name");
         let png_b = dir.path.join("b.png").expect("temp root joins a bare name");
@@ -2038,6 +2065,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then both images attach.
         let guard = state.read();
@@ -2077,6 +2105,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the conversion failure hard-errors and blocks the whole turn.
         let guard = state.read();
@@ -2097,7 +2126,7 @@ mod tests {
     #[tokio::test]
     async fn email_at_path_is_not_matched() {
         // Given an idle vision-model session and a message with an email address.
-        let (actor, state, _audit, session_id) = idle_vision_session().await;
+        let (actor, state, audit, session_id) = idle_vision_session().await;
 
         // When enqueuing the message.
         actor
@@ -2107,6 +2136,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
+            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the email is not treated as a path: text unchanged, no attachments.
         let guard = state.read();

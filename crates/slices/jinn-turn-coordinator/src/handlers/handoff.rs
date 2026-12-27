@@ -114,7 +114,7 @@ impl CoordinatorActor {
 
     /// Evaluates the handoff gate and, when it fires, commands the history
     /// half and marks the coordinator's flags. Returns whether it fired.
-    pub(in crate) async fn handoff_nudge_if_gated(&self, session_id: &SessionId, turn: TurnToken, boundary: Boundary, held: Option<jinn_turn_dispatch_msg::QueueItem>) -> bool {
+    pub(in crate) async fn handoff_nudge_if_gated(&self, session_id: &SessionId, turn: TurnToken, boundary: Boundary, held: Option<jinn_session_state::QueueItem>) -> bool {
         let Some(config) = self.selected_handoff_config() else { return false; };
         if self.turns.get(session_id).handoff_pending {
             return false;

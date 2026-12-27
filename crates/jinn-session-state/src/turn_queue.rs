@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
-use super::queue_item::QueueItem;
+use crate::turn_queue_item::QueueItem;
 
 /// Per-session turn dispatch queue.
 ///
@@ -71,8 +71,8 @@ impl TurnQueue {
 
     /// Drain all queued items, returning them in order.
     ///
-    /// The sanctioned production consumer is the turn-dispatch queue actor,
-    /// reached through `ChatSessionState::drain_queue`.
+    /// The production consumer is the turn coordinator, reached through
+    /// `ChatSessionState::dequeue` on the idle transition.
     pub fn drain(&mut self) -> VecDeque<QueueItem> {
         std::mem::take(&mut self.inner)
     }

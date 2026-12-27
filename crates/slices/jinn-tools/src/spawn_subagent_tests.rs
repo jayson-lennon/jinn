@@ -171,7 +171,7 @@ async fn finish_child_like_session_actor(
         child.begin_streaming();
         child.push_entry(ChatEntry::assistant(text));
         // The old finish is now the two actor halves: the session actor's
-        // entry fold, then the phase actor's machine edge.
+        // entry fold, then the turn coordinator's machine edge.
         child.finalize_entries_for_finish(false, jiff::Timestamp::now());
         child.settle_to_idle();
         old
@@ -200,7 +200,7 @@ async fn cancel_child_like_user(
         child.begin_streaming();
         // The old cancel is now the production sequence: the session actor's
         // entry fold, then the `Error("Cancelled")` entry the streaming
-        // handler pushes, then the phase actor's machine edge. Finalization
+        // handler pushes, then the turn coordinator's machine edge. Finalization
         // must precede the error entry so it lands last in history.
         child.finalize_entries_for_cancel(jiff::Timestamp::now());
         child.push_entry(ChatEntry::error("Cancelled"));

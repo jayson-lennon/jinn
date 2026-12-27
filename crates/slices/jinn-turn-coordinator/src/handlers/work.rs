@@ -23,6 +23,22 @@ impl CoordinatorActor {
     /// or defers to the provider-error watchdog — and every other reason
     /// retires the stream with the intent its shape records.
     pub(in crate) async fn on_stream_completed(&self, event: &StreamCompleted) {
+        // Stale-generation guard: a completion from an aborted prior stream
+        // (a retry re-dispatched while the old task was still alive) predates
+        // the live generation's stamp. The session actor's fold drops it on
+        // the same comparison; the ledger must not ack what history refused.
+        if let Some(active) = self.state.read().try_session(&event.session_id).and_then(jinn_kernel::ChatSessionState::stream_dispatched_at)
+            && event.dispatched_at < active
+        {
+            tracing::warn!(
+                session_id = %event.session_id,
+                event_dispatched_at = %event.dispatched_at,
+                active_dispatched_at = %active,
+                reason = ?event.reason,
+                "dropping stale StreamCompleted from superseded stream generation"
+            );
+            return;
+        }
         match event.reason {
             StreamCompletedReason::RuleIntercept => { self.on_rule_intercept(event).await; return; }
             StreamCompletedReason::RepetitionLoop => { self.on_loop_retry(event).await; return; }
@@ -65,7 +81,7 @@ impl CoordinatorActor {
     /// Whether a retryable error's settle defers to the provider-error
     /// watchdog: the same turn must still be live, not draining, with a
     /// stream in flight and the session reading a working phase.
-    fn defer_provider_error_settle(&self, event: &StreamCompleted) -> bool {
+    pub(in crate) fn defer_provider_error_settle(&self, event: &StreamCompleted) -> bool {
         let turn_live = self.services.turn_ledger.live(&event.session_id).is_some_and(|t| t.stream.is_some() && !t.draining);
         let admitted = turn_live && self.state.read().session.get(&event.session_id).is_some_and(|session| session.phase().is_working() && session.has_in_flight_stream());
         if !admitted {
@@ -113,7 +129,22 @@ impl CoordinatorActor {
             return;
         }
         self.publish(jinn_turn_coordinator_msg::RewindForRetry { session_id: session_id.clone(), turn, explain_calls }).await;
-        self.dispatch(session_id, super::dispatch::Dispatch::Resume).await;
+    }
+
+    /// The rewind's history half landed: the resume mints here, so its
+    /// `Streaming` projection follows the rewind's `Working` instead of
+    /// racing it across the two mailboxes.
+    pub(in crate) async fn on_rewind_applied(&self, msg: &jinn_turn_coordinator_msg::RewindApplied) {
+        if !msg.rewound {
+            tracing::debug!(session_id = %msg.session_id, turn = %msg.turn.get(), "rewind refused; the resume is dropped");
+            return;
+        }
+        let live = self.services.live_turn_token(&msg.session_id);
+        if live != msg.turn {
+            tracing::debug!(session_id = %msg.session_id, turn = %msg.turn.get(), live = %live.get(), "rewind landed on a turn that is gone; the resume is dropped");
+            return;
+        }
+        self.dispatch(&msg.session_id, super::dispatch::Dispatch::Resume).await;
     }
 
     /// The intercept and loop paths report a non-terminal outcome so a

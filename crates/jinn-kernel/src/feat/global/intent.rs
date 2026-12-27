@@ -193,7 +193,7 @@ mod tests {
         let result = super::handle_interrupt(&mut state, Some(&second_id));
 
         // Then the targeted session's phase is untouched — the cancel is
-        // the phase actor's, applied when the command lands.
+        // the turn coordinator's, applied when the command lands.
         assert!(matches!(
             state.session.get_unchecked(&second_id).phase(),
             PhaseView::Streaming

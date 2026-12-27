@@ -31,7 +31,6 @@ jinn-skills-msg = { workspace = true }
 jinn-session-store-msg = { workspace = true }
 jinn-token-count-msg = { workspace = true }
 jinn-tools-msg = { workspace = true }
-jinn-turn-dispatch-msg = { workspace = true }
 jinn-turn-coordinator-msg = { workspace = true }
 jinn-skills = { workspace = true }
 jinn-tools = { workspace = true }
@@ -49,6 +48,9 @@ tracing = { workspace = true }
 trouper = { workspace = true }
 
 [dev-dependencies]
+# The turn's lifecycle tests drive the coordinator in process (see its
+# `test-support` feature): a turn is settled there, its history here.
+jinn-turn-coordinator = { workspace = true, features = ["test-support"] }
 jinn-testutil = { workspace = true }
 # The hold tests read the composer through the chat-input cell, so the
 # harness seeds the registry the way production boot does.

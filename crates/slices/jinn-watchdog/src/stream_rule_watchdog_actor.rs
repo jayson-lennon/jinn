@@ -54,7 +54,7 @@
 //! marker would appear and the turn would resume anyway — the loop, unbounded
 //! and indefinitely, which is the one outcome this actor exists to prevent.
 //!
-//! So the trip publishes [`CancelTurn`], which the phase actor applies as the
+//! So the trip publishes [`CancelTurn`], which the turn coordinator applies as the
 //! turn's end: the dead generation is recorded, the *pending* resume is refused
 //! at its admission ask (a resume may only join a live generation), and the
 //! user's next genuine message mints a fresh turn and dispatches normally.

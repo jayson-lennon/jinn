@@ -995,6 +995,7 @@ async fn harness_with_session_actor() -> (jinn_testutil::bus_harness::TestHarnes
     };
     let system = deps.services.trouper_system.clone();
     drop(jinn_context_assembly::service::ensure_spawned(&system));
+    let coordinator_deps = deps.services.clone();
     jinn_session_turn::activate(
         &system,
         jinn_session_turn::session_actor::SessionPersistenceActorDeps {
@@ -1005,6 +1006,12 @@ async fn harness_with_session_actor() -> (jinn_testutil::bus_harness::TestHarnes
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
             hook_runner: None,
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        &system,
+        state.clone(),
+        coordinator_deps,
+        String::new(),
     );
     (harness, state)
 }
@@ -1313,8 +1320,8 @@ async fn a_trigger_on_a_busy_bot_queues_its_seeded_turn_for_after_the_current_on
         .items()
         .iter()
         .map(|item| match item {
-            jinn_turn_dispatch_msg::QueueItem::UserMessage(entry) => entry.text().clone(),
-            jinn_turn_dispatch_msg::QueueItem::ToolContinuation => "tool-continuation".to_owned(),
+            jinn_session_state::QueueItem::UserMessage(entry) => entry.text().clone(),
+            jinn_session_state::QueueItem::ToolContinuation => "tool-continuation".to_owned(),
         })
         .collect();
     assert_eq!(

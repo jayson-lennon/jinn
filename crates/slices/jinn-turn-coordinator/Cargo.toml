@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 description = "The turn coordinator slice: the one actor that owns a turn's lifecycle."
 
+[features]
+# Exposes `CoordinatorActor::for_test` and the `pub` handler surface so the
+# session actor's contract tests can drive the coordinator in process.
+test-support = []
+
 [dependencies]
+jinn-session-state = { workspace = true }
 jinn-turn-coordinator-msg = { workspace = true }
-jinn-turn-dispatch-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
 # The trouper runtime: ServiceActors, topics, schemas, asks.
 trouper = { workspace = true }

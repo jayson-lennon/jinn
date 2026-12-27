@@ -18,7 +18,7 @@ use jinn_kernel::common::services::BusAudit;
 use jinn_kernel::protocol::{ChatEntry, ChatEntryKind};
 use jinn_skills_msg::{Skill, SkillSource};
 use jinn_slices::PhaseView;
-use jinn_turn_dispatch_msg::DispatchTurn;
+use jinn_turn_coordinator_msg::DispatchPrepared;
 
 use super::runner::{HookRun, RecordingHookRunner};
 use super::{
@@ -136,6 +136,9 @@ async fn settle(actor: &SessionPersistenceActor, audit: &BusAudit, delivered: &m
         tokio::time::sleep(std::time::Duration::from_millis(4)).await;
     };
     actor.on_message_hold_settled(&settled).await;
+    // The proceed path hands a prepared turn to the coordinator; the
+    // entry lands through its bridge command, as it does on the bus.
+    crate::session_actor::helpers::deliver_bridge(actor, audit).await;
 }
 
 /// Writes a skill to a temp dir and registers it as the session discovered it.
@@ -392,11 +395,12 @@ fn with_mcp_server(hooks: &str, name: &str) -> String {
 #[tokio::test]
 async fn a_held_message_is_not_in_history_until_every_hook_replies() {
     // Given an actor with one hook, and a human-typed message on hold.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook has not yet replied.
@@ -418,6 +422,7 @@ async fn the_hold_publishes_no_working_state_and_no_phase_change() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
     let working_during_hold = audit.of_type::<jinn_session_msg::WorkStateChanged>().len();
     let phase_changes_during_hold = audit
@@ -437,13 +442,14 @@ async fn the_hold_publishes_no_working_state_and_no_phase_change() {
 #[tokio::test]
 async fn an_unmarked_message_spawns_no_child() {
     // Given an actor with one hook.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
 
     // When enqueuing a machine-written message.
     actor
         .handle_enqueue_user_message(&machine(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // Then no hook ran, and the message took today's path.
     assert_eq!(runner.arrived(), 0);
@@ -454,13 +460,14 @@ async fn an_unmarked_message_spawns_no_child() {
 #[tokio::test]
 async fn a_message_with_no_hook_configured_is_not_held() {
     // Given an actor with no hooks at all.
-    let (actor, _audit, runner) = actor_with_hooks("").await;
+    let (actor, audit, runner) = actor_with_hooks("").await;
     let id = session_id(&actor);
 
     // When enqueuing a human-typed message.
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // Then no hook ran, and the message took today's path.
     assert_eq!(runner.arrived(), 0);
@@ -477,6 +484,7 @@ async fn a_proceeding_hook_sends_the_message_through_todays_path() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook replies with an empty stdout (proceed).
@@ -485,7 +493,7 @@ async fn a_proceeding_hook_sends_the_message_through_todays_path() {
 
     // Then the message is dispatched exactly as an unhooked one is.
     assert_eq!(history_kinds(&actor, &id), vec!["User"]);
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 1);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 1);
 }
 
 #[rstest::rstest]
@@ -498,6 +506,7 @@ async fn a_proceeding_hook_releases_the_composer() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook replies proceed.
@@ -518,6 +527,7 @@ async fn an_aborting_hook_releases_the_composer() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook aborts.
@@ -534,12 +544,13 @@ async fn an_aborting_hook_releases_the_composer() {
 #[tokio::test]
 async fn the_hook_sees_the_prompt_the_session_and_the_skills() {
     // Given a session that discovered a skill.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
     actor
         .handle_enqueue_user_message(&human(&id, "review this"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // When the hook's request arrives.
     let request = runner.request(0).await;
@@ -558,7 +569,7 @@ async fn the_hook_sees_the_prompt_the_session_and_the_skills() {
 async fn a_withheld_skill_is_absent_from_enabled_skills() {
     // Given a session that discovered two skills, with a filter withholding
     // one of them.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     let tmp = discover_skill(&actor, &id, "code-review", "Review it.");
     add_discovered_skill(&actor, &tmp, &id, "that-voice", "A voice.");
@@ -570,6 +581,7 @@ async fn a_withheld_skill_is_absent_from_enabled_skills() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // When the hook's request arrives.
     let request = runner.request(0).await;
@@ -603,6 +615,7 @@ async fn an_aborting_hook_pushes_the_user_entry_and_an_error_and_dispatches_noth
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook aborts (exit 2, stderr as the reason).
@@ -614,7 +627,7 @@ async fn an_aborting_hook_pushes_the_user_entry_and_an_error_and_dispatches_noth
     // Then history is the user entry followed by an Error entry, and
     // nothing dispatched.
     assert_eq!(history_kinds(&actor, &id), vec!["User", "Error"]);
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 0);
 }
 
 #[rstest::rstest]
@@ -627,6 +640,7 @@ async fn a_failing_hook_aborts_naming_the_cause() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook fails (any other exit, a signal, a timeout).
@@ -647,7 +661,7 @@ async fn a_failing_hook_aborts_naming_the_cause() {
         }
     };
     assert_eq!(error_text, "hook exited with code 1: boom");
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 0);
 }
 
 #[rstest::rstest]
@@ -660,6 +674,7 @@ async fn replace_text_sends_the_rewritten_message() {
     actor
         .handle_enqueue_user_message(&human(&id, "original"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook replaces the text and proceeds.
@@ -695,6 +710,7 @@ async fn a_pin_reply_pins_the_message_at_relative() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook asks to pin the message and proceeds.
@@ -724,6 +740,7 @@ async fn a_land_reply_lands_a_pinned_entry_before_the_message() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook lands one pinned entry and proceeds.
@@ -755,6 +772,7 @@ async fn a_land_reply_lands_an_unpinned_entry_before_the_message() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook lands one unpinned entry and proceeds.
@@ -787,6 +805,7 @@ async fn a_reply_pinning_the_message_and_landing_an_entry_does_both() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook pins the message and lands one unpinned entry.
@@ -821,6 +840,7 @@ async fn an_aborting_hook_lands_no_entry_and_pins_nothing() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
     runner
         .answer(
@@ -859,6 +879,7 @@ async fn a_failing_skill_load_lands_no_entry_and_pins_nothing() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook replies.
@@ -879,7 +900,7 @@ async fn a_failing_skill_load_lands_no_entry_and_pins_nothing() {
     assert_eq!(history_kinds(&actor, &id), vec!["User", "Error"]);
     let (_, pin) = user_entry_at(&actor, &id, 0);
     assert_eq!(pin, None);
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 0);
 }
 
 #[rstest::rstest]
@@ -892,6 +913,7 @@ async fn a_hook_written_entry_never_mints_the_session_title() {
     actor
         .handle_enqueue_user_message(&human(&id, "the real question"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook lands an entry and proceeds.
@@ -930,6 +952,7 @@ async fn load_skills_lands_the_skill_tool_result_in_history_before_the_message()
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook asks to load the skill and proceeds.
@@ -974,6 +997,7 @@ async fn a_hook_loaded_skill_has_the_skill_tools_shape() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
     runner
         .answer(
@@ -1043,6 +1067,7 @@ async fn an_unknown_skill_aborts_naming_it() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook asks to load a skill the session does not know.
@@ -1066,7 +1091,7 @@ async fn an_unknown_skill_aborts_naming_it() {
         }
     };
     assert!(error_text.contains("no-such-skill"), "{error_text}");
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 0);
 }
 
 #[rstest::rstest]
@@ -1079,6 +1104,7 @@ async fn a_second_message_queues_behind_the_held_one_and_is_hooked_in_order() {
     actor
         .handle_enqueue_user_message(&human(&id, "first"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When a second human-typed message arrives, then the first hook
@@ -1086,6 +1112,7 @@ async fn a_second_message_queues_behind_the_held_one_and_is_hooked_in_order() {
     actor
         .handle_enqueue_user_message(&human(&id, "second"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     assert_eq!(runner.arrived(), 1, "the second message must not spawn yet");
     runner.answer(0, HookRun::Replied(HookReply::PROCEED)).await;
     settle(&actor, &audit, &mut delivered).await;
@@ -1112,17 +1139,19 @@ async fn a_second_message_queues_behind_the_held_one_and_is_hooked_in_order() {
 #[tokio::test]
 async fn an_unmarked_message_during_a_hold_takes_todays_path() {
     // Given one held message.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     actor
         .handle_enqueue_user_message(&human(&id, "first"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When a machine-written message arrives during the hold.
     actor
         .handle_enqueue_user_message(&machine(&id, "wake up"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // Then it is not held: it went straight to today's path.
     assert_eq!(runner.arrived(), 1);
@@ -1139,6 +1168,7 @@ async fn entries_run_in_array_order_and_a_later_entry_sees_the_earlier_replaceme
     actor
         .handle_enqueue_user_message(&human(&id, "original"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // When the first entry replaces the text, and the second then runs.
     let first = runner.request(0).await;
@@ -1171,6 +1201,7 @@ async fn the_first_abort_ends_the_run() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the first entry aborts.
@@ -1191,6 +1222,7 @@ async fn cancelling_a_hold_pushes_no_history_and_restores_the_composer() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hold is cancelled.
@@ -1212,6 +1244,7 @@ async fn a_late_settle_after_a_cancel_is_ignored() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
     actor.on_cancel_message_hold(&id).await;
 
@@ -1221,7 +1254,7 @@ async fn a_late_settle_after_a_cancel_is_ignored() {
 
     // Then nothing is sent: the message is still only in the composer.
     assert_eq!(history_len(&actor, &id), 0);
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 0);
 }
 
 fn composer_text(actor: &SessionPersistenceActor, id: &jinn_core_types::SessionId) -> String {
@@ -1252,7 +1285,7 @@ fn composer_held(actor: &SessionPersistenceActor, id: &jinn_core_types::SessionI
 #[tokio::test]
 async fn loaded_skills_names_a_skill_whose_body_is_pinned() {
     // Given a session with one skill discovered and enabled, and a hook.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
     pin_skill_body(&actor, &id, "code-review").await;
@@ -1261,6 +1294,7 @@ async fn loaded_skills_names_a_skill_whose_body_is_pinned() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then `loaded_skills` names the pinned skill.
@@ -1271,7 +1305,7 @@ async fn loaded_skills_names_a_skill_whose_body_is_pinned() {
 #[tokio::test]
 async fn loaded_skills_is_empty_when_nothing_is_pinned() {
     // Given a session with one skill discovered and enabled, nothing pinned.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
 
@@ -1279,6 +1313,7 @@ async fn loaded_skills_is_empty_when_nothing_is_pinned() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then `loaded_skills` is present and empty.
@@ -1289,7 +1324,7 @@ async fn loaded_skills_is_empty_when_nothing_is_pinned() {
 #[tokio::test]
 async fn loaded_skills_omits_a_pinned_skill_the_filter_withholds() {
     // Given a session whose pinned skill the filter has since withheld.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     let _tmp = discover_skill(&actor, &id, "code-review", "Review it.");
     pin_skill_body(&actor, &id, "code-review").await;
@@ -1303,6 +1338,7 @@ async fn loaded_skills_omits_a_pinned_skill_the_filter_withholds() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then the skill is in neither list: not loadable, and not reported loaded.
@@ -1314,7 +1350,7 @@ async fn loaded_skills_omits_a_pinned_skill_the_filter_withholds() {
 #[tokio::test]
 async fn tools_lists_the_registered_tools_sorted_by_name() {
     // Given a session whose registry holds three tools, registered out of order.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     register_tools(&actor, &["bash", "decide", "canvas"]);
 
@@ -1322,6 +1358,7 @@ async fn tools_lists_the_registered_tools_sorted_by_name() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then `tools` names all three, sorted case-insensitively.
@@ -1332,7 +1369,7 @@ async fn tools_lists_the_registered_tools_sorted_by_name() {
 #[tokio::test]
 async fn tools_omits_a_tool_the_provider_gate_refuses() {
     // Given a session not on openrouter, and a tool only openrouter runs.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     set_session_model(&actor, &id, "zai/glm-4.6");
     register_tools(&actor, &["bash"]);
@@ -1342,6 +1379,7 @@ async fn tools_omits_a_tool_the_provider_gate_refuses() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then the refused tool is not offered.
@@ -1352,7 +1390,7 @@ async fn tools_omits_a_tool_the_provider_gate_refuses() {
 #[tokio::test]
 async fn tools_includes_a_registered_mcp_tool() {
     // Given a session whose registry holds a tool an MCP server registered.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     register_tools(&actor, &["bash"]);
     register_session_tool(&actor, &id, "mcp__github__create_pr");
@@ -1361,6 +1399,7 @@ async fn tools_includes_a_registered_mcp_tool() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then the tool is among `tools`.
@@ -1374,7 +1413,7 @@ async fn tools_includes_a_registered_mcp_tool() {
 #[tokio::test]
 async fn enabled_tools_omits_a_tool_the_filter_withholds() {
     // Given a session whose tool filter withholds one registered tool.
-    let (actor, _audit, runner) = actor_with_hooks(ONE_HOOK).await;
+    let (actor, audit, runner) = actor_with_hooks(ONE_HOOK).await;
     let id = session_id(&actor);
     register_tools(&actor, &["bash", "decide"]);
     actor.state.with_session(|view| {
@@ -1387,6 +1426,7 @@ async fn enabled_tools_omits_a_tool_the_filter_withholds() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then the withheld tool is in `tools` and not in `enabled_tools`.
@@ -1398,7 +1438,7 @@ async fn enabled_tools_omits_a_tool_the_filter_withholds() {
 #[tokio::test]
 async fn mcp_servers_lists_every_configured_server_sorted_by_name() {
     // Given a config with two servers, and a session with neither enabled.
-    let (actor, _audit, runner) =
+    let (actor, audit, runner) =
         actor_with_hooks(with_mcp_server(&with_mcp_server(ONE_HOOK, "zeta"), "Alpha").as_str())
             .await;
     let id = session_id(&actor);
@@ -1407,6 +1447,7 @@ async fn mcp_servers_lists_every_configured_server_sorted_by_name() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then `mcp_servers` names both, sorted case-insensitively, and none is enabled.
@@ -1421,7 +1462,7 @@ async fn mcp_servers_lists_every_configured_server_sorted_by_name() {
 #[tokio::test]
 async fn enabled_mcp_servers_names_the_servers_the_session_enabled() {
     // Given a config with two servers, one of them enabled for the session.
-    let (actor, _audit, runner) =
+    let (actor, audit, runner) =
         actor_with_hooks(with_mcp_server(&with_mcp_server(ONE_HOOK, "zeta"), "alpha").as_str())
             .await;
     let id = session_id(&actor);
@@ -1435,6 +1476,7 @@ async fn enabled_mcp_servers_names_the_servers_the_session_enabled() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     let stdin = stdin_of_first_run(&runner).await;
 
     // Then `enabled_mcp_servers` is the enabled set, restricted to configured names.
@@ -1457,6 +1499,7 @@ async fn load_skills_naming_a_loaded_skill_pins_nothing_new() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook names the loaded skill and proceeds.
@@ -1487,6 +1530,7 @@ async fn load_skills_naming_a_loaded_skill_sends_the_message() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook names the loaded skill and proceeds.
@@ -1507,7 +1551,7 @@ async fn load_skills_naming_a_loaded_skill_sends_the_message() {
         history_kinds(&actor, &id),
         vec!["ToolCall", "ToolResult", "User"]
     );
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 1);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 1);
 }
 
 #[rstest::rstest]
@@ -1521,6 +1565,7 @@ async fn a_skill_named_by_two_entries_loads_once() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // When both entries name the same skill.
     runner.request(0).await;
@@ -1560,6 +1605,7 @@ async fn a_skill_named_twice_in_one_reply_loads_once() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
     // When the reply names the same skill twice.
     runner.request(0).await;
@@ -1595,6 +1641,7 @@ async fn load_skills_naming_a_pinned_skill_the_filter_withholds_aborts() {
     actor
         .handle_enqueue_user_message(&human(&id, "hello"))
         .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
     runner.request(0).await;
 
     // When the hook names that skill.
@@ -1622,5 +1669,5 @@ async fn load_skills_naming_a_pinned_skill_the_filter_withholds_aborts() {
         }
     };
     assert!(error_text.contains("withheld"), "{error_text}");
-    assert_eq!(audit.of_type::<DispatchTurn>().len(), 0);
+    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 0);
 }

@@ -231,7 +231,7 @@ impl ChatSessionState {
     /// `finished_at`, and resolve any still-pending thinking entry.
     ///
     /// The entry half of [`Self::settle_to_idle`], run by
-    /// the session actor's completion fold before the phase actor applies
+    /// the session actor's completion fold before the turn coordinator applies
     /// the machine edge.
     ///
     /// Exclusively called by the session actor's completion fold.
@@ -276,7 +276,7 @@ impl ChatSessionState {
     ///
     /// The entry half of a cancel: finalize the partial assistant entry
     /// and any still-pending thinking entry so their durations resolve.
-    /// The machine edge is the phase actor's
+    /// The machine edge is the turn coordinator's
     /// [`Self::settle_to_idle`], applied after this.
     ///
     /// Exclusively called by the session actor's completion fold.
@@ -307,7 +307,7 @@ impl ChatSessionState {
     /// message) are not provider-produced and are not stamped.
     ///
     /// Callers must invoke this while the indices are intact: the fold
-    /// runs before the phase actor's settle drops the `StreamingPhase`.
+    /// runs before the turn coordinator's settle drops the `StreamingPhase`.
     pub fn override_live_entry_models(&mut self, model: Option<&str>) {
         let indices = {
             let eph = &self.core.ephemeral;
@@ -337,7 +337,7 @@ impl ChatSessionState {
     /// in the input box. `ToolContinuation` items are silently discarded.
     /// If nothing was drained, the input box is left untouched.
     ///
-    /// The drain half only: the phase edge is the phase actor's, applied
+    /// The drain half only: the phase edge is the turn coordinator's, applied
     /// when the cancel's `TurnCanceled` command lands.
     pub fn drain_cancelled_work_to_input(&mut self) {
         let drained_text = self.drain_cancel_chunks().join("\n\n---\n\n");

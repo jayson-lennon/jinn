@@ -13,7 +13,7 @@ impl ChatSessionState {
     /// operations they need directly on the queue instead.
     ///
     #[must_use]
-    pub fn message_queue(&self) -> &jinn_turn_dispatch_msg::TurnQueue {
+    pub fn message_queue(&self) -> &crate::TurnQueue {
         &self.core.ephemeral.message_queue
     }
 
@@ -24,7 +24,7 @@ impl ChatSessionState {
     /// The turn-dispatch actor still pops through [`Self::dequeue`]; this
     /// exists for the paths that take the whole queue at once, such as a
     /// cancel draining everything queued behind the turn it is aborting.
-    pub fn message_queue_mut(&mut self) -> &mut jinn_turn_dispatch_msg::TurnQueue {
+    pub fn message_queue_mut(&mut self) -> &mut crate::TurnQueue {
         &mut self.core.ephemeral.message_queue
     }
 
@@ -35,12 +35,12 @@ impl ChatSessionState {
     }
 
     /// Push an item onto the back of the queue.
-    pub fn enqueue(&mut self, item: jinn_turn_dispatch_msg::QueueItem) {
+    pub fn enqueue(&mut self, item: crate::QueueItem) {
         self.core.ephemeral.message_queue.enqueue(item);
     }
 
     /// Push an item onto the front of the queue (for priority items).
-    pub fn enqueue_front(&mut self, item: jinn_turn_dispatch_msg::QueueItem) {
+    pub fn enqueue_front(&mut self, item: crate::QueueItem) {
         self.core.ephemeral.message_queue.enqueue_front(item);
     }
 
@@ -48,7 +48,7 @@ impl ChatSessionState {
     ///
     /// The turn-dispatch slice's queue actor is the production caller; the
     /// queue lives on the session, so the pop must be reachable there.
-    pub fn dequeue(&mut self) -> Option<jinn_turn_dispatch_msg::QueueItem> {
+    pub fn dequeue(&mut self) -> Option<crate::QueueItem> {
         self.core.ephemeral.message_queue.pop()
     }
 
@@ -177,24 +177,6 @@ impl ChatSessionState {
         } else {
             false
         }
-    }
-
-    /// Disable the tool loop for this session's current turn.
-    ///
-    pub fn set_tool_loop_disabled(&mut self) {
-        self.core.ephemeral.set_tool_loop_disabled();
-    }
-
-    /// Take the tool-loop-disabled flag, clearing it.
-    ///
-    pub fn take_tool_loop_disabled(&mut self) -> bool {
-        self.core.ephemeral.take_tool_loop_disabled()
-    }
-
-    /// Check whether the tool loop is disabled, without clearing.
-    ///
-    pub fn is_tool_loop_disabled(&self) -> bool {
-        self.core.ephemeral.is_tool_loop_disabled()
     }
 
     /// Request a buffer drain at this turn's cancel settle.
