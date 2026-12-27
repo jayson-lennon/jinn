@@ -140,6 +140,13 @@ pub trait LlmServiceFactory: Send + Sync + std::fmt::Debug {
 ///
 /// For 429 responses, attempts to extract a `Retry-After` duration from the
 /// error body using [`parse_retry_after_hint`].
+///
+/// A 429 whose body names a deterministic error code is not a rate limit
+/// in disguise — a quota exhausted or a key revoked answers 429 at some
+/// providers, and retrying it only burns the backoff schedule before the
+/// same refusal. [`http_error_is_deterministic`] decides; such a response
+/// is classified [`LlmServiceError::Provider`], sent once, and the
+/// provider's own message is attached first so it is what the user reads.
 #[must_use = "classification result should be used"]
 pub fn classify_http_error(
     status: reqwest::StatusCode,
@@ -147,7 +154,15 @@ pub fn classify_http_error(
     provider_name: &str,
     retry_after_header: Option<Duration>,
 ) -> Report<LlmServiceError> {
-    if status.as_u16() == 429 {
+    if status.as_u16() == 429 && http_error_is_deterministic(error_body) {
+        let report = Report::new(LlmServiceError::Provider)
+            .attach(format!("{provider_name} HTTP {status}"))
+            .attach(error_body.to_owned());
+        match provider_error_message(error_body) {
+            Some(message) => report.attach(ProviderMessage(message)),
+            None => report,
+        }
+    } else if status.as_u16() == 429 {
         let retry_after = retry_after_header.or_else(|| parse_retry_after_hint(error_body));
         Report::new(LlmServiceError::RateLimited { retry_after })
             .attach(format!("{provider_name} HTTP {status}"))
@@ -161,6 +176,69 @@ pub fn classify_http_error(
             .attach(format!("{provider_name} HTTP {status}"))
             .attach(error_body.to_owned())
     }
+}
+
+/// The provider's own one-line explanation of a deterministic HTTP error,
+/// attached to the report so the entry the user reads leads with it
+/// rather than with the raw body. Read it back with [`provider_message`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderMessage(pub String);
+
+impl std::fmt::Display for ProviderMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The [`ProviderMessage`] a report carries, when it carries one.
+#[must_use]
+pub fn provider_message(report: &Report<LlmServiceError>) -> Option<&str> {
+    report
+        .frames()
+        .find_map(|frame| frame.downcast_ref::<ProviderMessage>())
+        .map(|ProviderMessage(message)| message.as_str())
+}
+
+/// The OpenAI-compatible error `type`/`code` names a retry cannot fix: a
+/// quota exhausted, a key revoked, a request the endpoint will refuse
+/// again. Shared with the mid-stream deny-list so the two paths agree on
+/// what "the same request will fail identically" means.
+#[must_use]
+pub fn http_error_is_deterministic(error_body: &str) -> bool {
+    let Some(error) = error_object(error_body) else {
+        return false;
+    };
+    let names = ["type", "code"].map(|field| {
+        error
+            .get(field)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
+    names
+        .into_iter()
+        .flatten()
+        .any(|name| crate::openai_compat::deterministic_error_type(&name))
+}
+
+/// The provider's own one-line explanation from an OpenAI-compatible error
+/// body (`error.message`), when there is one.
+#[must_use]
+pub fn provider_error_message(error_body: &str) -> Option<String> {
+    error_object(error_body)?
+        .get("message")?
+        .as_str()
+        .filter(|m| !m.trim().is_empty())
+        .map(str::to_owned)
+}
+
+/// The `error` object of an OpenAI-compatible error body, or `None` for
+/// a body that is not JSON or has no such object.
+fn error_object(error_body: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_str::<serde_json::Value>(error_body)
+        .ok()?
+        .get("error")?
+        .as_object()
+        .cloned()
 }
 
 /// Classify a provider's mid-stream error type against a backend's deny-list
@@ -304,6 +382,95 @@ mod tests {
         // Then it is a provider error.
         let err = report.downcast_ref::<LlmServiceError>().expect("downcast");
         assert!(matches!(err, LlmServiceError::Provider));
+    }
+
+    #[rstest::rstest]
+    fn classify_429_with_deterministic_code_as_provider() {
+        // Given a 429 whose body names a quota error.
+        let body = r#"{"error":{"type":"insufficient_quota","code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}"#;
+
+        // When classifying it.
+        let report =
+            classify_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS, body, "openai", None);
+
+        // Then it is not retryable — a quota is not a rate limit.
+        let err = report.downcast_ref::<LlmServiceError>().expect("downcast");
+        assert!(matches!(err, LlmServiceError::Provider));
+    }
+
+    #[rstest::rstest]
+    #[case(r#"{"error":{"type":"insufficient_quota","message":"q"}}"#)]
+    #[case(r#"{"error":{"code":"insufficient_quota","message":"q"}}"#)]
+    #[case(r#"{"error":{"type":"invalid_api_key","message":"k"}}"#)]
+    fn deterministic_429_bodies(#[case] body: &str) {
+        // Given / When classifying a 429 that names a deterministic code.
+        let report = classify_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS, body, "p", None);
+
+        // Then it is a provider error, not a rate limit.
+        assert!(matches!(
+            report.downcast_ref::<LlmServiceError>(),
+            Some(LlmServiceError::Provider)
+        ));
+    }
+
+    #[rstest::rstest]
+    fn classify_429_with_html_body_as_rate_limited() {
+        // Given a 429 from a proxy with an HTML body and no hint.
+        let body = "<html><body>429 Too Many Requests</body></html>";
+
+        // When classifying it.
+        let report = classify_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS, body, "p", None);
+
+        // Then it stays a retryable rate limit, as before.
+        assert!(matches!(
+            report.downcast_ref::<LlmServiceError>(),
+            Some(LlmServiceError::RateLimited { retry_after: None })
+        ));
+    }
+
+    #[rstest::rstest]
+    fn classify_429_with_unrecognised_code_as_rate_limited() {
+        // Given a 429 whose body names a code the deny-list does not hold.
+        let body = r#"{"error":{"type":"rate_limit_exceeded","message":"slow down"}}"#;
+
+        // When classifying it.
+        let report = classify_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS, body, "p", None);
+
+        // Then it stays a retryable rate limit.
+        assert!(matches!(
+            report.downcast_ref::<LlmServiceError>(),
+            Some(LlmServiceError::RateLimited { .. })
+        ));
+    }
+
+    #[rstest::rstest]
+    fn deterministic_429_attaches_the_provider_message() {
+        // Given a 429 whose body names a deterministic code and a message.
+        let body = r#"{"error":{"type":"insufficient_quota","message":"You exceeded your current quota."}}"#;
+
+        // When classifying it.
+        let report =
+            classify_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS, body, "openai", None);
+
+        // Then the report carries the provider's message verbatim.
+        assert_eq!(
+            provider_message(&report),
+            Some("You exceeded your current quota.")
+        );
+    }
+
+    #[rstest::rstest]
+    fn ordinary_rate_limit_carries_no_provider_message() {
+        // Given a plain 429.
+        let report = classify_http_error(
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            "slow down",
+            "p",
+            None,
+        );
+
+        // Then no provider message is attached.
+        assert_eq!(provider_message(&report), None);
     }
 
     #[rstest::rstest]

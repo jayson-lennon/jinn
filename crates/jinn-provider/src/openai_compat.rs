@@ -13,6 +13,7 @@ mod provider_config;
 mod reasoning_body;
 mod request;
 mod response;
+pub(crate) use response::deterministic_error_type;
 mod service;
 pub mod sse;
 mod usage;

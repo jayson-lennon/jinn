@@ -219,7 +219,10 @@ accounts. `jinn auth logout openai` removes one and says how the revoke
 went: "Signed out" when OpenAI accepted it; "OpenAI refused to revoke it"
 with the error code when it did not, in which case the token may still
 be live at OpenAI; or "could not be reached" when the request never
-completed. The account is removed locally in every case.
+completed. The account is removed locally in every case. Signing in
+again for an account that is already saved revokes the grant it replaces;
+if OpenAI did not let that one go, the terminal says so in one line after
+the "Signed in" line, and the sign-in itself still succeeded.
 
 A send to an `openai-sub` model with no sign-in, or after the sign-in has
 lapsed, is refused with an error entry naming the command; the block is

@@ -68,7 +68,8 @@ pub use openai_compat::{
 };
 pub use sample::SampleLlmServiceFactory;
 pub use service::{
-    ChatStream, LlmService, LlmServiceError, LlmServiceFactory, ToolStream,
+    ChatStream, LlmService, LlmServiceError, LlmServiceFactory, ProviderMessage, ToolStream,
+    http_error_is_deterministic, provider_error_message, provider_message,
     stream_error_is_retryable,
 };
 pub use stream_event::{StopReason, StreamEvent, StreamUsage};

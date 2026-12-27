@@ -51,19 +51,23 @@ pub type BrowserOpener = Box<dyn FnOnce(&str) -> Result<(), Report<SignInFailure
 /// which is only known once the exchange has verified the ID token.
 /// `previous`, when the label already has an account, makes this a
 /// re-authorization: its client id is reused and the same account must
-/// come back. The returned account is saved and returned.
+/// come back. The returned account is saved. When it replaced one, the
+/// replaced account's grant is revoked at the provider, best effort, and
+/// the second field says how that went — `None` when nothing was replaced.
 ///
 /// # Errors
 ///
 /// Returns a [`SignInFailure`]; nothing is written to the store unless the
-/// flow completes.
+/// flow completes. A failed revoke of the replaced grant is not an error:
+/// the new account is saved either way, and the outcome lets the caller
+/// say the old grant may still be live.
 pub async fn run_sign_in(
     store: &CredentialStore,
     provider: &OpenAiOAuth,
     label: &str,
     previous: Option<Account>,
     open_browser: BrowserOpener,
-) -> Result<Account, Report<SignInFailure>> {
+) -> Result<(Account, Option<SignOutOutcome>), Report<SignInFailure>> {
     let label = label.trim();
     let listener = LoopbackListener::bind(&provider.preferred_ports())
         .await
@@ -120,7 +124,30 @@ pub async fn run_sign_in(
     store
         .save(provider.name(), &account)
         .map_err(|report| Report::new(SignInFailure::Store(report.current_context().clone())))?;
-    Ok(account)
+    // The replaced grant: the store no longer holds its refresh token, so
+    // this is the last moment to tell the provider to forget it. Best
+    // effort — the sign-in already succeeded.
+    let replaced = match previous {
+        Some(previous) => Some(revoke_account(provider, &previous).await),
+        None => None,
+    };
+    Ok((account, replaced))
+}
+
+/// Revokes `account`'s grant at the provider, best effort, and reports how
+/// it went. Unlike [`run_sign_out`] it touches no store: the caller has
+/// already replaced or removed the account.
+async fn revoke_account(provider: &OpenAiOAuth, account: &Account) -> SignOutOutcome {
+    match provider.revoke(&reqwest::Client::new(), account).await {
+        Ok(()) => SignOutOutcome::Revoked,
+        Err(report) => match report.current_context() {
+            TokenError::Refused { error, status } => SignOutOutcome::Refused {
+                error: error.clone(),
+                status: *status,
+            },
+            TokenError::Transport | TokenError::Malformed => SignOutOutcome::Unreachable,
+        },
+    }
 }
 
 /// How a sign-out ended. The account is gone from the store in every
@@ -160,19 +187,7 @@ pub async fn run_sign_out(
     let Some(account) = store.get(provider.name(), label)? else {
         return Ok(SignOutOutcome::Revoked);
     };
-    let outcome = match provider.revoke(&reqwest::Client::new(), &account).await {
-        Ok(()) => SignOutOutcome::Revoked,
-        Err(report) => match report.current_context() {
-            TokenError::Refused { error, status } => SignOutOutcome::Refused {
-                error: error.clone(),
-                status: *status,
-            },
-            // No answer arrived, or the answer's body could not be read
-            // as JSON: the request did not complete. Either way the
-            // provider was not reached in a way that let it revoke.
-            TokenError::Transport | TokenError::Malformed => SignOutOutcome::Unreachable,
-        },
-    };
+    let outcome = revoke_account(provider, &account).await;
     store.remove(provider.name(), label)?;
     Ok(outcome)
 }
@@ -190,6 +205,22 @@ pub fn describe_sign_out(outcome: &SignOutOutcome, provider: &str, label: &str) 
         SignOutOutcome::Unreachable => format!(
             "Removed {provider} account `{label}` (the provider could not be reached to revoke it)."
         ),
+    }
+}
+
+/// Puts the fate of a grant a re-authorization replaced into one line for
+/// the terminal — `None` when the provider revoked it and there is nothing
+/// to say. The outcome carries no token, and neither does the line.
+#[must_use]
+pub fn describe_replaced_grant(outcome: &SignOutOutcome, provider: &str) -> Option<String> {
+    match outcome {
+        SignOutOutcome::Revoked => None,
+        SignOutOutcome::Refused { error, status } => Some(format!(
+            "The {provider} sign-in this one replaced could not be revoked ({error}, HTTP {status}); that grant may still be live at the provider."
+        )),
+        SignOutOutcome::Unreachable => Some(format!(
+            "The {provider} sign-in this one replaced could not be revoked (the provider could not be reached); that grant may still be live at the provider."
+        )),
     }
 }
 
@@ -292,6 +323,161 @@ mod tests {
             .expect("runtime");
         rt.block_on(run_sign_out(&rig.store, &rig.oauth, "me"))
             .expect("the store is writable")
+    }
+
+    /// The rig's account as `revoke_account` takes it.
+    fn replaced_account() -> Account {
+        Account {
+            label: "me".to_owned(),
+            client_id: "oaiapp_1".to_owned(),
+            subject: "user_1".to_owned(),
+            email: Some("me@example.com".to_owned()),
+            id_token: Secret::new("idt".to_owned()),
+            access_token: Secret::new("FIXTURE_ACCESS_TOKEN_VALUE".to_owned()),
+            refresh_token: Secret::new(FIXTURE_REFRESH_TOKEN.to_owned()),
+            expires_at: 0,
+            saved_at: 1,
+            scopes: vec![],
+        }
+    }
+
+    /// Revokes the replaced account against the rig's provider, blocking
+    /// on a current-thread runtime so the mock and the request share one
+    /// thread.
+    fn revoke_replaced(rig: &Rig) -> SignOutOutcome {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(revoke_account(&rig.oauth, &replaced_account()))
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn replaced_grant_is_revoked_against_the_revoke_endpoint() {
+        // Given a revoke endpoint that records the call.
+        let mut server = mockito::Server::new();
+        // The revoke is form-encoded; the old refresh token is its `token`
+        // field, wherever the other fields sit.
+        let mock = server
+            .mock("POST", "/revoke")
+            .match_body(mockito::Matcher::Regex(
+                r"token=FIXTURE_REFRESH_TOKEN_VALUE".to_owned(),
+            ))
+            .with_status(200)
+            .create();
+        let rig = rig(format!("{}/revoke", server.url()));
+
+        // When the replaced grant is revoked.
+        let outcome = revoke_replaced(&rig);
+
+        // Then the old refresh token was the one sent, and it was revoked.
+        assert_eq!(outcome, SignOutOutcome::Revoked);
+        mock.assert();
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn replaced_grant_reports_refused_with_the_code() {
+        // Given a revoke endpoint that refuses.
+        let mut server = mockito::Server::new();
+        let _mock = server
+            .mock("POST", "/revoke")
+            .with_status(400)
+            .with_body(r#"{"error":"invalid_client"}"#)
+            .create();
+        let rig = rig(format!("{}/revoke", server.url()));
+
+        // When the replaced grant is revoked.
+        let outcome = revoke_replaced(&rig);
+
+        // Then the outcome names the provider's code and status.
+        assert_eq!(
+            outcome,
+            SignOutOutcome::Refused {
+                error: "invalid_client".to_owned(),
+                status: 400
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn replaced_grant_reports_unreachable_when_no_answer_arrives() {
+        // Given a revoke endpoint nothing answers.
+        let rig = rig(closed_port_url());
+
+        // When the replaced grant is revoked.
+        let outcome = revoke_replaced(&rig);
+
+        // Then the outcome says the provider was not reached.
+        assert_eq!(outcome, SignOutOutcome::Unreachable);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_revoked_replaced_grant_has_nothing_to_say() {
+        // Given a replaced grant the provider revoked.
+        // When describing it.
+        let line = describe_replaced_grant(&SignOutOutcome::Revoked, "openai");
+
+        // Then there is no line.
+        assert_eq!(line, None);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_refused_replaced_grant_is_one_line_naming_the_code() {
+        // Given a replaced grant the provider refused to revoke.
+        let outcome = SignOutOutcome::Refused {
+            error: "invalid_client".to_owned(),
+            status: 400,
+        };
+
+        // When describing it.
+        let line = describe_replaced_grant(&outcome, "openai").expect("a line");
+
+        // Then the line names the provider, the code, and that the grant may live.
+        assert!(line.contains("openai"), "{line}");
+        assert!(line.contains("invalid_client, HTTP 400"), "{line}");
+        assert!(line.contains("may still be live"), "{line}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_unreachable_replaced_grant_is_one_line_saying_so() {
+        // Given a replaced grant the provider was not reached about.
+        // When describing it.
+        let line = describe_replaced_grant(&SignOutOutcome::Unreachable, "openai").expect("a line");
+
+        // Then the line says the provider could not be reached.
+        assert!(line.contains("could not be reached"), "{line}");
+        assert!(line.contains("may still be live"), "{line}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn no_replaced_grant_line_carries_a_token() {
+        // Given the outcomes a replaced grant can have, built the way
+        // `revoke_account` builds them: the account's tokens never enter
+        // the outcome, only the provider's code and status do.
+        let outcomes = [
+            SignOutOutcome::Revoked,
+            SignOutOutcome::Refused {
+                error: "invalid_client".to_owned(),
+                status: 400,
+            },
+            SignOutOutcome::Unreachable,
+        ];
+
+        // When describing each.
+        // Then no line carries the fixture's refresh or access token.
+        for outcome in &outcomes {
+            if let Some(line) = describe_replaced_grant(outcome, "openai") {
+                assert!(!line.contains(FIXTURE_REFRESH_TOKEN), "{line}");
+                assert!(!line.contains("FIXTURE_ACCESS_TOKEN_VALUE"), "{line}");
+            }
+        }
     }
 
     #[rstest::rstest]

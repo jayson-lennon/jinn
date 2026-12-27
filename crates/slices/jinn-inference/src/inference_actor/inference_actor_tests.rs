@@ -2538,3 +2538,39 @@ fn elapsed_ms_rounds_down_below_the_half_millisecond() {
     // Then the fraction rounds down: 1500.
     assert_eq!(elapsed, 1500);
 }
+
+#[rstest::rstest]
+fn stream_start_error_text_leads_with_the_provider_message() {
+    use error_stack::Report;
+    use jinn_provider::{LlmServiceError, ProviderMessage};
+
+    // Given a report that carries a provider's explanation.
+    let report: Report<LlmServiceError> = Report::new(LlmServiceError::Provider)
+        .attach(ProviderMessage("quota exhausted".to_owned()));
+
+    // When rendering the entry text.
+    let text = super::stream_start_error_text(&report);
+
+    // Then the provider's message is the sentence the user reads first.
+    assert!(
+        text.starts_with("LLM stream error: quota exhausted"),
+        "{text}"
+    );
+}
+
+#[rstest::rstest]
+fn stream_start_error_text_without_a_provider_message_renders_the_report() {
+    use error_stack::Report;
+    use jinn_provider::LlmServiceError;
+
+    // Given a report with no provider message.
+    let report: Report<LlmServiceError> =
+        Report::new(LlmServiceError::RateLimited { retry_after: None });
+
+    // When rendering the entry text.
+    let text = super::stream_start_error_text(&report);
+
+    // Then it is the plain report render, as before.
+    assert!(text.starts_with("LLM stream error: "), "{text}");
+    assert!(!text.contains("quota"), "{text}");
+}

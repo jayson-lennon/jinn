@@ -48,7 +48,10 @@ pub mod token_source;
 
 pub use credential_store::{Account, CredentialStore, CredentialStoreError};
 pub use provider::OAuthProvider;
-pub use sign_in::{SignInFailure, SignOutOutcome, describe_sign_out, run_sign_in, run_sign_out};
+pub use sign_in::{
+    SignInFailure, SignOutOutcome, describe_replaced_grant, describe_sign_out, run_sign_in,
+    run_sign_out,
+};
 pub use token_source::{TokenSource, TokenSourceError};
 
 /// A report on one line — every context and printable attachment — for a

@@ -49,7 +49,8 @@ use jinn_session_history_msg::{
     UnpinChatEntry,
 };
 use jinn_session_msg::{
-    GiveUpProviderRetries, MarkSessionInteracted, RetryStalledSession, TurnCompleted,
+    GiveUpProviderRetries, MarkSessionInteracted, RetryStalledSession, SettleUndispatchedTurn,
+    TurnCompleted,
 };
 use jinn_skills_msg::SkillsLoaded;
 use jinn_tools_msg::{
@@ -197,6 +198,10 @@ impl SessionPersistenceActor {
             // The provider-error watchdog's surrender: settle the turn a
             // retryable provider error deferred once the schedule exhausts.
             .handles::<GiveUpProviderRetries>()
+            // The turn-dispatch slice's settle of a turn it minted and then
+            // refused or could not assemble: this actor owns the phase
+            // projection and the queue drain, so the settle lands here.
+            .handles::<SettleUndispatchedTurn>()
             // The actor arms the in-flight-stream guard on dispatch receipt —
             // the single write point covering every `SendToLlmProvider`
             // publisher (user, queued/steered, direct, tool-loop, stall-retry).
@@ -357,6 +362,12 @@ impl MsgHandler<RetryStalledSession> for SessionPersistenceActor {
 impl MsgHandler<GiveUpProviderRetries> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &GiveUpProviderRetries, _ctx: &mut MsgCtx<'_>) {
         self.on_give_up_provider_retries(msg).await;
+    }
+}
+
+impl MsgHandler<SettleUndispatchedTurn> for SessionPersistenceActor {
+    async fn handle(&mut self, msg: &SettleUndispatchedTurn, _ctx: &mut MsgCtx<'_>) {
+        self.on_settle_undispatched_turn(msg).await;
     }
 }
 

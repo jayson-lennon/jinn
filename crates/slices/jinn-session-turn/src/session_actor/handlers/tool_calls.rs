@@ -230,6 +230,17 @@ impl SessionPersistenceActor {
                         session_id = %session_id,
                         "context assembly failed; continuation aborted"
                     );
+                    // The continuation joined the live turn above; a
+                    // turn nobody dispatches must still end. Boxed: the
+                    // settle's `Next::End` arm never re-enters this loop,
+                    // but the type-level cycle through `settle_turn` →
+                    // `continue_tool_loop` → here needs one boxed edge.
+                    Box::pin(self.settle_undispatched_turn(
+                        session_id,
+                        Some(grant),
+                        "The turn could not continue: assembling its context failed.",
+                    ))
+                    .await;
                     return;
                 }
             }
@@ -271,6 +282,9 @@ impl SessionPersistenceActor {
                 .refuse_freehand_on_responses(session_id, model_used.as_deref())
                 .await
         {
+            // The refusal pushed its Error entry; this ends the joined turn.
+            // Boxed for the same type-level cycle as the assembly arm above.
+            Box::pin(self.settle_undispatched_turn(session_id, Some(grant), "")).await;
             return;
         }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());

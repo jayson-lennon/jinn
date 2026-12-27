@@ -97,10 +97,18 @@ fn login(
         &store, &oauth, &label, previous, opener,
     ));
     match outcome {
-        Ok(account) => {
+        Ok((account, replaced)) => {
             let shown = account.email.as_deref().unwrap_or("the account");
             println!("Signed in to {provider} as {shown}.");
             println!("Name it in providers.toml: account = \"{}\"", account.label);
+            // The grant this sign-in replaced was revoked best effort; a
+            // grant the provider did not let go is worth one line, not a
+            // failure — the sign-in itself succeeded.
+            if let Some(outcome) = replaced
+                && let Some(line) = jinn_auth::sign_in::describe_replaced_grant(&outcome, provider)
+            {
+                eprintln!("{line}");
+            }
         }
         Err(report) => {
             eprintln!("{}", jinn_auth::sign_in::describe(&report));
