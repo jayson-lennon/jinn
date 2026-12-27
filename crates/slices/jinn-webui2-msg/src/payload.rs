@@ -362,14 +362,26 @@ struct WireToolResult<'a> {
     attachments: Vec<WireAttachment>,
 }
 
+/// A tool call as the wire carries it.
+#[derive(Serialize)]
+struct WireToolCall<'a> {
+    id: String,
+    name: &'a str,
+    arguments: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_session: Option<SessionId>,
+}
+
 /// The kind of an entry as the wire carries it.
 ///
-/// Every variant is the persisted serde form with one difference: the two
-/// kinds that carry attachments carry them as [`WireAttachment`]s — no
-/// bytes — and a tool result's `full_content` is left out. Every other
-/// variant serializes through its own `Serialize`, untouched.
+/// Every variant is the persisted serde form with three differences: the
+/// two kinds that carry attachments carry them as [`WireAttachment`]s — no
+/// bytes — a tool result's `full_content` is left out, and a tool call's
+/// reasoning-item marker is left out, since the browser never replays one.
+/// Every other variant serializes through its own `Serialize`, untouched.
 enum WireKind<'a> {
     User(WireUser<'a>),
+    ToolCall(WireToolCall<'a>),
     ToolResult(WireToolResult<'a>),
     Other(&'a ChatEntryKind),
 }
@@ -385,6 +397,12 @@ impl Serialize for WireKind<'_> {
                 use serde::ser::SerializeMap;
                 let mut map = serializer.serialize_map(Some(1))?;
                 map.serialize_entry("User", user)?;
+                map.end()
+            }
+            Self::ToolCall(call) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("ToolCall", call)?;
                 map.end()
             }
             Self::ToolResult(result) => {
@@ -471,6 +489,18 @@ fn wire_kind(kind: &ChatEntryKind) -> WireKind<'_> {
             expanded,
             attachments: wire_attachments(attachments),
             outcome,
+        }),
+        ChatEntryKind::ToolCall {
+            id,
+            name,
+            arguments,
+            child_session,
+            ..
+        } => WireKind::ToolCall(WireToolCall {
+            id: id.as_str().to_owned(),
+            name,
+            arguments,
+            child_session: child_session.clone(),
         }),
         ChatEntryKind::ToolResult {
             id,

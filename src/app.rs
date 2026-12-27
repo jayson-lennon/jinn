@@ -8,6 +8,7 @@ use crate::bootstrap;
 use crate::bootstrap::config::LaunchServices;
 use error_stack::{Report, ResultExt};
 use jinn_cli::Cli;
+use std::sync::Arc;
 use tokio::runtime::Runtime;
 use wherror::Error;
 
@@ -120,7 +121,7 @@ impl App {
         &mut self,
         runner: crate::runner::Runner,
         store: &jinn_session_state::SessionStoreService,
-    ) -> Result<(), Report<AppError>> {
+    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
         // Extract the trouper system handle before the runner is consumed,
         // so the graceful shutdown sweep can run after the event loop exits.
         let trouper_system = runner.trouper_system();
@@ -215,10 +216,17 @@ impl App {
 
     /// Dispatches the CLI command to the appropriate runner.
     ///
+    /// Returns the process exit code a mode asks for, when it asks for one:
+    /// a `headless send-chat` run exits 1 when its turn ended in an error
+    /// or never completed, and 0 otherwise. Every other mode exits 0.
+    ///
     /// # Errors
     ///
     /// Returns an error if the runner fails.
-    pub fn dispatch(&mut self, cli: Cli) -> Result<(), Report<AppError>> {
+    pub fn dispatch(
+        &mut self,
+        cli: Cli,
+    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
         // Read config and build every service the actors will hold. This
         // also runs the recovery subcommands (`config init`,
         // `config providers`, `install`) — and intercepts the bundled MCP
@@ -242,12 +250,14 @@ impl App {
                 if fetch_model {
                     return jinn_mcp_overgraph::fetch_model(&args)
                         .change_context(AppError)
-                        .attach("overgraph embedding model pre-fetch failed");
+                        .attach("overgraph embedding model pre-fetch failed")
+                        .map(|()| None);
                 }
                 self.runtime()
                     .block_on(jinn_mcp_overgraph::serve(args))
                     .change_context(AppError)
                     .attach("overgraph MCP server failed")
+                    .map(|()| None)
             }
             // The smolvm child: same stdio-until-disconnect contract as the
             // overgraph child above. Its boot sequence (manifest resolve,
@@ -259,6 +269,7 @@ impl App {
                     .block_on(jinn_mcp_smolvm::serve(args))
                     .change_context(AppError)
                     .attach("smolvm MCP server failed")
+                    .map(|()| None)
             }
             // The browser MCP child: stdio until disconnect, holding only
             // a daemon client. Its refusals are tool-level content the
@@ -269,13 +280,14 @@ impl App {
             // fix).
             bootstrap::config::Prepared::ServeMcpBrowser => jinn_mcp_browser::serve()
                 .change_context(AppError)
-                .attach("browser MCP server failed"),
+                .attach("browser MCP server failed")
+                .map(|()| None),
             // The browser daemon child: resolve the binary, launch headed
             // Chrome, serve the loopback API until /shutdown or kill. Its
             // startup refusals (already-live, unresolvable configured
             // binary) render to stderr as the child's only feedback.
             bootstrap::config::Prepared::ServeBrowserDaemon { config } => {
-                self.serve_browser_daemon(config)
+                self.serve_browser_daemon(config).map(|()| None)
             }
             // A browser client subcommand: registry + loopback HTTP only.
             // The client prints its own user-facing output.
@@ -292,9 +304,9 @@ impl App {
                 {
                     println!("{outcome}");
                 }
-                Ok(())
+                Ok(None)
             }
-            bootstrap::config::Prepared::Handled => Ok(()),
+            bootstrap::config::Prepared::Handled => Ok(None),
             bootstrap::config::Prepared::Ready(services) => self.run_ready_command(cli, services),
         }
     }
@@ -308,7 +320,7 @@ impl App {
         &mut self,
         cli: Cli,
         services: LaunchServices,
-    ) -> Result<(), Report<AppError>> {
+    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
         use jinn_cli::cli::Commands;
         let LaunchServices {
             config_storage,
@@ -332,7 +344,7 @@ impl App {
                     let mut cmd = Cli::command();
                     let name = cmd.get_name().to_owned();
                     clap_complete::generate(shell, &mut cmd, name, &mut std::io::stdout());
-                    return Ok(());
+                    return Ok(None);
                 }
                 // The lua runner never reaches dispatch (prepare
                 // intercepts it and exits the process), but the match
@@ -349,7 +361,8 @@ impl App {
                 | Commands::Tui
                 | Commands::Mcp { .. }
                 | Commands::Browser { .. }
-                | Commands::Remote { .. } => {
+                | Commands::Remote { .. }
+                | Commands::Auth { .. } => {
                     self.run_tui_command(
                         dump_requests,
                         llm_service,
@@ -366,7 +379,9 @@ impl App {
                 }
                 #[cfg(debug_assertions)]
                 Commands::Headless { command, .. } => {
-                    self.run_headless_command(
+                    // The headless runner owns its exit code (a
+                    // `send-chat` turn that errored exits 1).
+                    return self.run_headless_command(
                         dump_requests,
                         llm_service,
                         provider_registry,
@@ -378,7 +393,7 @@ impl App {
                         shells,
                         resolved_config_path,
                         command,
-                    )?;
+                    );
                 }
                 Commands::Fetch { subcommand } => {
                     run_fetch_subcommand(self.runtime(), &subcommand)?;
@@ -392,7 +407,7 @@ impl App {
                 Commands::Install { .. } => {}
             }
 
-            Ok(())
+            Ok(None)
         }
     }
 }
@@ -463,7 +478,7 @@ impl App {
         shells: jinn_common::shell::Shells,
         resolved_config_path: MarkedPathBuf<Absolute>,
         session_pool: jinn_discord::backend::spawn::SessionPool,
-    ) -> Result<(), Report<AppError>> {
+    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
         let (core, services, discord_activated) = self.activate_system(
             llm_service,
             provider_registry,
@@ -523,7 +538,7 @@ impl App {
         shells: jinn_common::shell::Shells,
         resolved_config_path: MarkedPathBuf<Absolute>,
         command: Option<jinn_cli::cli::HeadlessCommands>,
-    ) -> Result<(), Report<AppError>> {
+    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
         use jinn_cli::cli::HeadlessCommands;
 
         let (core, services, _discord_activated) = self.activate_system(
@@ -591,6 +606,14 @@ impl App {
         let handoff_prompt =
             jinn_tui::load_handoff_prompt(&app_paths.prompts_dir().as_marked_path())
                 .change_context(AppError)?;
+        // Open the sign-in store once, before any actor asks whether an
+        // account is signed in. A file that cannot be opened is not fatal:
+        // sign-in blocks read as unsigned and the user is told to sign in.
+        if let Ok(store) =
+            jinn_auth::CredentialStore::open(&app_paths.app_data_dir().as_marked_path())
+        {
+            api_keys.set_sign_in_store(Arc::new(store));
+        }
         let handle = self.handle();
         self.runtime()
             .block_on(async {

@@ -31,6 +31,8 @@ tracing = { workspace = true }
 jiff = { workspace = true }
 
 [dev-dependencies]
+jinn-auth = { workspace = true }
+jinn-system-templates-msg = { workspace = true }
 jinn-testutil = { workspace = true }
 marked-path.workspace = true
 rstest = { workspace = true }

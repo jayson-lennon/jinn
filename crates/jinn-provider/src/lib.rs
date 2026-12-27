@@ -17,11 +17,13 @@ fn install_rustls_provider_for_tests() {
 }
 
 mod backend;
+pub mod bearer;
 mod decision;
 mod fake;
 mod input_modalities;
 mod no_providers;
 mod openai_compat;
+pub mod openai_responses;
 mod output_modalities;
 mod retry;
 mod sample;
@@ -37,6 +39,7 @@ pub use decision::{
 };
 
 pub use backend::{Backend, BackendError};
+pub use bearer::{Bearer, BearerToken};
 pub use fake::{FakeLlmServiceFactory, HungStreamFactory, ScriptedResponse, TOOL_LOOP_TRIGGER};
 pub use input_modalities::{InputModalities, Modality};
 pub use jinn_core_types::attachment::Attachment;
@@ -65,7 +68,8 @@ pub use openai_compat::{
 };
 pub use sample::SampleLlmServiceFactory;
 pub use service::{
-    ChatStream, LlmService, LlmServiceError, LlmServiceFactory, ToolStream,
+    ChatStream, LlmService, LlmServiceError, LlmServiceFactory, ProviderMessage, ToolStream,
+    http_error_is_deterministic, provider_error_message, provider_message,
     stream_error_is_retryable,
 };
 pub use stream_event::{StopReason, StreamEvent, StreamUsage};

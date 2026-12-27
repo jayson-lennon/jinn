@@ -19,7 +19,7 @@ use jinn_provider::{Backend, LlmService, LlmServiceError, LlmServiceFactory, Rea
 use super::SampleLlmServiceFactory;
 use super::api_keys::ApiKeys;
 use super::config::{AliasEntry, ConfigError, EndpointDefault, ProviderEntry, ProvidersConfig};
-use super::generic_factory::GenericLlmServiceFactory;
+use super::generic_factory::{Credential, GenericLlmServiceFactory};
 use super::provider_id::ProviderId;
 use super::resolved_provider::ResolvedProvider;
 
@@ -243,6 +243,7 @@ impl ProviderRegistry {
                     backend: entry.backend.clone(),
                     base_url: entry.base_url.clone(),
                     api_key_env: entry.api_key_env.clone(),
+                    account: entry.account.clone(),
                     requires_key: entry.requires_key,
                     extra_body: per_model
                         .and_then(|info| info.extra_body.clone())
@@ -382,13 +383,25 @@ impl ProviderRegistry {
                 resolved.backend, resolved.name
             ))?;
 
-        // Resolve the API key.
-        let api_key = if resolved.requires_key {
-            let env_var = resolved.api_key_env.as_deref().unwrap_or("");
-            api_keys.get(env_var).map(String::from)
-        } else {
-            Some("dummy-key".to_owned())
-        };
+        // Resolve the credential: a sign-in backend holds a token source
+        // it asks at send time; every other backend holds an API key.
+        let credential =
+            if resolved.backend == SIGN_IN_BACKEND {
+                let label = resolved.account.as_deref().unwrap_or("");
+                Credential::SignIn(api_keys.token_source(OAUTH_PROVIDER, label).ok_or_else(
+                    || {
+                        Report::new(LlmServiceError::Config).attach(format!(
+                            "provider '{}' signs in, but no sign-in store is open",
+                            resolved.name
+                        ))
+                    },
+                )?)
+            } else if resolved.requires_key {
+                let env_var = resolved.api_key_env.as_deref().unwrap_or("");
+                Credential::ApiKey(api_keys.get(env_var).map(String::from))
+            } else {
+                Credential::ApiKey(Some("dummy-key".to_owned()))
+            };
 
         // When the backend is OpenRouter and a routing endpoint is seeded,
         // force that single upstream so every turn of the session lands on the
@@ -405,7 +418,7 @@ impl ProviderRegistry {
             backend,
             resolved.model.clone(),
             resolved.base_url.clone(),
-            api_key,
+            credential,
             extra_body,
             reasoning,
         );
@@ -478,12 +491,47 @@ fn block_loads(name: &str, entry: &ProviderEntry) -> bool {
     true
 }
 
-/// Checks each loaded block on its own: a non-empty models list, and a
-/// `base_url` for the generic adapter, which has no address of its own.
+/// Whether a block may carry an empty `models` list and fill from discovery.
+///
+/// Only the Responses backend: its listing names what the key can call, and
+/// the chat builder needs no placeholder model to ask. Every other backend
+/// needs a model id to build its listing request.
+fn allows_empty_models(backend: &str) -> bool {
+    backend == "openai-api" || backend == "openai-sub"
+}
+
+/// Checks each loaded block on its own: a non-empty models list unless the
+/// backend fills it by discovery, and a `base_url` for the generic adapter,
+/// which has no address of its own.
 ///
 /// # Errors
 ///
 /// Returns [`ConfigError::Validation`] naming the first block that fails.
+/// The request fields OpenAI's subscription route refuses. An `openai-sub`
+/// block whose `extra_body` names one fails to load: the route would reject
+/// every request, and the user should learn that at startup.
+pub const SUBSCRIPTION_FORBIDDEN_BODY_KEYS: &[&str] = &[
+    "temperature",
+    "top_p",
+    "max_output_tokens",
+    "metadata",
+    "user",
+    "truncation",
+    "previous_response_id",
+    "conversation",
+    "background",
+    "prompt",
+    "moderation",
+    "parallel_tool_calls",
+    "safety_identifier",
+    "prompt_cache_retention",
+    "max_tool_calls",
+    "service_tier",
+];
+
+/// The backend that authenticates by sign-in.
+pub const SIGN_IN_BACKEND: &str = "openai-sub";
+
 fn validate_loaded_blocks(
     config: &ProvidersConfig,
     loaded: &HashSet<String>,
@@ -493,9 +541,52 @@ fn validate_loaded_blocks(
         .iter()
         .filter(|(name, _)| loaded.contains(*name))
     {
-        if entry.models.is_empty() {
+        if entry.models.is_empty() && !allows_empty_models(&entry.backend) {
             return Err(Report::new(ConfigError::Validation))
                 .attach(format!("provider '{name}' has an empty models list"));
+        }
+        if entry.backend == SIGN_IN_BACKEND {
+            if entry
+                .account
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                return Err(Report::new(ConfigError::Validation)).attach(format!(
+                    "provider '{name}' uses backend '{SIGN_IN_BACKEND}' and needs account = \"<label>\" naming a signed-in account"
+                ));
+            }
+            if entry.api_key_env.is_some() {
+                return Err(Report::new(ConfigError::Validation)).attach(format!(
+                    "provider '{name}' uses backend '{SIGN_IN_BACKEND}', which signs in rather than reads an API key: remove api_key_env"
+                ));
+            }
+            let extra_body: Option<(&str, &serde_json::Value)> =
+                entry.extra_body.as_ref().map(|b| ("extra_body", b));
+            let per_model = entry.model_info.iter().filter_map(|info| {
+                info.extra_body
+                    .as_ref()
+                    .map(|b| ("model_info extra_body", b))
+            });
+            let bodies = extra_body.into_iter().chain(per_model);
+            for (where_, body) in bodies {
+                let serde_json::Value::Object(map) = body else {
+                    continue;
+                };
+                if let Some(key) = map
+                    .keys()
+                    .find(|k| SUBSCRIPTION_FORBIDDEN_BODY_KEYS.contains(&k.as_str()))
+                {
+                    return Err(Report::new(ConfigError::Validation)).attach(format!(
+                        "provider '{name}' uses backend '{SIGN_IN_BACKEND}', whose route rejects `{key}`: remove it from {where_}"
+                    ));
+                }
+            }
+        }
+        if entry.account.is_some() && entry.backend != SIGN_IN_BACKEND {
+            return Err(Report::new(ConfigError::Validation)).attach(format!(
+                "provider '{name}' sets account, but only backend '{SIGN_IN_BACKEND}' signs in: use api_key_env"
+            ));
         }
         if entry.backend == "openai-compat" && entry.base_url.as_deref().is_none_or(str::is_empty) {
             return Err(Report::new(ConfigError::Validation)).attach(format!(
@@ -508,6 +599,12 @@ fn validate_loaded_blocks(
 
 /// Checks a single resolved provider's availability against resolved keys.
 fn resolved_is_available(resolved: &ResolvedProvider, api_keys: &ApiKeys) -> bool {
+    if resolved.backend == SIGN_IN_BACKEND {
+        return resolved
+            .account
+            .as_deref()
+            .is_some_and(|label| api_keys.is_signed_in(OAUTH_PROVIDER, label));
+    }
     if !resolved.requires_key {
         return true;
     }
@@ -516,6 +613,9 @@ fn resolved_is_available(resolved: &ResolvedProvider, api_keys: &ApiKeys) -> boo
     };
     api_keys.is_set(env_var)
 }
+
+/// The sign-in provider an `openai-sub` block authenticates with.
+pub const OAUTH_PROVIDER: &str = "openai";
 
 /// Validates that `model_info` ids are unique within their provider.
 ///
@@ -553,6 +653,7 @@ fn expand_entry(
         backend: entry.backend.clone(),
         base_url: entry.base_url.clone(),
         api_key_env: entry.api_key_env.clone(),
+        account: entry.account.clone(),
         requires_key: entry.requires_key,
         extra_body: per_model
             .and_then(|info| info.extra_body.clone())

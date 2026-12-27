@@ -2,6 +2,7 @@
 
 pub mod actor_wiring;
 pub mod app;
+pub mod auth_cli;
 pub mod bootstrap;
 pub mod browser_cli;
 pub mod cli_paths;

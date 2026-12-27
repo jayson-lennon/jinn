@@ -6,11 +6,13 @@
 //! `ModelsRefreshed` event.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use error_stack::Report;
 use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
 use jinn_kernel::common::state::State;
+use jinn_provider::openai_responses::service::ResponsesService;
 use jinn_provider::{Backend, LlmServiceError, ModelInfo, OpenAiCompatibleService, ProviderConfig};
 use jinn_provider_config::ModelCache;
 use jinn_provider_selection_msg::ModelsRefreshed;
@@ -175,51 +177,86 @@ impl DiscoverActor {
         entry: &jinn_provider_config::ProviderEntry,
         models_dev: &jinn_provider_config::ModelsDevData,
     ) -> DiscoveryOutcome {
-        // Need a placeholder model for the builder - use the first static model.
-        let Some(placeholder_model) = entry.models.first() else {
-            return DiscoveryOutcome::Failed(
-                "no models configured (skipping discovery)".to_owned(),
-            );
-        };
-
         let backend = match entry.backend.parse::<Backend>() {
             Ok(b) => b,
             Err(e) => return DiscoveryOutcome::Failed(format!("invalid backend: {e}")),
         };
 
-        // Resolve API key.
-        let api_key = if entry.requires_key {
+        // The chat-wire builder needs a model id to ask with; the first
+        // static model stands in. The Responses listing names what the key
+        // can call and asks with none, so a block with no models list is
+        // discovered rather than skipped.
+        let placeholder_model = entry.models.first().cloned();
+        if placeholder_model.is_none()
+            && !matches!(backend, Backend::OpenAiApi | Backend::OpenAiSub)
+        {
+            return DiscoveryOutcome::Failed(
+                "no models configured (skipping discovery)".to_owned(),
+            );
+        }
+
+        // Resolve the credential: a sign-in backend holds the token source
+        // the listing asks at send time; the others hold an API key.
+        let bearer = if entry.backend == jinn_provider_config::SIGN_IN_BACKEND {
+            let Some(label) = entry.account.as_deref() else {
+                return DiscoveryOutcome::Failed("openai-sub block has no account".to_owned());
+            };
+            let Some(source) = self
+                .deps
+                .services
+                .api_keys
+                .read()
+                .token_source(jinn_provider_config::OAUTH_PROVIDER, label)
+            else {
+                return DiscoveryOutcome::Failed("no sign-in store is open".to_owned());
+            };
+            jinn_provider::Bearer::Resolved(Arc::new(jinn_provider_config::SignInBearer(source)))
+        } else if entry.requires_key {
             let Some(ref env_var) = entry.api_key_env else {
                 return DiscoveryOutcome::Failed("requires_key but no api_key_env set".to_owned());
             };
             match self.deps.services.api_keys.get(env_var) {
-                Some(key) => Some(key),
+                Some(key) => jinn_provider::Bearer::Static(key),
                 None => return DiscoveryOutcome::Failed("API key not resolved".to_owned()),
             }
         } else {
-            Some("dummy-key".to_owned())
+            jinn_provider::Bearer::Static("dummy-key".to_owned())
         };
 
-        // Build provider and call list_models, bounded per provider:
-        // one unreachable endpoint delays this refresh by at most
-        // PROVIDER_TIMEOUT, and never consumes another provider's
-        // budget (the wrap is per-await, not around the loop).
-        let api_key_str = api_key.as_deref().unwrap_or("");
-        let svc = OpenAiCompatibleService::new(
-            ProviderConfig::from(&backend),
-            placeholder_model.clone(),
-            entry.base_url.clone(),
-            api_key_str.to_owned(),
-            entry.extra_body.clone(),
-            None,
-        );
-        let wants_decisions = backend == Backend::OpenRouter;
+        // Build the backend's listing service and call it, bounded per
+        // provider: one unreachable endpoint delays this refresh by at most
+        // PROVIDER_TIMEOUT, and never consumes another provider's budget
+        // (the wrap is per-await, not around the loop).
+        let api_key_str = match &bearer {
+            jinn_provider::Bearer::Static(key) => key.clone(),
+            jinn_provider::Bearer::Resolved(_) => String::new(),
+        };
+        let config = ProviderConfig::from(&backend);
+        let base_url = entry.base_url.clone();
+        let extra_body = entry.extra_body.clone();
         let bounded = tokio::time::timeout(PROVIDER_TIMEOUT, async move {
-            let mut models = svc.list_models().await?;
-            if wants_decisions {
-                merge_decision_models(&svc, &mut models).await?;
+            match backend {
+                Backend::OpenAiApi | Backend::OpenAiSub => {
+                    ResponsesService::new(config, String::new(), base_url, bearer, extra_body, None)
+                        .list_models()
+                        .await
+                }
+                Backend::OpenRouter | Backend::OpenAiCompat => {
+                    let svc = OpenAiCompatibleService::new(
+                        config,
+                        placeholder_model.clone().unwrap_or_default(),
+                        base_url,
+                        api_key_str,
+                        extra_body,
+                        None,
+                    );
+                    let mut models = svc.list_models().await?;
+                    if backend == Backend::OpenRouter {
+                        merge_decision_models(&svc, &mut models).await?;
+                    }
+                    Ok(models)
+                }
             }
-            Ok(models)
         })
         .await;
         let discovered: Result<Vec<ModelInfo>, Report<LlmServiceError>> = match bounded {

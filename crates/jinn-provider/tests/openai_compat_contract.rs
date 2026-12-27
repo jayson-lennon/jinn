@@ -5,8 +5,8 @@
 
 use futures::StreamExt as _;
 use jinn_provider::{
-    LlmMessage, LlmServiceFactory, OpenAiCompatibleFactory, ProviderConfig, StreamEvent,
-    ToolDefinition,
+    LlmMessage, LlmService, LlmServiceFactory, OpenAiCompatibleFactory, ProviderConfig,
+    StreamEvent, ToolDefinition,
 };
 
 fn make_factory(server: &mockito::ServerGuard) -> OpenAiCompatibleFactory {
@@ -538,6 +538,114 @@ async fn error_response_401_mapped_to_provider_error() {
 
     // Then the result is an error.
     assert!(result.is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic 429
+// ---------------------------------------------------------------------------
+
+#[rstest::rstest]
+#[tokio::test]
+async fn quota_429_is_sent_once_through_the_retrying_service() {
+    // Given a mock OpenAI server that answers 429 with a quota body, and
+    // a retrying service willing to retry up to three times.
+    let mut server = mockito::Server::new_async().await;
+    let factory = make_factory(&server);
+    let mock = server
+        .mock("POST", "/chat/completions")
+        .with_status(429)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"error":{"type":"insufficient_quota","code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}"#,
+        )
+        .expect(1)
+        .create_async()
+        .await;
+    let retrying = jinn_provider::RetryingLlmService::new(
+        factory.create().unwrap(),
+        jinn_provider::RetryConfig {
+            max_retries: 3,
+            base_delay: std::time::Duration::from_millis(1),
+            max_delay: std::time::Duration::from_millis(5),
+        },
+        Box::new(jinn_provider::NoOpOnRetry),
+    );
+
+    // When starting a chat stream.
+    let result = retrying
+        .chat_stream_with_tools(
+            None,
+            vec![LlmMessage::User {
+                content: "hi".into(),
+                attachments: Vec::new(),
+            }],
+            vec![],
+            jinn_provider::ToolChoice::Auto,
+        )
+        .await;
+
+    // Then the provider's refusal comes back once, with its message.
+    let Err(report) = result else {
+        panic!("a quota is a refusal, not a stream");
+    };
+    assert!(matches!(
+        report.downcast_ref::<jinn_provider::LlmServiceError>(),
+        Some(jinn_provider::LlmServiceError::Provider)
+    ));
+    assert_eq!(
+        jinn_provider::provider_message(&report),
+        Some("You exceeded your current quota, please check your plan and billing details.")
+    );
+    mock.assert_async().await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn plain_429_is_retried_through_the_retrying_service() {
+    // Given a mock OpenAI server that answers 429 with no deterministic
+    // code, and a retrying service willing to retry twice.
+    let mut server = mockito::Server::new_async().await;
+    let factory = make_factory(&server);
+    let mock = server
+        .mock("POST", "/chat/completions")
+        .with_status(429)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"error":{"type":"rate_limit_exceeded","message":"slow down"}}"#)
+        .expect(3)
+        .create_async()
+        .await;
+    let retrying = jinn_provider::RetryingLlmService::new(
+        factory.create().unwrap(),
+        jinn_provider::RetryConfig {
+            max_retries: 2,
+            base_delay: std::time::Duration::from_millis(1),
+            max_delay: std::time::Duration::from_millis(5),
+        },
+        Box::new(jinn_provider::NoOpOnRetry),
+    );
+
+    // When starting a chat stream.
+    let result = retrying
+        .chat_stream_with_tools(
+            None,
+            vec![LlmMessage::User {
+                content: "hi".into(),
+                attachments: Vec::new(),
+            }],
+            vec![],
+            jinn_provider::ToolChoice::Auto,
+        )
+        .await;
+
+    // Then it stays a retryable rate limit, and every attempt was made.
+    let Err(report) = result else {
+        panic!("still rate limited, not a stream");
+    };
+    assert!(matches!(
+        report.downcast_ref::<jinn_provider::LlmServiceError>(),
+        Some(jinn_provider::LlmServiceError::RateLimited { .. })
+    ));
+    mock.assert_async().await;
 }
 
 // ---------------------------------------------------------------------------

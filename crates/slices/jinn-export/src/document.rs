@@ -454,6 +454,7 @@ mod tests {
             name: "bash".to_owned(),
             arguments: "{\n  \"cmd\": \"ls\"\n}".to_owned(),
             child_session: None,
+            reasoning_item: None,
         });
 
         // When projecting it.

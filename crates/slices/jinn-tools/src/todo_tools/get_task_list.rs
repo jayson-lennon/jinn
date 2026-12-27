@@ -131,11 +131,7 @@ mod tests {
             let r = state.read();
             r.session.active_session_id().clone()
         };
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_get_list".into(),
-            arguments: "{}".to_owned(),
-        };
+        let call = ToolCall::new("call-1".into(), "todo_get_list".into(), "{}".to_owned());
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -164,11 +160,7 @@ mod tests {
                 tasks: vec![("Write code".to_owned(), TaskStatus::Pending)],
             }]);
         }
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_get_list".into(),
-            arguments: "{}".to_owned(),
-        };
+        let call = ToolCall::new("call-1".into(), "todo_get_list".into(), "{}".to_owned());
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -198,11 +190,7 @@ mod tests {
                 tasks: vec![("Write code".to_owned(), TaskStatus::Pending)],
             }]);
         }
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_get_list".into(),
-            arguments: "{}".to_owned(),
-        };
+        let call = ToolCall::new("call-1".into(), "todo_get_list".into(), "{}".to_owned());
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -221,11 +209,7 @@ mod tests {
     #[test]
     fn get_task_list_requires_state() {
         // Given a tool context with no application state.
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_get_list".into(),
-            arguments: "{}".to_owned(),
-        };
+        let call = ToolCall::new("call-1".into(), "todo_get_list".into(), "{}".to_owned());
         let ctx = make_context(None, Some(SessionId::new()));
 
         // When executing the call.

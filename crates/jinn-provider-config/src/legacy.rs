@@ -111,6 +111,7 @@ mod tests {
             models: vec!["m".to_owned()],
             base_url: base_url.map(str::to_owned),
             api_key_env: None,
+            account: None,
             requires_key: false,
             extra_body: None,
             context_length: None,

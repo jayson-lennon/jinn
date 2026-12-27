@@ -146,6 +146,32 @@ pub struct ToolCall {
     pub name: String,
     /// The arguments as a JSON string.
     pub arguments: String,
+    /// The provider reasoning item that preceded this call, when the
+    /// backend returned one. Opaque to everything but the backend that
+    /// issued it. Never serialized by derive: the wire and the persisted
+    /// form each carry it — or decline to — in their own way.
+    #[serde(skip)]
+    pub reasoning_item: Option<crate::reasoning_item::ReasoningItem>,
+}
+
+impl ToolCall {
+    /// A tool call with no reasoning item.
+    #[must_use]
+    pub fn new(id: crate::ToolCallId, name: String, arguments: String) -> Self {
+        Self {
+            id,
+            name,
+            arguments,
+            reasoning_item: None,
+        }
+    }
+
+    /// This call with `item` as its reasoning item.
+    #[must_use]
+    pub fn with_reasoning_item(mut self, item: crate::reasoning_item::ReasoningItem) -> Self {
+        self.reasoning_item = Some(item);
+        self
+    }
 }
 
 /// The result of executing a tool call.
@@ -218,11 +244,11 @@ mod tests {
     #[rstest::rstest]
     fn tool_call_roundtrips_through_serde() {
         // Given a tool call.
-        let call = ToolCall {
-            id: "call_123".into(),
-            name: "echo".to_owned(),
-            arguments: r#"{"input":"hi"}"#.to_owned(),
-        };
+        let call = ToolCall::new(
+            "call_123".into(),
+            "echo".to_owned(),
+            r#"{"input":"hi"}"#.to_owned(),
+        );
 
         // When serializing and deserializing.
         let json = serde_json::to_string(&call).expect("serialize");

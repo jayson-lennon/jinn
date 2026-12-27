@@ -339,14 +339,13 @@ fn toggle_alloy(ctx: &mut ActionCtx<'_>, cell: &ProviderPickerCell) -> IntentRes
 }
 
 /// Ctrl-R: refresh the model cache through the provider actor, with a
-/// transient note explaining the pause. Gated on a provider being configured.
+/// transient note explaining the pause. Runs over every configured block,
+/// so it works on a session that has no model selected yet.
 fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &ProviderPickerCell) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
     };
-    if jinn_kernel::session_lifecycle::validator::validate_refresh_models(state).is_err() {
-        return IntentResult::empty();
-    }
+    jinn_kernel::session_lifecycle::validator::validate_refresh_models(state);
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));

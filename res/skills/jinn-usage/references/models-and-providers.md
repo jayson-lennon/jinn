@@ -1,9 +1,9 @@
 # Models & Providers
 
-jinn talks to OpenRouter and to any OpenAI-compatible API. A provider that
-is only an address is an `openai-compat` block in `providers.toml` with its
-`base_url`; adding one is one more block, nothing more. The active model is
-chosen per session at runtime.
+jinn talks to OpenRouter, to any OpenAI-compatible API, and to the OpenAI
+Responses API. A provider that is only an address is an `openai-compat`
+block in `providers.toml` with its `base_url`; adding one is one more
+block, nothing more. The active model is chosen per session at runtime.
 
 ## Switch the session's model
 
@@ -150,13 +150,23 @@ OpenRouter**; alloys and every other backend keep their usual auto-routing.
 
 Lives at `~/.config/jinn/providers.toml` (API keys, base URLs, model
 catalogs). Providers are map-keyed tables: list them in any order;
-duplicate names are rejected. Two backends exist:
+duplicate names are rejected. Three backends exist:
 
 - `backend = "openrouter"` — OpenRouter. Knows its own address, sends
   jinn's attribution headers, and carries endpoint routing, decision
   models, and web search.
 - `backend = "openai-compat"` — any OpenAI-compatible API. The adapter has
   no address of its own, so the block **must** name `base_url`.
+- `backend = "openai-api"` — OpenAI's Responses API on an API key. OpenAI's
+  address is the default; name `base_url` only for another vendor that
+  serves the same wire. The models are discovered from the account, so
+  the block needs no `models` list.
+- `backend = "openai-sub"` — OpenAI's Responses API on your ChatGPT
+  subscription. Run `jinn auth login openai` once; the block's `account`
+  line names which signed-in account it uses. The models are discovered
+  from the account. The subscription route rejects some request fields
+  (`temperature`, `top_p`, `max_output_tokens`, and the like), so a block
+  whose `extra_body` names one fails to load.
 
 A file written by an older jinn still loads: the backend names it shipped
 (`zai`, `ollama`, `lmstudio`, `openai`, `deepseek`, and the rest) are read
@@ -178,6 +188,50 @@ base_url = "https://api.acme.example/v1"
 api_key_env = "ACME_API_KEY"
 models = ["model-v2", "model-v2-mini"]
 ```
+
+The Responses API on an API key takes its key from an environment variable:
+
+```toml
+[providers.openai]
+backend = "openai-api"
+api_key_env = "OPENAI_API_KEY"
+```
+
+On your ChatGPT subscription it takes a sign-in instead of a key:
+
+```toml
+[providers.chatgpt]
+backend = "openai-sub"
+account = "me@example.com"
+```
+
+### Sign in with ChatGPT
+
+`jinn auth login openai` opens your browser at OpenAI's "Sign in with
+ChatGPT" page; once you allow jinn, the terminal prints who you signed in
+as and the `account = "…"` line to paste into the block above. The account
+is saved under its email address; pass `--label work` to name it
+something else. `--no-browser` prints the URL instead of opening it, for
+a machine with no desktop. The sign-in is saved in jinn's data directory
+(`0600`) and refreshed silently, so you run the command once per machine
+and again only if the sign-in lapses. `jinn auth list` shows the saved
+accounts. `jinn auth logout openai` removes one and says how the revoke
+went: "Signed out" when OpenAI accepted it; "OpenAI refused to revoke it"
+with the error code when it did not, in which case the token may still
+be live at OpenAI; or "could not be reached" when the request never
+completed. The account is removed locally in every case. Signing in
+again for an account that is already saved revokes the grant it replaces;
+if OpenAI did not let that one go, the terminal says so in one line after
+the "Signed in" line, and the sign-in itself still succeeded.
+
+A send to an `openai-sub` model with no sign-in, or after the sign-in has
+lapsed, is refused with an error entry naming the command; the block is
+unavailable in the model picker until you have signed in. A sign-in is
+not an API key: editing `providers.toml` does not clear it.
+
+Reasoning models on this backend return a hidden reasoning item with each
+tool call, which the API requires back on the next request. jinn stores it
+with the tool call and replays it; no setting exposes it.
 
 For a local server, drop `api_key_env` and set `requires_key = false` —
 Ollama at `http://localhost:11434/v1` and LM Studio at

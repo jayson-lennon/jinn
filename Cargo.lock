@@ -3440,6 +3440,7 @@ dependencies = [
  "jinn-app-state",
  "jinn-applets",
  "jinn-applets-msg",
+ "jinn-auth",
  "jinn-boot",
  "jinn-boot-msg",
  "jinn-bot",
@@ -3548,6 +3549,7 @@ dependencies = [
  "ratatui",
  "ratatui-which-key",
  "reqwest 0.13.3",
+ "ring",
  "rmcp",
  "rstest",
  "rustls 0.23.45",
@@ -3656,6 +3658,34 @@ dependencies = [
  "serde",
  "serde_json",
  "trouper",
+]
+
+[[package]]
+name = "jinn-auth"
+version = "1.52.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "ctor 0.4.3",
+ "error-stack",
+ "form_urlencoded",
+ "jiff",
+ "marked-path",
+ "mockito",
+ "rand 0.9.5",
+ "reqwest 0.13.3",
+ "ring",
+ "rstest",
+ "rustls 0.23.45",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "wherror",
 ]
 
 [[package]]
@@ -4205,6 +4235,7 @@ dependencies = [
  "serde_json",
  "strip-ansi-escapes",
  "uuid",
+ "wherror",
 ]
 
 [[package]]
@@ -4542,6 +4573,7 @@ dependencies = [
  "indoc",
  "jiff",
  "jinn-app-state",
+ "jinn-auth",
  "jinn-canvas-msg",
  "jinn-cell-catalog",
  "jinn-chat-input-msg",
@@ -4614,6 +4646,8 @@ dependencies = [
  "derive_more",
  "error-stack",
  "image",
+ "jiff",
+ "jinn-auth",
  "jinn-context",
  "jinn-core-types",
  "jinn-provider",
@@ -5120,8 +5154,10 @@ dependencies = [
 name = "jinn-provider-config"
 version = "1.52.0"
 dependencies = [
+ "async-trait",
  "error-stack",
  "jiff",
+ "jinn-auth",
  "jinn-common",
  "jinn-preferences-config",
  "jinn-provider",
@@ -6280,6 +6316,7 @@ version = "1.52.0"
 dependencies = [
  "error-stack",
  "jiff",
+ "jinn-auth",
  "jinn-chat-input-msg",
  "jinn-context-assembly",
  "jinn-core-types",
@@ -6295,6 +6332,7 @@ dependencies = [
  "jinn-session-turn",
  "jinn-slices",
  "jinn-system-templates",
+ "jinn-system-templates-msg",
  "jinn-testutil",
  "jinn-token-count-msg",
  "jinn-turn-dispatch-msg",
