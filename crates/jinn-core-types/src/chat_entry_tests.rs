@@ -130,6 +130,7 @@ fn tool_call_entry_has_tool_call_kind() {
             name: "echo".to_owned(),
             arguments: r#"{"input":"hi"}"#.to_owned(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }

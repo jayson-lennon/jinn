@@ -268,11 +268,11 @@ mod tests {
 
     /// Builds a `todo_set_list` call carrying a raw `phases` value.
     fn set_list_call(phases: &serde_json::Value) -> ToolCall {
-        ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".into(),
-            arguments: serde_json::json!({ "phases": phases }).to_string(),
-        }
+        ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".into(),
+            serde_json::json!({ "phases": phases }).to_string(),
+        )
     }
 
     /// Reads back the session's task list.
@@ -409,11 +409,11 @@ mod tests {
     fn set_list_missing_phases_key_fails_and_keeps_list() {
         // Given a payload with no 'phases' key at all.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".into(),
-            arguments: serde_json::json!({}).to_string(),
-        };
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".into(),
+            serde_json::json!({}).to_string(),
+        );
 
         // When executing the tool.
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
@@ -435,11 +435,11 @@ mod tests {
     fn set_list_unparseable_arguments_fail_and_keep_list() {
         // Given arguments that are not valid JSON.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".into(),
-            arguments: "not json".to_owned(),
-        };
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".into(),
+            "not json".to_owned(),
+        );
 
         // When executing the tool.
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
@@ -568,10 +568,10 @@ mod tests {
     fn set_list_replaces_entire_list() {
         // Given a session that already holds an "Old Phase" list.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".into(),
+            serde_json::json!({
                 "phases": [
                     { "description": "Research", "tasks": ["Read docs", "Call API"] },
                     { "description": "Build", "tasks": ["Write code"] },
@@ -579,7 +579,7 @@ mod tests {
                 ]
             })
             .to_string(),
-        };
+        );
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -602,16 +602,16 @@ mod tests {
     fn set_list_with_empty_tasks() {
         // Given a session that already holds an "Old Phase" list.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [
                     { "description": "Planning" }
                 ]
             })
             .to_string(),
-        };
+        );
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -627,11 +627,11 @@ mod tests {
     fn set_list_with_empty_phases_clears_list() {
         // Given a session that already holds an "Old Phase" list.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({ "phases": [] }).to_string(),
-        };
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({ "phases": [] }).to_string(),
+        );
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
 
         // When executing the call.
@@ -659,11 +659,11 @@ mod tests {
             let r = state.read();
             r.session.active_session_id().clone()
         };
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({ "phases": [] }).to_string(),
-        };
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({ "phases": [] }).to_string(),
+        );
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
 
         // When executing the call.
@@ -689,11 +689,11 @@ mod tests {
         ctx.bus = Some(harness.bus());
 
         // When clearing the list via the tool.
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({ "phases": [] }).to_string(),
-        };
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({ "phases": [] }).to_string(),
+        );
         let result = execute(call, ctx).await;
         assert!(result.success, "expected success: {:?}", result.content);
 
@@ -713,16 +713,16 @@ mod tests {
     fn set_list_errors_on_missing_phase_description() {
         // Given a session that already holds an "Old Phase" list.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [
                     { "tasks": ["Do stuff"] }
                 ]
             })
             .to_string(),
-        };
+        );
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -741,14 +741,14 @@ mod tests {
     #[test]
     fn set_list_requires_state() {
         // Given a tool context with no application state.
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [{ "description": "Test" }]
             })
             .to_string(),
-        };
+        );
         let ctx = make_context(None, Some(SessionId::new()));
 
         // When executing the call.
@@ -764,17 +764,17 @@ mod tests {
     fn set_list_return_has_next_block_at_top() {
         // Given a session that already holds an "Old Phase" list.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [
                     { "description": "Research", "tasks": ["Read docs"] },
                     { "description": "Build", "tasks": ["Write code"] }
                 ]
             })
             .to_string(),
-        };
+        );
         let ctx = make_context(Some(state), Some(session_id));
 
         // When executing the call.
@@ -794,14 +794,14 @@ mod tests {
     fn set_list_bare_strings_default_to_pending() {
         // Given a payload authoring tasks as bare strings.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [{ "description": "Build", "tasks": ["Write code"] }]
             })
             .to_string(),
-        };
+        );
 
         // When executing the tool.
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
@@ -821,10 +821,10 @@ mod tests {
     fn set_list_declared_statuses_stick() {
         // Given a payload declaring completed and cancelled statuses.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [{ "description": "Build", "tasks": [
                     { "description": "Done work", "status": "completed" },
                     { "description": "Dropped work", "status": "cancelled" },
@@ -832,7 +832,7 @@ mod tests {
                 ]}]
             })
             .to_string(),
-        };
+        );
 
         // When executing the tool.
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
@@ -856,16 +856,16 @@ mod tests {
     fn set_list_rejects_postponed_status(#[case] status: &str) {
         // Given a payload declaring a status jinn cannot represent.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [{ "description": "Build", "tasks": [
                     { "description": "Later work", "status": status }
                 ]}]
             })
             .to_string(),
-        };
+        );
 
         // When executing the tool.
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
@@ -899,10 +899,10 @@ mod tests {
         // Given a payload using the status words a model trained on other
         // task tooling reaches for.
         let (state, session_id) = setup_with_existing_list();
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [{ "description": "Build", "tasks": [
                     { "description": "Running", "status": "in_progress" },
                     { "description": "Finished", "status": "done" },
@@ -910,7 +910,7 @@ mod tests {
                 ]}]
             })
             .to_string(),
-        };
+        );
 
         // When executing the tool.
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
@@ -999,17 +999,17 @@ mod tests {
         let (state, session_id) = setup_with_existing_list();
 
         // When replacing the list.
-        let call = ToolCall {
-            id: "call-1".into(),
-            name: "todo_set_list".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call-1".into(),
+            "todo_set_list".to_owned(),
+            serde_json::json!({
                 "phases": [
                     { "description": "A", "tasks": ["a1", "a2"] },
                     { "description": "B", "tasks": ["b1"] }
                 ]
             })
             .to_string(),
-        };
+        );
         let ctx = make_context(Some(state.clone()), Some(session_id.clone()));
         let result = futures::executor::block_on(execute(call, ctx));
         assert!(result.success, "expected success: {:?}", result.content);

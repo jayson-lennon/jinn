@@ -187,10 +187,14 @@ impl ProviderInitActor {
         // Check if no API keys were resolved. If so, push a guidance message.
         if self.deps.services.api_keys.is_empty() {
             tracing::warn!("no API keys found, showing guidance message");
+            let signed_in: Vec<&str> = ["openai"]
+                .into_iter()
+                .filter(|provider| self.deps.services.api_keys.has_sign_in(provider))
+                .collect();
             let session_id = self.state.read().session.active_session_id().clone();
             self.publish(PushChatEntry {
                 session_id,
-                entry: crate::no_api_keys::no_api_keys_msg(),
+                entry: crate::no_api_keys::no_api_keys_msg(&signed_in),
                 pin: None,
             })
             .await;
@@ -307,6 +311,7 @@ mod tests {
                     models: vec!["sample".to_owned()],
                     base_url: None,
                     api_key_env: None,
+                    account: None,
                     requires_key: false,
                     extra_body: None,
                     context_length: None,
@@ -447,6 +452,7 @@ mod tests {
                 models: vec!["gpt-4".to_owned()],
                 base_url: None,
                 api_key_env: Some("OPENROUTER_API_KEY".to_owned()),
+                account: None,
                 requires_key: true,
                 extra_body: None,
                 context_length: None,
@@ -491,6 +497,7 @@ mod tests {
                 models: vec!["llama3".to_owned()],
                 base_url: Some("http://localhost:11434/v1".to_owned()),
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,
@@ -557,6 +564,7 @@ mod tests {
                 models: vec!["extra-model".to_owned()],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,

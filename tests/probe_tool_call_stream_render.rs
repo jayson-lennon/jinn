@@ -216,11 +216,11 @@ async fn a_streamed_delta_lands_on_the_tool_call_entry_it_started_on() {
     // When the call completes and the finalized arguments arrive.
     bus.publish(ToolCallReceived {
         session_id: session_id.clone(),
-        tool_call: jinn_core_types::tool_types::ToolCall {
-            id: "tc-write".into(),
-            name: "write".to_owned(),
-            arguments: format!("{}{}", WRITE_ARGS[0], WRITE_ARGS[1]),
-        },
+        tool_call: jinn_core_types::tool_types::ToolCall::new(
+            "tc-write".into(),
+            "write".to_owned(),
+            format!("{}{}", WRITE_ARGS[0], WRITE_ARGS[1]),
+        ),
         dispatched_at: jiff::Timestamp::now(),
     })
     .await;

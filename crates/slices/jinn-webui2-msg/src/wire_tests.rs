@@ -11,7 +11,8 @@
 
 use jinn_core_types::chat_entry::ChatEntryKind;
 use jinn_core_types::{
-    ChatEntry, ChatEntryId, ContextOverride, PinPosition, SessionId, ToolResultStatus,
+    ChatEntry, ChatEntryId, ContextOverride, PinPosition, ReasoningItem, SessionId,
+    ToolResultStatus,
 };
 use jinn_slices::PhaseView;
 use rstest::rstest;
@@ -2631,6 +2632,59 @@ fn truncated_result() -> ChatEntry {
 /// The projected entry's tool-result body, as JSON.
 fn tool_result_body(entry: &ChatEntry) -> serde_json::Value {
     wire_entry(entry)["kind"]["ToolResult"].clone()
+}
+
+/// A tool call carrying a reasoning item — the blob the page never reads.
+fn tool_call_with_reasoning_item() -> ChatEntry {
+    let entry = ChatEntry::tool_call("call_1", "read_file", r#"{"path":"a.rs"}"#);
+    let ChatEntryKind::ToolCall {
+        id,
+        name,
+        arguments,
+        ..
+    } = entry.kind
+    else {
+        unreachable!("a tool call entry")
+    };
+    ChatEntry {
+        kind: ChatEntryKind::ToolCall {
+            id,
+            name,
+            arguments,
+            child_session: None,
+            reasoning_item: Some(
+                ReasoningItem::new(
+                    r#"{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"gAAAA"}"#,
+                )
+                .expect("a JSON object"),
+            ),
+        },
+        ..entry
+    }
+}
+
+#[rstest]
+#[test]
+fn a_tool_calls_reasoning_item_does_not_cross_the_wire() {
+    // Given a tool call carrying a reasoning item.
+    let entry = tool_call_with_reasoning_item();
+
+    // When it is projected for the wire.
+    let body = wire_entry(&entry)["kind"]["ToolCall"].clone();
+
+    // Then the page sees exactly the three fields it reads.
+    let mut fields = body
+        .as_object()
+        .expect("a tool call body")
+        .keys()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    fields.sort_unstable();
+    assert_eq!(fields, ["arguments", "id", "name"]);
+
+    // And the item itself is nowhere in the frame.
+    assert!(!body.to_string().contains("encrypted_content"));
+    assert!(!body.to_string().contains("has_reasoning_item"));
 }
 
 #[rstest]

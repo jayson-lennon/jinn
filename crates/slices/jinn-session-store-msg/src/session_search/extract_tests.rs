@@ -59,7 +59,7 @@ fn conversation_view_keeps_the_thread_kinds(#[case] kind: ChatEntryKind) {
 }
 
 #[rstest::rstest]
-#[case::tool_call(ChatEntryKind::ToolCall { id: jinn_core_types::ToolCallId::from("c"), name: "bash".to_owned(), arguments: "{}".to_owned(), child_session: None })]
+#[case::tool_call(ChatEntryKind::ToolCall { id: jinn_core_types::ToolCallId::from("c"), name: "bash".to_owned(), arguments: "{}".to_owned(), child_session: None, reasoning_item: None })]
 #[case::tool_result(ChatEntryKind::ToolResult { id: jinn_core_types::ToolCallId::from("c"), name: "bash".to_owned(), content: "ok".to_owned(), status: jinn_core_types::ToolResultStatus::Success, full_content: None, truncation: None, pin_position: None, is_alert: false, attachments: Vec::new() })]
 #[case::thinking(ChatEntryKind::Thinking("hmm".to_owned()))]
 #[case::transient(ChatEntryKind::Transient("hint".to_owned()))]

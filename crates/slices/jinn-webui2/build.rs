@@ -272,7 +272,7 @@ fn lock_is_newer(lock: &Path, dir: &Path) -> bool {
 /// and the captured output.
 fn build_client(client_dir: &Path) {
     let bin = client_dir.join("node_modules").join(".bin");
-    run(Command::new(bin.join("tsc"))
+    run(Command::new(tool(&bin, "tsc"))
         .args(["--noEmit", "-p", "tsconfig.json"])
         .current_dir(client_dir));
     // The client's unit tests. They run on every compile, after the type
@@ -280,12 +280,26 @@ fn build_client(client_dir: &Path) {
     // name, the same way a type error does, and no bundle is built from
     // logic a test says is broken. `vitest.config.mjs` is the config; the
     // production `vite.config.mjs` names no tests.
-    run(Command::new(bin.join("vitest"))
+    run(Command::new(tool(&bin, "vitest"))
         .arg("run")
         .current_dir(client_dir));
-    run(Command::new(bin.join("vite"))
+    run(Command::new(tool(&bin, "vite"))
         .arg("build")
         .current_dir(client_dir));
+}
+
+/// The path of a `node_modules/.bin` tool this build runs by name.
+///
+/// On Windows the extensionless `.bin/<name>` entries are `sh` scripts
+/// `npm` writes for POSIX shells, which `Command` cannot execute; the
+/// runnable entries there are the `.cmd` shims beside them. Everywhere
+/// else the extensionless name is the tool, exactly as before.
+fn tool(bin: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        bin.join(format!("{name}.cmd"))
+    } else {
+        bin.join(name)
+    }
 }
 
 /// Runs a command and panics with its captured output when it fails.

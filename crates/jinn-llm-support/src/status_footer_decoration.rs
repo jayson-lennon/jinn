@@ -151,11 +151,11 @@ mod tests {
             },
             "assistant_with_calls" => LlmMessage::Assistant {
                 content: String::new(),
-                tool_calls: Some(vec![ToolCall {
-                    id: ToolCallId::new("call"),
-                    name: "bash".to_owned(),
-                    arguments: "{}".to_owned(),
-                }]),
+                tool_calls: Some(vec![ToolCall::new(
+                    ToolCallId::new("call"),
+                    "bash".to_owned(),
+                    "{}".to_owned(),
+                )]),
             },
             other => panic!("unknown tail kind {other}"),
         }

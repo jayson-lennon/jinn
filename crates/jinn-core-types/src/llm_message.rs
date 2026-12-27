@@ -147,11 +147,11 @@ mod tests {
         // Given an assistant message carrying a tool call.
         let msg = LlmMessage::Assistant {
             content: "Let me check.".to_owned(),
-            tool_calls: Some(vec![ToolCall {
-                id: "call_1".into(),
-                name: "echo".to_owned(),
-                arguments: r#"{\"input\":\"hi\"}"#.to_owned(),
-            }]),
+            tool_calls: Some(vec![ToolCall::new(
+                "call_1".into(),
+                "echo".to_owned(),
+                r#"{\"input\":\"hi\"}"#.to_owned(),
+            )]),
         };
 
         // When serializing and deserializing.

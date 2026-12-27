@@ -793,14 +793,14 @@ mod tests {
 
         // Given a bash tool call that echoes text.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_1".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_1".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "echo hello world"
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -822,14 +822,14 @@ mod tests {
         let session_id = SessionId::new();
         let mut ctx = test_ctx(&dir.path);
         ctx.session_id = Some(session_id.clone());
-        let call = ToolCall {
-            id: "call_env".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_env".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "echo \"JINN_SESSION_ID=$JINN_SESSION_ID\""
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, ctx).await;
@@ -852,14 +852,14 @@ mod tests {
 
         // Given the same call, run with no session in the context.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_env".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_env".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "echo \"JINN_SESSION_ID=${JINN_SESSION_ID-unset}\""
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -883,14 +883,14 @@ mod tests {
         let dir = jinn_testutil::tempdir();
         let mut ctx = test_ctx(&dir.path);
         ctx.remote_port = Some(42123);
-        let call = ToolCall {
-            id: "call_env".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_env".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "echo \"JINN_PORT=$JINN_PORT\""
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, ctx).await;
@@ -912,14 +912,14 @@ mod tests {
         // Given the same call, run from an instance whose listener has not
         // bound (no port in the context).
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_env".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_env".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "echo \"JINN_PORT=${JINN_PORT-unset}\""
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -940,14 +940,14 @@ mod tests {
 
         // Given a bash tool call using brace expansion (rejected by fish and dash).
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_bash".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_bash".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "echo {1..3}"
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -965,14 +965,14 @@ mod tests {
 
         // Given a bash tool call that writes to stderr.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: ToolCallId::from("call_2"),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            ToolCallId::from("call_2"),
+            "bash".to_owned(),
+            serde_json::json!({
                 "command": "echo error >&2"
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -989,14 +989,14 @@ mod tests {
 
         // Given a bash tool call that exits with code 1.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: ToolCallId::from("call_3"),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            ToolCallId::from("call_3"),
+            "bash".to_owned(),
+            serde_json::json!({
                 "command": "exit 1"
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -1059,14 +1059,14 @@ mod tests {
                 model_name_resolver: None,
             };
 
-            let call = ToolCall {
-                id: ToolCallId::from("call_4"),
-                name: "bash".to_owned(),
-                arguments: serde_json::json!({
+            let call = ToolCall::new(
+                ToolCallId::from("call_4"),
+                "bash".to_owned(),
+                serde_json::json!({
                     "command": pwd_command
                 })
                 .to_string(),
-            };
+            );
             (ctx, call, expected_cwd, dir)
         };
 
@@ -1088,14 +1088,14 @@ mod tests {
     async fn execute_returns_error_on_empty_command() {
         // Given a bash tool call with an empty command.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: ToolCallId::from("call_5"),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            ToolCallId::from("call_5"),
+            "bash".to_owned(),
+            serde_json::json!({
                 "command": ""
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -1110,11 +1110,7 @@ mod tests {
     async fn execute_returns_error_on_bad_json() {
         // Given a bash tool call with invalid JSON.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_6".into(),
-            name: "bash".into(),
-            arguments: "not json".to_owned(),
-        };
+        let call = ToolCall::new("call_6".into(), "bash".into(), "not json".to_owned());
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -1130,14 +1126,14 @@ mod tests {
     async fn execute_child_has_no_controlling_tty() {
         // Given a bash tool call that tries to open the controlling tty.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_tty".into(),
-            name: "bash".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_tty".into(),
+            "bash".into(),
+            serde_json::json!({
                 "command": "exec 3>/dev/tty"
             })
             .to_string(),
-        };
+        );
 
         // When executing the bash tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -1233,11 +1229,11 @@ mod tests {
         // Given no timeout in the context.
         let dir = jinn_testutil::tempdir();
         let ctx = test_ctx(&dir.path); // timeout: None
-        let call = ToolCall {
-            id: "call_no_to".into(),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({"command": "echo hi"}).to_string(),
-        };
+        let call = ToolCall::new(
+            "call_no_to".into(),
+            "bash".to_owned(),
+            serde_json::json!({"command": "echo hi"}).to_string(),
+        );
 
         // When executing a fast command.
         let result = execute(call, ctx).await;
@@ -1327,11 +1323,11 @@ mod tests {
 
         // When repeatedly dropping the bash future mid-stream via timeout.
         for i in 0..ITERATIONS {
-            let call = ToolCall {
-                id: ToolCallId::from(format!("call_cancel_{i}")),
-                name: "bash".to_owned(),
-                arguments: serde_json::json!({ "command": "yes" }).to_string(),
-            };
+            let call = ToolCall::new(
+                ToolCallId::from(format!("call_cancel_{i}")),
+                "bash".to_owned(),
+                serde_json::json!({ "command": "yes" }).to_string(),
+            );
             // `yes` emits faster than the channel drains, so the timeout
             // virtually always fires while the select is parked mid-stream.
             let result = tokio::time::timeout(TIGHT, execute(call, ctx.clone())).await;
@@ -1815,11 +1811,11 @@ mod tests {
 
     /// A call whose arguments carry `dump_to_path`.
     fn dump_call(id: &str, command: &str, path: &str) -> ToolCall {
-        ToolCall {
-            id: ToolCallId::from(id),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({ "command": command, "dump_to_path": path }).to_string(),
-        }
+        ToolCall::new(
+            ToolCallId::from(id),
+            "bash".to_owned(),
+            serde_json::json!({ "command": command, "dump_to_path": path }).to_string(),
+        )
     }
 
     #[rstest::rstest]
@@ -1923,11 +1919,11 @@ mod tests {
         let mut ctx = test_ctx(&dir.path);
         ctx.max_output_bytes = Some(1024);
         let command = "echo HEAD-MARKER; seq 1 2000; echo TAIL-MARKER";
-        let plain = ToolCall {
-            id: ToolCallId::from("call_plain"),
-            name: "bash".to_owned(),
-            arguments: serde_json::json!({ "command": command }).to_string(),
-        };
+        let plain = ToolCall::new(
+            ToolCallId::from("call_plain"),
+            "bash".to_owned(),
+            serde_json::json!({ "command": command }).to_string(),
+        );
 
         // When executing both.
         let without = execute(plain, ctx.clone()).await;

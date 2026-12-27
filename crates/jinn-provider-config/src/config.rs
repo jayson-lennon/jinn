@@ -79,10 +79,16 @@ pub struct EndpointDefault {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderEntry {
     /// Backend type string, parsed via `Backend::from_str`.
-    /// `"openrouter"`, or `"openai-compat"` for any OpenAI-compatible API.
+    /// `"openrouter"`, `"openai-compat"` for any OpenAI-compatible API,
+    /// `"openai-api"` for OpenAI's Responses API on an API key, or
+    /// `"openai-sub"` for it on a Sign in with ChatGPT subscription.
     pub backend: String,
     /// Model identifiers available under this provider.
     /// E.g. `["openai/gpt-oss-120b", "anthropic/claude-sonnet-4-20250514"]`.
+    /// Optional on `openai-api` and `openai-sub`, whose listing names what
+    /// the credential can call: a block with no `models` line fills from
+    /// discovery.
+    #[serde(default)]
     pub models: Vec<String>,
     /// The provider's address. Required for `openai-compat`, whose adapter
     /// has none of its own; an override for OpenRouter, which does.
@@ -93,6 +99,11 @@ pub struct ProviderEntry {
     /// Ignored for providers where `requires_key` is `false`.
     #[serde(default)]
     pub api_key_env: Option<String>,
+    /// The signed-in account a sign-in backend uses, by the label it was
+    /// saved under. Required on `openai-sub`, forbidden elsewhere: the
+    /// other backends take no sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Whether this provider type requires an API key.
     /// Defaults to `true`. Set to `false` for a local server such as Ollama.
     #[serde(default = "default_true")]
@@ -475,6 +486,7 @@ pub(crate) mod tests {
                     models: vec!["fixture/model-a".to_owned(), "fixture/model-b".to_owned()],
                     base_url: Some("http://fixture.invalid/v1".to_owned()),
                     api_key_env: Some("FIXTURE_API_KEY".to_owned()),
+                    account: None,
                     requires_key: false,
                     extra_body: Some(serde_json::json!({ "fixture_option": true })),
                     context_length: Some(123_456),
@@ -513,6 +525,7 @@ pub(crate) mod tests {
             models: models.iter().map(|m| (*m).to_owned()).collect(),
             base_url: None,
             api_key_env: None,
+            account: None,
             requires_key: true,
             extra_body: None,
             context_length: None,

@@ -58,11 +58,11 @@ fn bare_ctx(cwd: &MarkedPathBuf<Absolute>) -> ToolContext {
 fn caps_call(action: &str, args: serde_json::Value) -> ToolCall {
     let mut object = args;
     object["action"] = serde_json::json!(action);
-    ToolCall {
-        id: jinn_core_types::ToolCallId::from(format!("call_{action}")),
-        name: "capabilities".to_owned(),
-        arguments: object.to_string(),
-    }
+    ToolCall::new(
+        jinn_core_types::ToolCallId::from(format!("call_{action}")),
+        "capabilities".to_owned(),
+        object.to_string(),
+    )
 }
 
 /// A `capabilities` call running `action: "list"`.
@@ -810,11 +810,11 @@ async fn apply_fails_gracefully_without_the_bus() {
 async fn apply_with_invalid_json_is_rejected() {
     // Given arguments that are not JSON.
     let h = Harness::new();
-    let call = ToolCall {
-        id: "call_bad".into(),
-        name: "capabilities".into(),
-        arguments: "not json".to_owned(),
-    };
+    let call = ToolCall::new(
+        "call_bad".into(),
+        "capabilities".into(),
+        "not json".to_owned(),
+    );
 
     // When applying.
     let result = execute(call, h.ctx).await;
@@ -859,13 +859,12 @@ async fn a_call_with_no_action_is_rejected_naming_both_actions() {
     // Given a call carrying only a buffer.
     let h = Harness::new();
     let before = h.session_caps();
-    let call = ToolCall {
-        id: "call_no_action".into(),
-        name: "capabilities".into(),
-        arguments:
-            serde_json::json!({ "capabilities": {"tools": {}, "skills": {}, "mcp_servers": {}} })
-                .to_string(),
-    };
+    let call = ToolCall::new(
+        "call_no_action".into(),
+        "capabilities".into(),
+        serde_json::json!({ "capabilities": {"tools": {}, "skills": {}, "mcp_servers": {}} })
+            .to_string(),
+    );
 
     // When executing it.
     let result = execute(call, h.ctx.clone()).await;

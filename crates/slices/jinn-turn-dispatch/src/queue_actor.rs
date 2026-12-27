@@ -71,8 +71,10 @@ use jinn_provider_selection::attachment_gate::evaluate_attachment_gate;
 use jinn_provider_selection_msg::resolve_effort;
 use jinn_session_history_msg::HistoryAppended;
 use jinn_session_msg::SessionPhaseChanged;
+use jinn_session_msg::SettleUndispatchedTurn;
 use jinn_slices::PhaseView;
 
+use jinn_kernel::common::turn_ledger::{Next, TurnGrant};
 use jinn_session_store_msg::PersistSession;
 use jinn_slices::AssembledPrompt;
 use jinn_token_count_msg::TokenRecord;
@@ -263,6 +265,12 @@ impl QueueActor {
                 session_id: session_id.clone(),
             })
             .await;
+            self.settle_undispatched(
+                session_id,
+                Some(grant),
+                "The message could not be sent: its attachments need a model that can see images.",
+            )
+            .await;
             return;
         }
 
@@ -288,6 +296,12 @@ impl QueueActor {
         };
 
         let Some(assembled) = self.assemble(session_id, "user message").await else {
+            self.settle_undispatched(
+                session_id,
+                Some(grant),
+                "The message could not be sent: assembling its context failed.",
+            )
+            .await;
             return;
         };
 
@@ -296,6 +310,12 @@ impl QueueActor {
 
         let estimated_tokens = assembled.estimated_tokens();
 
+        if self
+            .refuse_or_settle(session_id, Some(grant), model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin,
@@ -327,8 +347,198 @@ impl QueueActor {
         .await;
     }
 
+    /// The prepared turn's steer-first drain: a fragment submitted in the
+    /// window between the dispatching path's history push and this
+    /// command's execution must still make this turn (it arrived while the
+    /// turn was being prepared, so the user intended it to steer the
+    /// ongoing dispatch).
+    fn drain_steering_into_history(&self, session_id: &SessionId) {
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            if let Some(entry) = session.steering_buffer_mut().drain_into_entry() {
+                let entry_id = entry.id.clone();
+                session.push_entry(entry);
+                tracing::debug!(
+                    session_id = %session_id,
+                    entry_id = %entry_id,
+                    "drained steering entry into history at queue_actor::dispatch_prepared"
+                );
+            }
+            session.edit_history().normalize_loop_layout();
+        });
+    }
+
+    /// Runs the two dispatch refusals — no sign-in, Freehand on a
+    /// forbidding backend — and, when either fired, settles the turn
+    /// `grant` names as errored. `true` when the dispatch is refused.
+    ///
+    /// The refusal pushed its own `Error` entry, which the settle reads as
+    /// the turn's outcome, so there is no failure text to pass.
+    async fn refuse_or_settle(
+        &self,
+        session_id: &SessionId,
+        grant: Option<TurnGrant>,
+        model_used: Option<&str>,
+    ) -> bool {
+        let refused = self.refuse_without_sign_in(session_id, model_used).await
+            || self
+                .refuse_freehand_on_responses(session_id, model_used)
+                .await;
+        if refused {
+            self.settle_undispatched(session_id, grant, "").await;
+        }
+        refused
+    }
+
+    /// Settles a turn this actor minted (`grant`) and then could not
+    /// dispatch — a refusal or a context-assembly failure — so no live
+    /// turn outlives the dispatch that abandoned it.
+    ///
+    /// Two halves. The ledger half is this actor's, because it holds the
+    /// grant: `ack_stream_ended` retires the stream the mint opened with
+    /// `Next::End`, and the ledger now reads the turn as settled. The
+    /// projection half is the session actor's — the `Idle` edge, the
+    /// error arm's queue drain, and `TurnCompleted` — reached through
+    /// [`SettleUndispatchedTurn`], which that actor gates on a working
+    /// session so a settle racing a cancel publishes nothing.
+    ///
+    /// The outcome is `Error` by construction: the turn never reached the
+    /// provider. The caller's refusal pushed its own `Error` entry, which
+    /// `settle_turn` reads as the turn's outcome; an assembly failure
+    /// pushed none, so this pushes one naming the failure. The entry is
+    /// published and persisted as any other.
+    async fn settle_undispatched(
+        &self,
+        session_id: &SessionId,
+        grant: Option<TurnGrant>,
+        failure: &str,
+    ) {
+        let tail_is_error = self.state.with_session(|view| {
+            view.session.map().get(session_id).is_some_and(|session| {
+                matches!(
+                    session.history().last().map(|e| &e.kind),
+                    Some(ChatEntryKind::Error(_))
+                )
+            })
+        });
+        if !tail_is_error {
+            self.push_error(session_id, failure.to_owned()).await;
+        }
+        // The grant this body minted, or — when assembly failed before
+        // the join — the live turn the session actor minted and handed
+        // over. A turn with no in-flight stream is one whose stream the
+        // session actor's own path owns; nothing is settled here.
+        let grant = grant.or_else(|| {
+            let live = self.services.turn_ledger.live(session_id)?;
+            Some(TurnGrant {
+                turn: live.turn,
+                stream: live.stream?,
+            })
+        });
+        let Some(grant) = grant else {
+            tracing::warn!(
+                session_id = %session_id,
+                "undispatched-turn settle found no live stream to retire"
+            );
+            return;
+        };
+        match self.services.turn_ledger.ack_stream_ended(
+            session_id,
+            &grant.turn,
+            &grant.stream,
+            Next::End,
+        ) {
+            Err(refused) => {
+                tracing::warn!(
+                    session_id = %session_id,
+                    turn = ?grant.turn,
+                    stream = ?grant.stream,
+                    reason = ?refused,
+                    "undispatched-turn settle refused by the turn ledger; the turn already ended"
+                );
+            }
+            Ok(Some(_settlement)) => {
+                self.publish(SettleUndispatchedTurn {
+                    session_id: session_id.clone(),
+                })
+                .await;
+            }
+            Ok(None) => {
+                // The stream retired but the work set is not empty — open
+                // tool calls hold the turn. Not reachable from a dispatch
+                // that never registered work; logged so a future path that
+                // does is visible rather than silently wedged.
+                tracing::warn!(
+                    session_id = %session_id,
+                    "undispatched-turn settle left open work behind; the last closer settles"
+                );
+            }
+        }
+    }
+
+    /// Refuses a dispatch to a sign-in model with no saved credential:
+    /// pushes an `Error` entry naming the fix, and reports `true` so the
+    /// caller stops before any transcript is written or request sent. A
+    /// no-op returning `false` for every other session.
+    async fn refuse_without_sign_in(&self, session_id: &SessionId, model: Option<&str>) -> bool {
+        let Some(reason) = jinn_llm_support::transcript_export::sign_in_refusal(
+            model,
+            &self.services.provider_registry,
+            &self.services.api_keys.read(),
+        ) else {
+            return false;
+        };
+        tracing::info!(session_id = %session_id, model = ?model, "dispatch refused: not signed in");
+        self.push_error(session_id, reason).await;
+        true
+    }
+
+    /// Writes `reason` to the session as an `Error` entry, published and
+    /// persisted as any other entry.
+    async fn push_error(&self, session_id: &SessionId, reason: String) {
+        let entry = ChatEntry::error(reason);
+        self.state.with_session(|view| {
+            let session = view.session.map().get_or_create(session_id);
+            session.push_entry(entry.clone());
+        });
+        self.publish(ChatEntrySubmitted {
+            session_id: session_id.clone(),
+            entry,
+        })
+        .await;
+        self.publish(PersistSession {
+            session_id: session_id.clone(),
+        })
+        .await;
+    }
+
     /// Reads the active session's resolved model, reasoning effort, and
     /// routing endpoint for dispatch.
+    /// Refuses a Freehand dispatch to the Responses backend: pushes an
+    /// `Error` entry naming the backend and both fixes, and reports `true`
+    /// so the caller stops before any transcript is written or request
+    /// sent. A no-op returning `false` for every other session.
+    async fn refuse_freehand_on_responses(
+        &self,
+        session_id: &SessionId,
+        model: Option<&str>,
+    ) -> bool {
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        if !self_edit {
+            return false;
+        }
+        let Some(reason) = jinn_llm_support::transcript_export::freehand_refusal(
+            model,
+            &self.services.provider_registry,
+        ) else {
+            return false;
+        };
+        tracing::info!(session_id = %session_id, model = ?model, "freehand dispatch refused: responses backend");
+        self.push_error(session_id, reason).await;
+        true
+    }
+
     /// Writes `transcript.json` for this dispatch when the session is in
     /// Freehand mode on an OpenAI-compatible model, and records what was
     /// written. A no-op for every other session: nothing is written and
@@ -452,6 +662,10 @@ impl QueueActor {
         }
 
         let Some(assembled) = self.assemble(session_id, "tool continuation").await else {
+            // Nothing was minted yet on this path: the continuation joins
+            // the live turn below, after assembly. A live turn here is
+            // the session actor's own (the tool loop's), and its
+            // continuation abort is that actor's to settle.
             return;
         };
 
@@ -496,6 +710,12 @@ impl QueueActor {
 
         let estimated_tokens = assembled.estimated_tokens();
 
+        if self
+            .refuse_or_settle(session_id, Some(grant), model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin,
@@ -531,27 +751,18 @@ impl QueueActor {
     async fn dispatch_prepared(&self, session_id: &SessionId) {
         let stamp = jiff::Timestamp::now();
 
-        // Steer-first drain: a fragment submitted in the window between the
-        // dispatching path's history push and this command's execution must
-        // still make this turn (it arrived while the turn was being
-        // prepared, so the user intended it to steer the ongoing dispatch).
-        {
-            self.state.with_session(|view| {
-                let session = view.session.map().get_or_create(session_id);
-                if let Some(entry) = session.steering_buffer_mut().drain_into_entry() {
-                    let entry_id = entry.id.clone();
-                    session.push_entry(entry);
-                    tracing::debug!(
-                        session_id = %session_id,
-                        entry_id = %entry_id,
-                        "drained steering entry into history at queue_actor::dispatch_prepared"
-                    );
-                }
-                session.edit_history().normalize_loop_layout();
-            });
-        }
+        self.drain_steering_into_history(session_id);
 
         let Some(assembled) = self.assemble(session_id, "prepared turn").await else {
+            // The session actor minted this turn before handing it over;
+            // assembly failed before this body's join, so the grant is
+            // read from the ledger's live entry rather than a local mint.
+            self.settle_undispatched(
+                session_id,
+                None,
+                "The message could not be sent: assembling its context failed.",
+            )
+            .await;
             return;
         };
         let estimated_tokens = assembled.estimated_tokens();
@@ -625,6 +836,12 @@ impl QueueActor {
             })
         };
 
+        if self
+            .refuse_or_settle(session_id, Some(grant), model_used.as_deref())
+            .await
+        {
+            return;
+        }
         self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         self.publish(SendToLlmProvider {
             origin: StreamOrigin::User,

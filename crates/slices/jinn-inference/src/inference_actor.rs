@@ -18,6 +18,7 @@ use jinn_kernel::protocol::ChatEntry;
 use jinn_preferences_config::schemas::RequestRetryConfig;
 use jinn_provider::{
     LlmMessage, LlmService, LlmServiceError, OnRetry, RetryingLlmService, ToolDefinition,
+    provider_message,
 };
 use jinn_provider_config::LlmServiceFactoryService;
 use jinn_provider_config::StopReason;
@@ -1441,7 +1442,7 @@ async fn run_stream(
             emit_stream_error(
                 &bus,
                 &sid,
-                format!("LLM stream error: {e:?}"),
+                stream_start_error_text(&e),
                 dispatched_at,
                 turn,
                 stream_id,
@@ -1490,6 +1491,19 @@ struct LlmResolveError(String);
 /// `true` when the construction error is a transient transport class
 /// ([`LlmServiceError::Retryable`] or [`LlmServiceError::RateLimited`]);
 /// `false` for provider, api-key, and config failures a retry cannot fix.
+/// The `Error` entry text for a stream that never started.
+///
+/// A provider that explained itself — a quota exhausted, a key revoked —
+/// is quoted as the sentence the user reads, with the provider and status
+/// after it; the full report stays in the log line above. Any other
+/// failure renders the report as before.
+pub(crate) fn stream_start_error_text(error: &Report<LlmServiceError>) -> String {
+    match provider_message(error) {
+        Some(message) => format!("LLM stream error: {message} ({error:?})"),
+        None => format!("LLM stream error: {error:?}"),
+    }
+}
+
 fn classify_construction_error(error: &Report<LlmServiceError>) -> bool {
     matches!(
         error.downcast_ref::<LlmServiceError>(),

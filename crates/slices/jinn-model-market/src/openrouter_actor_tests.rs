@@ -1154,6 +1154,7 @@ fn openrouter_config() -> jinn_provider_config::ProvidersConfig {
             models: vec!["anthropic/claude-sonnet-4.5".to_owned()],
             base_url: None,
             api_key_env: Some("OPENROUTER_API_KEY".to_owned()),
+            account: None,
             requires_key: true,
             extra_body: None,
             context_length: None,

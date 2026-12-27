@@ -22,6 +22,8 @@ pub struct ResolvedProvider {
     pub base_url: Option<String>,
     /// Environment variable name holding the API key.
     pub api_key_env: Option<String>,
+    /// The signed-in account a sign-in backend uses, by label.
+    pub account: Option<String>,
     /// Whether this provider requires an API key.
     pub requires_key: bool,
     /// Extra JSON body parameters for the LLM builder.
