@@ -236,7 +236,7 @@ set:
   glob; `mkfs`; `dd if=`; `shred`; `truncate -s`; `wipefs`; `fdisk`/
   `diskutil` on a device; redirects into root-owned paths.
 - **Destructive git**: force-push, `clean -f`, reflog expire, `gc --prune`,
-  history rewrite, stash drop.
+  history rewrite.
 - **Publishing and cloud destruction**: `npm publish`/`unpublish`,
   `gh repo delete`, `gcloud`/`aws`/`terraform destroy`/`pulumi`/`kubectl`
   broad deletes, Heroku/Vercel/fly destroys, docker volume removal and
@@ -248,6 +248,10 @@ set:
   history files.
 - **Machine-hangers**: interactive editors, pagers, `tail -f`, `gdb`;
   anything that would block the tool call until timeout.
+- **Stashing**: every `git stash` and `fossil stash`, whatever the
+  subcommand, `list` and `show` included. Stashing hides uncommitted work
+  the session then loses track of; commit to a branch or leave the changes
+  in the tree instead.
 - **Pipe-to-shell**: a script fetched by `curl`, `wget`, `fetch`, `aria2c`, or
   httpie piped straight into `sh`/`bash`/`zsh`. A local file piped to a shell
   is not caught.
