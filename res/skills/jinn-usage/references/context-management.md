@@ -161,8 +161,12 @@ lives in `jinn.toml`:
   and everything above it stays browsable. The prompt is the editable
   `_continuation.md` in your prompts dir. It fires at the same boundaries
   the handoff does and with the same mid-loop rule: a mid-loop clear keeps
-  the turn live, an idle-boundary clear is its own turn and your message
-  dispatches right after.
+  the turn live, and an idle-boundary clear is its own turn. Unlike the
+  handoff, the message you sent lands in the transcript directly under the
+  **Context cleared** marker and rides in that turn's first request, so the
+  model reads the thread back with your new message already in frame; it is
+  not dispatched again afterwards. A message you send while the catch-up is
+  running queues and dispatches as its own turn once it settles.
 - **The trigger must stay above the accumulation threshold.** A
   selected strategy's `workset_trigger_tokens` at or below
   `accumulation_threshold_tokens` would clear or fold the context before

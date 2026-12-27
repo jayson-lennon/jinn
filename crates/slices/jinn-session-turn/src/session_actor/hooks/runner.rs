@@ -22,7 +22,9 @@ use jinn_common::process_isolation;
 use jinn_core_types::SessionId;
 use tokio_util::sync::CancellationToken;
 
-use super::reply::{HookInput, HookInputSkill, HookReply, USER_PROMPT_SUBMIT_HOOK_EVENT};
+use super::reply::{
+    HookInput, HookInputSkill, HookLandRequest, HookReply, USER_PROMPT_SUBMIT_HOOK_EVENT,
+};
 use crate::session_actor::hooks::HooksConfigEntry;
 
 /// How one hook entry ended.
@@ -351,13 +353,33 @@ fn reason_from_stderr(stderr: &str) -> String {
         .to_owned()
 }
 
+/// What a run's entries asked jinn to do, as every reply left it.
+///
+/// The accumulate-everything shape of [`run_entries`]' result: the final
+/// text, every skill any entry named (repeats included), whether any entry
+/// asked to pin the message, and every entry any asked to land, in the
+/// order the replies named them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HookRunOutcome {
+    /// The message's text as the replies left it.
+    pub text: String,
+    /// Every skill any entry asked to load, in order, repeats included:
+    /// whether a name is still worth loading is settled when the settle
+    /// applies them, against the session as it is then.
+    pub load_skills: Vec<String>,
+    /// Whether any entry asked to pin the message.
+    pub pin: bool,
+    /// Every entry any entry asked to land, in the order named.
+    pub land: Vec<HookLandRequest>,
+}
+
 /// Runs every entry in array order, stopping at the first abort or failure.
 ///
 /// Later entries see the `prompt` as the earlier replies left it, and every
 /// entry sees the same `capabilities` — the snapshot taken when the hold
-/// opened. Returns the final text and every skill any entry asked to load,
-/// in order, repeats included: whether a name is still worth loading is
-/// settled when the settle applies them, against the session as it is then.
+/// opened. Everything the replies asked for accumulates into one
+/// [`HookRunOutcome`]: a `pin` from any entry pins, and the landed entries
+/// keep their reply order.
 ///
 /// # Errors
 ///
@@ -373,49 +395,60 @@ pub async fn run_entries(
     capabilities: HookSessionCapabilities,
     remote_port: Option<u16>,
     cancel: &CancellationToken,
-) -> Result<(String, Vec<String>), String> {
-    let mut text = prompt.to_owned();
-    let mut load_skills = Vec::new();
+) -> Result<HookRunOutcome, String> {
+    let mut outcome = HookRunOutcome {
+        text: prompt.to_owned(),
+        ..HookRunOutcome::default()
+    };
     for entry in entries {
         if cancel.is_cancelled() {
             return Err("hook cancelled".to_owned());
         }
         let request = HookRunRequest {
             entry: entry.clone(),
-            prompt: text.clone(),
+            prompt: outcome.text.clone(),
             session_id: session_id.clone(),
             cwd: cwd.to_owned(),
             capabilities: capabilities.clone(),
             remote_port,
         };
-        let outcome = with_timeout(
+        let run = with_timeout(
             runner.run(request, cancel.clone()),
             entry.timeout_secs,
             cancel,
         )
         .await;
-        match outcome {
-            HookRun::Replied(reply) => match super::reply::apply_reply(&reply, &text) {
-                super::reply::HookOutcome::Proceed {
-                    text: new_text,
-                    load_skills: new_skills,
-                } => {
-                    tracing::debug!(
-                        command = %entry.command,
-                        replaced = new_text != text,
-                        skills = new_skills.len(),
-                        "message hook: reply applied"
-                    );
-                    text = new_text;
-                    load_skills.extend(new_skills);
+        match run {
+            HookRun::Replied(reply) => {
+                let outcome = &mut outcome;
+                match super::reply::apply_reply(&reply, &outcome.text) {
+                    super::reply::HookOutcome::Proceed {
+                        text: new_text,
+                        load_skills: new_skills,
+                        pin,
+                        land,
+                    } => {
+                        tracing::debug!(
+                            command = %entry.command,
+                            replaced = new_text != outcome.text,
+                            skills = new_skills.len(),
+                            pin,
+                            landed = land.len(),
+                            "message hook: reply applied"
+                        );
+                        outcome.text = new_text;
+                        outcome.load_skills.extend(new_skills);
+                        outcome.pin |= pin;
+                        outcome.land.extend(land);
+                    }
+                    super::reply::HookOutcome::Abort(reason) => return Err(reason),
                 }
-                super::reply::HookOutcome::Abort(reason) => return Err(reason),
-            },
+            }
             HookRun::Abort(reason) => return Err(reason),
             HookRun::Failed(cause) => return Err(cause),
         }
     }
-    Ok((text, load_skills))
+    Ok(outcome)
 }
 
 /// Awaits a run under the entry's timeout; `0` disables it.

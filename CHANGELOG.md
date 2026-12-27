@@ -3,6 +3,16 @@
 ## (development)
 
 - Add OAuth support for OpenAI.
+- `interactive_term` tool now doesn't time out when using long `wait_secs`.
+
+## 2026-12-24 v1.52.0
+
+- When `continuation` context curation strategy is triggered with a user message, the user message will land immediately after the continuation.
+  - The old behavior queued the message and waited until the agent finished before sending the user message.
+- `user_prompt_submit` hooks can now pin the message or land pinned entries before it.
+
+## 2026-12-24 v1.51.0
+
 - Canvas now hosts static files from the same directory as `index.html`.
 - Providers are now OpenRouter and any OpenAI-compatible API (`backend = "openai-compat"` plus a `base_url`).
 

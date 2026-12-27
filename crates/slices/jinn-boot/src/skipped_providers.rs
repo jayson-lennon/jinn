@@ -125,32 +125,33 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn the_notice_says_what_unblocks_the_models() {
+    fn the_notice_names_the_blocks_file_and_the_consequence() {
         // Given one skipped block.
         // When building the notice.
         let text = skipped_providers_msg(&[skipped("acme", "acme")])
             .expect("a notice")
             .text();
 
-        // Then it says the models stay unusable until the block is fixed
-        // or removed, and names no fix of its own.
+        // Then it says where the block lives and what the skip costs, so the
+        // user knows what to look at without being told how to edit it.
+        let config_path = jinn_provider_config::config_path().to_string();
         assert!(
-            text.contains("until the block is fixed or removed"),
+            text.contains(&config_path) && text.contains("cannot be used"),
             "{text}"
         );
     }
 
     #[rstest::rstest]
     #[test]
-    fn the_notice_recommends_no_backend() {
+    fn the_notice_recommends_no_fix() {
         // Given one skipped block.
         // When building the notice.
         let text = skipped_providers_msg(&[skipped("acme", "acme")])
             .expect("a notice")
             .text();
 
-        // Then it names no backend to switch to: which one fits is the
-        // user's call, and a wrong guess here would be a fix that breaks.
+        // Then it names the skip and no fix: a stale block is the user's
+        // to repair, and the notice does not prescribe how.
         assert!(!text.contains("openai-compat"), "{text}");
     }
 }

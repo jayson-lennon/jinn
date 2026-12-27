@@ -4,10 +4,13 @@
 //! context is cleared in place and the continuation prompt replaces the
 //! pending request. The two boundary shapes mirror the handoff's:
 //!
-//! - **Idle-direct / resume** (`enqueue.rs`): the caller swaps the entry it
-//!   was about to dispatch for the marker; the held entry waits at the
-//!   queue front and re-dispatches through the ordinary idle drain after
-//!   the prompt's turn settles.
+//! - **Idle-direct** (`enqueue.rs`): the caller swaps the entry it was
+//!   about to dispatch for the marker, and the gate lands that entry
+//!   directly after the marker; the prompt's turn is its own turn, and
+//!   nothing re-dispatches after it.
+//! - **Resume** (`enqueue.rs`): the caller dispatches the marker in place
+//!   of the resume; there is no entry to land, so the prompt is the whole
+//!   first request.
 //! - **Mid-loop** (`tool_calls.rs::continue_tool_loop`): the prompt joins
 //!   the live turn through the existing tool-loop machinery, the clear
 //!   runs before it, and the pending continuation dispatches within the
@@ -27,6 +30,15 @@
 //! request that must *not* send `tool_choice = none`, because gathering
 //! context from the transcript is the whole mechanism.
 //!
+//! **Where the triggering message lands.** An idle-direct fire is caused by
+//! the user's own message, and that message lands in history directly after
+//! the marker — the last entry of the continuation prompt's first request.
+//! Nothing waits at the queue front: the prompt's instructions reach the
+//! model with the new task already in frame, so the model reads the
+//! transcript back *for* that task instead of resuming whichever older one
+//! it finds. This is the deliberate difference from the handoff, whose
+//! recap folds everything after it and so must re-dispatch the held entry.
+//!
 //! **Ordering with the handoff.** `[context_curation]`'s `strategy` names
 //! the one gate that fires; the other is inert whatever its trigger says.
 //! There is no ordering to settle, because one context is never both
@@ -42,7 +54,6 @@ use jinn_preferences_config::schemas::ContextCurationConfig;
 use jinn_preferences_config::schemas::ContextCurationStrategy;
 use jinn_preferences_config::schemas::ContinuationConfig;
 use jinn_preferences_config::schemas::HandoffCompactionConfig;
-use jinn_turn_dispatch_msg::QueueItem;
 
 use super::handoff_dispatch::HandoffBoundary;
 
@@ -115,21 +126,26 @@ impl super::super::SessionPersistenceActor {
     /// On a fire, clears the context in place — every non-pinned entry
     /// excluded under the continuation worker, applied synchronously under
     /// one write guard so the dispatch that follows assembles the cleared
-    /// context — pushes the marker, marks the session continuation-pending,
-    /// records `loop_owed` for a [`HandoffBoundary::MidLoop`] fire, holds
-    /// `held` at the queue front, and returns the marker for the caller to
-    /// dispatch instead. Returns `None` when the boundary dispatches
-    /// normally.
+    /// context — pushes the marker, lands `lands_after_marker` directly
+    /// after it (the user message that caused an idle-direct fire; the
+    /// marker's prompt reaches the model with it as the request's last
+    /// entry), marks the session continuation-pending, and records
+    /// `loop_owed` for a [`HandoffBoundary::MidLoop`] fire. Returns the
+    /// marker for the caller to dispatch instead, or `None` when the
+    /// boundary dispatches normally.
     ///
     /// The handoff and continuation share the progress guard: after a
     /// clear, no second clear runs until a User or Intersession entry
     /// arrives — otherwise a work estimate still above the fire line
-    /// would loop on the marker itself.
+    /// would loop on the marker itself. The landed message is not that
+    /// entry: it is the work the clear was made for, not work since it,
+    /// so the guard is re-armed below it and holds until the prompt's turn
+    /// settles.
     pub(in crate::session_actor) async fn continuation_marker_if_gated(
         &self,
         session_id: &jinn_core_types::SessionId,
         boundary: HandoffBoundary,
-        held: Option<QueueItem>,
+        lands_after_marker: Option<ChatEntry>,
     ) -> Option<ChatEntry> {
         // Only the selected strategy's gate fires; unselected, this
         // section is inert whatever its trigger says.
@@ -176,13 +192,9 @@ impl super::super::SessionPersistenceActor {
             let mutations = build_clear_mutations(&history);
             session.queue_mutations(mutations);
             let (_, changed) = session.drain_and_apply_pending_mutations();
-            session.set_last_fold_gathered();
             session.begin_continuation();
             if boundary == HandoffBoundary::MidLoop {
                 session.set_continuation_loop_owed();
-            }
-            if let Some(held) = held {
-                session.enqueue_front(held);
             }
             // The marker counts what the clear actually took out — the
             // history editor may refuse a chunk by precedence (a user
@@ -190,6 +202,17 @@ impl super::super::SessionPersistenceActor {
             // the model lost.
             let marker = ChatEntry::continuation(prompt, changed.len());
             session.push_entry(marker.clone());
+            if let Some(entry) = lands_after_marker {
+                session.push_entry(entry);
+            }
+            // Arming the progress guard comes after the marker and the
+            // landed message: a pushed User entry re-arms it
+            // (`note_user_turn_for_fold`), and the triggering message is
+            // not new work since the clear — it is what the clear was
+            // for. Armed here, the guard refuses the next boundary until
+            // a User or Intersession entry arrives after the prompt's
+            // turn settles.
+            session.set_last_fold_gathered();
             (marker, changed)
         });
         let (marker, changed) = marker;

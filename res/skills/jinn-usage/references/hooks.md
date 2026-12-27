@@ -167,12 +167,29 @@ the message as the earlier replies left it.
 | `continue`       | `false` stops the send; `reason` is why. A missing `reason` reads as a default sentence.                                                                                                                                                         |
 | `load_skills`    | An array of skill names. Each loads exactly as the `skill` tool loads it — a pinned `<skill name="…">` result in history — and lands before the message. A skill already in the session is skipped, and a name repeated in one run loads once.   |
 | `replace_text`   | The text to send instead of the message. `#prompt` and `@attachment` tokens in it expand as they do for a typed message.                                                                                                                         |
+| `pin`            | `true` pins the message being sent, at the relative position. Absent leaves it unpinned.                                                                                                                                                             |
+| `land`           | Entries the hook writes, landed in history before the message: `[{ text, pinned, position }]`, each pinned or not as it says.                                                                                                                      |
 
 A skill the session has not discovered, or one its filter withholds, stops
 the send with an error naming the skill. A hook that wants to load a skill
 only when it can therefore checks `enabled_skills`, not `skills`, and one
 that wants to load it only once checks `loaded_skills` too — the send goes
 on either way, but asking for a skill the session has costs nothing.
+
+A landed entry is a `User` entry, stored verbatim and drawn in the
+transcript like a typed message. `User` is in context by default, so the
+entry reaches the model pinned or not; unpinned, the auto-pruners and
+compaction may exclude it like any other entry, and `x`/`r` act on it the
+same way. Pinned, it sits at the relative position and survives every fold
+or clear. `pin` and `land` are independent: one reply may do either, both,
+or neither, beside any of the other keys.
+
+Each landed entry names where it lands with `position`, a string with one
+value today, `"before"`: before the hooked message, in history, the way a
+loaded skill lands. An entry that omits it lands before the message too. A
+`position` jinn does not know makes the whole reply unreadable, and an
+unreadable reply is treated as no opinion — the send goes on with nothing
+of it applied, `pin` included.
 
 #### What the user sees
 
@@ -284,6 +301,31 @@ print(jinn.json.encode({
 }))
 return 0
 ```
+
+To pin the message itself — it stays in context through prune and
+compaction, at its place in history — reply with `pin`:
+
+```lua
+print(jinn.json.encode({ pin = true }))
+return 0
+```
+
+To land an entry of your own before the message, reply with `land`. Each
+entry is pinned or not as it says, and names where it lands:
+
+```lua
+print(jinn.json.encode({
+    land = {
+        { text = "The API key is `sk-...`; reuse it for every request.", pinned = true, position = "before" },
+    },
+}))
+return 0
+```
+
+A pinned landed entry stays in context through prune and compaction, like
+a pinned message. An unpinned one is an ordinary message as far as context
+is concerned: it reaches the model now, and the auto-pruners may exclude it
+later. `load_skills`, `land`, and the message land in that order.
 
 #### Testing a hook
 

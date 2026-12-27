@@ -1677,6 +1677,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (tools) `interactive_term` has no `settle_time_ms`. BECAUSE: agents read it as a wait, and it returns in half a second unless the screen redraws.
 - (tools) An `interactive_term` wait runs in the tool's own task, never in the terminal actor's mailbox. BECAUSE: a wait in the mailbox would delay every other session's terminal calls.
 - (tools) An `interactive_term` wait ends early on user takeover or program exit. BECAUSE: a crash at ten seconds must not hold a nine-minute wait.
+- (tools) An `interactive_term` call's result does not depend on the value of `wait_secs`: a long wait returns what a short wait returns for the same terminal state. BECAUSE: the 75-second settle bound wrapped the wait and failed every call that waited longer, while the program was still running.
+- (tools) `wait_secs` has no ceiling. BECAUSE: the wait ends early on exit or takeover and cancel aborts it, so nothing can hang and a ceiling reintroduces the failure it would guard against.
+- (tools) No timer spans an `interactive_term` wait; the screen ask after it is bounded as a screen ask with no wait is. BECAUSE: the wait is the tool's own and the coordinator is not consulted for it.
+- (tools) The interactive-terminal heartbeat runs for the whole call, the wait included. BECAUSE: the pacer was aborted with the old timer at 75 seconds, so a live call read as dead.
 - (tools) The terminal actor's one mailbox is held by any settle in flight, for at most `[term] settle_max_wait_ms`. BECAUSE: messages are handled one at a time, so a longer wait there would stall every session's terminal.
 - (pickers) Model, persona, decision, reasoning, and endpoint pickers share one confirm rule: plain sets the session value, modified seeds and sets session. BECAUSE: one gesture meaning means a habit learned once transfers.
 - (pickers) Every picker row marks seed with a star and session with a circle in two fixed columns. BECAUSE: one glyph vocabulary lets a user read any picker without learning its markers.
@@ -1713,6 +1717,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (hooks) `load_skills` skips a skill already pinned in the session and sends the message on. BECAUSE: a second pinned body per skill would repeat its call id and its content.
 - (hooks) A hook's `tools` lists the session's registered tools that pass the provider and bot gates. BECAUSE: one list with the prompt keeps a hook from naming a tool the session cannot call.
 - (hooks) A hook's `mcp_servers` names every configured server, `enabled_mcp_servers` the session's enabled subset. BECAUSE: a hook choosing by server needs both the catalog and the session's on set.
+- (hooks) A `user_prompt_submit` hook's `pin` reply pins the hooked message at `Relative`. BECAUSE: the entry stays where it sits in history, and the hook chooses only whether to pin.
+- (hooks) A hook's landed entry is a `User` entry, pinned or not as the hook says. BECAUSE: `User` is in context by default, so an unpinned entry still reaches the model.
+- (hooks) A hook's landed entries and its `load_skills` entries land in the same window, before the message re-enters enqueue. BECAUSE: the message may be queued on a busy session, so nothing can land relative to it later.
+- (hooks) A hook-written entry never mints the session title. BECAUSE: the title is minted from a genuine user entry, and the hook's is not one.
 - (session) An image's bytes are held once in memory and shared; cloning a history, snapshot, or entry copies no image bytes. BECAUSE: about a dozen per-turn paths clone the whole history, and each copy was a full image set.
 - (session) A session leaving memory frees its images' bytes unless another loaded session shows the same entry.
 - (webui2) A session leaving memory drops the web UI's signatures, held ids, streaming lengths, and watermark for it.
@@ -1762,7 +1770,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (ui) An idle poll wakes no more than ten times a second and sends nothing when it finds no ring. BECAUSE: a suspend waits on the poll, and a quarter second was a visible delay.
 - (ui) `EventThreadGuard::stop` is noticed at the poll's next timeout, bounded by the idle poll cap. BECAUSE: a blocking poll has no bell to hear.
 - (lua) No host function converts bytes lossily; a non-text byte crosses unchanged or raises. BECAUSE: Lua strings are 8-bit clean, and silent U+FFFD substitution corrupted every binary a script touched.
-- (session) A continuation gate fire from an idle session pushes its marker once, inside `continuation_marker_if_gated`. BECAUSE: the idle callers receive an already-pushed entry, and re-pushing it duplicated the id the store refuses.
+- (session) A continuation gate fire from an idle session pushes its marker once, inside `continuation_marker_if_gated`, and holds nothing at the queue front. BECAUSE: the idle callers receive an already-pushed entry, and re-pushing it duplicated the id the store refuses.
+- (session) A context continuation fired by an idle user message lands that message in history directly after the **Context cleared** marker, so the continuation prompt's first request carries it as the last message, and the message is not dispatched again after the prompt's turn settles. BECAUSE: held in the queue until the catch-up finished, the model read the new task back as one of many past user messages and resumed an older one.
+- (session) The progress guard stays armed across the landed triggering message, so the gate refuses the next boundary until a User or Intersession entry arrives after the prompt's turn settles. BECAUSE: a pushed User entry re-arms the guard, and the triggering message is the work the clear was made for, not new work since it.
 - (storage) A snapshot with a duplicate entry id is rejected before any SQL runs. BECAUSE: the full-snapshot fallback cannot repair invalid data, only a wrong diff.
 - (session) Every save failure class terminates the session in place, whatever the store's error. BECAUSE: a live session that cannot persist loses every entry it adds.
 - (session) Every user-originated entry point refuses a read-only session before pushing or minting a turn. BECAUSE: the TUI validator was the only guard, so `/send`, bots, and the web UI kept a dead session dispatching.

@@ -482,24 +482,30 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[tokio::test]
-    async fn a_terminal_refusal_clears_the_account() {
+    #[test]
+    fn a_terminal_refusal_clears_the_account() {
         // Given a saved account about to expire, and an endpoint that refuses for good.
-        let rig = rig(
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let rig = rt.block_on(rig(
             Some(saved_account(jiff::Timestamp::now().as_second() + 60)),
             serde_json::json!({"error": "refresh_token_reused"}),
             400,
-        )
-        .await;
+        ));
+        let store = Arc::clone(&rig.store);
 
-        // When asking for a token.
-        let result = rig.source.token().await;
+        // When asking for a token. Under the capture, like every test that
+        // reaches the refresh callsites: the first subscriber to see a
+        // callsite fixes its interest for the whole process.
+        let (_traces, result) = capture_traces(move || rt.block_on(rig.source.token()));
 
         // Then it reports lapsed, and the account is gone.
         assert!(
             matches!(result, Err(ref r) if matches!(r.current_context(), TokenSourceError::Lapsed))
         );
-        assert!(rig.store.get("openai", "me").expect("read").is_none());
+        assert!(store.get("openai", "me").expect("read").is_none());
     }
 
     #[rstest::rstest]
@@ -552,10 +558,16 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[tokio::test]
-    async fn a_transient_failure_keeps_the_account() {
+    #[test]
+    fn a_transient_failure_keeps_the_account() {
         // Given a saved account about to expire, and an endpoint that fails for now.
-        let mut server = mockito::Server::new_async().await;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        // The fixture stays alive for the whole test: the mock server and
+        // the credential file must outlive the ask.
+        let mut server = rt.block_on(mockito::Server::new_async());
         let dir = tempfile::tempdir().expect("tempdir");
         let store = Arc::new(
             CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path"),
@@ -571,16 +583,23 @@ mod tests {
             .with_status(503)
             .with_header("content-type", "application/json")
             .with_body("{}")
-            .create_async()
-            .await;
-        let provider = Arc::new(OpenAiOAuth::with_endpoints(Endpoints {
-            token: format!("{}/token", server.url()),
-            ..Endpoints::default()
-        }));
-        let source = TokenSource::new(store.clone(), provider, "me");
+            .create();
+        let source = TokenSource::new(
+            store.clone(),
+            Arc::new(OpenAiOAuth::with_endpoints(Endpoints {
+                token: format!("{}/token", server.url()),
+                ..Endpoints::default()
+            })),
+            "me",
+        );
 
-        // When asking for a token.
-        let result = source.token().await;
+        // When asking for a token. Under the capture, like every test that
+        // reaches the refresh callsites: the first subscriber to see a
+        // callsite fixes its interest for the whole process.
+        let (_traces, result) = capture_traces({
+            let source = source.clone();
+            move || rt.block_on(source.token())
+        });
 
         // Then it reports transient, and the account is still saved.
         assert!(

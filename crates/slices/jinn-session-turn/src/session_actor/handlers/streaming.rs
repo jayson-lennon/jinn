@@ -511,8 +511,13 @@ impl SessionPersistenceActor {
                 // An idle-direct continuation's turn is over. The clear
                 // ran before the prompt dispatched, so there is no fold;
                 // the flag simply clears so the next boundary is gated
-                // afresh (the progress guard still holds until a User or
-                // Intersession entry arrives).
+                // afresh. The message that caused the fire already landed
+                // under the marker and rode in the prompt's request, so
+                // the idle drain below finds nothing of its own to
+                // dispatch. The progress guard stays armed across the
+                // landed message (the fire re-arms it below the push), so
+                // the next boundary is refused until a User or Intersession
+                // entry arrives after this settle.
                 self.state.with_session(|view| {
                     view.session
                         .map()
