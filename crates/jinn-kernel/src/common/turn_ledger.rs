@@ -693,8 +693,8 @@ fn admit(record: Option<&SessionTurns>, token: TurnToken, req: Req) -> Result<()
 /// nothing: the caller publishes nothing downstream.
 ///
 /// Lives beside the ledger rather than in a slice because every dispatch
-/// path (turn-dispatch's queue actor, the session actor's tool-loop
-/// continuation) fuses the same pair, and no slice sits below both.
+/// path (the turn coordinator's dispatch bodies) fuses the same pair, and
+/// the kernel is the one place below every caller.
 #[must_use]
 pub async fn mint_dispatch(
     services: &crate::common::services::Services,

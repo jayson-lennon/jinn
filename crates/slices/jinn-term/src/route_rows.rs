@@ -28,7 +28,7 @@
 //! - `push-screen` — `I` in `term:view`: pushes the screen text to the
 //!   model using the same session-phase routing as chat submit (busy →
 //!   steering buffer drained at next dispatch; idle → dispatched
-//!   immediately by the queue actor). Never writes the clipboard — `y`
+//!   immediately by the turn coordinator). Never writes the clipboard — `y`
 //!   yanks.
 //!
 //! Toggle targets without a live terminal no-op: the overlay is a

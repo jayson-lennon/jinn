@@ -94,7 +94,6 @@ pub(crate) fn ensure_context_assembly(system: &trouper::system::ActorSystem) {
     let _ = jinn_context_assembly::service::ensure_spawned(system);
 }
 
-#[cfg(test)]
 /// Delivers a stream completion the way the bus does: the session actor
 /// folds it into history, then the coordinator acks the ledger and
 /// settles, then the session actor receives whatever the settle published.
@@ -195,6 +194,15 @@ pub(in crate::session_actor) fn handoff_continuation_owed(
     coordinator_for(actor).test_flag(session_id, |flags| flags.handoff_continuation_owed)
 }
 
+/// Whether the coordinator's continuation-pending flag is set.
+#[cfg(test)]
+pub(in crate::session_actor) fn continuation_pending(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) -> bool {
+    coordinator_for(actor).test_flag(session_id, |flags| flags.continuation_pending)
+}
+
 /// Whether the coordinator's continuation-loop-owed flag is set.
 #[cfg(test)]
 pub(in crate::session_actor) fn continuation_loop_owed(
@@ -243,6 +251,7 @@ pub(in crate::session_actor) async fn deliver_bridge(
         match feed {
             Feed::Session(msg) => deliver_session(actor, msg).await,
             Feed::Coordinator(msg) => deliver_coordinator(actor, msg).await,
+            Feed::Both(msg) => deliver_both(actor, msg).await,
             Feed::Skip => {}
         }
     }
@@ -255,6 +264,9 @@ pub(in crate::session_actor) async fn deliver_bridge(
 enum Feed {
     Session(Box<dyn std::any::Any + Send>),
     Coordinator(Box<dyn std::any::Any + Send>),
+    /// A message both actors handle, as the bus delivers it: the session
+    /// actor's fold first, then the coordinator's ack.
+    Both(Box<dyn std::any::Any + Send>),
     Skip,
 }
 
@@ -266,12 +278,15 @@ fn classify(entry: &jinn_slices::bus::RecordedMessage) -> Feed {
     use jinn_inference_msg::{CancelTurn, StreamCompleted};
     use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseChanged};
     use jinn_tools_msg::ToolExecutionCompleted;
+    use jinn_turn_coordinator_msg::*;
     macro_rules! coordinator_inputs {
         ($($t:ty),* $(,)?) => { $(if let Some(m) = entry.downcast::<$t>() { return Feed::Coordinator(Box::new(m.clone())); })* };
     }
-    use jinn_turn_coordinator_msg::*;
     macro_rules! session {
         ($($t:ty),* $(,)?) => { $(if let Some(m) = entry.downcast::<$t>() { return Feed::Session(Box::new(m.clone())); })* };
+    }
+    if let Some(m) = entry.downcast::<StreamCompleted>() {
+        return Feed::Both(Box::new(m.clone()));
     }
     session!(
         RecordDispatch,
@@ -291,7 +306,7 @@ fn classify(entry: &jinn_slices::bus::RecordedMessage) -> Feed {
         jinn_turn_coordinator_msg::GateLanded,
         jinn_turn_coordinator_msg::DispatchPrepared,
         CancelTurn,
-        StreamCompleted,
+        jinn_turn_coordinator_msg::HistoryFolded,
         ToolExecutionCompleted,
         jinn_turn_coordinator_msg::RegisterToolBatch,
         RetryStalledSession,
@@ -299,6 +314,19 @@ fn classify(entry: &jinn_slices::bus::RecordedMessage) -> Feed {
         SessionPhaseChanged
     );
     Feed::Skip
+}
+
+/// Delivers a `StreamCompleted` the way the bus does: the session actor
+/// folds it and publishes `HistoryFolded`; the coordinator acks and stages
+/// its settle. The fold fact is appended to the audit behind this walk,
+/// which then delivers it and the settle runs.
+#[cfg(test)]
+async fn deliver_both(actor: &super::SessionPersistenceActor, msg: Box<dyn std::any::Any + Send>) {
+    let Some(event) = msg.downcast_ref::<jinn_inference_msg::StreamCompleted>() else {
+        return;
+    };
+    actor.on_stream_completed(event).await;
+    coordinator_for(actor).test_stream_completed(event).await;
 }
 
 #[cfg(test)]

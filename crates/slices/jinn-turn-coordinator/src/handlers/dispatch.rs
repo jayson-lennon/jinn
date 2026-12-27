@@ -55,24 +55,20 @@ impl Dispatch {
 /// Everything a staged request needs after the session actor has
 /// acknowledged the dispatch's receipt — the request, minus the footer,
 /// which is read after the receipt lands.
-pub(crate) struct Staged {
-    pub(crate) grant: TurnGrant,
-    pub(crate) dispatch: Dispatch,
-    pub(crate) assembled: AssembledPrompt,
-    pub(crate) provider_id: Option<String>,
-    pub(crate) model_used: Option<String>,
-    pub(crate) reasoning_effort: Option<jinn_core_types::ReasoningEffort>,
-    pub(crate) endpoint_tag: Option<String>,
+pub struct Staged {
+    pub grant: TurnGrant,
+    pub dispatch: Dispatch,
+    pub assembled: AssembledPrompt,
+    pub provider_id: Option<String>,
+    pub model_used: Option<String>,
+    pub reasoning_effort: Option<jinn_core_types::ReasoningEffort>,
+    pub endpoint_tag: Option<String>,
 }
 
 impl CoordinatorActor {
     /// Assembles the prompt for `session_id` through the context-assembly
     /// service, or `None` (logged) when assembly fails.
-    pub(super) async fn assemble(
-        &self,
-        session_id: &SessionId,
-        label: &str,
-    ) -> Option<AssembledPrompt> {
+    pub async fn assemble(&self, session_id: &SessionId, label: &str) -> Option<AssembledPrompt> {
         let inputs = {
             let guard = self.state.read();
             build_assembly_inputs(&guard, session_id)
@@ -96,11 +92,7 @@ impl CoordinatorActor {
     /// `None` when the ledger refuses — a cancel drain in progress for a
     /// fresh turn, no live turn for a join — and the caller publishes
     /// nothing.
-    pub(super) async fn admit(
-        &self,
-        session_id: &SessionId,
-        dispatch: Dispatch,
-    ) -> Option<TurnGrant> {
+    pub async fn admit(&self, session_id: &SessionId, dispatch: Dispatch) -> Option<TurnGrant> {
         let grant = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
             &self.services,
             &self.state,
@@ -299,7 +291,7 @@ impl CoordinatorActor {
     /// Freehand session on a backend that forbids it — each of which pushed
     /// its own `Error` entry. `true` when the dispatch is refused and the
     /// turn settled.
-    pub(super) async fn refuse_or_settle(
+    pub async fn refuse_or_settle(
         &self,
         session_id: &SessionId,
         grant: TurnGrant,
@@ -316,7 +308,7 @@ impl CoordinatorActor {
     }
 
     /// Refuses a dispatch to a sign-in model with no saved credential.
-    pub(super) async fn refuse_without_sign_in(
+    pub async fn refuse_without_sign_in(
         &self,
         session_id: &SessionId,
         model: Option<&str>,
@@ -334,7 +326,7 @@ impl CoordinatorActor {
     }
 
     /// Refuses a Freehand dispatch to the Responses backend.
-    pub(super) async fn refuse_freehand_on_responses(
+    pub async fn refuse_freehand_on_responses(
         &self,
         session_id: &SessionId,
         model: Option<&str>,
@@ -359,7 +351,7 @@ impl CoordinatorActor {
     /// the session actor's — `PushChatEntry` is the same path every other
     /// non-actor publisher of an entry takes — so this actor writes no
     /// chat entry of its own.
-    pub(super) async fn push_error(&self, session_id: &SessionId, reason: String) {
+    pub async fn push_error(&self, session_id: &SessionId, reason: String) {
         self.publish(jinn_session_history_msg::PushChatEntry {
             session_id: session_id.clone(),
             entry: ChatEntry::error(reason),
@@ -486,7 +478,7 @@ impl CoordinatorActor {
     /// the coordinator's: the ledger retires the stream with `Next::End`,
     /// then the settle runs inline. `failure` names the cause when the
     /// refusal did not push its own `Error` entry.
-    pub(super) async fn settle_undispatched(
+    pub async fn settle_undispatched(
         &self,
         session_id: &SessionId,
         grant: TurnGrant,
@@ -502,16 +494,22 @@ impl CoordinatorActor {
             Next::End,
         ) {
             Err(refused) => {
-                tracing::warn!(session_id = %session_id, turn = ?grant.turn, reason = ?refused, "undispatched-turn settle refused; the turn already ended")
+                tracing::warn!(session_id = %session_id, turn = ?grant.turn, reason = ?refused, "undispatched-turn settle refused; the turn already ended");
             }
             // Boxed: the settle's `End` arm never re-enters a dispatch, but
             // the type-level cycle through `settle` → `continue_tool_loop`
             // → `dispatch` → here needs one boxed edge.
             Ok(Some(settlement)) => {
-                Box::pin(self.settle(session_id, grant.turn, settlement.next)).await
+                Box::pin(self.settle(
+                    session_id,
+                    grant.turn,
+                    &settlement,
+                    super::settle::SettleSource::ToolClose,
+                ))
+                .await;
             }
             Ok(None) => {
-                tracing::warn!(session_id = %session_id, "undispatched-turn settle left open work behind; the last closer settles")
+                tracing::warn!(session_id = %session_id, "undispatched-turn settle left open work behind; the last closer settles");
             }
         }
     }

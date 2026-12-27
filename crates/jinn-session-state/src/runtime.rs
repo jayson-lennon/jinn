@@ -51,14 +51,6 @@ pub struct SessionCoreEphemeral {
     /// Maps `tool_call_id` to history index for the in-flight tool batch's
     /// `Pending` result entries. Cleared at settle.
     pub streaming_tool_result_indices: HashMap<ToolCallId, usize>,
-    /// When `true`, the settle's `Cancel` arm drains the steering buffer and
-    /// the turn queue into the input box before reporting `Idle`, instead of
-    /// leaving them for the queue actor to re-dispatch. Set when a
-    /// drain-flagged `CancelTurn` is handled; self-clearing on read.
-    /// Process-local: a cancel rides one settle, so the request never needs
-    /// to outlive the message that carried it.
-    #[serde(skip, default)]
-    pub pending_cancel_drain: bool,
     /// Buffered work waiting for the next safe dispatch boundary.
     pub message_queue: TurnQueue,
     /// Most recently assembled prompt size, in tokens.
@@ -88,41 +80,6 @@ pub struct SessionCoreEphemeral {
     /// re-arms the fire line.
     #[serde(skip)]
     pub folded_since_last_user_turn: bool,
-    /// A handoff-compaction turn is in flight for this session: the gate
-    /// fired, the recap request was dispatched, and the fold has not yet
-    /// run. Set when the handoff dispatch replaces the pending request;
-    /// cleared when the turn reaches a terminal outcome (success runs the
-    /// fold first) or the cancel sweep retires the turn's work. Process-
-    /// local: never persisted, so a restart mid-handoff resumes with the
-    /// gate simply re-firing at the next boundary.
-    #[serde(skip)]
-    pub handoff_pending: bool,
-    /// The fold found the replaced request to be a mid-loop continuation:
-    /// the recap's success routes back into the live tool loop — the
-    /// completion routing acks `Continue` and the loop-continue path runs
-    /// the fold before the post-fold continuation dispatches, within the
-    /// same turn. Peeked by the completion routing; cleared with
-    /// [`Self::handoff_pending`] by [`ChatSessionState::end_handoff`] and
-    /// [`ChatSessionState::abandon_handoff`].
-    #[serde(skip)]
-    pub handoff_continuation_owed: bool,
-    /// A context continuation is in flight for this session: the gate
-    /// fired, every non-pinned entry was excluded, and the continuation
-    /// prompt was dispatched in place of the pending request (which, for a
-    /// user message on an idle session, landed directly after the marker).
-    /// Cleared when the continuation prompt's turn reaches a terminal
-    /// outcome or the cancel sweep retires it. Process-local: never
-    /// persisted, so a restart mid-continuation resumes with the gate
-    /// simply re-firing at the next boundary.
-    #[serde(skip)]
-    pub continuation_pending: bool,
-    /// The continuation replaced a mid-loop continuation: the prompt's
-    /// completion routes back into the live tool loop — the completion
-    /// routing acks `Continue` so no `Idle` or `TurnCompleted` lands
-    /// between the clear and the model's resumed work. Peeking only; cleared
-    /// with `continuation_pending`.
-    #[serde(skip)]
-    pub continuation_loop_owed: bool,
     /// Generation marker for the currently active inference stream.
     #[serde(skip)]
     pub stream_dispatched_at: Option<Timestamp>,
@@ -184,22 +141,6 @@ impl Clone for SessionUi {
 }
 
 impl SessionCoreEphemeral {
-    /// Request a buffer drain at this turn's cancel settle.
-    ///
-    /// Set by the session actor when the handled `CancelTurn` carries the
-    /// drain request; consumed by the settle's `Cancel` arm. Survives every
-    /// phase swap between the message and the settle, because the drain
-    /// points (`StartedAndSettled` inline and the completion ack) can be a
-    /// message or two apart.
-    pub fn request_cancel_drain(&mut self) {
-        self.pending_cancel_drain = true;
-    }
-
-    /// Take the pending-cancel-drain request, clearing it.
-    pub fn take_pending_cancel_drain(&mut self) -> bool {
-        std::mem::take(&mut self.pending_cancel_drain)
-    }
-
     /// Shift all streaming indices >= `inserted_at` by +1.
     ///
     /// Called after an entry is inserted to keep indices valid.

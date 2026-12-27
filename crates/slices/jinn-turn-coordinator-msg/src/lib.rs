@@ -89,8 +89,6 @@ pub enum SettlementOutcome {
 /// the coordinator owns everything from the mint onward. `kind` says how
 /// the dispatch joins the turn.
 ///
-/// Replaces the retired `DispatchTurn`: the same hand-off, carrying the
-/// turn it names and the join it asks for.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
 #[schema(description = "Dispatch a turn whose history the session actor has prepared.")]
 pub struct DispatchPrepared {
@@ -427,6 +425,22 @@ pub struct RewindApplied {
 
 impl jinn_slices::BusMessage for RewindApplied {}
 impl jinn_slices::BusMessage for RunHandoffFold {}
+/// The session actor's history half of a stream completion has landed: the
+/// assistant entry is finalized, or the error or cancellation entry is
+/// written. The coordinator reads the history tail for a turn's outcome
+/// only after this fact, so an `End` settle never reads a tail the fold
+/// has not reached yet.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "The history half of a stream completion has landed.")]
+pub struct HistoryFolded {
+    /// The session whose history was folded.
+    pub session_id: SessionId,
+    /// The turn whose completion was folded.
+    pub turn: TurnToken,
+}
+
 impl jinn_slices::BusMessage for SettleTurnHistory {}
+
+impl jinn_slices::BusMessage for HistoryFolded {}
 impl jinn_slices::BusMessage for ToolBatchRegistered {}
 impl jinn_slices::BusMessage for RecordTranscriptExport {}

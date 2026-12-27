@@ -13,6 +13,7 @@ use jinn_kernel::common::turn_ledger::Next;
 use jinn_turn_coordinator_msg::{RegisterToolBatch, ToolBatchRegistered};
 
 use super::super::coordinator_actor::CoordinatorActor;
+use super::settle::SettleSource;
 
 impl CoordinatorActor {
     /// A provider stream completed: route by reason.
@@ -70,7 +71,8 @@ impl CoordinatorActor {
             // where a stale pending flag would read as a second
             // continuation in flight and silence the handoff gate.
             self.turns.with(&event.session_id, |flags| {
-                flags.continuation_loop_owed = false
+                flags.continuation_pending = false;
+                flags.continuation_loop_owed = false;
             });
         }
         match self.services.turn_ledger.ack_stream_with_calls(
@@ -81,11 +83,16 @@ impl CoordinatorActor {
             tool_call_ids,
         ) {
             Err(refused) => {
-                tracing::debug!(session_id = %event.session_id, turn = ?event.turn, reason = ?refused, "StreamCompleted refused by the turn ledger; no settle")
+                tracing::debug!(session_id = %event.session_id, turn = ?event.turn, reason = ?refused, "StreamCompleted refused by the turn ledger; no settle");
             }
             Ok(Some(settlement)) => {
-                self.settle(&event.session_id, event.turn, settlement.next)
-                    .await
+                self.settle(
+                    &event.session_id,
+                    event.turn,
+                    &settlement,
+                    SettleSource::Completion,
+                )
+                .await;
             }
             Ok(None) => {}
         }
@@ -159,7 +166,7 @@ impl CoordinatorActor {
                     turn: msg.turn,
                     call_ids: msg.call_ids.clone(),
                 })
-                .await
+                .await;
             }
             Err(refused) => {
                 tracing::info!(session_id = %msg.session_id, turn = %msg.turn.get(), reason = ?refused, "tool batch refused registration; the batch must not run");
@@ -181,7 +188,8 @@ impl CoordinatorActor {
             .turn_ledger
             .close_call(session_id, tool_call_id)
         {
-            self.settle(session_id, turn, settlement.next).await;
+            self.settle(session_id, turn, &settlement, SettleSource::ToolClose)
+                .await;
         }
     }
 

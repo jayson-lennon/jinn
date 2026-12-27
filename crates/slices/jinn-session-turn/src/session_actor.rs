@@ -1,19 +1,23 @@
-//! Session actor (trouper port) — owns turn progression and context state.
+//! Session actor (trouper port) — owns chat history and context state.
 //!
-//! This actor is the **sole owner** of the turn/context half of session
-//! state: chat history, input buffers, session phase transitions, tool call
-//! state, streaming tokens, and the context caches. Session persistence and
-//! loading live in the `jinn-session-store` slice; scripted setup, teardown,
-//! close, and working-directory changes live in the `jinn-session-lifecycle`
-//! slice. This actor still persists on the turn path (enqueue, streaming,
-//! tool calls) through the shared session-store service.
+//! This actor is the **sole owner** of the history half of session state:
+//! chat entries, tool-call state, streaming tokens, input buffers, the
+//! message queue, and the context caches. It is the only writer of a chat
+//! entry. Turn progression — mint, dispatch, settle, cancel, retry — is the
+//! turn coordinator's (`jinn-turn-coordinator`); this actor performs the
+//! history half of each lifecycle step on the coordinator's command and
+//! hands it the facts it decides on. Session persistence and loading live in
+//! the `jinn-session-store` slice; scripted setup, teardown, close, and
+//! working-directory changes live in the `jinn-session-lifecycle` slice.
+//! This actor still persists on the turn path (enqueue, streaming, tool
+//! calls) through the shared session-store service.
 //!
 //! # State ownership
 //!
 //! This actor **owns** the following `AppState` fields:
 //! - session history (entries, tool calls, streaming state)
-//! - session input buffers
-//! - session phase (idle → sending → streaming → idle)
+//! - session input buffers and the message queue
+//! - the `phase` projection the coordinator's mint and settle write
 //! - `active_session`, `session_load_guard`
 //!
 //! # Lock discipline

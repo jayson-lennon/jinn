@@ -283,7 +283,7 @@ async fn publish_cancel(app: &TuiApp, session_id: &SessionId) {
         .bus
         .publish(CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             drain_buffers_to_input: false,
         })
         .await;
@@ -295,7 +295,7 @@ async fn publish_racing_dispatch(app: &TuiApp, session_id: &SessionId) {
         .bus
         .publish(jinn_turn_coordinator_msg::DispatchPrepared {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             kind: jinn_turn_coordinator_msg::PreparedKind::FreshUser,
             entry: None,
             held: None,
@@ -558,7 +558,7 @@ async fn stream_token_after_cancel_does_not_reach_streaming() {
         .bus
         .publish(StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             index: 0,
             token: "late".to_owned(),
             is_thinking: false,

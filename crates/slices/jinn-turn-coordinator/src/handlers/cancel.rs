@@ -46,7 +46,7 @@ impl CoordinatorActor {
                 // to stamp and no ledger that would admit a completion —
                 // the settle runs here.
                 let turn = self.services.live_turn_token(&msg.session_id);
-                self.settle(
+                self.settle_now(
                     &msg.session_id,
                     turn,
                     jinn_kernel::common::turn_ledger::Next::Cancel,

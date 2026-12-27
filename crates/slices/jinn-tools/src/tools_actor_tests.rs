@@ -180,6 +180,7 @@ async fn orchestrator_completes_builtin_bash_batch_dispatched_over_the_bus() {
     // the same services the fixture mints into.
     let harness = TestHarness::new().await;
     let services = harness.services().await;
+    let state = State::new(jinn_kernel::AppState::default());
     let recorder = harness.spawn_recorder::<ToolExecutionCompleted>().await;
     ToolOrchestratorActor::spawn(
         harness.system(),
@@ -187,10 +188,18 @@ async fn orchestrator_completes_builtin_bash_batch_dispatched_over_the_bus() {
             deps: jinn_kernel::common::actor_deps::ActorDeps {
                 services: services.clone(),
             },
-            state: State::new(jinn_kernel::AppState::default()),
+            state: state.clone(),
             services: services.clone(),
             builtin_filter: Some(vec!["bash".to_owned()]),
         },
+    );
+    // No session actor in this fixture: the coordinator still must answer
+    // the orchestrator's registration ask, so the batch can run.
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services.clone(),
+        String::new(),
     );
 
     let session_id = jinn_core_types::SessionId::new();
@@ -333,6 +342,7 @@ async fn registered_session_scoped_actor_tool_completes_its_batch() {
     let harness = TestHarness::new().await;
     let services = harness.services().await;
     let batch_recorder = harness.spawn_recorder::<ToolExecutionCompleted>().await;
+    let state = State::new(jinn_kernel::AppState::default());
     let session_id = jinn_core_types::SessionId::new();
     spawn_stub_provider(&harness, session_id.clone());
 
@@ -342,10 +352,16 @@ async fn registered_session_scoped_actor_tool_completes_its_batch() {
             deps: jinn_kernel::common::actor_deps::ActorDeps {
                 services: services.clone(),
             },
-            state: State::new(jinn_kernel::AppState::default()),
+            state: state.clone(),
             services: services.clone(),
             builtin_filter: Some(vec![]),
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services.clone(),
+        String::new(),
     );
 
     // When the provider registers an actor tool and a batch referencing it is

@@ -6216,6 +6216,7 @@ dependencies = [
  "jinn-token-count-msg",
  "jinn-tools-msg",
  "jinn-turn-coordinator",
+ "jinn-turn-coordinator-msg",
  "libc",
  "marked-path",
  "parking_lot",

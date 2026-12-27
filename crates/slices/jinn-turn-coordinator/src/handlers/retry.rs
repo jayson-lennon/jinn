@@ -87,7 +87,7 @@ impl CoordinatorActor {
             vec![],
         ) {
             Err(refused) => {
-                tracing::warn!(session_id = %msg.session_id, reason = ?refused, "provider-error give-up ack refused by the turn ledger")
+                tracing::warn!(session_id = %msg.session_id, reason = ?refused, "provider-error give-up ack refused by the turn ledger");
             }
             Ok(Some(_settlement)) => {
                 self.settle_history(

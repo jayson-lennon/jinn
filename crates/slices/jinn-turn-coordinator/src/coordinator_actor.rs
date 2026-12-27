@@ -29,7 +29,7 @@ use jinn_kernel::common::services::bus_service::BusService;
 use jinn_kernel::common::state::State;
 use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseChanged};
 use jinn_tools_msg::ToolExecutionCompleted;
-use jinn_turn_coordinator_msg::{DispatchPrepared, RegisterToolBatch};
+use jinn_turn_coordinator_msg::{DispatchPrepared, HistoryFolded, RegisterToolBatch};
 
 use jinn_core_types::turn_identity::TurnToken;
 
@@ -49,21 +49,32 @@ pub const COORDINATOR_MAILBOX_CAPACITY: usize = 65_536;
 pub struct CoordinatorActor {
     /// Shared application state, read for the phase projection, the stamp,
     /// the history tail, and the work size.
-    pub(super) state: State,
+    pub state: State,
     /// Runtime services: the bus, the turn ledger, config, paths, cells.
-    pub(super) services: Services,
+    pub services: Services,
     /// The per-session lifecycle flags.
-    pub(super) turns: TurnStates,
+    pub turns: TurnStates,
     /// The handoff recap prompt: the launch copy, re-read at point of use
     /// with this as the last-good fallback.
-    pub(super) handoff_prompt: String,
+    pub handoff_prompt: String,
     /// Continuations staged and receipted, waiting on the session actor's
     /// footer reply before they send. Keyed by session and turn so a
     /// footer for a settled turn finds nothing to send.
-    pub(super) pending_sends: parking_lot::Mutex<
+    pub pending_sends: parking_lot::Mutex<
         std::collections::HashMap<
             (jinn_core_types::SessionId, TurnToken),
             crate::handlers::dispatch::Staged,
+        >,
+    >,
+    /// Settles staged until the session actor's history fold lands: the
+    /// `End` settle reads the history tail for the outcome, and the
+    /// `Cancel` settle clears the stream generation the fold finalizes
+    /// against, so both wait on `HistoryFolded`. Keyed by session and turn
+    /// so a fold for a settled turn finds nothing to settle.
+    pub pending_settles: parking_lot::Mutex<
+        std::collections::HashMap<
+            (jinn_core_types::SessionId, TurnToken),
+            jinn_kernel::common::turn_ledger::Next,
         >,
     >,
 }
@@ -134,6 +145,7 @@ impl CoordinatorActor {
                             turns: TurnStates::default(),
                             handoff_prompt,
                             pending_sends: parking_lot::Mutex::default(),
+                            pending_settles: parking_lot::Mutex::default(),
                         })
                     })
                 }
@@ -144,6 +156,7 @@ impl CoordinatorActor {
             .handles::<CancelTurn>()
             // Work facts.
             .handles::<StreamCompleted>()
+            .handles::<HistoryFolded>()
             .handles::<ToolExecutionCompleted>()
             .handles::<RegisterToolBatch>()
             // Watchdog controls.
@@ -241,6 +254,12 @@ impl MsgHandler<ToolExecutionCompleted> for CoordinatorActor {
     }
 }
 
+impl MsgHandler<HistoryFolded> for CoordinatorActor {
+    async fn handle(&mut self, msg: &HistoryFolded, _ctx: &mut MsgCtx<'_>) {
+        self.on_history_folded(msg).await;
+    }
+}
+
 impl MsgHandler<RegisterToolBatch> for CoordinatorActor {
     async fn handle(&mut self, msg: &RegisterToolBatch, _ctx: &mut MsgCtx<'_>) {
         self.on_register_tool_batch(msg).await;
@@ -294,6 +313,7 @@ pub mod test_support {
                 turns: TurnStates::default(),
                 handoff_prompt: String::new(),
                 pending_sends: parking_lot::Mutex::default(),
+                pending_settles: parking_lot::Mutex::default(),
             }
         }
 
@@ -311,6 +331,7 @@ pub mod test_support {
                 jinn_turn_coordinator_msg::DispatchPrepared => |s, m| s.on_dispatch_prepared(m),
                 CancelTurn => |s, m| s.on_cancel_turn(m),
                 StreamCompleted => |s, m| s.on_stream_completed(m),
+                jinn_turn_coordinator_msg::HistoryFolded => |s, m| s.on_history_folded(m),
                 ToolExecutionCompleted => |s, m| s.on_tool_execution_completed(&m.session_id, &m.result.tool_call_id),
                 RegisterToolBatch => |s, m| s.on_register_tool_batch(m),
                 RetryStalledSession => |s, m| s.on_retry_stalled_session(m),
@@ -349,7 +370,7 @@ pub mod test_support {
             turn: TurnToken,
             next: jinn_kernel::common::turn_ledger::Next,
         ) {
-            self.settle(session_id, turn, next).await;
+            self.settle_now(session_id, turn, next).await;
         }
 
         /// [`super::CoordinatorActor::continue_tool_loop`] for an in-process test.
@@ -428,7 +449,7 @@ mod tests {
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_slices::PhaseView;
     use jinn_testutil::bus_harness::{TestHarness, await_recorded};
-    use jinn_turn_coordinator_msg::{DispatchPrepared, PreparedKind};
+    use jinn_turn_coordinator_msg::{DispatchPrepared, PreparedKind, RegisterToolBatch};
 
     /// A coordinator on a harness bus with the assembly service it asks.
     async fn spawn_coordinator(harness: &TestHarness) -> jinn_kernel::State {
@@ -520,6 +541,57 @@ mod tests {
                 .map(jinn_kernel::ChatSessionState::phase),
             Some(PhaseView::Idle),
             "a handoff with nothing to send mints no turn"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn register_tool_batch_answers_registered_for_a_live_turn() {
+        // Given a coordinator over a session with a minted, undispatched turn.
+        let harness = TestHarness::new().await;
+        let services = harness.services().await;
+        let _ = jinn_context_assembly::service::ensure_spawned(&services.trouper_system);
+        let state = jinn_kernel::State::new(jinn_kernel::AppState::default_with_scope_focus());
+        CoordinatorActor::spawn(
+            harness.system(),
+            state.clone(),
+            services.clone(),
+            String::new(),
+        );
+        let session_id: SessionId = {
+            let mut guard = state.write();
+            let _ = guard.active_session_mut();
+            guard.session.active_session_id().clone()
+        };
+        let _grant = services
+            .turn_ledger
+            .mint(
+                &session_id,
+                jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
+            )
+            .expect("fixture mint");
+        let turn = services.turn_ledger.live(&session_id).expect("live").turn;
+        let answers = harness.spawn_recorder::<RegisterToolBatch>().await;
+
+        // When the orchestrator asks to register one call.
+        harness
+            .bus()
+            .publish(RegisterToolBatch {
+                session_id: session_id.clone(),
+                turn,
+                call_ids: vec!["tc-1".into()],
+            })
+            .await;
+        let _ = await_recorded(&answers, 1, std::time::Duration::from_secs(5)).await;
+
+        // Then the call is open on the ledger.
+        assert_eq!(
+            services
+                .turn_ledger
+                .open_calls(&session_id)
+                .map(|c| c.len()),
+            Some(1),
+            "the call registered as open work"
         );
     }
 }

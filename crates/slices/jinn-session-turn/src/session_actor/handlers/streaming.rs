@@ -122,6 +122,14 @@ impl SessionPersistenceActor {
             .await;
         super::super::helpers::emit_history_appended(self.bus(), &event.session_id).await;
 
+        // The coordinator's settle reads this tail; the fact goes out after
+        // the fold, so an `End` settle never reads a tail the fold has not
+        // reached.
+        self.publish(jinn_turn_coordinator_msg::HistoryFolded {
+            session_id: event.session_id.clone(),
+            turn: event.turn,
+        })
+        .await;
         self.save_active_session(&event.session_id).await;
     }
 
@@ -257,8 +265,8 @@ impl SessionPersistenceActor {
                 // When returning to Idle on error, drain queued messages back
                 // to the input buffer so the user can review and retry. A
                 // cancel does NOT: its queued messages survive the drain and
-                // dispatch after the settle — the queue actor's idle
-                // transition picks them up — so a cancel never eats the
+                // dispatch after the settle — the coordinator's idle drain
+                // picks them up — so a cancel never eats the
                 // user's queued work.
                 if event.reason == StreamCompletedReason::Error {
                     let drained = session.message_queue_mut().drain();
@@ -4142,9 +4150,10 @@ mod tests {
 
         // Then both continuation fields are clear — a stale pending flag
         // would silence the handoff gate for the rest of the turn.
-        let state = actor.state.read();
-        let session = state.session.get(&session_id).expect("session exists");
-        assert!(!session.is_continuation_pending());
+        assert!(!crate::session_actor::helpers::continuation_pending(
+            &actor,
+            &session_id
+        ));
         assert!(!crate::session_actor::helpers::continuation_loop_owed(
             &actor,
             &session_id

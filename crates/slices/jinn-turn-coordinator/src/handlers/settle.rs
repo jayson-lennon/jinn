@@ -13,15 +13,62 @@ use jinn_core_types::turn_identity::TurnToken;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::common::turn_ledger::Next;
 use jinn_session_msg::{TurnCompleted, TurnOutcome};
-use jinn_turn_coordinator_msg::{SettleTurnHistory, SettlementOutcome};
+use jinn_turn_coordinator_msg::{HistoryFolded, SettleTurnHistory, SettlementOutcome};
 
 use super::super::coordinator_actor::CoordinatorActor;
+
+/// The fact that emptied a turn's work set.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SettleSource {
+    /// A stream completion the session actor also folds into history.
+    Completion,
+    /// A tool call's result closed the last open call.
+    ToolClose,
+}
 use super::dispatch::Dispatch;
 
 impl CoordinatorActor {
     /// Applies a turn settlement: the one routine every settle site runs.
-    pub(crate) async fn settle(&self, session_id: &SessionId, turn: TurnToken, next: Next) {
-        tracing::info!(session_id = %session_id, turn = %turn.get(), next = ?next, "turn work settled");
+    /// Settles a turn whose work set emptied. `End` and `Cancel` reached
+    /// through a stream completion wait on the session actor's history
+    /// fold: `End` reads the tail it writes and `Cancel` clears the
+    /// generation it finalizes against. A settle reached through a tool
+    /// call's close has no fold to wait for, so it runs at once.
+    pub(crate) async fn settle(
+        &self,
+        session_id: &SessionId,
+        turn: TurnToken,
+        settlement: &jinn_kernel::common::turn_ledger::Settlement,
+        source: SettleSource,
+    ) {
+        tracing::info!(session_id = %session_id, turn = %turn.get(), next = ?settlement.next, "turn work settled");
+        match (source, settlement.next) {
+            (SettleSource::Completion, Next::End | Next::Cancel) => {
+                self.pending_settles
+                    .lock()
+                    .insert((session_id.clone(), turn), settlement.next);
+            }
+            (SettleSource::Completion, Next::Continue) | (SettleSource::ToolClose, _) => {
+                self.settle_now(session_id, turn, settlement.next).await;
+            }
+        }
+    }
+
+    /// The session actor's fold has landed: a settle staged for this turn
+    /// runs now, against a history tail that names the turn's end.
+    pub(crate) async fn on_history_folded(&self, msg: &HistoryFolded) {
+        let Some(next) = self
+            .pending_settles
+            .lock()
+            .remove(&(msg.session_id.clone(), msg.turn))
+        else {
+            tracing::debug!(session_id = %msg.session_id, turn = %msg.turn.get(), "history folded with no staged settle");
+            return;
+        };
+        self.settle_now(&msg.session_id, msg.turn, next).await;
+    }
+
+    pub(crate) async fn settle_now(&self, session_id: &SessionId, turn: TurnToken, next: Next) {
         match next {
             Next::Continue => self.continue_tool_loop(session_id, turn).await,
             Next::End => self.settle_end(session_id, turn).await,

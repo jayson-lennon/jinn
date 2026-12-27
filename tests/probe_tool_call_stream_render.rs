@@ -109,7 +109,7 @@ async fn streamed_tool_call_arguments_are_visible_before_the_call_completes() {
     // `write` tool call whose arguments stream in.
     bus.publish(StreamToken {
         session_id: session_id.clone(),
-        turn: Default::default(),
+        turn: jinn_core_types::turn_identity::TurnToken::default(),
         index: 0,
         token: "Let me write that file.".to_owned(),
         is_thinking: false,
@@ -188,7 +188,7 @@ async fn a_streamed_delta_lands_on_the_tool_call_entry_it_started_on() {
         state.write().active_session_mut().begin_sending();
         bus.publish(StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             index: 0,
             token: "Let me write that file.".to_owned(),
             is_thinking: false,

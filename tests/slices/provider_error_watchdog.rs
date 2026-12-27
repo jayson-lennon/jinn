@@ -484,7 +484,7 @@ async fn a_cancel_during_a_hold_settles_and_disarms_the_schedule() {
         .bus
         .publish(jinn_inference_msg::CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             // The ESC-ESC shape: buffered work lands in the input box.
             drain_buffers_to_input: true,
         })

@@ -7,8 +7,8 @@
 //! The dispatch itself lives in the turn-dispatch slice: after this actor
 //! has expanded templates, resolved image attachments, run the vision gate,
 //! and pushed entries / mutated the phase, it publishes
-//! [`DispatchTurn`](jinn_turn_coordinator_msg::DispatchPrepared) and the queue
-//! actor (trouper) assembles the prompt and publishes
+//! [`DispatchPrepared`](jinn_turn_coordinator_msg::DispatchPrepared) and the
+//! turn coordinator assembles the prompt and publishes
 //! `SendToLlmProvider`.
 
 use jinn_chat_input_msg::{

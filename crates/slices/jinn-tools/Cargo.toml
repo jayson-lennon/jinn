@@ -21,6 +21,7 @@ jinn-session-state = { workspace = true }
 jinn-session-store-msg = { workspace = true }
 jinn-session-history-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
+jinn-turn-coordinator-msg = { workspace = true }
 jinn-tools-msg = { workspace = true }
 jinn-canvas-msg = { workspace = true }
 jinn-common = { workspace = true }

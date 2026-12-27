@@ -46,7 +46,7 @@ impl ChatSessionState {
 
     /// Pop the front item from the queue, if any.
     ///
-    /// The turn-dispatch slice's queue actor is the production caller; the
+    /// The turn coordinator's idle drain is the production caller; the
     /// queue lives on the session, so the pop must be reachable there.
     pub fn dequeue(&mut self) -> Option<crate::QueueItem> {
         self.core.ephemeral.message_queue.pop()
@@ -177,18 +177,6 @@ impl ChatSessionState {
         } else {
             false
         }
-    }
-
-    /// Request a buffer drain at this turn's cancel settle.
-    ///
-    pub fn request_cancel_drain(&mut self) {
-        self.core.ephemeral.request_cancel_drain();
-    }
-
-    /// Take the pending-cancel-drain request, clearing it.
-    ///
-    pub fn take_pending_cancel_drain(&mut self) -> bool {
-        self.core.ephemeral.take_pending_cancel_drain()
     }
 }
 
