@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-jinn-turn-coordinator = { workspace = true }
 jinn-system-templates = { workspace = true }
 marked-path = { workspace = true }
 parking_lot = { workspace = true }
@@ -60,6 +59,7 @@ jinn-provider-config = { workspace = true }
 jinn-session-init-msg = { workspace = true }
 
 [dev-dependencies]
+jinn-turn-coordinator = { workspace = true }
 # The actor tests activate `jinn-session-turn` against the shared registry
 # to seed the session state the orchestrator's handlers read, and call the
 # assembly service's `ensure_spawned` to make sure it exists.

@@ -48,9 +48,7 @@ use jinn_session_history_msg::{
     ChatEntryPinChanged, PinChatEntry, PushChatEntry, ResetSessionContext, SetEntryContextOverride,
     UnpinChatEntry,
 };
-use jinn_session_msg::{
-    MarkSessionInteracted,
-};
+use jinn_session_msg::MarkSessionInteracted;
 use jinn_skills_msg::SkillsLoaded;
 use jinn_tools_msg::{
     ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
@@ -393,73 +391,121 @@ impl MsgHandler<ToolExecutionCompleted> for SessionPersistenceActor {
 // The turn coordinator's history commands — one delegation per command.
 
 impl MsgHandler<jinn_turn_coordinator_msg::RecordDispatch> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RecordDispatch, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RecordDispatch,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_record_dispatch(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::SettleTurnHistory> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::SettleTurnHistory, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::SettleTurnHistory,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_settle_turn_history(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::RewindForRetry> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RewindForRetry, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RewindForRetry,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_rewind_for_retry(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::GiveUpProviderError> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::GiveUpProviderError, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::GiveUpProviderError,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_give_up_provider_error(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::DrainPendingMutations> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::DrainPendingMutations, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::DrainPendingMutations,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_drain_pending_mutations(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::RecordTranscriptExport> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RecordTranscriptExport, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RecordTranscriptExport,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_record_transcript_export(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::AdoptTranscriptEdit> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::AdoptTranscriptEdit, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::AdoptTranscriptEdit,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_adopt_transcript_edit(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::BuildContinuationFooter> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::BuildContinuationFooter, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::BuildContinuationFooter,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_build_continuation_footer(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::RunHandoffFold> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RunHandoffFold, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RunHandoffFold,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_run_handoff_fold(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::FireHandoff> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::FireHandoff, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::FireHandoff,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_fire_handoff(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::FireContinuation> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::FireContinuation, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::FireContinuation,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_fire_continuation(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::LandUserEntry> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::LandUserEntry, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::LandUserEntry,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_land_user_entry(msg).await;
     }
 }

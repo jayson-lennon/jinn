@@ -22,9 +22,9 @@ use jinn_kernel::AppState;
 use jinn_kernel::common::ui_element::UiElement;
 use jinn_kernel::common::ui_registry::UiRegistry;
 use jinn_kernel::protocol::ChatEntry;
+use jinn_session_state::QueueItem;
 use jinn_slices::FocusScope;
 use jinn_theme::default_theme;
-use jinn_session_state::QueueItem;
 use marked_path::MarkedPathAccess;
 
 use jinn_kernel::IntentHandler;

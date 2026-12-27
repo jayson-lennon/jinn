@@ -94,7 +94,12 @@ async fn pipeline(scripted: Vec<ScriptedResponse>) -> Pipeline {
     // Pipeline actors subscribe on the harness system (bus broadcasts);
     // the ask service lives where asks are addressed.
     let _ = jinn_context_assembly::service::ensure_spawned(&services.trouper_system);
-    CoordinatorActor::spawn(harness.system(), state.clone(), services.clone(), String::new());
+    CoordinatorActor::spawn(
+        harness.system(),
+        state.clone(),
+        services.clone(),
+        String::new(),
+    );
     SessionPersistenceActor::spawn(
         harness.system(),
         jinn_session_turn::session_actor::SessionPersistenceActorDeps {

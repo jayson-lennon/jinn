@@ -20,7 +20,7 @@ pub struct Ctx<'a> {
     image_converter: jinn_llm_support::image_convert::ImageConverterService,
     /// The handoff recap prompt, read at startup by `app` and handed to
     /// the turn coordinator — the one consumer — at activation.
-    pub handoff_prompt: String,
+    handoff_prompt: String,
 }
 
 impl<'a> Ctx<'a> {
@@ -38,6 +38,17 @@ impl<'a> Ctx<'a> {
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
             handoff_prompt: String::new(),
         }
+    }
+
+    /// The handoff recap prompt, for the one consumer that activates with it.
+    #[must_use]
+    pub fn handoff_prompt(&self) -> &str {
+        &self.handoff_prompt
+    }
+
+    /// Hands over the startup-read handoff recap prompt.
+    pub fn set_handoff_prompt(&mut self, prompt: String) {
+        self.handoff_prompt = prompt;
     }
 
     /// The shared application state every actor writes through.

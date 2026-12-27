@@ -254,8 +254,13 @@ impl MsgHandler<SendToLlmProvider> for ProviderErrorWatchdogActor {
 
 impl MsgHandler<StreamCompleted> for ProviderErrorWatchdogActor {
     async fn handle(&mut self, msg: &StreamCompleted, _ctx: &mut MsgCtx<'_>) {
-        let actions =
-            self.on_stream_completed(&msg.session_id, msg.turn, msg.reason, msg.retryable, self.now_ms());
+        let actions = self.on_stream_completed(
+            &msg.session_id,
+            msg.turn,
+            msg.reason,
+            msg.retryable,
+            self.now_ms(),
+        );
         self.publish_actions(actions).await;
     }
 }
@@ -530,7 +535,8 @@ mod tests {
 
         // When the first retryable failure arrives.
         let (reason, retryable) = error_completed();
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 1_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 1_000);
 
         // Then the schedule pair is pushed, naming attempt 1 of 3.
         assert_scheduled(&actions, &session, 1);
@@ -546,13 +552,15 @@ mod tests {
         let _ = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 0);
 
         // When the retried generation fails again.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 10_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 10_000);
 
         // Then the second wait is scheduled — attempt 2 of 3.
         assert_scheduled(&actions, &session, 2);
 
         // And the third failure schedules the last wait.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 40_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 40_000);
         assert_scheduled(&actions, &session, 3);
     }
 
@@ -564,17 +572,20 @@ mod tests {
         let mut actor = watchdog(&[10, 30, 60]).await;
         let (reason, retryable) = error_completed();
         for now in [0, 10_000, 40_000] {
-            let _ = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, now);
+            let _ =
+                actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, now);
         }
 
         // When the fourth failure arrives.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 100_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 100_000);
 
         // Then the watchdog surrenders with the marker + give-up pair.
         assert_give_up(&actions, &session);
 
         // And a further failure schedules nothing — the lineage is gone.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 200_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 200_000);
         // (a fresh lineage starts, so this is a first-failure schedule — the
         // surrender removed the spent count)
         assert_scheduled(&actions, &session, 1);
@@ -590,15 +601,21 @@ mod tests {
         let _ = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 0);
 
         // When the retried generation completes genuinely.
-        let actions =
-            actor.on_stream_completed(&session, TurnToken::default(), StreamCompletedReason::Finished, false, 10_000);
+        let actions = actor.on_stream_completed(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::Finished,
+            false,
+            10_000,
+        );
 
         // Then nothing is published.
         assert!(actions.is_empty());
 
         // And a later failure starts from attempt 1 again — the completion
         // removed the spent count.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 20_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 20_000);
         assert_scheduled(&actions, &session, 1);
     }
 
@@ -612,12 +629,18 @@ mod tests {
         let _ = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 0);
 
         // When the retried generation ends in tool use.
-        let actions =
-            actor.on_stream_completed(&session, TurnToken::default(), StreamCompletedReason::ToolUse, false, 10_000);
+        let actions = actor.on_stream_completed(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::ToolUse,
+            false,
+            10_000,
+        );
 
         // Then a later failure starts from attempt 1 again.
         assert!(actions.is_empty());
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 20_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 20_000);
         assert_scheduled(&actions, &session, 1);
     }
 
@@ -655,7 +678,8 @@ mod tests {
 
         // Then the spent count survives: the next failure is attempt 2, not a
         // fresh attempt 1 — the intercept ended a generation, not the turn.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 10_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 10_000);
         assert_scheduled(&actions, &session, 2);
     }
 
@@ -667,7 +691,13 @@ mod tests {
         let mut actor = watchdog(&[10, 30, 60]).await;
 
         // When the non-retryable completion arrives.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), StreamCompletedReason::Error, false, 0);
+        let actions = actor.on_stream_completed(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::Error,
+            false,
+            0,
+        );
 
         // Then nothing is scheduled and no lineage exists.
         assert!(actions.is_empty());
@@ -681,8 +711,13 @@ mod tests {
         let mut actor = watchdog(&[10, 30, 60]).await;
 
         // When the cancel completion arrives.
-        let actions =
-            actor.on_stream_completed(&session, TurnToken::default(), StreamCompletedReason::Canceled, false, 0);
+        let actions = actor.on_stream_completed(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::Canceled,
+            false,
+            0,
+        );
 
         // Then nothing is scheduled.
         assert!(actions.is_empty());
@@ -696,7 +731,13 @@ mod tests {
         let mut actor = watchdog(&[]).await;
 
         // When a retryable failure arrives.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), StreamCompletedReason::Error, true, 0);
+        let actions = actor.on_stream_completed(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::Error,
+            true,
+            0,
+        );
 
         // Then nothing is scheduled — the disable signal.
         assert!(actions.is_empty());
@@ -742,7 +783,8 @@ mod tests {
 
         // Then the next failure is attempt 2 — the dispatch cleared the wait,
         // not the count.
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 10_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 10_000);
         assert_scheduled(&actions, &session, 2);
     }
 
@@ -775,12 +817,14 @@ mod tests {
         let mut actor = watchdog(&[10, 30, 60]).await;
         let (reason, retryable) = error_completed();
         for now in [0, 10_000, 40_000, 100_000] {
-            let _ = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, now);
+            let _ =
+                actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, now);
         }
 
         // When the user sends a fresh turn and it fails again.
         actor.on_turn_end(&session, TurnOutcome::Error);
-        let actions = actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 200_000);
+        let actions =
+            actor.on_stream_completed(&session, TurnToken::default(), reason, retryable, 200_000);
 
         // Then the fresh turn gets the full schedule — attempt 1, not the
         // exhausted lineage's give-up.
@@ -796,7 +840,13 @@ mod tests {
         let mut actor = watchdog(&[10, 30, 60]).await;
         let (reason, retryable) = error_completed();
         let _ = actor.on_stream_completed(&failing, TurnToken::default(), reason, retryable, 0);
-        let _ = actor.on_stream_completed(&fine, TurnToken::default(), StreamCompletedReason::Finished, false, 0);
+        let _ = actor.on_stream_completed(
+            &fine,
+            TurnToken::default(),
+            StreamCompletedReason::Finished,
+            false,
+            0,
+        );
 
         // When a tick arrives past the failing session's wait.
         let actions = actor.on_tick(10_000);
@@ -817,9 +867,57 @@ mod tests {
         let mut actor = watchdog(&[10, 30, 60]).await;
 
         // When a Finished arrives for that unknown session.
-        let actions = actor.on_stream_completed(&ghost, TurnToken::default(), StreamCompletedReason::Finished, false, 0);
+        let actions = actor.on_stream_completed(
+            &ghost,
+            TurnToken::default(),
+            StreamCompletedReason::Finished,
+            false,
+            0,
+        );
 
         // Then nothing panics and nothing is produced.
         assert!(actions.is_empty());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_retry_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+        let turn = TurnToken::from_counter(11);
+        let mut actor = watchdog(&[10, 30, 60]).await;
+        let (reason, retryable) = error_completed();
+        let _ = actor.on_stream_completed(&session, turn, reason, retryable, 0);
+
+        let actions = actor.on_tick(10_000);
+
+        let Some(ProviderErrorAction::RetryStalledSession(retry)) = actions.first() else {
+            panic!("expected a retry, got: {actions:?}")
+        };
+        assert_eq!(retry.turn, turn, "the retry names the turn that errored");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_give_up_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+        let turn = TurnToken::from_counter(13);
+        let mut actor = watchdog(&[10]).await;
+        let (reason, retryable) = error_completed();
+        let _ = actor.on_stream_completed(&session, turn, reason, retryable, 0);
+        let _ = actor.on_tick(10_000);
+
+        let actions = actor.on_stream_completed(&session, turn, reason, retryable, 20_000);
+        let actions: Vec<_> = actions.into_iter().chain(actor.on_tick(30_000)).collect();
+
+        let Some(ProviderErrorAction::GiveUp(give_up)) = actions
+            .iter()
+            .find(|a| matches!(a, ProviderErrorAction::GiveUp(_)))
+        else {
+            panic!("expected a give-up, got: {actions:?}")
+        };
+        assert_eq!(
+            give_up.turn, turn,
+            "the give-up names the turn that errored"
+        );
     }
 }

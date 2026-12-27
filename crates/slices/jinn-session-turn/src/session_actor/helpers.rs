@@ -135,14 +135,16 @@ pub(in crate::session_actor) fn coordinator_for(
     }
     COORDINATORS.with(|cell| {
         let mut map = cell.borrow_mut();
-        map.entry(actor.state.id()).or_insert_with(|| {
-            std::sync::Arc::new(
-                jinn_turn_coordinator::coordinator_actor::CoordinatorActor::for_test(
-                    actor.state.clone(),
-                    actor.services.clone(),
-                ),
-            )
-        }).clone()
+        map.entry(actor.state.id())
+            .or_insert_with(|| {
+                std::sync::Arc::new(
+                    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::for_test(
+                        actor.state.clone(),
+                        actor.services.clone(),
+                    ),
+                )
+            })
+            .clone()
     })
 }
 
@@ -202,15 +204,6 @@ pub(in crate::session_actor) fn continuation_loop_owed(
     coordinator_for(actor).test_flag(session_id, |flags| flags.continuation_loop_owed)
 }
 
-/// Whether the coordinator's handoff-pending flag is set, read by name.
-#[cfg(test)]
-pub(in crate::session_actor) fn continuation_pending(
-    actor: &super::SessionPersistenceActor,
-    session_id: &jinn_core_types::SessionId,
-) -> bool {
-    coordinator_for(actor).test_flag(session_id, |flags| flags.continuation_pending)
-}
-
 /// Hands the session actor every bridge command the audit holds, in the
 /// order the coordinator publishes them — what the bus would deliver.
 ///
@@ -226,7 +219,6 @@ pub(in crate::session_actor) async fn deliver_bridge(
     actor: &super::SessionPersistenceActor,
     audit: &jinn_kernel::common::services::BusAudit,
 ) {
-    use jinn_turn_coordinator_msg::ContinuationFooter;
     // The bus delivers each message once, in publish order; so does this.
     // The audit only grows, so a per-actor cursor over its entries is what
     // tells a message already fed from a new one — a per-type replay would
@@ -238,7 +230,9 @@ pub(in crate::session_actor) async fn deliver_bridge(
     // A cursor past the audit's length means the test cleared the audit
     // between two looks; start over, as a fresh audit would.
     let mut index = CURSORS.with(|c| c.borrow_mut().get(&actor.state.id()).copied().unwrap_or(0));
-    if index > audit.len() { index = 0; }
+    if index > audit.len() {
+        index = 0;
+    }
     // The range grows under the loop: a delivered command can make the
     // session actor publish a reply the coordinator acts on, which
     // publishes further bridge commands. `audit.len()` is re-read each
@@ -279,28 +273,86 @@ fn classify(entry: &jinn_slices::bus::RecordedMessage) -> Feed {
     macro_rules! session {
         ($($t:ty),* $(,)?) => { $(if let Some(m) = entry.downcast::<$t>() { return Feed::Session(Box::new(m.clone())); })* };
     }
-    session!(RecordDispatch, RecordTranscriptExport, LandUserEntry, RunHandoffFold, SettleTurnHistory, DrainPendingMutations, AdoptTranscriptEdit, BuildContinuationFooter, RewindForRetry, GiveUpProviderError);
-    coordinator_inputs!(ContinuationFooter, jinn_turn_coordinator_msg::ContinuationPrepared, jinn_turn_coordinator_msg::GateLanded, jinn_turn_coordinator_msg::DispatchPrepared, CancelTurn, StreamCompleted, ToolExecutionCompleted, jinn_turn_coordinator_msg::RegisterToolBatch, RetryStalledSession, GiveUpProviderRetries, SessionPhaseChanged);
+    session!(
+        RecordDispatch,
+        RecordTranscriptExport,
+        LandUserEntry,
+        RunHandoffFold,
+        SettleTurnHistory,
+        DrainPendingMutations,
+        AdoptTranscriptEdit,
+        BuildContinuationFooter,
+        RewindForRetry,
+        GiveUpProviderError
+    );
+    coordinator_inputs!(
+        ContinuationFooter,
+        jinn_turn_coordinator_msg::ContinuationPrepared,
+        jinn_turn_coordinator_msg::GateLanded,
+        jinn_turn_coordinator_msg::DispatchPrepared,
+        CancelTurn,
+        StreamCompleted,
+        ToolExecutionCompleted,
+        jinn_turn_coordinator_msg::RegisterToolBatch,
+        RetryStalledSession,
+        GiveUpProviderRetries,
+        SessionPhaseChanged
+    );
     Feed::Skip
 }
 
 #[cfg(test)]
-async fn deliver_session(actor: &super::SessionPersistenceActor, msg: Box<dyn std::any::Any + Send>) {
+async fn deliver_session(
+    actor: &super::SessionPersistenceActor,
+    msg: Box<dyn std::any::Any + Send>,
+) {
     use jinn_turn_coordinator_msg::*;
-    if let Some(m) = (&*msg).downcast_ref::<RecordDispatch>() { actor.on_record_dispatch(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<RecordTranscriptExport>() { actor.on_record_transcript_export(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<LandUserEntry>() { actor.on_land_user_entry(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<RunHandoffFold>() { actor.on_run_handoff_fold(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<SettleTurnHistory>() { actor.on_settle_turn_history(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<DrainPendingMutations>() { actor.on_drain_pending_mutations(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<AdoptTranscriptEdit>() { actor.on_adopt_transcript_edit(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<BuildContinuationFooter>() { actor.on_build_continuation_footer(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<RewindForRetry>() { actor.on_rewind_for_retry(&m).await; return }
-    if let Some(m) = (&*msg).downcast_ref::<GiveUpProviderError>() { actor.on_give_up_provider_error(&m).await; }
+    if let Some(m) = msg.downcast_ref::<RecordDispatch>() {
+        actor.on_record_dispatch(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<RecordTranscriptExport>() {
+        actor.on_record_transcript_export(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<LandUserEntry>() {
+        actor.on_land_user_entry(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<RunHandoffFold>() {
+        actor.on_run_handoff_fold(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<SettleTurnHistory>() {
+        actor.on_settle_turn_history(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<DrainPendingMutations>() {
+        actor.on_drain_pending_mutations(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<AdoptTranscriptEdit>() {
+        actor.on_adopt_transcript_edit(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<BuildContinuationFooter>() {
+        actor.on_build_continuation_footer(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<RewindForRetry>() {
+        actor.on_rewind_for_retry(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<GiveUpProviderError>() {
+        actor.on_give_up_provider_error(m).await;
+    }
 }
 
 #[cfg(test)]
-async fn deliver_coordinator(actor: &super::SessionPersistenceActor, msg: Box<dyn std::any::Any + Send>) {
+async fn deliver_coordinator(
+    actor: &super::SessionPersistenceActor,
+    msg: Box<dyn std::any::Any + Send>,
+) {
     coordinator_for(actor).test_handle(&*msg).await;
 }
 

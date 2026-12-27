@@ -120,7 +120,6 @@ pub fn build_continuation_prompt(
     template.replace("{session_id}", &session_id.to_string())
 }
 
-
 /// The gate's decision for one model-request boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateDecision {

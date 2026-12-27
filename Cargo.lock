@@ -4510,7 +4510,6 @@ dependencies = [
  "jinn-token-count-msg",
  "jinn-tools-msg",
  "jinn-turn-coordinator",
- "jinn-turn-coordinator-msg",
  "jinn-watchdog",
  "marked-path",
  "parking_lot",

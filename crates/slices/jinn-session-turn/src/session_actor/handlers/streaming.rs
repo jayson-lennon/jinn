@@ -565,6 +565,7 @@ mod tests {
         test_actor, test_actor_recording, test_actor_with_store_recording,
     };
     use jinn_core_types::SessionId;
+    use jinn_core_types::turn_identity::TurnToken;
     use jinn_inference_msg::{
         CancelTurn, SendToLlmProvider, StreamCompleted, StreamCompletedReason, StreamToken,
     };
@@ -597,7 +598,11 @@ mod tests {
         // completion does in production. A cancel test's explicit
         // `Canceled` lands here after the coordinator's synthesized one
         // already settled the turn.
-        let live = actor.services.turn_ledger.live(session_id).map(|l| (l.turn, l.stream.unwrap_or_default())).unwrap_or_default();
+        let live = actor
+            .services
+            .turn_ledger
+            .live(session_id)
+            .map_or_default(|l| (l.turn, l.stream.unwrap_or_default()));
         StreamCompleted {
             model_used: None,
             session_id: session_id.clone(),
@@ -624,7 +629,7 @@ mod tests {
     ) -> StreamToken {
         StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index,
             token: token.to_owned(),
             is_thinking: false,
@@ -908,7 +913,7 @@ mod tests {
         // When the turn is cancelled.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -943,14 +948,17 @@ mod tests {
         // round-trip) retires the stream and runs the settle in-line.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -958,7 +966,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then the turn's end is reported exactly once, as Canceled.
         let reports = audit.of_type::<jinn_session_msg::TurnCompleted>();
@@ -982,14 +992,17 @@ mod tests {
         // runs in-line.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -997,7 +1010,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
         assert_eq!(
             audit.of_type::<jinn_session_msg::TurnCompleted>().len(),
             1,
@@ -1039,7 +1054,7 @@ mod tests {
         // When the command it published lands.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1085,14 +1100,17 @@ mod tests {
         // When the command lands and its report is consumed.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1100,7 +1118,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then the session is still idle: the second report found nothing to
         // settle, which is what the phase machine's rejection buys.
@@ -1128,7 +1148,7 @@ mod tests {
         // When the turn is cancelled.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1179,7 +1199,7 @@ mod tests {
         // When the watchdog cancels the turn.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1216,10 +1236,10 @@ mod tests {
         // consumed — in production the bus delivers it back to this actor,
         // which is what retires the stream and settles the drain.
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                // A bare fixture cancel is not ESC-ESC: nothing drains.
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            // A bare fixture cancel is not ESC-ESC: nothing drains.
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
@@ -1250,7 +1270,7 @@ mod tests {
         let session_id = begin_streaming_session(&actor).await;
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1283,14 +1303,17 @@ mod tests {
         // When a cancel arrives for it.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1298,7 +1321,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then the phase is untouched — a cancel never *starts* a turn. The
         // report is still published, because "was never running" is not "already
@@ -1345,7 +1370,11 @@ mod tests {
         // Then the queued message dispatches after the settle, it is not
         // bounced to the input box.
         let sent = audit.of_type::<jinn_inference_msg::SendToLlmProvider>();
-        assert_eq!(sent.len(), 1, "the queued message re-dispatches on the idle transition");
+        assert_eq!(
+            sent.len(),
+            1,
+            "the queued message re-dispatches on the idle transition"
+        );
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
         assert_eq!(session.queue_len(), 0);
@@ -1414,7 +1443,7 @@ mod tests {
     fn drain_flagged_cancel(session_id: &SessionId) -> CancelTurn {
         CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             drain_buffers_to_input: true,
         }
     }
@@ -1432,9 +1461,14 @@ mod tests {
         // When the flagged cancel is applied — the full chain: the drain
         // arms, the completion retires the stream, and the settle runs.
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_cancel_turn(&drain_flagged_cancel(&session_id)).await;
+        coordinator
+            .test_cancel_turn(&drain_flagged_cancel(&session_id))
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1442,7 +1476,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then both buffers landed in the input box, steering first, joined
         // by the drain helper's separator, and the buffers are empty.
@@ -1486,7 +1522,9 @@ mod tests {
         // When the flagged cancel is applied (no completion is driven: this
         // route settles inline).
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_cancel_turn(&drain_flagged_cancel(&session_id)).await;
+        coordinator
+            .test_cancel_turn(&drain_flagged_cancel(&session_id))
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the queued message is in the input box — the latch covered
@@ -1511,15 +1549,18 @@ mod tests {
         // When an unflagged cancel — the shape every non-ESC publisher
         // sends — is applied through the same chain.
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                // A bare fixture cancel is not ESC-ESC: nothing drains.
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            // A bare fixture cancel is not ESC-ESC: nothing drains.
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1527,7 +1568,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then the queue survives for the idle transition to re-dispatch.
         // Then the queued work re-dispatches on the idle transition, and
@@ -1564,9 +1607,14 @@ mod tests {
         // When the flagged cancel is applied through the same chain —
         // nothing to drain, so the helper's empty-drain rule applies.
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_cancel_turn(&drain_flagged_cancel(&session_id)).await;
+        coordinator
+            .test_cancel_turn(&drain_flagged_cancel(&session_id))
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1574,7 +1622,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then the draft is still the user's.
         let state = actor.state.read();
@@ -1593,9 +1643,14 @@ mod tests {
         let (actor, audit) = test_actor_recording().await;
         let session_id = begin_streaming_session(&actor).await;
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_cancel_turn(&drain_flagged_cancel(&session_id)).await;
+        coordinator
+            .test_cancel_turn(&drain_flagged_cancel(&session_id))
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1603,7 +1658,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
         // And a second turn is running with a queued message — the next
         // cancel, whatever publishes it, is not the flagged one.
         let second = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
@@ -1620,15 +1677,18 @@ mod tests {
 
         // When an unflagged cancel settles that second turn.
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                // A bare fixture cancel is not ESC-ESC: nothing drains.
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            // A bare fixture cancel is not ESC-ESC: nothing drains.
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &stream_completed(
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &stream_completed(
                 &actor,
                 &session_id,
                 StreamCompletedReason::Canceled,
@@ -1636,7 +1696,9 @@ mod tests {
                 None,
                 None,
                 None,
-            )).await;
+            ),
+        )
+        .await;
 
         // Then the queue survives: the first cancel's drain request cannot
         // dump a later turn's buffers.
@@ -1905,10 +1967,10 @@ mod tests {
 
         // When the cancel is applied and the canceled stream completes after it.
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                // A bare fixture cancel is not ESC-ESC: nothing drains.
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            // A bare fixture cancel is not ESC-ESC: nothing drains.
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
@@ -2007,7 +2069,7 @@ mod tests {
     #[tokio::test]
     async fn on_stream_token_appends_text_to_assistant_entry() {
         // Given a session in streaming phase.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = begin_streaming_session(&actor).await;
 
         // When two content tokens stream in.
@@ -2032,7 +2094,7 @@ mod tests {
     #[tokio::test]
     async fn on_stream_token_keeps_phase_as_streaming() {
         // Given a session in streaming phase.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = begin_streaming_session(&actor).await;
 
         // When a content token streams in.
@@ -2054,7 +2116,7 @@ mod tests {
         // Given a session in sending phase, ahead of the first token — the
         // shape of a dispatch whose admission was refused or whose generation
         // was torn down.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -2771,7 +2833,7 @@ mod tests {
         // When handling a StreamToken with a specific dispatched_at.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "Hello".to_owned(),
             is_thinking: false,
@@ -2816,7 +2878,7 @@ mod tests {
         // When handling a thinking StreamToken with a specific dispatched_at.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "reasoning".to_owned(),
             is_thinking: true,
@@ -2872,7 +2934,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "Hello".to_owned(),
             is_thinking: false,
@@ -2931,7 +2993,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "reasoning".to_owned(),
             is_thinking: true,
@@ -2941,7 +3003,7 @@ mod tests {
         // When the first non-thinking (content) token arrives.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 1,
             token: "answer".to_owned(),
             is_thinking: false,
@@ -2981,7 +3043,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "reasoning".to_owned(),
             is_thinking: true,
@@ -3039,7 +3101,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "only reasoning".to_owned(),
             is_thinking: true,
@@ -3111,7 +3173,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "partial reasoning".to_owned(),
             is_thinking: true,
@@ -3190,7 +3252,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "Partial".to_owned(),
             is_thinking: false,
@@ -3373,7 +3435,7 @@ mod tests {
     #[tokio::test]
     async fn on_citations_received_appends_annotation_entry() {
         // Given a recording session actor.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = actor.state.read().session.active_session_id().clone();
         let event = CitationsReceived {
             session_id: session_id.clone(),
@@ -3860,11 +3922,12 @@ mod tests {
         let session_id = begin_sending_session_with_handoff_owed(&actor).await;
 
         // When the recap finishes.
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &handoff_recap_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Finished,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &handoff_recap_completed(&actor, &session_id, StreamCompletedReason::Finished),
+        )
+        .await;
 
         // Then the turn did not end: no `TurnCompleted` published, and the
         // phase reads busy — the fold-and-continuation path owns what
@@ -3900,19 +3963,26 @@ mod tests {
         let session_id = begin_sending_session_with_handoff_owed(&actor).await;
 
         // When the recap finishes.
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &handoff_recap_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Finished,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &handoff_recap_completed(&actor, &session_id, StreamCompletedReason::Finished),
+        )
+        .await;
 
         // Then the fold ran: both handoff fields are clear (the fold is the
         // success-path owner) and the recap rides context as a Compaction
         // entry with the working entries excluded.
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
-        assert!(!crate::session_actor::helpers::handoff_pending(&actor, &session_id));
-        assert!(!crate::session_actor::helpers::handoff_continuation_owed(&actor, &session_id));
+        assert!(!crate::session_actor::helpers::handoff_pending(
+            &actor,
+            &session_id
+        ));
+        assert!(!crate::session_actor::helpers::handoff_continuation_owed(
+            &actor,
+            &session_id
+        ));
         assert!(
             session
                 .history()
@@ -3946,11 +4016,12 @@ mod tests {
             .turn;
 
         // When the recap finishes and the settle's continuation runs.
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &handoff_recap_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Finished,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &handoff_recap_completed(&actor, &session_id, StreamCompletedReason::Finished),
+        )
+        .await;
 
         // Then the continuation dispatched on the same turn token, under a
         // fresh stream, with the recap in the assembled messages and no
@@ -4028,11 +4099,12 @@ mod tests {
             .turn;
 
         // When the prompt finishes and the settle's continuation runs.
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &continuation_prompt_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Finished,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &continuation_prompt_completed(&actor, &session_id, StreamCompletedReason::Finished),
+        )
+        .await;
 
         // Then the turn did not end: no `TurnCompleted`, the same live
         // turn, and the resumed continuation dispatched on it.
@@ -4061,18 +4133,22 @@ mod tests {
         let session_id = begin_sending_session_with_continuation_owed(&actor).await;
 
         // When the prompt finishes.
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &continuation_prompt_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Finished,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &continuation_prompt_completed(&actor, &session_id, StreamCompletedReason::Finished),
+        )
+        .await;
 
         // Then both continuation fields are clear — a stale pending flag
         // would silence the handoff gate for the rest of the turn.
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
         assert!(!session.is_continuation_pending());
-        assert!(!crate::session_actor::helpers::continuation_loop_owed(&actor, &session_id));
+        assert!(!crate::session_actor::helpers::continuation_loop_owed(
+            &actor,
+            &session_id
+        ));
     }
 
     #[rstest::rstest]
@@ -4083,11 +4159,12 @@ mod tests {
         let session_id = begin_sending_session_with_continuation_owed(&actor).await;
 
         // When the prompt finishes and the loop resumes.
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &continuation_prompt_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Finished,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &continuation_prompt_completed(&actor, &session_id, StreamCompletedReason::Finished),
+        )
+        .await;
 
         // Then the resumed request carries the marker in its messages and
         // no tool constraint — the model gathers context with tools.
@@ -4119,17 +4196,18 @@ mod tests {
         // and runs the settle in-line.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &handoff_recap_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Canceled,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &handoff_recap_completed(&actor, &session_id, StreamCompletedReason::Canceled),
+        )
+        .await;
 
         // Then the turn ends exactly as any cancel: one Canceled report,
         // the phase Idle, and both handoff fields cleared — with no fold
@@ -4140,8 +4218,14 @@ mod tests {
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
         assert_eq!(session.phase(), PhaseView::Idle);
-        assert!(!crate::session_actor::helpers::handoff_pending(&actor, &session_id));
-        assert!(!crate::session_actor::helpers::handoff_continuation_owed(&actor, &session_id));
+        assert!(!crate::session_actor::helpers::handoff_pending(
+            &actor,
+            &session_id
+        ));
+        assert!(!crate::session_actor::helpers::handoff_continuation_owed(
+            &actor,
+            &session_id
+        ));
         assert!(
             !session
                 .history()
@@ -4167,11 +4251,12 @@ mod tests {
                 .get_or_create(&session_id)
                 .push_entry(ChatEntry::error("provider exploded"));
         });
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &handoff_recap_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Error,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &handoff_recap_completed(&actor, &session_id, StreamCompletedReason::Error),
+        )
+        .await;
 
         // Then the turn ends with the existing error semantics: one report,
         // Idle, both handoff fields cleared, no fold, no continuation
@@ -4182,8 +4267,14 @@ mod tests {
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
         assert_eq!(session.phase(), PhaseView::Idle);
-        assert!(!crate::session_actor::helpers::handoff_pending(&actor, &session_id));
-        assert!(!crate::session_actor::helpers::handoff_continuation_owed(&actor, &session_id));
+        assert!(!crate::session_actor::helpers::handoff_pending(
+            &actor,
+            &session_id
+        ));
+        assert!(!crate::session_actor::helpers::handoff_continuation_owed(
+            &actor,
+            &session_id
+        ));
         assert!(
             !session
                 .history()
@@ -4210,17 +4301,18 @@ mod tests {
         // runs — the same chain the ESC-ESC cascade drives.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&msg).await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &handoff_recap_completed(
-                &actor,
-                &session_id,
-                StreamCompletedReason::Canceled,
-            )).await;
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &handoff_recap_completed(&actor, &session_id, StreamCompletedReason::Canceled),
+        )
+        .await;
 
         // Then the turn is over exactly as any cancelled turn — no
         // handoff-specific behavior: one Canceled report, Idle, both
@@ -4232,8 +4324,14 @@ mod tests {
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
         assert_eq!(session.phase(), PhaseView::Idle);
-        assert!(!crate::session_actor::helpers::handoff_pending(&actor, &session_id));
-        assert!(!crate::session_actor::helpers::handoff_continuation_owed(&actor, &session_id));
+        assert!(!crate::session_actor::helpers::handoff_pending(
+            &actor,
+            &session_id
+        ));
+        assert!(!crate::session_actor::helpers::handoff_continuation_owed(
+            &actor,
+            &session_id
+        ));
         assert!(
             !session
                 .history()
@@ -4263,7 +4361,10 @@ mod tests {
             });
             sid
         };
-        crate::session_actor::helpers::coordinator_for(&actor).test_set_flag(&session_id, |flags: &mut jinn_turn_coordinator::turns::TurnFlags| flags.handoff_pending = true);
+        crate::session_actor::helpers::coordinator_for(&actor).test_set_flag(
+            &session_id,
+            |flags: &mut jinn_turn_coordinator::turns::TurnFlags| flags.handoff_pending = true,
+        );
         actor.state.with_session(|view| {
             view.session.map().get_or_create(&session_id).enqueue(
                 jinn_session_state::QueueItem::UserMessage(Box::new(ChatEntry::user(
@@ -4278,7 +4379,7 @@ mod tests {
         // re-dispatches the held request. Nothing drives it by hand.
         let msg = CancelTurn {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
@@ -4291,11 +4392,21 @@ mod tests {
         assert_eq!(reports.len(), 1, "one cancelled turn: the recap");
         assert_eq!(reports[0].outcome, jinn_session_msg::TurnOutcome::Canceled);
         let sent = audit.of_type::<jinn_inference_msg::SendToLlmProvider>();
-        assert_eq!(sent.len(), 1, "the held request dispatches after the recap is cancelled");
+        assert_eq!(
+            sent.len(),
+            1,
+            "the held request dispatches after the recap is cancelled"
+        );
         let state = actor.state.read();
         let session = state.session.get(&session_id).expect("session exists");
-        assert!(!crate::session_actor::helpers::handoff_pending(&actor, &session_id));
-        assert!(!crate::session_actor::helpers::handoff_continuation_owed(&actor, &session_id));
+        assert!(!crate::session_actor::helpers::handoff_pending(
+            &actor,
+            &session_id
+        ));
+        assert!(!crate::session_actor::helpers::handoff_continuation_owed(
+            &actor,
+            &session_id
+        ));
         assert!(
             !session
                 .history()
@@ -4330,7 +4441,7 @@ mod ledger_projection_tests {
     async fn phase_view_is_derived_from_the_ledger_across_a_turn() {
         // Given a test actor whose harness-seeded turn is retired: the
         // fixture starts from Idle.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = actor.state.read().session.active_session_id().clone();
         actor.services.turn_ledger.finish_streaming(&session_id);
         actor.state.with_session(|view| {
@@ -4443,6 +4554,7 @@ mod tool_loop_round_order {
     )]
 
     use crate::session_actor::helpers::test_actor_recording;
+    use jinn_core_types::turn_identity::TurnToken;
     use jinn_inference_msg::StreamToken;
     use jinn_kernel::protocol::ChatEntryKind;
 
@@ -4489,7 +4601,7 @@ mod tool_loop_round_order {
         // Round 1: thinking + content tokens, then a tool call streams.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 0,
             token: "round-one ".into(),
             is_thinking: false,
@@ -4513,7 +4625,10 @@ mod tool_loop_round_order {
             .live(&session_id)
             .expect("live turn behind the dispatch");
         let (turn, stream) = (live.turn, live.stream.expect("in-flight stream"));
-        crate::session_actor::helpers::complete_stream(&actor, &audit, &jinn_inference_msg::StreamCompleted {
+        crate::session_actor::helpers::complete_stream(
+            &actor,
+            &audit,
+            &jinn_inference_msg::StreamCompleted {
                 model_used: None,
                 session_id: session_id.clone(),
                 reason: jinn_inference_msg::StreamCompletedReason::ToolUse,
@@ -4532,7 +4647,9 @@ mod tool_loop_round_order {
                 turn,
                 stream,
                 retryable: false,
-            }).await;
+            },
+        )
+        .await;
 
         // The continuation joins (fresh stream) and round 2 streams tokens.
         let grant = actor
@@ -4556,7 +4673,7 @@ mod tool_loop_round_order {
         let _ = grant;
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
-            turn: Default::default(),
+            turn: TurnToken::default(),
             index: 1,
             token: "round-two".into(),
             is_thinking: false,

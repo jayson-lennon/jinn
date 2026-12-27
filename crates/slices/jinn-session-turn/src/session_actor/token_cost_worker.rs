@@ -310,7 +310,7 @@ mod tests {
                 jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
             )
             .expect("fixture mint is admitted");
-        let completed = harness
+        let _completed = harness
             .spawn_recorder::<jinn_inference_msg::StreamCompleted>()
             .await;
 
@@ -331,7 +331,11 @@ mod tests {
             .await;
         {
             let mut guard = state.write();
-            guard.session.get_mut(&session_id).expect("session").begin_streaming();
+            guard
+                .session
+                .get_mut(&session_id)
+                .expect("session")
+                .begin_streaming();
         }
         services
             .bus

@@ -55,7 +55,10 @@ pub struct TurnStates {
 
 impl TurnStates {
     /// Runs `f` over the session's flags, creating them when absent.
-    pub fn with<R>(&self, session_id: &SessionId, f: impl FnOnce(&mut TurnFlags) -> R) -> R {
+    pub fn with<F, R>(&self, session_id: &SessionId, f: F) -> R
+    where
+        F: FnOnce(&mut TurnFlags) -> R,
+    {
         let mut map = self.inner.lock();
         f(map.entry(session_id.clone()).or_default())
     }
@@ -63,7 +66,11 @@ impl TurnStates {
     /// Reads the session's flags as a snapshot; all-false when absent.
     #[must_use]
     pub fn get(&self, session_id: &SessionId) -> TurnFlags {
-        self.inner.lock().get(session_id).copied().unwrap_or_default()
+        self.inner
+            .lock()
+            .get(session_id)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Drops the session's flags — the turn settled and nothing is owed.

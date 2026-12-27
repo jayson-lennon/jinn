@@ -35,8 +35,8 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
-use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::tool_types::ToolCall;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::Services;
 use jinn_kernel::common::state::State;
@@ -243,7 +243,16 @@ impl MsgHandler<ToolExecutionCompleted> for FuzzyToolCallWatchdogActor {
             .config
             .get::<FuzzyToolCallWatchdogConfig>()
             .unwrap_or_default();
-        let actions = self.on_call_completed(&msg.session_id, &name, &args, &result, config.max_repeats, config.similarity, config.max_argument_chars, msg.turn, );
+        let actions = self.on_call_completed(
+            &msg.session_id,
+            &name,
+            &args,
+            &result,
+            config.max_repeats,
+            config.similarity,
+            config.max_argument_chars,
+            msg.turn,
+        );
         self.publish_actions(actions).await;
     }
 }
@@ -490,7 +499,16 @@ mod tests {
         // When the base call and its near-variant complete, then the
         // variant again (the comparison basis moved, but similarity
         // holds).
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
         let _ = actor.on_call_completed(
             &session,
             "bash",
@@ -498,7 +516,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // Then the third call — near-identical to the variant — trips the
         // nudge.
@@ -509,7 +529,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         assert_eq!(actions.len(), 1);
         assert!(matches!(&actions[0], FuzzyWatchdogAction::Nudge(_, _)));
     }
@@ -522,8 +544,16 @@ mod tests {
         let mut actor = watchdog(config(2)).await;
 
         // When one call completes.
-        let actions =
-            actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let actions = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
 
         // Then nothing: the first call is the basis.
         assert!(actions.is_empty());
@@ -535,7 +565,16 @@ mod tests {
         // Given a watchdog holding one near-repeat.
         let session = SessionId::new();
         let mut actor = watchdog(config(2)).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
         let _ = actor.on_call_completed(
             &session,
             "bash",
@@ -543,12 +582,32 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // When a genuinely different call completes, then two near-repeats
         // follow.
-        let _ = actor.on_call_completed(&session, "bash", "just check", "ok", 2, 0.85, 500, TurnToken::default());
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            "just check",
+            "ok",
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
 
         // Then the budget still spent: with the 2-deep basis the
         // differing call debits the banked repeat once, but the
@@ -563,7 +622,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         assert_eq!(actions.len(), 1);
         assert!(matches!(&actions[0], FuzzyWatchdogAction::Nudge(_, _)));
     }
@@ -574,7 +635,16 @@ mod tests {
         // Given a watchdog holding a bash call as the basis.
         let session = SessionId::new();
         let mut actor = watchdog(config(2)).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
 
         // When a read call with similar arguments arrives twice.
         let _ = actor.on_call_completed(
@@ -584,7 +654,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         let actions = actor.on_call_completed(
             &session,
             "read",
@@ -592,7 +664,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // Then no nudge: the tool names differ, so every verdict is a
         // debit.
@@ -605,7 +679,16 @@ mod tests {
         // Given a watchdog holding one call.
         let session = SessionId::new();
         let mut actor = watchdog(config(2)).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
 
         // When the near-variant returns entirely different output, twice.
         let _ = actor.on_call_completed(
@@ -615,7 +698,9 @@ mod tests {
             "totally other",
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         let actions = actor.on_call_completed(
             &session,
             "bash",
@@ -623,7 +708,9 @@ mod tests {
             "more other",
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // Then no nudge: the results did not agree.
         assert!(actions.is_empty());
@@ -635,7 +722,16 @@ mod tests {
         // Given a watchdog with a 50-character limit holding one call.
         let session = SessionId::new();
         let mut actor = watchdog(config(2)).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            GREP_ARGS,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
         let _ = actor.on_call_completed(
             &session,
             "bash",
@@ -643,13 +739,33 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // When a call with arguments far past the limit completes, then a
         // near-repeat of it.
         let long = "x".repeat(400);
-        let _ = actor.on_call_completed(&session, "bash", &long, "out", 2, 0.85, 50, TurnToken::default());
-        let actions = actor.on_call_completed(&session, "bash", &long, "out", 2, 0.85, 50, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            &long,
+            "out",
+            2,
+            0.85,
+            50,
+            TurnToken::default(),
+        );
+        let actions = actor.on_call_completed(
+            &session,
+            "bash",
+            &long,
+            "out",
+            2,
+            0.85,
+            50,
+            TurnToken::default(),
+        );
 
         // Then no nudge: the skipped call earned no repeat and no debit.
         assert!(actions.is_empty());
@@ -670,9 +786,36 @@ mod tests {
         // When a long call completes and its near-variant follows twice.
         let long = "x".repeat(400);
         let long_variant = format!("{long}y");
-        let _ = actor.on_call_completed(&session, "bash", &long, "out", 2, 0.85, 0, TurnToken::default());
-        let _ = actor.on_call_completed(&session, "bash", &long_variant, "out", 2, 0.85, 0, TurnToken::default());
-        let actions = actor.on_call_completed(&session, "bash", &long_variant, "out", 2, 0.85, 0, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            &long,
+            "out",
+            2,
+            0.85,
+            0,
+            TurnToken::default(),
+        );
+        let _ = actor.on_call_completed(
+            &session,
+            "bash",
+            &long_variant,
+            "out",
+            2,
+            0.85,
+            0,
+            TurnToken::default(),
+        );
+        let actions = actor.on_call_completed(
+            &session,
+            "bash",
+            &long_variant,
+            "out",
+            2,
+            0.85,
+            0,
+            TurnToken::default(),
+        );
 
         // Then the near-repeats counted: the nudge fires.
         assert_eq!(actions.len(), 1);
@@ -694,7 +837,9 @@ mod tests {
                 GREP_RESULT,
                 2,
                 0.85,
-                500, TurnToken::default());
+                500,
+                TurnToken::default(),
+            );
         }
 
         // When the second budget is spent.
@@ -705,7 +850,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         let actions = actor.on_call_completed(
             &session,
             "bash",
@@ -713,7 +860,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // Then nothing is published: the trip waits for the nudge to land.
         assert!(actions.is_empty(), "got: {actions:?}");
@@ -734,7 +883,9 @@ mod tests {
                 GREP_RESULT,
                 2,
                 0.85,
-                500, TurnToken::default());
+                500,
+                TurnToken::default(),
+            );
         }
         actor
             .state
@@ -754,7 +905,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         let actions = actor.on_call_completed(
             &session,
             "bash",
@@ -762,7 +915,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // Then the kill pair publishes: the marker first, then the cancel.
         assert_eq!(actions.len(), 2, "expected the kill pair, got: {actions:?}");
@@ -784,7 +939,9 @@ mod tests {
                 GREP_RESULT,
                 2,
                 0.85,
-                500, TurnToken::default());
+                500,
+                TurnToken::default(),
+            );
         }
 
         // When the turn ends terminally and near-repeats resume.
@@ -796,7 +953,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         let actions = actor.on_call_completed(
             &session,
             "bash",
@@ -804,7 +963,9 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
 
         // Then a fresh turn starts a fresh budget: a nudge, not a kill
         // attempt.
@@ -820,15 +981,49 @@ mod tests {
         let b = SessionId::new();
         let mut actor = watchdog(config(2)).await;
         for _ in 0..3 {
-            let _ =
-                actor.on_call_completed(&a, "bash", GREP_ARGS_VARIANT, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+            let _ = actor.on_call_completed(
+                &a,
+                "bash",
+                GREP_ARGS_VARIANT,
+                GREP_RESULT,
+                2,
+                0.85,
+                500,
+                TurnToken::default(),
+            );
         }
 
         // When session B spends its own budget.
-        let _ = actor.on_call_completed(&b, "bash", GREP_ARGS_VARIANT, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
-        let _ = actor.on_call_completed(&b, "bash", GREP_ARGS_VARIANT, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
-        let actions =
-            actor.on_call_completed(&b, "bash", GREP_ARGS_VARIANT, GREP_RESULT, 2, 0.85, 500, TurnToken::default());
+        let _ = actor.on_call_completed(
+            &b,
+            "bash",
+            GREP_ARGS_VARIANT,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
+        let _ = actor.on_call_completed(
+            &b,
+            "bash",
+            GREP_ARGS_VARIANT,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
+        let actions = actor.on_call_completed(
+            &b,
+            "bash",
+            GREP_ARGS_VARIANT,
+            GREP_RESULT,
+            2,
+            0.85,
+            500,
+            TurnToken::default(),
+        );
 
         // Then B nudges independently of A's history.
         assert_eq!(actions.len(), 1);
@@ -851,7 +1046,9 @@ mod tests {
                 GREP_RESULT,
                 0,
                 0.85,
-                500, TurnToken::default());
+                500,
+                TurnToken::default(),
+            );
             assert!(actions.is_empty());
         }
 
@@ -864,7 +1061,59 @@ mod tests {
             GREP_RESULT,
             2,
             0.85,
-            500, TurnToken::default());
+            500,
+            TurnToken::default(),
+        );
         assert!(actions.is_empty());
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_cancel_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+
+        let turn = TurnToken::from_counter(31);
+        let mut actor = watchdog(FuzzyToolCallWatchdogConfig {
+            max_repeats: 2,
+            similarity: 0.85,
+            max_argument_chars: 0,
+        })
+        .await;
+        let mut actions = Vec::new();
+        for _ in 0..5 {
+            actions.extend(actor.on_call_completed(
+                &session,
+                "bash",
+                GREP_ARGS_VARIANT,
+                GREP_RESULT,
+                2,
+                0.85,
+                0,
+                turn,
+            ));
+            if actions.is_empty() {
+                actor
+                    .state
+                    .write()
+                    .session
+                    .get_or_create(&session)
+                    .push_entry(jinn_core_types::ChatEntry::rule_interrupt(
+                        FUZZY_RULE_NAME,
+                        "nudge body",
+                    ));
+            }
+        }
+
+        let Some(FuzzyWatchdogAction::CancelTurn(cancel_session, cancel_turn)) = actions
+            .iter()
+            .find(|a| matches!(a, FuzzyWatchdogAction::CancelTurn(_, _)))
+        else {
+            panic!("expected a cancel, got: {actions:?}")
+        };
+        assert_eq!(
+            (cancel_session, cancel_turn),
+            (&session, &turn),
+            "the cancel names the turn that tripped"
+        );
     }
 }

@@ -5,7 +5,6 @@ edition.workspace = true
 description = "The bot slice — fires bots on parent turn completion and re-runs them."
 
 [dependencies]
-jinn-turn-coordinator = { workspace = true }
 marked-path = { workspace = true }
 jinn-bot-msg = { workspace = true }
 jiff = { workspace = true }
@@ -39,6 +38,7 @@ tracing = { workspace = true }
 trouper = { workspace = true }
 
 [dev-dependencies]
+jinn-turn-coordinator = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
 jinn-context-assembly = { workspace = true }
 # The discovered-skill shape the skill-set capture test builds fixtures from.

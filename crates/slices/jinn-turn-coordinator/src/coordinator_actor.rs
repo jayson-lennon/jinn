@@ -60,7 +60,12 @@ pub struct CoordinatorActor {
     /// Continuations staged and receipted, waiting on the session actor's
     /// footer reply before they send. Keyed by session and turn so a
     /// footer for a settled turn finds nothing to send.
-    pub(super) pending_sends: parking_lot::Mutex<std::collections::HashMap<(jinn_core_types::SessionId, TurnToken), crate::handlers::dispatch::Staged>>,
+    pub(super) pending_sends: parking_lot::Mutex<
+        std::collections::HashMap<
+            (jinn_core_types::SessionId, TurnToken),
+            crate::handlers::dispatch::Staged,
+        >,
+    >,
 }
 
 impl BusPublish for CoordinatorActor {
@@ -75,7 +80,10 @@ impl ServiceActor for CoordinatorActor {
         reason = "trait contract: init is never called (spawn uses init_with)"
     )]
     async fn init(_args: &trouper::json::Json) -> Result<Self, error_stack::Report<RegistryError>> {
-        Err(error_stack::IntoReport::into_report(RegistryError::InvalidSpec).attach("CoordinatorActor is spawned via init_with"))
+        Err(
+            error_stack::IntoReport::into_report(RegistryError::InvalidSpec)
+                .attach("CoordinatorActor is spawned via init_with"),
+        )
     }
 }
 
@@ -104,7 +112,12 @@ impl CoordinatorActor {
         clippy::needless_pass_by_value,
         reason = "port convention: spawn takes owned deps and clones into init_with"
     )]
-    pub fn spawn(system: &ActorSystem, state: State, services: Services, handoff_prompt: String) -> ActorPath {
+    pub fn spawn(
+        system: &ActorSystem,
+        state: State,
+        services: Services,
+        handoff_prompt: String,
+    ) -> ActorPath {
         trouper::builder::spawn_service_builder::<Self>(system)
             .at(ActorPath::new(COORDINATOR_PATH))
             .init_with({
@@ -115,7 +128,13 @@ impl CoordinatorActor {
                     let services = services.clone();
                     let handoff_prompt = handoff_prompt.clone();
                     Box::pin(async move {
-                        Ok(Self { state, services, turns: TurnStates::default(), handoff_prompt, pending_sends: Default::default() })
+                        Ok(Self {
+                            state,
+                            services,
+                            turns: TurnStates::default(),
+                            handoff_prompt,
+                            pending_sends: parking_lot::Mutex::default(),
+                        })
                     })
                 }
             })
@@ -140,7 +159,10 @@ impl CoordinatorActor {
             .handles::<jinn_turn_coordinator_msg::ContinuationPrepared>()
             .handles::<jinn_turn_coordinator_msg::GateLanded>()
             .handles::<jinn_turn_coordinator_msg::RewindApplied>()
-            .mailbox(COORDINATOR_MAILBOX_CAPACITY, trouper::inbox::OverloadPolicy::Block)
+            .mailbox(
+                COORDINATOR_MAILBOX_CAPACITY,
+                trouper::inbox::OverloadPolicy::Block,
+            )
             .start()
     }
 }
@@ -157,7 +179,11 @@ impl MsgHandler<DispatchPrepared> for CoordinatorActor {
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::ContinuationPrepared> for CoordinatorActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::ContinuationPrepared, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::ContinuationPrepared,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_continuation_prepared(msg).await;
     }
 }
@@ -169,13 +195,21 @@ impl MsgHandler<jinn_turn_coordinator_msg::GateLanded> for CoordinatorActor {
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::RewindApplied> for CoordinatorActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::RewindApplied, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RewindApplied,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_rewind_applied(msg).await;
     }
 }
 
 impl MsgHandler<jinn_turn_coordinator_msg::ContinuationFooter> for CoordinatorActor {
-    async fn handle(&mut self, msg: &jinn_turn_coordinator_msg::ContinuationFooter, _ctx: &mut MsgCtx<'_>) {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::ContinuationFooter,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
         self.on_continuation_footer(msg).await;
     }
 }
@@ -202,7 +236,8 @@ impl MsgHandler<StreamCompleted> for CoordinatorActor {
 
 impl MsgHandler<ToolExecutionCompleted> for CoordinatorActor {
     async fn handle(&mut self, msg: &ToolExecutionCompleted, _ctx: &mut MsgCtx<'_>) {
-        self.on_tool_execution_completed(&msg.session_id, &msg.result.tool_call_id).await;
+        self.on_tool_execution_completed(&msg.session_id, &msg.result.tool_call_id)
+            .await;
     }
 }
 
@@ -238,22 +273,28 @@ pub mod test_support {
     use super::CoordinatorActor;
     use jinn_core_types::turn_identity::TurnToken;
 
+    use crate::handlers::dispatch::Dispatch;
     use crate::turns::TurnStates;
+    use jinn_inference_msg::{CancelTurn, StreamCompleted};
     use jinn_kernel::common::services::Services;
     use jinn_kernel::common::state::State;
-    use jinn_inference_msg::{CancelTurn, StreamCompleted};
     use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseChanged};
     use jinn_tools_msg::ToolExecutionCompleted;
-    use jinn_turn_coordinator_msg::RegisterToolBatch;
-    use crate::handlers::dispatch::Dispatch;
     use jinn_turn_coordinator_msg::DispatchPrepared;
+    use jinn_turn_coordinator_msg::RegisterToolBatch;
 
     impl CoordinatorActor {
         /// A coordinator over the given state and services, holding no
         /// per-session flags and the empty recap prompt.
         #[must_use]
         pub fn for_test(state: State, services: Services) -> Self {
-            Self { state, services, turns: TurnStates::default(), handoff_prompt: String::new(), pending_sends: Default::default() }
+            Self {
+                state,
+                services,
+                turns: TurnStates::default(),
+                handoff_prompt: String::new(),
+                pending_sends: parking_lot::Mutex::default(),
+            }
         }
 
         /// [`super::CoordinatorActor::on_cancel_turn`] for an in-process test.
@@ -302,17 +343,30 @@ pub mod test_support {
         }
 
         /// [`super::CoordinatorActor::settle`] for an in-process test.
-        pub async fn test_settle(&self, session_id: &jinn_core_types::SessionId, turn: TurnToken, next: jinn_kernel::common::turn_ledger::Next) {
+        pub async fn test_settle(
+            &self,
+            session_id: &jinn_core_types::SessionId,
+            turn: TurnToken,
+            next: jinn_kernel::common::turn_ledger::Next,
+        ) {
             self.settle(session_id, turn, next).await;
         }
 
         /// [`super::CoordinatorActor::continue_tool_loop`] for an in-process test.
-        pub async fn test_continue_tool_loop(&self, session_id: &jinn_core_types::SessionId, turn: TurnToken) {
+        pub async fn test_continue_tool_loop(
+            &self,
+            session_id: &jinn_core_types::SessionId,
+            turn: TurnToken,
+        ) {
             self.continue_tool_loop(session_id, turn).await;
         }
 
         /// [`super::CoordinatorActor::dispatch`] for an in-process test.
-        pub async fn test_dispatch(&self, session_id: &jinn_core_types::SessionId, dispatch: Dispatch) {
+        pub async fn test_dispatch(
+            &self,
+            session_id: &jinn_core_types::SessionId,
+            dispatch: Dispatch,
+        ) {
             self.dispatch(session_id, dispatch).await;
         }
 
@@ -323,17 +377,26 @@ pub mod test_support {
 
         /// Writes a per-session lifecycle flag the way a gate's fire would,
         /// for a test that starts mid-flight.
-        pub fn test_set_flag(&self, session_id: &jinn_core_types::SessionId, f: impl FnOnce(&mut crate::turns::TurnFlags)) {
+        pub fn test_set_flag<F>(&self, session_id: &jinn_core_types::SessionId, f: F)
+        where
+            F: FnOnce(&mut crate::turns::TurnFlags),
+        {
             self.turns.with(session_id, f);
         }
 
         /// Reads a per-session lifecycle flag, for a test's assertion.
-        pub fn test_flag<R>(&self, session_id: &jinn_core_types::SessionId, f: impl FnOnce(&crate::turns::TurnFlags) -> R) -> R {
+        pub fn test_flag<F, R>(&self, session_id: &jinn_core_types::SessionId, f: F) -> R
+        where
+            F: FnOnce(&crate::turns::TurnFlags) -> R,
+        {
             f(&self.turns.get(session_id))
         }
 
         /// [`super::CoordinatorActor::on_continuation_footer`] for an in-process test.
-        pub async fn test_continuation_footer(&self, msg: &jinn_turn_coordinator_msg::ContinuationFooter) {
+        pub async fn test_continuation_footer(
+            &self,
+            msg: &jinn_turn_coordinator_msg::ContinuationFooter,
+        ) {
             self.on_continuation_footer(msg).await;
         }
 
@@ -344,8 +407,119 @@ pub mod test_support {
         }
 
         /// [`super::CoordinatorActor::on_tool_execution_completed`] for an in-process test.
-        pub async fn test_tool_execution_completed(&self, session_id: &jinn_core_types::SessionId, tool_call_id: &jinn_core_types::ToolCallId) {
-            self.on_tool_execution_completed(session_id, tool_call_id).await;
+        pub async fn test_tool_execution_completed(
+            &self,
+            session_id: &jinn_core_types::SessionId,
+            tool_call_id: &jinn_core_types::ToolCallId,
+        ) {
+            self.on_tool_execution_completed(session_id, tool_call_id)
+                .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::panic, reason = "test assertions")]
+    use super::CoordinatorActor;
+    use jinn_core_types::turn_identity::TurnToken;
+    use jinn_core_types::{ChatEntry, SessionId};
+    use jinn_inference_msg::SendToLlmProvider;
+    use jinn_kernel::common::bus::HarnessServices;
+    use jinn_slices::PhaseView;
+    use jinn_testutil::bus_harness::{TestHarness, await_recorded};
+    use jinn_turn_coordinator_msg::{DispatchPrepared, PreparedKind};
+
+    /// A coordinator on a harness bus with the assembly service it asks.
+    async fn spawn_coordinator(harness: &TestHarness) -> jinn_kernel::State {
+        let services = harness.services().await;
+        let _ = jinn_context_assembly::service::ensure_spawned(&services.trouper_system);
+        let state = jinn_kernel::State::new(jinn_kernel::AppState::default_with_scope_focus());
+        CoordinatorActor::spawn(harness.system(), state.clone(), services, String::new());
+        state
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn fresh_user_dispatch_mints_the_turn_and_writes_the_streaming_projection() {
+        // Given a coordinator and an idle session.
+        let harness = TestHarness::new().await;
+        let state = spawn_coordinator(&harness).await;
+        let session_id: SessionId = {
+            let mut guard = state.write();
+            let _ = guard.active_session_mut();
+            guard.session.active_session_id().clone()
+        };
+        let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
+
+        // When a fresh user turn is handed off for dispatch.
+        harness
+            .bus()
+            .publish(DispatchPrepared {
+                session_id: session_id.clone(),
+                turn: TurnToken::default(),
+                kind: PreparedKind::FreshUser,
+                entry: Some(ChatEntry::user("hello")),
+                held: None,
+            })
+            .await;
+
+        // Then the provider request left with the turn's identity on it.
+        let sent = await_recorded(&sends, 1, std::time::Duration::from_secs(10)).await;
+        assert_eq!(sent.len(), 1, "exactly one provider request");
+
+        // And the session reads `Streaming` — the mint's projection.
+        let phase = state
+            .read()
+            .session
+            .get(&session_id)
+            .map(jinn_kernel::ChatSessionState::phase);
+        assert_eq!(
+            phase,
+            Some(PhaseView::Streaming),
+            "the mint writes the Streaming projection"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn fresh_user_dispatch_without_an_entry_mints_nothing() {
+        // Given a coordinator and an idle session.
+        let harness = TestHarness::new().await;
+        let state = spawn_coordinator(&harness).await;
+        let session_id: SessionId = {
+            let mut guard = state.write();
+            let _ = guard.active_session_mut();
+            guard.session.active_session_id().clone()
+        };
+        let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
+
+        // When a fresh user handoff carries no entry.
+        harness
+            .bus()
+            .publish(DispatchPrepared {
+                session_id: session_id.clone(),
+                turn: TurnToken::default(),
+                kind: PreparedKind::FreshUser,
+                entry: None,
+                held: None,
+            })
+            .await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        // Then nothing was sent and the session stays `Idle`.
+        assert!(
+            sends.drain().is_empty(),
+            "no provider request without an entry"
+        );
+        assert_eq!(
+            state
+                .read()
+                .session
+                .get(&session_id)
+                .map(jinn_kernel::ChatSessionState::phase),
+            Some(PhaseView::Idle),
+            "a handoff with nothing to send mints no turn"
+        );
     }
 }

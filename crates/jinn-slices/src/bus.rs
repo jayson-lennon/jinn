@@ -222,7 +222,10 @@ impl BusAudit {
     /// cloning the payload. The ordered-index companion to `of_type`: a test
     /// harness that replays the audit as the bus would — every message
     /// once, in publish order — walks it with a cursor over this.
-    pub fn with_entry<R>(&self, index: usize, f: impl FnOnce(&RecordedMessage) -> R) -> Option<R> {
+    pub fn with_entry<F, R>(&self, index: usize, f: F) -> Option<R>
+    where
+        F: FnOnce(&RecordedMessage) -> R,
+    {
         self.messages.lock().get(index).map(f)
     }
 

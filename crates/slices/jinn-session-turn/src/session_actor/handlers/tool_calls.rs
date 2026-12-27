@@ -133,7 +133,6 @@ impl SessionPersistenceActor {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -143,15 +142,16 @@ mod tests {
         clippy::indexing_slicing,
         reason = "test code"
     )]
-    use jinn_token_count_msg::TokenRecord;
-    use jinn_inference_msg::SendToLlmProvider;
     use super::super::super::helpers::{ensure_context_assembly, test_actor, test_actor_recording};
     use jinn_core_types::ToolResultStatus;
     use jinn_core_types::tool_types::{ToolCall, ToolResult};
+    use jinn_core_types::turn_identity::TurnToken;
+    use jinn_inference_msg::SendToLlmProvider;
     use jinn_inference_msg::{CancelTurn, StreamCompleted, StreamCompletedReason};
     use jinn_kernel::protocol::{ChangeSource, ChatEntry, ChatEntryKind};
     use jinn_slices::PhaseView;
-        use jinn_tools_msg::{
+    use jinn_token_count_msg::TokenRecord;
+    use jinn_tools_msg::{
         ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
         ToolExecutionStarted, ToolOutputKind, ToolUseStarted,
     };
@@ -189,7 +189,7 @@ mod tests {
                     token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
                     image_converter:
                         jinn_llm_support::image_convert::ImageConverterService::unavailable(),
-                        hook_runner: None,
+                    hook_runner: None,
                 },
             );
             // The turn's decisions are the coordinator's on the real bus
@@ -231,7 +231,7 @@ mod tests {
         jinn_core_types::turn_identity::TurnToken,
         jinn_core_types::turn_identity::StreamId,
     ) {
-                use jinn_kernel::common::app_state::AppState;
+        use jinn_kernel::common::app_state::AppState;
         use jinn_kernel::common::bus::HarnessServices;
         use jinn_kernel::common::state::State;
         use jinn_testutil::bus_harness::{TestHarness, await_recorded};
@@ -576,7 +576,9 @@ mod tests {
             })
             .await;
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_tool_execution_completed(&session_id, &jinn_core_types::ToolCallId::from("tc-1")).await;
+        coordinator
+            .test_tool_execution_completed(&session_id, &jinn_core_types::ToolCallId::from("tc-1"))
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then a SendToLlmProvider command is emitted.
@@ -591,7 +593,7 @@ mod tests {
     #[tokio::test]
     async fn tool_batch_completed_via_bus_emits_continuation() {
         // Given a spawned session actor with a tool-call entry in its history.
-                use jinn_kernel::common::app_state::AppState;
+        use jinn_kernel::common::app_state::AppState;
         use jinn_kernel::common::bus::HarnessServices;
         use jinn_kernel::common::state::State;
         use jinn_testutil::bus_harness::{TestHarness, await_recorded};
@@ -670,7 +672,7 @@ mod tests {
     #[tokio::test]
     async fn canceled_after_tool_use_does_not_redispatch() {
         // Given a spawned session actor in the buffered-batch pre-cancel state.
-                use jinn_testutil::bus_harness::await_recorded;
+        use jinn_testutil::bus_harness::await_recorded;
         use std::time::Duration;
 
         let (actor, sent, _state, session_id, _turn, _stream) = spawn_buffered_batch_actor().await;
@@ -757,7 +759,7 @@ mod tests {
         // production logs showed a >64-token burst at a `[DONE]` peak filling the
         // old bounded(64) mailbox, where BestEffort try_send silently dropped the
         // terminal event and wedged the session in Streaming forever.)
-                use jinn_inference_msg::StreamToken;
+        use jinn_inference_msg::StreamToken;
         use jinn_kernel::common::app_state::AppState;
         use jinn_kernel::common::state::State;
         use jinn_testutil::bus_harness::{TestHarness, await_recorded};
@@ -807,7 +809,7 @@ mod tests {
             actor
                 .publish(StreamToken {
                     session_id: session_id.clone(),
-                    turn: Default::default(),
+                    turn: TurnToken::default(),
                     index: i,
                     token: "x".to_owned(),
                     is_thinking: false,
@@ -889,9 +891,9 @@ mod tests {
         let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
@@ -931,7 +933,9 @@ mod tests {
         if let Some(settlement) = settlement {
             let turn = actor.services.live_turn_token(&session_id);
             let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            coordinator
+                .test_settle(&session_id, turn, settlement.next)
+                .await;
             crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         {
@@ -959,9 +963,9 @@ mod tests {
         let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
@@ -1002,7 +1006,9 @@ mod tests {
         {
             let turn = actor.services.live_turn_token(&session_id);
             let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            coordinator
+                .test_settle(&session_id, turn, settlement.next)
+                .await;
             crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
 
@@ -1023,9 +1029,9 @@ mod tests {
         let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                drain_buffers_to_input: true,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            drain_buffers_to_input: true,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
@@ -1062,7 +1068,9 @@ mod tests {
         {
             let turn = actor.services.live_turn_token(&session_id);
             let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            coordinator
+                .test_settle(&session_id, turn, settlement.next)
+                .await;
             crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
 
@@ -1086,9 +1094,9 @@ mod tests {
         let (actor, audit) = test_actor_recording().await;
         let session_id = mid_tool_loop_session_with_open_call(&actor);
         let cancel_msg = CancelTurn {
-                session_id: session_id.clone(),
-                turn: Default::default(),
-                drain_buffers_to_input: false,
+            session_id: session_id.clone(),
+            turn: TurnToken::default(),
+            drain_buffers_to_input: false,
         };
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
         coordinator.test_cancel_turn(&cancel_msg).await;
@@ -1114,7 +1122,9 @@ mod tests {
         {
             let turn = actor.services.live_turn_token(&session_id);
             let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            coordinator
+                .test_settle(&session_id, turn, settlement.next)
+                .await;
             crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         audit.clear();
@@ -1161,7 +1171,13 @@ mod tests {
         // When the work settlement dispatches the continuation.
         let turn = actor.services.live_turn_token(&session_id);
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        coordinator
+            .test_settle(
+                &session_id,
+                turn,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the session is Streaming again, waiting for the response —
@@ -1230,7 +1246,9 @@ mod tests {
         if let Ok(Some(settlement)) = ack {
             let turn = actor.services.live_turn_token(&session_id);
             let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            coordinator
+                .test_settle(&session_id, turn, settlement.next)
+                .await;
             crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         assert!(
@@ -1289,7 +1307,9 @@ mod tests {
         {
             let turn = actor.services.live_turn_token(&session_id);
             let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-            coordinator.test_settle(&session_id, turn, settlement.next).await;
+            coordinator
+                .test_settle(&session_id, turn, settlement.next)
+                .await;
             crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
         }
         assert!(
@@ -1302,7 +1322,7 @@ mod tests {
     #[tokio::test]
     async fn on_stream_completed_tool_use_counts_tool_call_arguments() {
         // Given a streaming session with a token record pending finalization.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1551,7 +1571,13 @@ mod tests {
         // When the work settlement dispatches the continuation.
         let turn = actor.services.live_turn_token(&session_id);
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        coordinator
+            .test_settle(
+                &session_id,
+                turn,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the continuation is dispatched as usual.
@@ -1565,7 +1591,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_use_started_creates_tool_call_entry() {
         // Given a session in streaming phase.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1633,7 +1659,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_call_received_finalizes_arguments() {
         // Given a streaming session with a tool call whose arguments are pending.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1682,7 +1708,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_call_streaming_appends_delta() {
         // Given a streaming session with a tool call whose arguments are pending.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1770,7 +1796,7 @@ mod tests {
 
         // Given a session with a turn in flight but no registration for index 7.
         let (actor, session_id, capture, _guard) = {
-            let (actor, audit) = test_actor_recording().await;
+            let (actor, _audit) = test_actor_recording().await;
             let session_id = {
                 let mut state = actor.state.write();
                 let session = state.active_session_mut();
@@ -1815,7 +1841,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_execution_started_creates_pending_result() {
         // Given a session in streaming phase.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1852,7 +1878,7 @@ mod tests {
     #[tokio::test]
     async fn on_tool_execution_output_appends_to_pending_result() {
         // Given a streaming session with a pending tool result.
-        let (actor, audit) = test_actor_recording().await;
+        let (actor, _audit) = test_actor_recording().await;
         let session_id = {
             let mut state = actor.state.write();
             let session = state.active_session_mut();
@@ -1912,7 +1938,13 @@ mod tests {
         // When the work settlement dispatches the continuation.
         let turn = actor.services.live_turn_token(&session_id);
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        coordinator
+            .test_settle(
+                &session_id,
+                turn,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the queued mutation is applied to the assistant entry.
@@ -1945,7 +1977,13 @@ mod tests {
         // When the work settlement dispatches the continuation.
         let turn = actor.services.live_turn_token(&session_id);
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        coordinator
+            .test_settle(
+                &session_id,
+                turn,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the continuation is still dispatched.
@@ -1966,7 +2004,13 @@ mod tests {
         // When the work settlement dispatches the continuation.
         let turn = actor.services.live_turn_token(&session_id);
         let coordinator = crate::session_actor::helpers::coordinator_for(&actor);
-        coordinator.test_settle(&session_id, turn, jinn_kernel::common::turn_ledger::Next::Continue).await;
+        coordinator
+            .test_settle(
+                &session_id,
+                turn,
+                jinn_kernel::common::turn_ledger::Next::Continue,
+            )
+            .await;
         crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the drained steering entry lands after every tool result.

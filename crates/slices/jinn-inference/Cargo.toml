@@ -5,8 +5,6 @@ edition.workspace = true
 description = "The inference slice: the actor that drives LLM provider streams."
 
 [dependencies]
-jinn-turn-coordinator-msg = { workspace = true }
-jinn-turn-coordinator = { workspace = true }
 wherror = { workspace = true }
 parking_lot = { workspace = true }
 throbber-widgets-tui = { workspace = true }
@@ -38,6 +36,7 @@ reasoning-parser = { workspace = true }
 async-trait = { workspace = true }
 
 [dev-dependencies]
+jinn-turn-coordinator = { workspace = true }
 jinn-testutil = { workspace = true }
 # The cwd tests stamp typed paths into a live session state; the typed
 # session-cwd field carries marked-path, so the tests do too.

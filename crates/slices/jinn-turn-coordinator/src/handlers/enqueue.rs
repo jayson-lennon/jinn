@@ -25,7 +25,7 @@ impl CoordinatorActor {
     /// the entry lands after a continuation marker, or waits at the queue
     /// front behind a handoff nudge, and the replaced request dispatches in
     /// its place. No fire lands the entry and dispatches it.
-    pub(in crate) async fn on_dispatch_prepared(&self, msg: &DispatchPrepared) {
+    pub(crate) async fn on_dispatch_prepared(&self, msg: &DispatchPrepared) {
         let dispatch = match msg.kind {
             PreparedKind::FreshUser => Dispatch::FreshUser,
             PreparedKind::ToolContinuation => Dispatch::ToolContinuation,
@@ -39,7 +39,8 @@ impl CoordinatorActor {
                 tracing::debug!(session_id = %msg.session_id, "DispatchPrepared(FreshUser) without an entry; nothing to dispatch");
                 return;
             };
-            self.dispatch_fresh_user(&msg.session_id, entry, msg.held.clone()).await;
+            self.dispatch_fresh_user(&msg.session_id, entry, msg.held.clone())
+                .await;
             return;
         }
         self.dispatch(&msg.session_id, dispatch).await;
@@ -47,22 +48,54 @@ impl CoordinatorActor {
 
     /// An idle-direct user send: the gates, then the entry's landing and
     /// the dispatch — or the request a fire replaces it with.
-    async fn dispatch_fresh_user(&self, session_id: &SessionId, entry: jinn_core_types::ChatEntry, held: Option<jinn_session_state::QueueItem>) {
+    async fn dispatch_fresh_user(
+        &self,
+        session_id: &SessionId,
+        entry: jinn_core_types::ChatEntry,
+        held: Option<jinn_session_state::QueueItem>,
+    ) {
         // The gates need the turn's identity for the commands they send;
         // a fresh turn's identity is the mint's, so admit first.
-        let Some(grant) = self.admit(session_id, Dispatch::FreshUser).await else { return };
-        let continued = self.continuation_marker_if_gated(session_id, grant.turn, jinn_turn_coordinator_msg::Boundary::IdleDirect, Some(entry.clone())).await;
+        let Some(grant) = self.admit(session_id, Dispatch::FreshUser).await else {
+            return;
+        };
+        let continued = self
+            .continuation_marker_if_gated(
+                session_id,
+                grant.turn,
+                jinn_turn_coordinator_msg::Boundary::IdleDirect,
+                Some(entry.clone()),
+            )
+            .await;
         if continued {
             self.dispatch(session_id, Dispatch::Resume).await;
             return;
         }
-        let handed_off = self.handoff_nudge_if_gated(session_id, grant.turn, jinn_turn_coordinator_msg::Boundary::IdleDirect, held.or_else(|| Some(jinn_session_state::QueueItem::UserMessage(Box::new(entry.clone()))))).await;
+        let handed_off = self
+            .handoff_nudge_if_gated(
+                session_id,
+                grant.turn,
+                jinn_turn_coordinator_msg::Boundary::IdleDirect,
+                held.or_else(|| {
+                    Some(jinn_session_state::QueueItem::UserMessage(Box::new(
+                        entry.clone(),
+                    )))
+                }),
+            )
+            .await;
         if handed_off {
             self.dispatch(session_id, Dispatch::Resume).await;
             return;
         }
-        self.publish(jinn_turn_coordinator_msg::LandUserEntry { session_id: session_id.clone(), turn: grant.turn, entry, refusal: None }).await;
-        self.dispatch_admitted(session_id, grant, Dispatch::FreshUser).await;
+        self.publish(jinn_turn_coordinator_msg::LandUserEntry {
+            session_id: session_id.clone(),
+            turn: grant.turn,
+            entry,
+            refusal: None,
+        })
+        .await;
+        self.dispatch_admitted(session_id, grant, Dispatch::FreshUser)
+            .await;
     }
 
     /// An `→ Idle` transition: steering first (a steered fragment always
@@ -70,13 +103,13 @@ impl CoordinatorActor {
     /// An `→ Idle` transition drains the session's queued work: steering
     /// first, then the turn queue. Any other transition is not a drain
     /// trigger.
-    pub(in crate) async fn on_session_phase_changed(&self, msg: &SessionPhaseChanged) {
+    pub(crate) async fn on_session_phase_changed(&self, msg: &SessionPhaseChanged) {
         if msg.new_phase == jinn_slices::PhaseView::Idle {
             self.on_idle(&msg.session_id).await;
         }
     }
 
-    pub(in crate) async fn on_idle(&self, session_id: &SessionId) {
+    pub(crate) async fn on_idle(&self, session_id: &SessionId) {
         let item = self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
             session
@@ -99,9 +132,20 @@ impl CoordinatorActor {
     /// A queued or steered user message draining on idle: the attachment
     /// gate, then the entry's landing and the dispatch. A refused gate
     /// lands the entry beside its refusal and settles the turn it opened.
-    async fn dispatch_steered_user_message(&self, session_id: &SessionId, entry: &jinn_core_types::ChatEntry) {
-        let Some(grant) = self.admit(session_id, Dispatch::FreshUser).await else { return };
-        let refusal = jinn_provider_selection::attachment_gate::evaluate_attachment_gate(&self.services, &self.state, session_id, entry);
+    async fn dispatch_steered_user_message(
+        &self,
+        session_id: &SessionId,
+        entry: &jinn_core_types::ChatEntry,
+    ) {
+        let Some(grant) = self.admit(session_id, Dispatch::FreshUser).await else {
+            return;
+        };
+        let refusal = jinn_provider_selection::attachment_gate::evaluate_attachment_gate(
+            &self.services,
+            &self.state,
+            session_id,
+            entry,
+        );
         self.publish(jinn_turn_coordinator_msg::LandUserEntry {
             session_id: session_id.clone(),
             turn: grant.turn,
@@ -113,6 +157,7 @@ impl CoordinatorActor {
             self.settle_undispatched(session_id, grant, "").await;
             return;
         }
-        self.dispatch_admitted(session_id, grant, Dispatch::FreshUser).await;
+        self.dispatch_admitted(session_id, grant, Dispatch::FreshUser)
+            .await;
     }
 }

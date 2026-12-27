@@ -13,14 +13,14 @@ use jinn_core_types::turn_identity::TurnToken;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::common::turn_ledger::Next;
 use jinn_session_msg::{TurnCompleted, TurnOutcome};
-use jinn_turn_coordinator_msg::{SettlementOutcome, SettleTurnHistory};
+use jinn_turn_coordinator_msg::{SettleTurnHistory, SettlementOutcome};
 
 use super::super::coordinator_actor::CoordinatorActor;
 use super::dispatch::Dispatch;
 
 impl CoordinatorActor {
     /// Applies a turn settlement: the one routine every settle site runs.
-    pub(in crate) async fn settle(&self, session_id: &SessionId, turn: TurnToken, next: Next) {
+    pub(crate) async fn settle(&self, session_id: &SessionId, turn: TurnToken, next: Next) {
         tracing::info!(session_id = %session_id, turn = %turn.get(), next = ?next, "turn work settled");
         match next {
             Next::Continue => self.continue_tool_loop(session_id, turn).await,
@@ -32,7 +32,7 @@ impl CoordinatorActor {
     /// The tool loop's next round: the fold a mid-loop recap owes, the
     /// pending mutations, the tool-loop-disabled check, the handoff and
     /// continuation gates, then the continuation dispatch.
-    pub(in crate) async fn continue_tool_loop(&self, session_id: &SessionId, turn: TurnToken) {
+    pub(crate) async fn continue_tool_loop(&self, session_id: &SessionId, turn: TurnToken) {
         if self.turns.get(session_id).handoff_pending {
             self.run_handoff_fold(session_id, turn).await;
         }
@@ -41,8 +41,16 @@ impl CoordinatorActor {
         // the model's transcript edit and report the Freehand footer. The
         // footer's arrival continues the dispatch below — both commands
         // ride one mailbox, so the drain lands before the adoption.
-        self.publish(jinn_turn_coordinator_msg::DrainPendingMutations { session_id: session_id.clone(), turn }).await;
-        self.publish(jinn_turn_coordinator_msg::AdoptTranscriptEdit { session_id: session_id.clone(), turn }).await;
+        self.publish(jinn_turn_coordinator_msg::DrainPendingMutations {
+            session_id: session_id.clone(),
+            turn,
+        })
+        .await;
+        self.publish(jinn_turn_coordinator_msg::AdoptTranscriptEdit {
+            session_id: session_id.clone(),
+            turn,
+        })
+        .await;
     }
 
     /// The footer for this continuation arrived: the transcript edit is
@@ -53,11 +61,18 @@ impl CoordinatorActor {
     /// that fires publishes its `Fire*`, and the continuation stages when
     /// the session actor reports the write landed. None firing stages at
     /// once.
-    pub(in crate) async fn on_continuation_prepared(&self, msg: &jinn_turn_coordinator_msg::ContinuationPrepared) {
+    pub(crate) async fn on_continuation_prepared(
+        &self,
+        msg: &jinn_turn_coordinator_msg::ContinuationPrepared,
+    ) {
         let (session_id, turn) = (&msg.session_id, msg.turn);
         let boundary = jinn_turn_coordinator_msg::Boundary::MidLoop;
-        if self.continuation_marker_if_gated(session_id, turn, boundary, None).await
-            || self.handoff_nudge_if_gated(session_id, turn, boundary, None).await
+        if self
+            .continuation_marker_if_gated(session_id, turn, boundary, None)
+            .await
+            || self
+                .handoff_nudge_if_gated(session_id, turn, boundary, None)
+                .await
         {
             return;
         }
@@ -66,21 +81,29 @@ impl CoordinatorActor {
 
     /// A fired gate's history half is in history. The continuation
     /// assembles against it.
-    pub(in crate) async fn on_gate_landed(&self, msg: &jinn_turn_coordinator_msg::GateLanded) {
+    pub(crate) async fn on_gate_landed(&self, msg: &jinn_turn_coordinator_msg::GateLanded) {
         self.stage_continuation(&msg.session_id, msg.turn).await;
     }
 
     /// Admits the continuation against the live turn and stages it: the
     /// request is assembled, receipted, and held for its footer.
     async fn stage_continuation(&self, session_id: &SessionId, _turn: TurnToken) {
-        self.dispatch_with_footer(session_id, Dispatch::ToolContinuation).await;
+        self.dispatch_with_footer(session_id, Dispatch::ToolContinuation)
+            .await;
     }
 
     /// The continuation's footer, read after its receipt landed so `<t>`
     /// counts the request being made. The staged request sends decorated.
-    pub(in crate) async fn on_continuation_footer(&self, msg: &jinn_turn_coordinator_msg::ContinuationFooter) {
+    pub(crate) async fn on_continuation_footer(
+        &self,
+        msg: &jinn_turn_coordinator_msg::ContinuationFooter,
+    ) {
         let (session_id, turn) = (&msg.session_id, msg.turn);
-        let Some(staged) = self.pending_sends.lock().remove(&(session_id.clone(), turn)) else {
+        let Some(staged) = self
+            .pending_sends
+            .lock()
+            .remove(&(session_id.clone(), turn))
+        else {
             tracing::debug!(session_id = %session_id, turn = %turn.get(), "continuation footer for a turn with nothing staged; nothing sends");
             return;
         };
@@ -90,9 +113,20 @@ impl CoordinatorActor {
     /// The history half is one command so the session actor does drain,
     /// sweep, and the `Idle` edge in one handler — a separate drain raced
     /// the idle transition's re-dispatch across the two mailboxes.
-
-    pub(in crate) async fn settle_history(&self, session_id: &SessionId, turn: TurnToken, outcome: SettlementOutcome, drain_to_input: bool) {
-        self.publish(SettleTurnHistory { session_id: session_id.clone(), turn, outcome, drain_to_input }).await;
+    pub(crate) async fn settle_history(
+        &self,
+        session_id: &SessionId,
+        turn: TurnToken,
+        outcome: SettlementOutcome,
+        drain_to_input: bool,
+    ) {
+        self.publish(SettleTurnHistory {
+            session_id: session_id.clone(),
+            turn,
+            outcome,
+            drain_to_input,
+        })
+        .await;
         self.turns.remove(session_id);
     }
 
@@ -100,23 +134,43 @@ impl CoordinatorActor {
     /// tail-derived outcome.
     async fn settle_end(&self, session_id: &SessionId, turn: TurnToken) {
         let outcome = self.outcome_from_history(session_id);
-        self.settle_history(session_id, turn, match outcome {
+        // The tail-derived outcome names `Succeeded` or `Error` at an `End`
+        // settle; a cancel settles through `Cancel`, and the non-terminal
+        // outcomes never settle at all. Anything else still lands as an
+        // error so the history half never silently succeeds.
+        let settlement = match outcome {
             TurnOutcome::Succeeded => SettlementOutcome::Succeeded,
-            TurnOutcome::Error => SettlementOutcome::Error,
-            // The tail-derived outcome never names these at an `End` settle:
-            // a cancel settles through `Cancel`, and the non-terminal
-            // outcomes never settle at all.
-            TurnOutcome::Canceled | TurnOutcome::RuleIntercepted | TurnOutcome::LoopRetried => SettlementOutcome::Error,
-        }, false).await;
-        self.publish(TurnCompleted { session_id: session_id.clone(), turn, outcome }).await;
+            _ => SettlementOutcome::Error,
+        };
+        self.settle_history(session_id, turn, settlement, false)
+            .await;
+        self.publish(TurnCompleted {
+            session_id: session_id.clone(),
+            turn,
+            outcome,
+        })
+        .await;
     }
 
     /// `Next::Cancel`: the history half, carrying the ESC-ESC's drain
     /// request, then `TurnCompleted(Canceled)`.
     async fn settle_cancel(&self, session_id: &SessionId, turn: TurnToken) {
-        let drain_requested = self.turns.with(session_id, |flags| std::mem::take(&mut flags.pending_cancel_drain));
-        self.settle_history(session_id, turn, SettlementOutcome::Canceled, drain_requested).await;
-        self.publish(TurnCompleted { session_id: session_id.clone(), turn, outcome: TurnOutcome::Canceled }).await;
+        let drain_requested = self.turns.with(session_id, |flags| {
+            std::mem::take(&mut flags.pending_cancel_drain)
+        });
+        self.settle_history(
+            session_id,
+            turn,
+            SettlementOutcome::Canceled,
+            drain_requested,
+        )
+        .await;
+        self.publish(TurnCompleted {
+            session_id: session_id.clone(),
+            turn,
+            outcome: TurnOutcome::Canceled,
+        })
+        .await;
     }
     /// The outcome the history tail names, read fresh at settle time.
     fn outcome_from_history(&self, session_id: &SessionId) -> TurnOutcome {
@@ -130,9 +184,11 @@ impl CoordinatorActor {
 /// The outcome a history's last entry names: the literal "Cancelled" is a
 /// cancel, any other error a failure, everything else — and no entry at
 /// all — a success.
-pub(in crate) fn outcome_from_last_entry(last: Option<&jinn_core_types::ChatEntry>) -> TurnOutcome {
+pub(crate) fn outcome_from_last_entry(last: Option<&jinn_core_types::ChatEntry>) -> TurnOutcome {
     match last.map(|e| &e.kind) {
-        Some(jinn_core_types::ChatEntryKind::Error(text)) if text == "Cancelled" => TurnOutcome::Canceled,
+        Some(jinn_core_types::ChatEntryKind::Error(text)) if text == "Cancelled" => {
+            TurnOutcome::Canceled
+        }
         Some(jinn_core_types::ChatEntryKind::Error(_)) => TurnOutcome::Error,
         Some(_) | None => TurnOutcome::Succeeded,
     }
@@ -140,7 +196,7 @@ pub(in crate) fn outcome_from_last_entry(last: Option<&jinn_core_types::ChatEntr
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::panic)]
+    #![allow(clippy::expect_used, clippy::panic, reason = "test assertions")]
     use super::outcome_from_last_entry;
     use jinn_core_types::{ChatEntry, ChatEntryKind};
 

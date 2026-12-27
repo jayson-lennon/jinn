@@ -611,9 +611,9 @@ fn enqueue_message_adds_to_queue() {
     assert_eq!(session.queue_len(), 0);
 
     // When enqueuing a message.
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("hello"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "hello",
+    ))));
 
     // Then the queue has one message.
     assert_eq!(session.queue_len(), 1);
@@ -632,12 +632,12 @@ fn enqueue_message_adds_to_queue() {
 fn dequeue_message_returns_first_in_order() {
     // Given a session with two queued messages.
     let mut session = ChatSessionState::new();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("first"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("second"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "first",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "second",
+    ))));
 
     // When dequeuing a message.
     let msg = session.dequeue();
@@ -676,15 +676,15 @@ fn dequeue_message_returns_none_when_empty() {
 fn drain_returns_all_in_order() {
     // Given a session with three queued messages.
     let mut session = ChatSessionState::new();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("a"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("b"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("c"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "a",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "b",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "c",
+    ))));
 
     // When draining the queue.
     let drained = session.message_queue_mut().drain();
@@ -734,15 +734,15 @@ fn drain_returns_all_in_order() {
 fn drain_empties_queue() {
     // Given a session with three queued messages.
     let mut session = ChatSessionState::new();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("a"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("b"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("c"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "a",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "b",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "c",
+    ))));
 
     // When draining the queue.
     let _ = session.message_queue_mut().drain();
@@ -4610,12 +4610,12 @@ fn cancel_stream_and_drain_puts_user_display_text_in_input() {
     // Given a streaming session with queued user messages.
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("hello world"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("second message"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "hello world",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "second message",
+    ))));
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -4633,9 +4633,9 @@ fn cancel_stream_and_drain_discards_non_user_items() {
     let mut session = attached_session();
     session.begin_streaming();
     session.enqueue(crate::QueueItem::ToolContinuation);
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("keep this"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "keep this",
+    ))));
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -4691,9 +4691,7 @@ fn cancel_stream_and_drain_uses_display_not_expanded() {
     }
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        entry,
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(entry)));
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -4774,12 +4772,12 @@ fn cancel_stream_and_drain_flattens_steering_and_queue() {
     session.begin_streaming();
     session.steering_buffer_mut().push_fragment("s1".to_owned());
     session.steering_buffer_mut().push_fragment("s2".to_owned());
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("m1"),
-    )));
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("m2"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "m1",
+    ))));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "m2",
+    ))));
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -4815,9 +4813,9 @@ fn cancel_stream_and_drain_single_queue_message_no_separator() {
     // Given a streaming session with one queued user message.
     let mut session = attached_session();
     session.begin_streaming();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("keep this"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "keep this",
+    ))));
 
     // When cancelling and draining.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());
@@ -5957,10 +5955,7 @@ fn enqueue_front_puts_item_at_front_of_queue() {
 
     // Then dequeue returns ToolContinuation first.
     let front = session.dequeue();
-    assert!(matches!(
-        front,
-        Some(crate::QueueItem::ToolContinuation)
-    ));
+    assert!(matches!(front, Some(crate::QueueItem::ToolContinuation)));
 }
 
 #[rstest::rstest]
@@ -7706,9 +7701,9 @@ fn a_queued_message_is_handed_back_to_the_user_as_an_editable_draft() {
     session.attach_slices(slices.clone());
     session.push_entry(ChatEntry::user("in flight"));
     session.begin_streaming();
-    session.enqueue(crate::QueueItem::UserMessage(Box::new(
-        ChatEntry::user("seeded: prior report"),
-    )));
+    session.enqueue(crate::QueueItem::UserMessage(Box::new(ChatEntry::user(
+        "seeded: prior report",
+    ))));
 
     // When a cancel drains the session the way the Esc path does.
     session.finalize_entries_for_cancel(jiff::Timestamp::now());

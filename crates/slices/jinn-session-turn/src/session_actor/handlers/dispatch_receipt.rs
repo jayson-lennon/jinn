@@ -43,7 +43,10 @@ impl SessionPersistenceActor {
     /// token record, and the Freehand transcript-export record when one
     /// was written. The coordinator resolved the model and staged the
     /// transcript; the writes into session state are this actor's.
-    pub(in crate::session_actor) async fn on_record_dispatch(&self, msg: &jinn_turn_coordinator_msg::RecordDispatch) {
+    pub(in crate::session_actor) async fn on_record_dispatch(
+        &self,
+        msg: &jinn_turn_coordinator_msg::RecordDispatch,
+    ) {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&msg.session_id);
             session.push_token_record(msg.token_record.clone());
@@ -55,11 +58,18 @@ impl SessionPersistenceActor {
 impl SessionPersistenceActor {
     /// The export record for a sent request: staged after the footer
     /// decorated it, so the record is what was sent.
-    pub(in crate::session_actor) async fn on_record_transcript_export(&self, msg: &jinn_turn_coordinator_msg::RecordTranscriptExport) {
+    pub(in crate::session_actor) async fn on_record_transcript_export(
+        &self,
+        msg: &jinn_turn_coordinator_msg::RecordTranscriptExport,
+    ) {
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&msg.session_id);
             let (hash, text, start, end) = msg.transcript_export.clone();
-            session.record_transcript_export(hash, text, jinn_session_state::TranscriptSpan { start, end });
+            session.record_transcript_export(
+                hash,
+                text,
+                jinn_session_state::TranscriptSpan { start, end },
+            );
         });
         self.save_active_session(&msg.session_id).await;
     }

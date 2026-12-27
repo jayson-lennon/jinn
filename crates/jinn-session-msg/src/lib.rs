@@ -301,6 +301,7 @@ mod tests {
     use super::WorkStateChanged;
     use jiff::Timestamp;
     use jinn_core_types::SessionId;
+    use jinn_core_types::turn_identity::TurnToken;
 
     #[rstest::rstest]
     #[case(PhaseView::Idle, false)]
@@ -405,7 +406,7 @@ mod tests {
             },
             RetryStalledSession {
                 session_id: id.clone(),
-                turn: Default::default(),
+                turn: TurnToken::default(),
                 attempt: 2,
                 max_restarts: 5,
             },

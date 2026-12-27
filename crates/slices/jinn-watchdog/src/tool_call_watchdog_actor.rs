@@ -307,7 +307,11 @@ mod tests {
 
         // And the accumulator was zeroed: the next lone failure produces
         // nothing (the latch prevents an immediate re-kill).
-        assert!(actor.on_tool_result(&session, TurnToken::default(), false).is_empty());
+        assert!(
+            actor
+                .on_tool_result(&session, TurnToken::default(), false)
+                .is_empty()
+        );
     }
 
     #[rstest::rstest]
@@ -328,7 +332,10 @@ mod tests {
             .config
             .put(&ToolCallWatchdogConfig { max_failures: 2 })
             .expect("the fake layer accepts the seed");
-        let actions: Vec<_> = actor.on_tool_result(&session, TurnToken::default(), false).into_iter().collect();
+        let actions: Vec<_> = actor
+            .on_tool_result(&session, TurnToken::default(), false)
+            .into_iter()
+            .collect();
 
         // Then the edit governs the *next* check: the tightened budget
         // trips, not the old one.
@@ -531,5 +538,30 @@ mod tests {
                 assert!(actions.is_empty());
             }
         }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_cancel_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+
+        let turn = TurnToken::from_counter(23);
+        let mut actor = watchdog(4).await;
+        let mut actions = Vec::new();
+        for _ in 0..4 {
+            actions.extend(actor.on_tool_result(&session, turn, false));
+        }
+
+        let Some(ToolWatchdogAction::CancelTurn(cancel_session, cancel_turn)) = actions
+            .iter()
+            .find(|a| matches!(a, ToolWatchdogAction::CancelTurn(_, _)))
+        else {
+            panic!("expected a cancel, got: {actions:?}")
+        };
+        assert_eq!(
+            (cancel_session, cancel_turn),
+            (&session, &turn),
+            "the cancel names the turn that tripped"
+        );
     }
 }

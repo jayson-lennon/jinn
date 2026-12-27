@@ -61,5 +61,6 @@ pub fn activate(
     services: jinn_kernel::Services,
     handoff_prompt: String,
 ) {
-    let _path = coordinator_actor::CoordinatorActor::spawn(host.system(), state, services, handoff_prompt);
+    let _path =
+        coordinator_actor::CoordinatorActor::spawn(host.system(), state, services, handoff_prompt);
 }

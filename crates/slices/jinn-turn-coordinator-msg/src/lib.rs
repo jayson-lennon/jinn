@@ -26,9 +26,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod gates;
 pub use gates::{
-    ContinuationDecision, GateDecision, build_clear_mutations, build_continuation_prompt, build_fold_mutations,
-    build_handoff_nudge, build_recap_entry, evaluate_continuation_gate, evaluate_handoff_gate,
-    is_clear_protected, is_fold_protected,
+    ContinuationDecision, GateDecision, build_clear_mutations, build_continuation_prompt,
+    build_fold_mutations, build_handoff_nudge, build_recap_entry, evaluate_continuation_gate,
+    evaluate_handoff_gate, is_clear_protected, is_fold_protected,
 };
 
 /// Where a handoff or context-continuation gate was evaluated, which
@@ -53,7 +53,9 @@ pub enum Boundary {
 /// turn-scoped handoff and continuation flag on the session and return the
 /// session to `Idle`.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Apply a settled turn's history half: Idle projection, fold or sweep, flag clears.")]
+#[schema(
+    description = "Apply a settled turn's history half: Idle projection, fold or sweep, flag clears."
+)]
 pub struct SettleTurnHistory {
     /// The session whose turn settled.
     pub session_id: SessionId,
@@ -143,8 +145,6 @@ pub struct LandUserEntry {
     pub refusal: Option<jinn_core_types::ChatEntry>,
 }
 
-
-
 /// Rewind the session's streaming entries for a re-dispatch of the live turn.
 ///
 /// The stall-retry and rule-intercept resume paths: the stalled or
@@ -186,7 +186,9 @@ pub struct GiveUpProviderError {
 /// committed loops carry no interstitials and a steered fragment lands
 /// ahead of the next request.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Drain pending history mutations and steering into history at a turn boundary.")]
+#[schema(
+    description = "Drain pending history mutations and steering into history at a turn boundary."
+)]
 pub struct DrainPendingMutations {
     /// The session to drain.
     pub session_id: SessionId,
@@ -218,7 +220,9 @@ pub struct RunHandoffFold {
 /// replaced request at the queue front, and pushes the nudge entry that
 /// authors the recap. The coordinator has already decided the gate fires.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Fire a handoff gate's history half: mark pending, hold the request, push the nudge.")]
+#[schema(
+    description = "Fire a handoff gate's history half: mark pending, hold the request, push the nudge."
+)]
 pub struct FireHandoff {
     /// The session the gate fired for.
     pub session_id: SessionId,
@@ -241,7 +245,9 @@ pub struct FireHandoff {
 /// pushes the continuation marker so the next dispatched request carries a
 /// cleared context. The coordinator has already decided the gate fires.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Fire a context-continuation gate's history half: mark pending, push the marker.")]
+#[schema(
+    description = "Fire a context-continuation gate's history half: mark pending, push the marker."
+)]
 pub struct FireContinuation {
     /// The session the gate fired for.
     pub session_id: SessionId,
@@ -276,7 +282,6 @@ pub struct RegisterToolBatch {
     pub call_ids: Vec<jinn_core_types::ToolCallId>,
 }
 
-
 /// The coordinator's answer: every call in the batch is registered as the
 /// turn's open work, and the batch may run.
 ///
@@ -292,7 +297,6 @@ pub struct ToolBatchRegistered {
     /// The registered calls, in batch order.
     pub call_ids: Vec<jinn_core_types::ToolCallId>,
 }
-
 
 /// The session bookkeeping a dispatch's receipt owes, performed by the
 /// session actor on the coordinator's command: the outgoing token record

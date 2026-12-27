@@ -752,7 +752,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the history entry leads with the metrics block and the
         // user's own words follow intact — display is the only text the
@@ -789,7 +789,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title mints from the user's words, not the XML tag.
         let guard = state.read();
@@ -817,7 +817,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the expanded text is the message alone — no empty block
         // ever appears.
@@ -846,7 +846,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the expanded text is the message alone.
         let guard = state.read();
@@ -878,7 +878,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the message queued carrying the block: the drain happened
         // before the queue/dispatch decision, so the queued branch gets
@@ -905,6 +905,7 @@ mod tests {
     use jinn_chat_input_msg::{EnqueueResumeTurn, EnqueueUserMessage};
     use jinn_core_types::SessionId;
     use jinn_core_types::model_selection::ModelSelection;
+    use jinn_core_types::turn_identity::TurnToken;
     use jinn_kernel::common::services::BusAudit;
     use jinn_kernel::protocol::{ChatEntry, ChatEntryKind};
     use jinn_session_history_msg::PushChatEntry;
@@ -955,7 +956,7 @@ mod tests {
                 human_typed: true,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the message is not in history, one refusal entry is, and no
         // turn was handed off.
@@ -986,10 +987,10 @@ mod tests {
         actor
             .handle_enqueue_resume_turn(&EnqueueResumeTurn {
                 session_id: session_id.clone(),
-                turn: Default::default(),
+                turn: TurnToken::default(),
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then no resume marker landed and no turn was handed off — the
         // refusal entry is the only addition.
@@ -1071,7 +1072,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the entry is in history and the phase moved to Streaming — the
         // admission ask applies the fused `Idle → Sending → Streaming` edge
@@ -1112,7 +1113,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the session going busy is announced: the admission ask applies
         // the fused `Idle → Sending → Streaming` edge and the turn coordinator
@@ -1146,7 +1147,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the session is announced as working, which is the boundary the
         // working-time monitor opens its interval on.
@@ -1175,7 +1176,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title is set from the first line of the message.
         let guard = state.read();
@@ -1203,7 +1204,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title stays unset — a stamped empty string would flip the
         // minting guard to `Some("")` and block every future title.
@@ -1230,7 +1231,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // The first dispatch left the session Streaming; settle the turn
         // through the ledger so the user's message dispatches fresh.
@@ -1256,7 +1257,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the title mints from that user message — the intersession
         // entry consumed no mint.
@@ -1285,7 +1286,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the message is queued (not dispatched - phase stays Streaming).
         let guard = state.read();
@@ -1316,7 +1317,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was handed off for dispatch (the provider_id
         // resolution itself lives in the turn-dispatch slice's tests).
@@ -1390,7 +1391,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared (history has the entry, the admission
         // fused the phase to Streaming).
@@ -1464,7 +1465,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then an Error entry appears in history and no SendToLlmProvider was emitted.
         let guard = state.read();
@@ -1512,7 +1513,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared for the vision model and handed off
         // for dispatch (the slice completes it).
@@ -1559,7 +1560,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then an Error entry appears (unknown models block) and no dispatch.
         let guard = state.read();
@@ -1604,7 +1605,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then it was prepared — the gate only fires for attachments, so a
         // text-only message dispatches even to an unknown model.
@@ -1634,10 +1635,10 @@ mod tests {
         actor
             .handle_enqueue_resume_turn(&EnqueueResumeTurn {
                 session_id: session_id.clone(),
-                turn: Default::default(),
+                turn: TurnToken::default(),
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then no commands were emitted (silent no-op).
         assert!(
@@ -1668,30 +1669,21 @@ mod tests {
         actor
             .handle_enqueue_resume_turn(&EnqueueResumeTurn {
                 session_id: session_id.clone(),
-                turn: Default::default(),
+                turn: TurnToken::default(),
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
-        // Then the turn was handed off for dispatch (the slice owns the
-        // SendToLlmProvider emission on the resume path).
+        // Then the turn was handed off for dispatch — the coordinator's
+        // mint writes the `Streaming` projection from here.
         assert!(
             audit.contains_name("DispatchPrepared"),
-            "expected a DispatchTurn handoff for resume from Idle"
-        );
-
-        // And the session is now in Streaming phase — the admission ask
-        // fused `Idle → Sending → Streaming` when it minted the generation
-        // behind the prepared handoff.
-        let guard = state.read();
-        let session = guard.session.get(&session_id).expect("session");
-        assert_eq!(
-            session.phase(),
-            PhaseView::Streaming,
-            "phase should be Streaming after the prepared resume handoff"
+            "expected a DispatchPrepared handoff for resume from Idle"
         );
 
         // And no item was queued (we dispatched inline, not via the queue).
+        let guard = state.read();
+        let session = guard.session.get(&session_id).expect("session");
         assert!(
             session.message_queue().is_empty(),
             "resume from Idle should not enqueue; it dispatches inline"
@@ -1745,7 +1737,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared and handed off for dispatch.
         let guard = state.read();
@@ -1773,7 +1765,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the AI-facing expanded text keeps the literal token (no file:// rewrite).
         let guard = state.read();
@@ -1809,7 +1801,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the turn was prepared and handed off for dispatch.
         let guard = state.read();
@@ -1843,7 +1835,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the AI-facing expanded text keeps the literal token (no file:// rewrite).
         let guard = state.read();
@@ -1881,7 +1873,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then an Error entry is pushed and the turn is blocked.
         let guard = state.read();
@@ -1926,7 +1918,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then it prepares with exactly one attachment and the nonexistent token stays literal.
         let guard = state.read();
@@ -1979,7 +1971,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then it prepares with exactly one attachment and the non-image token stays literal.
         let guard = state.read();
@@ -2020,7 +2012,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then both tokens stay literal and nothing is attached.
         let guard = state.read();
@@ -2065,7 +2057,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then both images attach.
         let guard = state.read();
@@ -2105,7 +2097,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the conversion failure hard-errors and blocks the whole turn.
         let guard = state.read();
@@ -2136,7 +2128,7 @@ mod tests {
                 human_typed: false,
             })
             .await;
-            crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
 
         // Then the email is not treated as a path: text unchanged, no attachments.
         let guard = state.read();

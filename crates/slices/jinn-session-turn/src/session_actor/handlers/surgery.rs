@@ -9,19 +9,23 @@
 //! writer of chat history; the coordinator never writes an entry.
 
 use jinn_context_assembly_msg::ContextOverrideChanged;
-use jinn_core_types::HistoryMutation;
 use jinn_core_types::ChatEntry;
+use jinn_core_types::HistoryMutation;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_llm_support::token_estimator::TokenCounter;
-use jinn_turn_coordinator_msg::{
-    AdoptTranscriptEdit, BuildContinuationFooter, ContinuationFooter, ContinuationPrepared, DrainPendingMutations, FireContinuation, FireHandoff, GateLanded,
-    GiveUpProviderError, RewindApplied, RewindForRetry, RunHandoffFold, SettleTurnHistory, SettlementOutcome,
-};
 use jinn_session_state::QueueItem;
+use jinn_turn_coordinator_msg::{
+    AdoptTranscriptEdit, BuildContinuationFooter, ContinuationFooter, ContinuationPrepared,
+    DrainPendingMutations, FireContinuation, FireHandoff, GateLanded, GiveUpProviderError,
+    RewindApplied, RewindForRetry, RunHandoffFold, SettleTurnHistory, SettlementOutcome,
+};
 
 use super::super::SessionPersistenceActor;
 use super::super::helpers::emit_history_appended;
-use jinn_turn_coordinator_msg::{build_clear_mutations, build_fold_mutations, build_handoff_nudge, build_recap_entry, is_fold_protected};
+use jinn_turn_coordinator_msg::{
+    build_clear_mutations, build_fold_mutations, build_handoff_nudge, build_recap_entry,
+    is_fold_protected,
+};
 
 impl SessionPersistenceActor {
     /// A settled turn's history half: the `Idle` projection, the fold a
@@ -44,7 +48,13 @@ impl SessionPersistenceActor {
             (old, session.phase())
         });
         if old != new {
-            jinn_kernel::common::phase_events::publish_phase_change(self.bus(), &msg.session_id, old, new).await;
+            jinn_kernel::common::phase_events::publish_phase_change(
+                self.bus(),
+                &msg.session_id,
+                old,
+                new,
+            )
+            .await;
         }
         self.save_active_session(&msg.session_id).await;
     }
@@ -60,7 +70,11 @@ impl SessionPersistenceActor {
             if !(session.phase().is_working() && session.has_in_flight_stream()) {
                 return false;
             }
-            let explained = if msg.explain_calls { session.explain_interrupted_tool_calls() } else { 0 };
+            let explained = if msg.explain_calls {
+                session.explain_interrupted_tool_calls()
+            } else {
+                0
+            };
             let excluded = session.reset_streaming_entries_for_retry();
             let dangling = session.force_exclude_dangling_tool_calls();
             tracing::warn!(
@@ -74,19 +88,27 @@ impl SessionPersistenceActor {
             session.rewind_for_retry();
             true
         });
-        if !rewound {
-            tracing::warn!(session_id = %msg.session_id, turn = %msg.turn.get(), "rewind refused: no in-flight stream");
-        } else {
+        if rewound {
             emit_history_appended(self.bus(), &msg.session_id).await;
             self.save_active_session(&msg.session_id).await;
+        } else {
+            tracing::warn!(session_id = %msg.session_id, turn = %msg.turn.get(), "rewind refused: no in-flight stream");
         }
-        self.publish(RewindApplied { session_id: msg.session_id.clone(), turn: msg.turn, rewound }).await;
+        self.publish(RewindApplied {
+            session_id: msg.session_id.clone(),
+            turn: msg.turn,
+            rewound,
+        })
+        .await;
     }
 
     /// A provider-error give-up's history effects: finalize the partial
     /// entries, end the streaming round, drop the request stamp, drain the
     /// turn queue into the input box.
-    pub(in crate::session_actor) async fn on_give_up_provider_error(&self, msg: &GiveUpProviderError) {
+    pub(in crate::session_actor) async fn on_give_up_provider_error(
+        &self,
+        msg: &GiveUpProviderError,
+    ) {
         let passed = {
             let mut state = self.state.write();
             match state.session.get_mut(&msg.session_id) {
@@ -94,7 +116,8 @@ impl SessionPersistenceActor {
                     session.finalize_entries_for_finish(false, jiff::Timestamp::now());
                     session.finish_streaming_round();
                     session.clear_stream_request_model();
-                    let drained: std::collections::VecDeque<QueueItem> = session.message_queue_mut().drain();
+                    let drained: std::collections::VecDeque<QueueItem> =
+                        session.message_queue_mut().drain();
                     if let Some(text) = super::streaming::drained_queue_to_text(&drained) {
                         session.update_input(|input| input.replace_all(text));
                     }
@@ -113,7 +136,10 @@ impl SessionPersistenceActor {
 
     /// A turn boundary's drain: apply pending history mutations, normalize
     /// loop layout, and drain the steering buffer into history.
-    pub(in crate::session_actor) async fn on_drain_pending_mutations(&self, msg: &DrainPendingMutations) {
+    pub(in crate::session_actor) async fn on_drain_pending_mutations(
+        &self,
+        msg: &DrainPendingMutations,
+    ) {
         let changed = self.state.with_session(|view| {
             let session = view.session.map().get_or_create(&msg.session_id);
             let (count, changed) = session.drain_and_apply_pending_mutations();
@@ -129,7 +155,11 @@ impl SessionPersistenceActor {
             changed
         });
         for entry_id in changed {
-            self.publish(ContextOverrideChanged { session_id: msg.session_id.clone(), entry_id }).await;
+            self.publish(ContextOverrideChanged {
+                session_id: msg.session_id.clone(),
+                entry_id,
+            })
+            .await;
         }
     }
 
@@ -141,7 +171,9 @@ impl SessionPersistenceActor {
     pub(in crate::session_actor) async fn on_run_handoff_fold(&self, msg: &RunHandoffFold) {
         let (history, last_entry, model_used, tokens_before) = {
             let state = self.state.read();
-            let Some(session) = state.try_session(&msg.session_id) else { return };
+            let Some(session) = state.try_session(&msg.session_id) else {
+                return;
+            };
             (
                 session.history().to_vec(),
                 session.history().last().cloned(),
@@ -149,10 +181,24 @@ impl SessionPersistenceActor {
                 session.context_size().unwrap_or_default(),
             )
         };
-        let recap_prose = last_entry.as_ref().and_then(|entry| entry.prompt_text()).unwrap_or_default().to_owned();
+        let recap_prose = last_entry
+            .as_ref()
+            .and_then(|entry| entry.prompt_text())
+            .unwrap_or_default()
+            .to_owned();
         let tokens_after = self.counter.count(&recap_prose) as u32;
-        let excluded_count = history.iter().filter(|entry| !is_fold_protected(entry)).count();
-        let recap_entry = build_recap_entry(jinn_core_types::ChatEntryId::new(), recap_prose, tokens_before as usize, tokens_after as usize, excluded_count, model_used);
+        let excluded_count = history
+            .iter()
+            .filter(|entry| !is_fold_protected(entry))
+            .count();
+        let recap_entry = build_recap_entry(
+            jinn_core_types::ChatEntryId::new(),
+            recap_prose,
+            tokens_before as usize,
+            tokens_after as usize,
+            excluded_count,
+            model_used,
+        );
         let last_id = history.last().map(|entry| entry.id.clone());
         let mutations = build_fold_mutations(&history, recap_entry, last_id);
         if mutations.is_empty() {
@@ -167,7 +213,11 @@ impl SessionPersistenceActor {
         });
         tracing::info!(session_id = %msg.session_id, changed = changed.len(), "handoff fold applied: fresh context is pins + recap");
         for entry_id in changed {
-            self.publish(ContextOverrideChanged { session_id: msg.session_id.clone(), entry_id }).await;
+            self.publish(ContextOverrideChanged {
+                session_id: msg.session_id.clone(),
+                entry_id,
+            })
+            .await;
         }
         emit_history_appended(self.bus(), &msg.session_id).await;
         self.save_active_session(&msg.session_id).await;
@@ -177,17 +227,32 @@ impl SessionPersistenceActor {
     /// edit of `transcript.json`. The coordinator stages and receipts the
     /// request on this, then asks for the footer separately — after the
     /// receipt is on the ledger, so `<t>` counts the request being made.
-    pub(in crate::session_actor) async fn on_adopt_transcript_edit(&self, msg: &AdoptTranscriptEdit) {
+    pub(in crate::session_actor) async fn on_adopt_transcript_edit(
+        &self,
+        msg: &AdoptTranscriptEdit,
+    ) {
         self.adopt_transcript_edit(&msg.session_id).await;
-        self.publish(ContinuationPrepared { session_id: msg.session_id.clone(), turn: msg.turn }).await;
+        self.publish(ContinuationPrepared {
+            session_id: msg.session_id.clone(),
+            turn: msg.turn,
+        })
+        .await;
     }
 
     /// Reports the Freehand footer a continuation's request carries, read
     /// once the dispatch's receipt is on the token ledger. The coordinator
     /// sends on the footer's arrival.
-    pub(in crate::session_actor) async fn on_build_continuation_footer(&self, msg: &BuildContinuationFooter) {
+    pub(in crate::session_actor) async fn on_build_continuation_footer(
+        &self,
+        msg: &BuildContinuationFooter,
+    ) {
         let footer = self.footer_locked(&msg.session_id);
-        self.publish(ContinuationFooter { session_id: msg.session_id.clone(), turn: msg.turn, footer }).await;
+        self.publish(ContinuationFooter {
+            session_id: msg.session_id.clone(),
+            turn: msg.turn,
+            footer,
+        })
+        .await;
     }
 
     /// The Freehand status line for this continuation and any pending
@@ -228,7 +293,6 @@ impl SessionPersistenceActor {
         })
     }
 
-
     /// The handoff gate's history half: hold the replaced request at the
     /// queue front when there is one, push the nudge. The coordinator has
     /// already marked the turn as holding a pending handoff.
@@ -243,21 +307,36 @@ impl SessionPersistenceActor {
             }
             session.push_entry(nudge.clone());
         });
-        self.publish(jinn_chat_input_msg::ChatEntrySubmitted { session_id: msg.session_id.clone(), entry: nudge }).await;
+        self.publish(jinn_chat_input_msg::ChatEntrySubmitted {
+            session_id: msg.session_id.clone(),
+            entry: nudge,
+        })
+        .await;
         emit_history_appended(self.bus(), &msg.session_id).await;
         self.save_active_session(&msg.session_id).await;
-        self.publish(GateLanded { session_id: msg.session_id.clone(), turn: msg.turn }).await;
+        self.publish(GateLanded {
+            session_id: msg.session_id.clone(),
+            turn: msg.turn,
+        })
+        .await;
     }
 
     /// The entry an idle-direct user send lands when no gate replaced it:
     /// mint the title for a genuine user message, push, publish, persist.
-    pub(in crate::session_actor) async fn on_land_user_entry(&self, msg: &jinn_turn_coordinator_msg::LandUserEntry) {
+    pub(in crate::session_actor) async fn on_land_user_entry(
+        &self,
+        msg: &jinn_turn_coordinator_msg::LandUserEntry,
+    ) {
         self.land_user_entry(&msg.session_id, &msg.entry, false);
         if let Some(refusal) = msg.refusal.clone() {
             self.land_user_entry(&msg.session_id, &refusal, false);
         }
         emit_history_appended(self.bus(), &msg.session_id).await;
-        self.publish(jinn_chat_input_msg::ChatEntrySubmitted { session_id: msg.session_id.clone(), entry: msg.entry.clone() }).await;
+        self.publish(jinn_chat_input_msg::ChatEntrySubmitted {
+            session_id: msg.session_id.clone(),
+            entry: msg.entry.clone(),
+        })
+        .await;
         self.save_active_session(&msg.session_id).await;
     }
 
@@ -281,11 +360,18 @@ impl SessionPersistenceActor {
         });
         tracing::info!(session_id = %msg.session_id, boundary = ?msg.boundary, excluded = changed.len(), "continuation gate fired: context cleared");
         for entry_id in changed {
-            self.publish(ContextOverrideChanged { session_id: msg.session_id.clone(), entry_id }).await;
+            self.publish(ContextOverrideChanged {
+                session_id: msg.session_id.clone(),
+                entry_id,
+            })
+            .await;
         }
         emit_history_appended(self.bus(), &msg.session_id).await;
         self.save_active_session(&msg.session_id).await;
-        self.publish(GateLanded { session_id: msg.session_id.clone(), turn: msg.turn }).await;
+        self.publish(GateLanded {
+            session_id: msg.session_id.clone(),
+            turn: msg.turn,
+        })
+        .await;
     }
 }
-

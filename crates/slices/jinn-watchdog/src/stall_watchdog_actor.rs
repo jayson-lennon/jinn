@@ -370,12 +370,7 @@ impl StallWatchdogActor {
     /// so clearing the count on arm would restart every retry at attempt 1 and
     /// the budget could never exhaust. The budget is therefore cleared by the
     /// surrender path instead, where the turn is genuinely over.
-    pub fn on_stream_start(
-        &mut self,
-        session_id: &SessionId,
-        turn: TurnToken,
-        now_ms: u64,
-    ) {
+    pub fn on_stream_start(&mut self, session_id: &SessionId, turn: TurnToken, now_ms: u64) {
         let stall = self.sessions.entry(session_id.clone()).or_default();
         stall.armed = true;
         stall.turn = turn;
@@ -1260,5 +1255,48 @@ mod tests {
             "the stall budget must survive a loop teardown"
         );
         assert_restart(&actions, &session, 2);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_retry_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+        let turn = TurnToken::from_counter(7);
+        let mut actor = watchdog(60, 3).await;
+        actor.on_stream_start(&session, turn, 0);
+
+        let actions = actor.on_tick(60_000);
+
+        let Some(StallAction::RetryStalledSession(retry)) = actions
+            .iter()
+            .find(|a| matches!(a, StallAction::RetryStalledSession(_)))
+        else {
+            panic!("expected a retry, got: {actions:?}")
+        };
+        assert_eq!(retry.turn, turn, "the retry names the turn that stalled");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_give_up_cancel_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+        let turn = TurnToken::from_counter(9);
+        let mut actor = watchdog(60, 1).await;
+        actor.on_stream_start(&session, turn, 0);
+        let _ = actor.on_tick(60_000);
+
+        let actions = actor.on_tick(120_000);
+
+        let Some(StallAction::CancelTurn(cancel_session, cancel_turn)) = actions
+            .iter()
+            .find(|a| matches!(a, StallAction::CancelTurn(_, _)))
+        else {
+            panic!("expected a cancel, got: {actions:?}")
+        };
+        assert_eq!(
+            (cancel_session, cancel_turn),
+            (&session, &turn),
+            "the cancel names the turn that stalled"
+        );
     }
 }

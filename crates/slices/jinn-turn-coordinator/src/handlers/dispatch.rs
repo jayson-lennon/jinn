@@ -11,8 +11,8 @@
 
 use jinn_context_assembly::inputs::build_assembly_inputs;
 
-use jinn_core_types::{ChatEntry, SessionId};
 use jinn_context_assembly::inputs_snapshot::assemble_via_service;
+use jinn_core_types::{ChatEntry, SessionId};
 use jinn_inference_msg::{SendToLlmProvider, StreamOrigin, ToolChoiceKind};
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::common::turn_ledger::{MintKind, Next, TurnGrant};
@@ -55,20 +55,24 @@ impl Dispatch {
 /// Everything a staged request needs after the session actor has
 /// acknowledged the dispatch's receipt — the request, minus the footer,
 /// which is read after the receipt lands.
-pub(in crate) struct Staged {
-    pub(in crate) grant: TurnGrant,
-    pub(in crate) dispatch: Dispatch,
-    pub(in crate) assembled: AssembledPrompt,
-    pub(in crate) provider_id: Option<String>,
-    pub(in crate) model_used: Option<String>,
-    pub(in crate) reasoning_effort: Option<jinn_core_types::ReasoningEffort>,
-    pub(in crate) endpoint_tag: Option<String>,
+pub(crate) struct Staged {
+    pub(crate) grant: TurnGrant,
+    pub(crate) dispatch: Dispatch,
+    pub(crate) assembled: AssembledPrompt,
+    pub(crate) provider_id: Option<String>,
+    pub(crate) model_used: Option<String>,
+    pub(crate) reasoning_effort: Option<jinn_core_types::ReasoningEffort>,
+    pub(crate) endpoint_tag: Option<String>,
 }
 
 impl CoordinatorActor {
     /// Assembles the prompt for `session_id` through the context-assembly
     /// service, or `None` (logged) when assembly fails.
-    pub(super) async fn assemble(&self, session_id: &SessionId, label: &str) -> Option<AssembledPrompt> {
+    pub(super) async fn assemble(
+        &self,
+        session_id: &SessionId,
+        label: &str,
+    ) -> Option<AssembledPrompt> {
         let inputs = {
             let guard = self.state.read();
             build_assembly_inputs(&guard, session_id)
@@ -92,7 +96,11 @@ impl CoordinatorActor {
     /// `None` when the ledger refuses — a cancel drain in progress for a
     /// fresh turn, no live turn for a join — and the caller publishes
     /// nothing.
-    pub(super) async fn admit(&self, session_id: &SessionId, dispatch: Dispatch) -> Option<TurnGrant> {
+    pub(super) async fn admit(
+        &self,
+        session_id: &SessionId,
+        dispatch: Dispatch,
+    ) -> Option<TurnGrant> {
         let grant = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
             &self.services,
             &self.state,
@@ -114,13 +122,13 @@ impl CoordinatorActor {
     /// The full dispatch: admit, assemble, resolve the model, refuse or
     /// settle, stage the transcript, publish. Every turn's provider request
     /// leaves from here.
-    pub(in crate) async fn dispatch(&self, session_id: &SessionId, dispatch: Dispatch) {
+    pub(crate) async fn dispatch(&self, session_id: &SessionId, dispatch: Dispatch) {
         self.dispatch_with_footer(session_id, dispatch).await;
     }
 
     /// The dispatch with a Freehand footer decorating the request: the
     /// notice rides the last tool result, the footer trails it.
-    pub(in crate) async fn dispatch_with_footer(&self, session_id: &SessionId, dispatch: Dispatch) {
+    pub(crate) async fn dispatch_with_footer(&self, session_id: &SessionId, dispatch: Dispatch) {
         let Some(grant) = self.admit(session_id, dispatch).await else {
             return;
         };
@@ -136,12 +144,25 @@ impl CoordinatorActor {
     /// ledger, so `<t>` counts the request being made: the send waits for
     /// the session actor's `ContinuationFooter` reply. Every other dispatch
     /// sends at once.
-    pub(in crate) async fn dispatch_admitted(&self, session_id: &SessionId, grant: TurnGrant, dispatch: Dispatch) {
-        let Some(staged) = self.stage(session_id, grant, dispatch).await else { return };
+    pub(crate) async fn dispatch_admitted(
+        &self,
+        session_id: &SessionId,
+        grant: TurnGrant,
+        dispatch: Dispatch,
+    ) {
+        let Some(staged) = self.stage(session_id, grant, dispatch).await else {
+            return;
+        };
         match dispatch {
             Dispatch::ToolContinuation => {
-                self.publish(jinn_turn_coordinator_msg::BuildContinuationFooter { session_id: session_id.clone(), turn: grant.turn }).await;
-                self.pending_sends.lock().insert((session_id.clone(), grant.turn), staged);
+                self.publish(jinn_turn_coordinator_msg::BuildContinuationFooter {
+                    session_id: session_id.clone(),
+                    turn: grant.turn,
+                })
+                .await;
+                self.pending_sends
+                    .lock()
+                    .insert((session_id.clone(), grant.turn), staged);
             }
             _ => self.send(session_id, staged, None).await,
         }
@@ -150,10 +171,16 @@ impl CoordinatorActor {
     /// Admits nothing further: assembles, resolves the model, refuses or
     /// settles, stages the transcript, and lands the receipt. `None` when
     /// the turn settled on the way.
-    async fn stage(&self, session_id: &SessionId, grant: TurnGrant, dispatch: Dispatch) -> Option<Staged> {
+    async fn stage(
+        &self,
+        session_id: &SessionId,
+        grant: TurnGrant,
+        dispatch: Dispatch,
+    ) -> Option<Staged> {
         let assembled = self.assemble_or_settle(session_id, dispatch, grant).await;
         let assembled = assembled?;
-        let (provider_id, model_used, reasoning_effort, endpoint_tag, token_record) = self.resolve_dispatch_model(session_id, &assembled);
+        let (provider_id, model_used, reasoning_effort, endpoint_tag, token_record) =
+            self.resolve_dispatch_model(session_id, &assembled);
         // The outgoing token record is the session actor's write, on
         // command. Ordered first: the token ledger shows the request
         // before any response can land against it, and the continuation's
@@ -164,26 +191,57 @@ impl CoordinatorActor {
             token_record,
         })
         .await;
-        Some(Staged { grant, dispatch, assembled, provider_id, model_used, reasoning_effort, endpoint_tag })
+        Some(Staged {
+            grant,
+            dispatch,
+            assembled,
+            provider_id,
+            model_used,
+            reasoning_effort,
+            endpoint_tag,
+        })
     }
 
     /// Publishes the staged request, decorated with the Freehand footer
     /// when the session carries one. The export is staged after the
     /// decoration so what it records is what was sent.
-    pub(in crate) async fn send(&self, session_id: &SessionId, staged: Staged, footer: Option<(String, Option<String>)>) {
-        let Staged { grant, dispatch, mut assembled, provider_id, model_used, reasoning_effort, endpoint_tag } = staged;
+    pub(crate) async fn send(
+        &self,
+        session_id: &SessionId,
+        staged: Staged,
+        footer: Option<(String, Option<String>)>,
+    ) {
+        let Staged {
+            grant,
+            dispatch,
+            mut assembled,
+            provider_id,
+            model_used,
+            reasoning_effort,
+            endpoint_tag,
+        } = staged;
         if let Some((footer, notice)) = footer {
             // Read before the footer is written in: `<c>` is the size of
             // the context the meter describes, not including the meter.
             if let Some(notice) = notice {
-                jinn_llm_support::status_footer_decoration::decorate_harness_notice(&mut assembled.messages, &notice);
+                jinn_llm_support::status_footer_decoration::decorate_harness_notice(
+                    &mut assembled.messages,
+                    &notice,
+                );
             }
-            jinn_llm_support::status_footer_decoration::decorate_status_footer(&mut assembled.messages, &footer);
+            jinn_llm_support::status_footer_decoration::decorate_status_footer(
+                &mut assembled.messages,
+                &footer,
+            );
         }
-        if self.refuse_or_settle(session_id, grant, model_used.as_deref()).await {
+        if self
+            .refuse_or_settle(session_id, grant, model_used.as_deref())
+            .await
+        {
             return;
         }
-        let transcript_export = self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
+        let transcript_export =
+            self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
         if let Some(transcript_export) = transcript_export {
             self.publish(jinn_turn_coordinator_msg::RecordTranscriptExport {
                 session_id: session_id.clone(),
@@ -206,13 +264,20 @@ impl CoordinatorActor {
             dispatched_at: self.dispatched_at(session_id),
             turn: grant.turn,
             stream: grant.stream,
-            tool_choice: self.handoff_constrains_tools(session_id).then_some(ToolChoiceKind::None),
+            tool_choice: self
+                .handoff_constrains_tools(session_id)
+                .then_some(ToolChoiceKind::None),
         })
         .await;
     }
 
     /// Assembles, or settles the minted turn as errored when assembly fails.
-    pub(in crate) async fn assemble_or_settle(&self, session_id: &SessionId, dispatch: Dispatch, grant: TurnGrant) -> Option<AssembledPrompt> {
+    pub(crate) async fn assemble_or_settle(
+        &self,
+        session_id: &SessionId,
+        dispatch: Dispatch,
+        grant: TurnGrant,
+    ) -> Option<AssembledPrompt> {
         let label = match dispatch {
             Dispatch::FreshUser => "user message",
             Dispatch::ToolContinuation => "tool continuation",
@@ -220,7 +285,12 @@ impl CoordinatorActor {
         };
         let assembled = self.assemble(session_id, label).await;
         if assembled.is_none() {
-            self.settle_undispatched(session_id, grant, "The message could not be sent: assembling its context failed.").await;
+            self.settle_undispatched(
+                session_id,
+                grant,
+                "The message could not be sent: assembling its context failed.",
+            )
+            .await;
         }
         assembled
     }
@@ -229,9 +299,16 @@ impl CoordinatorActor {
     /// Freehand session on a backend that forbids it — each of which pushed
     /// its own `Error` entry. `true` when the dispatch is refused and the
     /// turn settled.
-    pub(super) async fn refuse_or_settle(&self, session_id: &SessionId, grant: TurnGrant, model_used: Option<&str>) -> bool {
+    pub(super) async fn refuse_or_settle(
+        &self,
+        session_id: &SessionId,
+        grant: TurnGrant,
+        model_used: Option<&str>,
+    ) -> bool {
         let refused = self.refuse_without_sign_in(session_id, model_used).await
-            || self.refuse_freehand_on_responses(session_id, model_used).await;
+            || self
+                .refuse_freehand_on_responses(session_id, model_used)
+                .await;
         if refused {
             self.settle_undispatched(session_id, grant, "").await;
         }
@@ -239,7 +316,11 @@ impl CoordinatorActor {
     }
 
     /// Refuses a dispatch to a sign-in model with no saved credential.
-    pub(super) async fn refuse_without_sign_in(&self, session_id: &SessionId, model: Option<&str>) -> bool {
+    pub(super) async fn refuse_without_sign_in(
+        &self,
+        session_id: &SessionId,
+        model: Option<&str>,
+    ) -> bool {
         let Some(reason) = jinn_llm_support::transcript_export::sign_in_refusal(
             model,
             &self.services.provider_registry,
@@ -253,12 +334,20 @@ impl CoordinatorActor {
     }
 
     /// Refuses a Freehand dispatch to the Responses backend.
-    pub(super) async fn refuse_freehand_on_responses(&self, session_id: &SessionId, model: Option<&str>) -> bool {
-        let self_edit = jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+    pub(super) async fn refuse_freehand_on_responses(
+        &self,
+        session_id: &SessionId,
+        model: Option<&str>,
+    ) -> bool {
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
         if !self_edit {
             return false;
         }
-        let Some(reason) = jinn_llm_support::transcript_export::freehand_refusal(model, &self.services.provider_registry) else {
+        let Some(reason) = jinn_llm_support::transcript_export::freehand_refusal(
+            model,
+            &self.services.provider_registry,
+        ) else {
             return false;
         };
         tracing::info!(session_id = %session_id, model = ?model, "freehand dispatch refused: responses backend");
@@ -284,13 +373,26 @@ impl CoordinatorActor {
     /// written for the session actor to record. A no-op for every other
     /// session. The file write is this actor's; the session-state record
     /// rides `RecordDispatch`, so the session actor stays the writer.
-    pub(in crate) fn stage_transcript_for(&self, session_id: &SessionId, assembled: &AssembledPrompt, model: Option<&str>) -> Option<(String, String, usize, usize)> {
+    pub(crate) fn stage_transcript_for(
+        &self,
+        session_id: &SessionId,
+        assembled: &AssembledPrompt,
+        model: Option<&str>,
+    ) -> Option<(String, String, usize, usize)> {
         let registry = self.services.provider_registry.clone();
-        let self_edit = jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
+        let self_edit =
+            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
         let staged = self.state.with_session(|view| {
             let session = view.session.map().get(session_id)?;
             let (history, cwd) = (session.history().to_vec(), session.cwd().clone());
-            match jinn_llm_support::transcript_export::stage_transcript(&history, &assembled.messages, &cwd, self_edit, model, &registry) {
+            match jinn_llm_support::transcript_export::stage_transcript(
+                &history,
+                &assembled.messages,
+                &cwd,
+                self_edit,
+                model,
+                &registry,
+            ) {
                 Ok(staged) => staged,
                 Err(error) => {
                     tracing::warn!(%error, "freehand transcript export failed");
@@ -298,7 +400,14 @@ impl CoordinatorActor {
                 }
             }
         });
-        staged.map(|staged| (staged.hash, staged.text.0, staged.span.start, staged.span.end))
+        staged.map(|staged| {
+            (
+                staged.hash,
+                staged.text.0,
+                staged.span.start,
+                staged.span.end,
+            )
+        })
     }
 
     /// A pending handoff turn is the recap request: tools stay defined for
@@ -309,29 +418,50 @@ impl CoordinatorActor {
 
     /// The session's in-flight-stream stamp — the dispatch's own time, as
     /// the mint wrote it. Fall back to now when the stamp is absent.
-    pub(in crate) fn dispatched_at(&self, session_id: &SessionId) -> jiff::Timestamp {
-        self.state.read().try_session(session_id).and_then(jinn_kernel::ChatSessionState::stream_dispatched_at).unwrap_or_else(jiff::Timestamp::now)
+    pub(crate) fn dispatched_at(&self, session_id: &SessionId) -> jiff::Timestamp {
+        self.state
+            .read()
+            .try_session(session_id)
+            .and_then(jinn_kernel::ChatSessionState::stream_dispatched_at)
+            .unwrap_or_else(jiff::Timestamp::now)
     }
 
     /// Resolves the model under write lock (the alloy round-robin mutates),
     /// the routing endpoint, and the reasoning effort, and pushes the
     /// outgoing token record against the admitted stamp.
-    pub(in crate) fn resolve_dispatch_model(&self, session_id: &SessionId, assembled: &AssembledPrompt) -> (Option<String>, Option<String>, Option<jinn_core_types::ReasoningEffort>, Option<String>, jinn_token_count_msg::TokenRecord) {
+    pub(crate) fn resolve_dispatch_model(
+        &self,
+        session_id: &SessionId,
+        assembled: &AssembledPrompt,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<jinn_core_types::ReasoningEffort>,
+        Option<String>,
+        jinn_token_count_msg::TokenRecord,
+    ) {
         let registry = self.services.provider_registry.clone();
         let stamp = self.dispatched_at(session_id);
         self.state.with_session(|view| {
             let session = view.session.map().get_or_create(session_id);
             let reasoning_effort = resolve_effort(session.profile().reasoning_effort);
             let model = &mut session.profile_mut().model;
-            let (provider_id, model_used) = if model.is_no_provider() { (None, None) } else {
+            let (provider_id, model_used) = if model.is_no_provider() {
+                (None, None)
+            } else {
                 let resolved = model.resolve_model();
                 (Some(resolved.clone()), Some(resolved))
             };
             let pinned = match (&session.profile().model, &model_used) {
-                (jinn_core_types::model_selection::ModelSelection::Single(_), Some(id)) => registry.pinned_endpoint_tag(id),
+                (jinn_core_types::model_selection::ModelSelection::Single(_), Some(id)) => {
+                    registry.pinned_endpoint_tag(id)
+                }
                 _ => None,
             };
-            let endpoint_tag = jinn_provider_selection_msg::resolve_endpoint_tag(session.endpoint_override(), pinned);
+            let endpoint_tag = jinn_provider_selection_msg::resolve_endpoint_tag(
+                session.endpoint_override(),
+                pinned,
+            );
             let token_record = jinn_token_count_msg::TokenRecord {
                 model_used: model_used.clone(),
                 timestamp: stamp,
@@ -341,7 +471,13 @@ impl CoordinatorActor {
                 prompt_tokens: None,
                 cached_tokens: None,
             };
-            (provider_id, model_used, reasoning_effort, endpoint_tag, token_record)
+            (
+                provider_id,
+                model_used,
+                reasoning_effort,
+                endpoint_tag,
+                token_record,
+            )
         })
     }
 
@@ -350,17 +486,33 @@ impl CoordinatorActor {
     /// the coordinator's: the ledger retires the stream with `Next::End`,
     /// then the settle runs inline. `failure` names the cause when the
     /// refusal did not push its own `Error` entry.
-    pub(super) async fn settle_undispatched(&self, session_id: &SessionId, grant: TurnGrant, failure: &str) {
+    pub(super) async fn settle_undispatched(
+        &self,
+        session_id: &SessionId,
+        grant: TurnGrant,
+        failure: &str,
+    ) {
         if !failure.is_empty() {
             self.push_error(session_id, failure.to_owned()).await;
         }
-        match self.services.turn_ledger.ack_stream_ended(session_id, &grant.turn, &grant.stream, Next::End) {
-            Err(refused) => tracing::warn!(session_id = %session_id, turn = ?grant.turn, reason = ?refused, "undispatched-turn settle refused; the turn already ended"),
+        match self.services.turn_ledger.ack_stream_ended(
+            session_id,
+            &grant.turn,
+            &grant.stream,
+            Next::End,
+        ) {
+            Err(refused) => {
+                tracing::warn!(session_id = %session_id, turn = ?grant.turn, reason = ?refused, "undispatched-turn settle refused; the turn already ended")
+            }
             // Boxed: the settle's `End` arm never re-enters a dispatch, but
             // the type-level cycle through `settle` → `continue_tool_loop`
             // → `dispatch` → here needs one boxed edge.
-            Ok(Some(settlement)) => Box::pin(self.settle(session_id, grant.turn, settlement.next)).await,
-            Ok(None) => tracing::warn!(session_id = %session_id, "undispatched-turn settle left open work behind; the last closer settles"),
+            Ok(Some(settlement)) => {
+                Box::pin(self.settle(session_id, grant.turn, settlement.next)).await
+            }
+            Ok(None) => {
+                tracing::warn!(session_id = %session_id, "undispatched-turn settle left open work behind; the last closer settles")
+            }
         }
     }
 }

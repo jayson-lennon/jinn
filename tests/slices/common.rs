@@ -403,12 +403,7 @@ pub async fn activate_turn_coordinator(
         &services.key_routes,
         &services.trouper_system,
     );
-    jinn_turn_coordinator::activate(
-        &mut host,
-        state,
-        services_snapshot,
-        String::new(),
-    );
+    jinn_turn_coordinator::activate(&mut host, state, services_snapshot, String::new());
 }
 
 /// Activates the inference slice: spawns the inference actor (trouper

@@ -1126,7 +1126,10 @@ async fn handle_done_event_publishes_stream_completed_before_execute_tool_batch(
     let batch_rec = harness.spawn_recorder::<ExecuteToolBatch>().await;
 
     // And an accumulator carrying one tool call.
-    let mut accum = StreamAccumulator::new("test-model", Default::default());
+    let mut accum = StreamAccumulator::new(
+        "test-model",
+        jinn_core_types::turn_identity::TurnToken::default(),
+    );
     accum.tool_calls.push(ToolCall::new(
         "tc-1".into(),
         "read".to_owned(),
