@@ -2,14 +2,7 @@
 
 ## (development)
 
-- Sign in with ChatGPT: `jinn auth login openai` runs OpenAI's OAuth flow in your browser and saves one credential per account, so a ChatGPT subscription works without an API key. (contributed by @jayson-lennon)
-  - A `providers.toml` block with `backend = "openai-sub"` and `account = "you@example.com"` routes through the subscription; `backend = "openai-api"` is the Responses API on an API key. `openai-responses` is retired.
-  - The access token is refreshed silently within 5 minutes of expiry, under a lock on the credential file so two jinn windows never race one rotating refresh token. A jinn that died holding the lock is swept after 2 minutes.
-  - A send with no sign-in, or after the sign-in was revoked at OpenAI, is an `Error` entry naming the command — never a request. Sign in from another terminal and send again; no restart.
-  - `jinn auth list` shows the saved accounts. `jinn auth logout openai` says which of three things happened: OpenAI revoked the token, OpenAI refused (with its error code — the token may still be live there), or OpenAI could not be reached. The account is removed locally in every case. Signing in again over a saved account revokes the grant it replaces.
-  - An HTTP 429 that names a quota or key error (`insufficient_quota`, `invalid_api_key`, …) is not retried; the `Error` entry quotes OpenAI's own message. Other 429s and 5xxs retry as before.
-  - `jinn headless send-chat "<message>"` runs one turn to completion and prints the transcript, exiting 1 on an erroring turn (debug builds only).
-  - Builds from source on Windows: a `.gitattributes` keeps vendor assets byte-exact under `core.autocrlf`, the web UI build invokes the `.cmd` shims, and `just build` is the build command. After pulling, run `git rm --cached -r . && git reset --hard` once.
+- Add OAuth support for OpenAI.
 - Canvas now hosts static files from the same directory as `index.html`.
 - `session_fetch` tool reads a session's thread without the tool noise.
   - `view: "user"` returns only the user's messages; `view: "conversation"` returns the thread with tool calls, results, and thinking omitted. Both return the most recent 20, and `before` pages further back.
