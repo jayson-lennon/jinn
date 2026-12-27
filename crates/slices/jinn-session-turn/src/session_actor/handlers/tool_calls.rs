@@ -801,6 +801,7 @@ mod tests {
             actor
                 .publish(StreamToken {
                     session_id: session_id.clone(),
+                    turn: Default::default(),
                     index: i,
                     token: "x".to_owned(),
                     is_thinking: false,
@@ -884,6 +885,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 drain_buffers_to_input: false,
             })
             .await;
@@ -951,6 +953,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 drain_buffers_to_input: false,
             })
             .await;
@@ -1012,6 +1015,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 drain_buffers_to_input: true,
             })
             .await;
@@ -1072,6 +1076,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 drain_buffers_to_input: false,
             })
             .await;

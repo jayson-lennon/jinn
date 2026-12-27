@@ -405,6 +405,7 @@ mod tests {
             },
             RetryStalledSession {
                 session_id: id.clone(),
+                turn: Default::default(),
                 attempt: 2,
                 max_restarts: 5,
             },

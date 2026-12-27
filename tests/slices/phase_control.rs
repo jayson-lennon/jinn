@@ -135,7 +135,6 @@ where
             counter: TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
-            handoff_prompt: String::new(),
             hook_runner: None,
         },
     );
@@ -284,6 +283,7 @@ async fn publish_cancel(app: &TuiApp, session_id: &SessionId) {
         .bus
         .publish(CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             drain_buffers_to_input: false,
         })
         .await;
@@ -554,6 +554,7 @@ async fn stream_token_after_cancel_does_not_reach_streaming() {
         .bus
         .publish(StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "late".to_owned(),
             is_thinking: false,

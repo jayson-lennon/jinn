@@ -500,6 +500,7 @@ mod tests {
         clippy::panic,
         reason = "test code"
     )]
+    use jinn_core_types::turn_identity::TurnToken;
 
     use super::*;
 
@@ -519,8 +520,8 @@ mod tests {
         let mut actor = watchdog(4).await;
 
         // When two identical calls complete.
-        let first = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 4);
-        let second = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 4);
+        let first = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 4);
+        let second = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 4);
 
         // Then the first call was the basis (never a repeat) and one
         // repeat counted — no actions yet.
@@ -534,11 +535,11 @@ mod tests {
         // Given a watchdog with a budget of 2 holding one repeat.
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // When the second repeat arrives.
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then exactly one nudge was produced, naming the tool and count.
         assert_eq!(actions.len(), 1);
@@ -555,8 +556,8 @@ mod tests {
         // Given a watchdog with a budget of 2 holding one repeat.
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // When a differing call completes, then repeats follow: with the
         // 2-deep basis the differing call debits the banked repeat once,
@@ -564,9 +565,9 @@ mod tests {
         // X X Y X X spends the budget of 2 at the fifth call. An
         // alternating loop cannot dodge the accumulator by interleaving;
         // that shape is exactly why the basis is 2 deep.
-        let _ = actor.on_call_completed(&session, "bash", "just check", "ok", 2);
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", "just check", "ok", TurnToken::default(), 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then the budget still spent: the interleaved call delayed the
         // nudge by exactly one call.
@@ -580,12 +581,12 @@ mod tests {
         // Given a watchdog holding a bash call as the basis.
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
-        let _ = actor.on_call_completed(&session, "bash", "ls", "f.rs", 2);
+        let _ = actor.on_call_completed(&session, "bash", "ls", "f.rs", TurnToken::default(), 2);
 
         // When a read call with identical arguments-and-result shape
         // arrives twice.
-        let _ = actor.on_call_completed(&session, "read", "ls", "f.rs", 2);
-        let actions = actor.on_call_completed(&session, "read", "ls", "f.rs", 2);
+        let _ = actor.on_call_completed(&session, "read", "ls", "f.rs", TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "read", "ls", "f.rs", TurnToken::default(), 2);
 
         // Then the tool-name difference made every verdict a debit — no
         // nudge.
@@ -598,11 +599,11 @@ mod tests {
         // Given a watchdog holding one completed call.
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // When the same call completes with different output, twice.
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, "other", 2);
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, "more", 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, "other", TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, "more", TurnToken::default(), 2);
 
         // Then no nudge: identical commands with changing results are
         // legitimate polling.
@@ -618,12 +619,12 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..3 {
-            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         }
 
         // When the second budget is spent.
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then nothing is published and no kill happens — the trip waits
         // for the nudge to land rather than killing an unnudged model.
@@ -638,7 +639,7 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..3 {
-            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         }
         actor
             .state
@@ -651,13 +652,13 @@ mod tests {
             ));
 
         // When the second budget is spent.
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then the kill pair publishes: the marker first, then the cancel.
         assert_eq!(actions.len(), 2, "expected the kill pair, got: {actions:?}");
         assert!(matches!(&actions[0], RepeatWatchdogAction::Marker(_, _)));
-        assert!(matches!(&actions[1], RepeatWatchdogAction::CancelTurn(_)));
+        assert!(matches!(&actions[1], RepeatWatchdogAction::CancelTurn(_, _)));
     }
 
     #[rstest::rstest]
@@ -667,15 +668,15 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..2 {
-            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         }
-        let nudge = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let nudge = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         assert_eq!(nudge.len(), 1, "the third repeat nudges");
 
         // When further repeats arrive — several re-trips of the waiting
         // kill.
         for _ in 0..5 {
-            let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
             assert!(actions.is_empty(), "a waiting trip publishes nothing");
         }
 
@@ -689,13 +690,13 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..2 {
-            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         }
 
         // When the turn ends terminally and repeats resume.
         actor.on_turn_end(&session, TurnOutcome::Succeeded);
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then a fresh turn starts a fresh budget: the next trip is a
         // nudge again, not a kill attempt.
@@ -710,7 +711,7 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..3 {
-            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         }
 
         // When the retry outcome lands and repeats continue, with the
@@ -725,12 +726,12 @@ mod tests {
                 REPEAT_RULE_NAME,
                 "nudge body",
             ));
-        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then the budget kept its lineage and the kill fires.
         assert_eq!(actions.len(), 2);
-        assert!(matches!(&actions[1], RepeatWatchdogAction::CancelTurn(_)));
+        assert!(matches!(&actions[1], RepeatWatchdogAction::CancelTurn(_, _)));
     }
 
     #[rstest::rstest]
@@ -742,13 +743,13 @@ mod tests {
 
         // When five identical calls complete.
         for _ in 0..5 {
-            let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 0);
+            let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 0);
             assert!(actions.is_empty());
         }
 
         // Then nothing tripped — and when re-enabled, the first verdict is
         // still a fresh basis (no accumulated repeats).
-        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let actions = actor.on_call_completed(&session, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         assert!(actions.is_empty());
     }
 
@@ -760,13 +761,13 @@ mod tests {
         let b = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..2 {
-            let _ = actor.on_call_completed(&a, "bash", GREP_ARGS, GREP_RESULT, 2);
+            let _ = actor.on_call_completed(&a, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
         }
 
         // When session B repeats through its own budget.
-        let _ = actor.on_call_completed(&b, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let _ = actor.on_call_completed(&b, "bash", GREP_ARGS, GREP_RESULT, 2);
-        let actions = actor.on_call_completed(&b, "bash", GREP_ARGS, GREP_RESULT, 2);
+        let _ = actor.on_call_completed(&b, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let _ = actor.on_call_completed(&b, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
+        let actions = actor.on_call_completed(&b, "bash", GREP_ARGS, GREP_RESULT, TurnToken::default(), 2);
 
         // Then B nudges independently of A's history.
         assert_eq!(actions.len(), 1);

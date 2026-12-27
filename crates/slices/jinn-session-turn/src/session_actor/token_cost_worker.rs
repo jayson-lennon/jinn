@@ -333,6 +333,7 @@ mod tests {
             .bus
             .publish(jinn_inference_msg::CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 drain_buffers_to_input: false,
             })
             .await;

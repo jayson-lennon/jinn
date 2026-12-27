@@ -288,8 +288,8 @@ mod tests {
         let mut actor = watchdog(3).await;
 
         // When two loop completions arrive.
-        let first = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
-        let second = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let first = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
+        let second = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then each pushed exactly one retry marker naming its attempt,
         // and no cancel.
@@ -310,11 +310,11 @@ mod tests {
         // Given a watchdog with a budget of 3 that already saw two loops.
         let session = SessionId::new();
         let mut actor = watchdog(3).await;
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // When the third loop completion arrives.
-        let actions = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then exactly two actions were produced — the surrender entry
         // first, then the cancel — both for the looping session.
@@ -327,7 +327,7 @@ mod tests {
             text.contains("3 times"),
             "surrender text must name the budget, got: {text:?}"
         );
-        let LoopWatchdogAction::CancelTurn(cancel_session) = &actions[1] else {
+        let LoopWatchdogAction::CancelTurn(cancel_session, _) = &actions[1] else {
             panic!("second action must be the cancel, got: {actions:?}");
         };
         assert_eq!(cancel_session, &session);
@@ -339,15 +339,15 @@ mod tests {
         // Given a watchdog that saw one loop.
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // When a clean response completes, then two loops follow.
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::Finished);
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::Finished);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then only the second loop surrenders: the debit repaid the first
         // detection, so the budget was spent once, not twice.
-        let actions = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
         assert_eq!(actions.len(), 2, "the repaid budget reached its max again");
     }
 
@@ -359,12 +359,12 @@ mod tests {
         let mut actor = watchdog(2).await;
 
         // When two clean responses complete.
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::Finished);
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::ToolUse);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::Finished);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::ToolUse);
 
         // Then the counter is still at zero: one loop trips a retry, not a
         // surrender.
-        let actions = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
         assert_eq!(actions.len(), 1, "floor held; one loop is one marker");
     }
 
@@ -376,9 +376,9 @@ mod tests {
         let mut actor = watchdog(2).await;
 
         // When cancel, error, and intercept completions arrive.
-        let canceled = actor.on_stream_end(&session, StreamCompletedReason::Canceled);
-        let errored = actor.on_stream_end(&session, StreamCompletedReason::Error);
-        let intercepted = actor.on_stream_end(&session, StreamCompletedReason::RuleIntercept);
+        let canceled = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::Canceled);
+        let errored = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::Error);
+        let intercepted = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RuleIntercept);
 
         // Then nothing was produced.
         assert!(canceled.is_empty() && errored.is_empty() && intercepted.is_empty());
@@ -390,12 +390,12 @@ mod tests {
         // Given a watchdog holding two loops for a session.
         let session = SessionId::new();
         let mut actor = watchdog(3).await;
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // When the turn ends terminally and a fresh turn loops once.
         actor.on_turn_end(&session, TurnOutcome::Succeeded);
-        let actions = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then it does not surrender: the ended turn's count was cleared.
         assert_eq!(actions.len(), 1, "a fresh turn starts a fresh budget");
@@ -407,13 +407,13 @@ mod tests {
         // Given a watchdog holding two loops for a session.
         let session = SessionId::new();
         let mut actor = watchdog(3).await;
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
-        let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
+        let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // When the turn reports its retry (non-terminal) and a third loop
         // arrives.
         actor.on_turn_end(&session, TurnOutcome::LoopRetried);
-        let actions = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then it surrenders: the retry lineage is one budget, and this is
         // its third loop.
@@ -427,12 +427,12 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(3).await;
         for _ in 0..3 {
-            let _ = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+            let _ = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
         }
 
         // When the latch's turn end is reported and one more loop arrives.
         actor.on_turn_end(&session, TurnOutcome::Canceled);
-        let actions = actor.on_stream_end(&session, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&session, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then nothing beyond a single marker: a count of one is not three.
         assert_eq!(actions.len(), 1);
@@ -446,11 +446,11 @@ mod tests {
         let b = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..2 {
-            let _ = actor.on_stream_end(&a, StreamCompletedReason::RepetitionLoop);
+            let _ = actor.on_stream_end(&a, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
         }
 
         // When session B loops once.
-        let actions = actor.on_stream_end(&b, StreamCompletedReason::RepetitionLoop);
+        let actions = actor.on_stream_end(&b, TurnToken::default(), StreamCompletedReason::RepetitionLoop);
 
         // Then B's marker is its own first attempt, not a surrender off
         // A's history.

@@ -624,6 +624,7 @@ mod tests {
     ) -> StreamToken {
         StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index,
             token: token.to_owned(),
             is_thinking: false,
@@ -907,6 +908,7 @@ mod tests {
         // When the turn is cancelled.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -939,6 +941,7 @@ mod tests {
         // round-trip) retires the stream and runs the settle in-line.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -977,6 +980,7 @@ mod tests {
         // runs in-line.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1033,6 +1037,7 @@ mod tests {
         // When the command it published lands.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1076,6 +1081,7 @@ mod tests {
         // When the command lands and its report is consumed.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1118,6 +1124,7 @@ mod tests {
         // When the turn is cancelled.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1166,6 +1173,7 @@ mod tests {
         // When the watchdog cancels the turn.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1202,6 +1210,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 // A bare fixture cancel is not ESC-ESC: nothing drains.
                 drain_buffers_to_input: false,
             })
@@ -1232,6 +1241,7 @@ mod tests {
         let session_id = begin_streaming_session(&actor).await;
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1260,6 +1270,7 @@ mod tests {
         // When a cancel arrives for it.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // A bare fixture cancel is not ESC-ESC: nothing drains.
             drain_buffers_to_input: false,
         };
@@ -1389,6 +1400,7 @@ mod tests {
     fn drain_flagged_cancel(session_id: &SessionId) -> CancelTurn {
         CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             drain_buffers_to_input: true,
         }
     }
@@ -1489,6 +1501,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 // A bare fixture cancel is not ESC-ESC: nothing drains.
                 drain_buffers_to_input: false,
             })
@@ -1596,6 +1609,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 // A bare fixture cancel is not ESC-ESC: nothing drains.
                 drain_buffers_to_input: false,
             })
@@ -1877,6 +1891,7 @@ mod tests {
         actor
             .on_cancel_turn(&CancelTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
                 // A bare fixture cancel is not ESC-ESC: nothing drains.
                 drain_buffers_to_input: false,
             })
@@ -2739,6 +2754,7 @@ mod tests {
         // When handling a StreamToken with a specific dispatched_at.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "Hello".to_owned(),
             is_thinking: false,
@@ -2783,6 +2799,7 @@ mod tests {
         // When handling a thinking StreamToken with a specific dispatched_at.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "reasoning".to_owned(),
             is_thinking: true,
@@ -2838,6 +2855,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "Hello".to_owned(),
             is_thinking: false,
@@ -2896,6 +2914,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "reasoning".to_owned(),
             is_thinking: true,
@@ -2905,6 +2924,7 @@ mod tests {
         // When the first non-thinking (content) token arrives.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 1,
             token: "answer".to_owned(),
             is_thinking: false,
@@ -2944,6 +2964,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "reasoning".to_owned(),
             is_thinking: true,
@@ -3001,6 +3022,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "only reasoning".to_owned(),
             is_thinking: true,
@@ -3072,6 +3094,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "partial reasoning".to_owned(),
             is_thinking: true,
@@ -3150,6 +3173,7 @@ mod tests {
         };
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "Partial".to_owned(),
             is_thinking: false,
@@ -4125,6 +4149,7 @@ mod tests {
         // and runs the settle in-line.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             drain_buffers_to_input: false,
         };
         actor.on_cancel_turn(&msg).await;
@@ -4217,6 +4242,7 @@ mod tests {
         // runs — the same chain the ESC-ESC cascade drives.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             drain_buffers_to_input: false,
         };
         actor.on_cancel_turn(&msg).await;
@@ -4284,6 +4310,7 @@ mod tests {
         // it like every cancel fixture here.
         let msg = CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             drain_buffers_to_input: false,
         };
         actor.on_cancel_turn(&msg).await;
@@ -4503,6 +4530,7 @@ mod tool_loop_round_order {
         // Round 1: thinking + content tokens, then a tool call streams.
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 0,
             token: "round-one ".into(),
             is_thinking: false,
@@ -4571,6 +4599,7 @@ mod tool_loop_round_order {
         let _ = grant;
         actor.on_stream_token(&StreamToken {
             session_id: session_id.clone(),
+            turn: Default::default(),
             index: 1,
             token: "round-two".into(),
             is_thinking: false,

@@ -6355,6 +6355,7 @@ dependencies = [
 name = "jinn-turn-coordinator-msg"
 version = "1.52.0"
 dependencies = [
+ "jinn-config",
  "jinn-core-types",
  "jinn-preferences-config",
  "jinn-slices",

@@ -209,7 +209,6 @@ async fn composed_app<M: ExtraRecorders>(
             counter: TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
-            handoff_prompt: String::new(),
             hook_runner: None,
         },
     );
@@ -481,6 +480,7 @@ async fn a_cancel_during_a_hold_settles_and_disarms_the_schedule() {
         .bus
         .publish(jinn_inference_msg::CancelTurn {
             session_id: session_id.clone(),
+            turn: Default::default(),
             // The ESC-ESC shape: buffered work lands in the input box.
             drain_buffers_to_input: true,
         })

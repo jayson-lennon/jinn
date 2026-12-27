@@ -980,6 +980,7 @@ mod tests {
         actor
             .handle_enqueue_resume_turn(&EnqueueResumeTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
             })
             .await;
 
@@ -1616,6 +1617,7 @@ mod tests {
         actor
             .handle_enqueue_resume_turn(&EnqueueResumeTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
             })
             .await;
 
@@ -1648,6 +1650,7 @@ mod tests {
         actor
             .handle_enqueue_resume_turn(&EnqueueResumeTurn {
                 session_id: session_id.clone(),
+                turn: Default::default(),
             })
             .await;
 
