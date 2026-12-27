@@ -288,7 +288,6 @@ mod tests {
                 token_cache,
                 image_converter:
                     jinn_llm_support::image_convert::ImageConverterService::unavailable(),
-                handoff_prompt: String::new(),
                 hook_runner: None,
             },
         );

@@ -24,6 +24,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::Services;
 use jinn_preferences_config::schemas::ToolCallWatchdogConfig;
@@ -41,7 +42,7 @@ pub const TOOL_CALL_WATCHDOG_PATH: &str = "tool-call-watchdog";
 #[derive(Debug)]
 pub enum ToolWatchdogAction {
     Marker(SessionId, String),
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// The failure budget, read from the live layer with the schema's
@@ -71,6 +72,9 @@ pub struct ToolCallWatchdogActor {
     services: Services,
     /// Failure counters keyed by session id.
     accumulators: HashMap<SessionId, u32>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
 }
 
 impl ServiceActor for ToolCallWatchdogActor {
@@ -106,6 +110,7 @@ impl ToolCallWatchdogActor {
                         Ok(Self {
                             services: deps.services,
                             accumulators: HashMap::new(),
+                            turns: HashMap::new(),
                         })
                     })
                 }
@@ -134,7 +139,7 @@ impl ToolCallWatchdogActor {
                         })
                         .await;
                 }
-                ToolWatchdogAction::CancelTurn(session_id) => {
+                ToolWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -142,6 +147,7 @@ impl ToolCallWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -152,7 +158,7 @@ impl ToolCallWatchdogActor {
 
 impl MsgHandler<ToolExecutionCompleted> for ToolCallWatchdogActor {
     async fn handle(&mut self, msg: &ToolExecutionCompleted, _ctx: &mut MsgCtx<'_>) {
-        let actions = self.on_tool_result(&msg.session_id, msg.result.success);
+        let actions = self.on_tool_result(&msg.session_id, msg.turn, msg.result.success);
         self.publish_actions(actions).await;
     }
 }
@@ -185,6 +191,7 @@ impl ToolCallWatchdogActor {
         Self {
             services,
             accumulators: HashMap::new(),
+            turns: HashMap::new(),
         }
     }
 
@@ -198,6 +205,7 @@ impl ToolCallWatchdogActor {
     pub fn on_tool_result(
         &mut self,
         session_id: &SessionId,
+        turn: TurnToken,
         success: bool,
     ) -> Vec<ToolWatchdogAction> {
         let session = session_id.clone();
@@ -209,6 +217,7 @@ impl ToolCallWatchdogActor {
         }
         let count = self.accumulators.get(&session).copied().unwrap_or(0) + 1;
         let max_failures = services_max_failures(&self.services);
+        self.turns.insert(session.clone(), turn);
         if count < u32::from(max_failures) {
             self.accumulators.insert(session, count);
             return Vec::new();
@@ -218,7 +227,7 @@ impl ToolCallWatchdogActor {
         self.accumulators.insert(session.clone(), 0);
         vec![
             ToolWatchdogAction::Marker(session.clone(), trip_text(max_failures, count)),
-            ToolWatchdogAction::CancelTurn(session),
+            ToolWatchdogAction::CancelTurn(session, turn),
         ]
     }
 
@@ -237,6 +246,7 @@ impl ToolCallWatchdogActor {
             return;
         }
         self.accumulators.remove(session_id);
+        self.turns.remove(session_id);
     }
 }
 

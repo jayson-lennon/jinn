@@ -63,6 +63,7 @@ async fn trigger_actor_receives_turn_completed_through_the_bus() {
         .publish(TurnCompleted {
             session_id: session_id.clone(),
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let events = await_recorded::<TurnCompleted>(&seen, 1, Duration::from_secs(2)).await;
@@ -120,6 +121,7 @@ async fn trigger_does_not_cancel_the_bots_descendants() {
         .publish(TurnCompleted {
             session_id: parent_id,
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 
@@ -180,6 +182,7 @@ async fn a_triggered_bot_fires_on_the_parent_completing() {
         .publish(TurnCompleted {
             session_id: parent_id.clone(),
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let first =
@@ -227,6 +230,7 @@ async fn a_parentless_bot_is_never_collected_by_the_walk() {
         .publish(TurnCompleted {
             session_id: source_id,
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 
@@ -281,6 +285,7 @@ async fn a_triggered_bot_fires_again_after_a_prior_fire() {
         .publish(TurnCompleted {
             session_id: parent_id.clone(),
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let first =
@@ -292,6 +297,7 @@ async fn a_triggered_bot_fires_again_after_a_prior_fire() {
         .publish(TurnCompleted {
             session_id: parent_id,
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let second =
@@ -326,6 +332,7 @@ async fn trigger_actor_is_reachable_at_its_static_path() {
             TurnCompleted {
                 session_id: jinn_core_types::SessionId::new(),
                 outcome: TurnOutcome::Succeeded,
+                turn: jinn_core_types::turn_identity::TurnToken::default(),
             },
         )
         .await;

@@ -17,6 +17,7 @@
 //! continuation with no live generation behind it is refused at mint.
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use serde::{Deserialize, Serialize};
 
 /// End a session's turn.
@@ -54,6 +55,18 @@ pub struct CancelTurn {
     /// have to set correctly.
     #[serde(default)]
     pub drain_buffers_to_input: bool,
+    /// The turn to cancel, as the publisher observed it.
+    ///
+    /// Zero — the default — names no turn in particular: the coordinator
+    /// cancels whatever turn is live, which is what a person pressing
+    /// escape means and what every publisher that cannot observe the
+    /// ledger (the synchronous intent handlers) sends. A non-zero token
+    /// names one turn: the coordinator cancels only while that turn is
+    /// live, and drops the message once it has settled — a watchdog's
+    /// trip landing after the user pressed escape, a cascade reaching a
+    /// child that already finished.
+    #[serde(default)]
+    pub turn: TurnToken,
 }
 
 impl jinn_slices::BusMessage for CancelTurn {}

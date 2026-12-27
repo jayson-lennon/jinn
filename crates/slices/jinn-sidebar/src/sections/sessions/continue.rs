@@ -7,6 +7,7 @@
 
 use crate::sections::sessions::bot_actions::selected_section_session;
 use jinn_chat_input_msg::EnqueueResumeTurn;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_kernel::common::app_state::AppState;
 use jinn_kernel::protocol::IntentResult;
 
@@ -40,7 +41,11 @@ pub fn handle_session_continue(state: &mut AppState) -> IntentResult {
         return IntentResult::empty();
     }
 
-    IntentResult::new_message(EnqueueResumeTurn { session_id })
+    IntentResult::new_message(EnqueueResumeTurn {
+        session_id,
+        // The intent handler holds no ledger: zero names the live turn.
+        turn: TurnToken::default(),
+    })
 }
 
 #[cfg(test)]

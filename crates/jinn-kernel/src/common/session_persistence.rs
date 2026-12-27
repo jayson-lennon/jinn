@@ -158,6 +158,7 @@ async fn terminate_unpersistable(services: &Services, state: &State, session_id:
         .publish(CancelTurn {
             session_id: session_id.clone(),
             drain_buffers_to_input: false,
+            turn: services.live_turn_token(session_id),
         })
         .await;
 }

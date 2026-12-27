@@ -10,168 +10,18 @@ use std::collections::VecDeque;
 use jinn_context_assembly_msg::ContextOverrideChanged;
 use jinn_core_types::SessionId;
 use jinn_core_types::tool_types::ToolCall;
-use jinn_inference_msg::{CancelTurn, StreamCompleted, StreamCompletedReason, StreamToken};
+use jinn_inference_msg::{StreamCompleted, StreamCompletedReason, StreamToken};
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::protocol::{ChatEntry, ChatEntryId, ChatEntryKind};
 use jinn_llm_support::token_estimator::{TiktokenCounter, TokenCounter};
 use jinn_session_history_msg::CitationsReceived;
-use jinn_session_msg::TurnCompleted;
-use jinn_session_msg::TurnOutcome;
 use jinn_session_state::ChatSessionState;
-use jinn_tools_msg::CancelToolBatch;
 use jinn_turn_dispatch_msg::QueueItem;
 
 use super::super::SessionPersistenceActor;
 use jinn_slices::PhaseView;
 
 impl SessionPersistenceActor {
-    /// Ends a turn and reports its end — the one routine that terminates a turn.
-    ///
-    /// Every path that ends a turn without a provider stream to end goes through
-    /// here: a person pressing Escape, a watchdog giving up, a subagent teardown,
-    /// a bot rerun. There is no second way to report a turn's end, which is
-    /// what makes the report reliable enough to hang a phase transition on.
-    ///
-    /// Unconditional, and that is load-bearing. A watchdog cancel lands *after*
-    /// this actor already published the resume it is meant to stop:
-    /// `on_send_to_llm_provider` arms the in-flight guard on receipt of every
-    /// `SendToLlmProvider`, including the one the intercept re-dispatches. The
-    /// inference actor then drops that resume, because it is the only actor that
-    /// can know the dispatch was latched away. Nothing downstream of that drop
-    /// ever runs — no provider, no completion, no settle — so the guard is never
-    /// cleared and the phase is never left. The session sits `Streaming` with a
-    /// stream that does not exist, and the stall watchdog re-triggers on the
-    /// silence.
-    ///
-    /// Skipping the report "because the phase already looks done" is what
-    /// produced that wedge. The phase is the thing that is broken, so it cannot
-    /// be the evidence that the turn is over.
-    ///
-    /// Re-reporting is safe when the caller settled the phase synchronously
-    /// first, which the frontend's Escape path does: `apply_stream_completion`
-    /// entering an already-`Idle` session is a no-op for the phase, because
-    /// `machine.cancel()` rejects it, and this actor is the *only* publisher of
-    /// a `StreamCompleted(Canceled)`. Both halves are serialized through this
-    /// actor, so whichever order they arrive in, exactly one settle happens.
-    pub(in crate::session_actor) async fn terminate_turn(&self, msg: &CancelTurn) {
-        // A turn ends once. The once-ness lives in the ledger: `begin_cancel`
-        // is idempotent — the first call flips the turn's intent to
-        // `Cancel` and starts the drain, later calls are no-ops, and this
-        // handler publishes nothing on them. Skipping on the phase instead
-        // was wrong twice over: it skipped the report for a busy session
-        // whose turn had genuinely ended, and it read `Idle` for two
-        // different reasons it could not tell apart. The ledger's answer is
-        // the turn's own state, not a phase the history happens to sit in.
-        let outcome = self.services.turn_ledger.begin_cancel(&msg.session_id);
-        let Some(outcome) = outcome else {
-            tracing::debug!(
-                session_id = %msg.session_id,
-                "CancelTurn with nothing to drain (no live turn, or already \
-                 draining); not reporting twice"
-            );
-            return;
-        };
-
-        // A confirmed ESC-ESC asks that the turn's buffered work — the
-        // steering buffer and the turn queue — come back as input-box text
-        // at the settle, instead of re-dispatching after it. The request is
-        // latched on the session here and consumed by the settle's `Cancel`
-        // arm, because the settle can trail this message: `StartedAndSettled`
-        // settles inline, but a `Started` drain waits for the stream ack, and
-        // anything the user enqueues behind this cancel must be dumped with
-        // the rest rather than dispatched.
-        if msg.drain_buffers_to_input {
-            self.state.with_session(|view| {
-                view.session
-                    .map()
-                    .get_or_create(&msg.session_id)
-                    .request_cancel_drain();
-            });
-        }
-
-        // The drain is armed. Open tool calls get a synthesized cancellation
-        // from the orchestrator (`CancelToolBatch`), so the work set empties
-        // without waiting on a tool that cannot be aborted; the stream's own
-        // abort rides `CancelTurn`'s broadcast to the inference actor. The
-        // completion published below retires the stream; the last closer —
-        // synthesis or stream ack — settles the turn exactly once.
-        self.publish(CancelToolBatch {
-            session_id: msg.session_id.clone(),
-        })
-        .await;
-
-        // The stamp must be the session's own live generation, not `now()`. A
-        // fresh stamp on a session with a live generation sorts *before* it, and
-        // the stale-generation guard drops the report on arrival — closing the
-        // wedge by reproducing it. The mint's stamp is what the session armed;
-        // a session with no live generation has nothing to settle, so the
-        // current time is both correct and sufficient.
-        let dispatched_at = self
-            .state
-            .read()
-            .session
-            .get(&msg.session_id)
-            .and_then(jinn_kernel::ChatSessionState::stream_dispatched_at)
-            .unwrap_or_else(jiff::Timestamp::now);
-
-        // `StartedAndSettled` means the cancel emptied the work set itself:
-        // the entry is already swept, so there is no live identity to stamp
-        // and no ledger that would admit a completion — the settle runs
-        // here instead, publishing the single `Canceled` report and the
-        // phase change directly.
-        if outcome == jinn_kernel::common::turn_ledger::CancelOutcome::StartedAndSettled {
-            self.settle_turn(
-                &msg.session_id,
-                jinn_kernel::common::turn_ledger::Next::Cancel,
-            )
-            .await;
-            return;
-        }
-
-        // The cancel's completion carries the live turn's identity: the
-        // ledger's live stream is exactly the one this completion retires,
-        // and its admission runs the settle. A session whose turn was
-        // settled out from under this drain (a racing completion already
-        // ran the settle) has nothing to stamp — and nothing that would
-        // admit the report — so nothing publishes. Turn live but stream
-        // already retired (tools running, the continuation window): the
-        // unset stream retires nothing, so the ack refuses and the settle
-        // waits for the last synthesized close; the completion's session
-        // side (entries, queue drain) still runs.
-        let Some(live) = self.services.turn_ledger.live(&msg.session_id) else {
-            tracing::debug!(
-                session_id = %msg.session_id,
-                "cancel drain found no live turn to stamp; the settle already \
-                 ran — no completion to publish"
-            );
-            return;
-        };
-        let (turn, stream) = (live.turn, live.stream.unwrap_or_default());
-
-        self.publish(StreamCompleted {
-            model_used: None,
-            session_id: msg.session_id.clone(),
-            reason: StreamCompletedReason::Canceled,
-            assistant_content: None,
-            tool_calls: None,
-            cost: None,
-            provider_completion_tokens: None,
-            provider_prompt_tokens: None,
-            cached_tokens: None,
-            thinking_content: None,
-            dispatched_at,
-            turn,
-            stream,
-            retryable: false,
-        })
-        .await;
-    }
-
-    /// Handles a cancel request by terminating the turn it names.
-    pub(in crate::session_actor) async fn on_cancel_turn(&self, msg: &CancelTurn) {
-        self.terminate_turn(msg).await;
-    }
-
     /// Appends a streaming token to the session's assistant entry,
     /// or to the thinking entry if the token is flagged as reasoning.
     pub(in crate::session_actor) fn on_stream_token(&self, event: &StreamToken) {
@@ -225,24 +75,6 @@ impl SessionPersistenceActor {
         });
     }
 
-    /// Handles `TurnCompleted`, which this actor itself publishes.
-    ///
-    /// The actor subscribes to its own event so the outcome is visible to any
-    /// in-actor follow-up work without a second derivation. Currently a
-    /// log-only sink; the bot slice runs its own subscriber for the
-    /// re-run trigger.
-    #[expect(
-        clippy::unused_async,
-        reason = "handler keeps the actor-method signature used by the subscription table"
-    )]
-    pub(in crate::session_actor) async fn on_turn_completed(&self, event: &TurnCompleted) {
-        tracing::debug!(
-            session_id = %event.session_id,
-            outcome = ?event.outcome,
-            "turn completed"
-        );
-    }
-
     /// Marks the session's stream as finished, records output tokens, and drains
     /// any queued messages into a new turn.
     ///
@@ -252,59 +84,23 @@ impl SessionPersistenceActor {
     /// for the under-lock state transitions and [`resolve_output_tokens`] for the
     /// token-accounting policy.
     pub(in crate::session_actor) async fn on_stream_completed(&self, event: &StreamCompleted) {
-        let should_save = matches!(
+        // A rule intercept, a repetition loop, or a retryable provider
+        // error does not end the turn. The turn coordinator owns those
+        // routes — it rewinds and resumes, or defers to the provider-error
+        // watchdog — and this actor folds the history only when the
+        // coordinator did not claim the completion. The token count and
+        // the fold need a terminal completion; a non-terminal one is left
+        // to the coordinator's surgery command.
+        if matches!(
             event.reason,
-            StreamCompletedReason::Finished
-                | StreamCompletedReason::Error
-                | StreamCompletedReason::Canceled
-                | StreamCompletedReason::RuleIntercept
-                | StreamCompletedReason::RepetitionLoop,
-        );
-
-        // A rule intercept does not end the turn: the stream was stopped so
-        // the offending output could be taken out of context and the turn
-        // re-dispatched with the rule's body.
-        //
-        // Handled before the completion fold, which would otherwise finalize
-        // the streaming entries and clear the in-flight-stream guard — the
-        // two things the resume needs to tell a live intercept from a stale
-        // one, and the entries it must exclude from the resumed request.
-        // Falling through would also read the resulting phase transition as a
-        // turn end and report the turn as finished.
-        if event.reason == StreamCompletedReason::RuleIntercept {
-            self.on_rule_intercept(&event.session_id, event.reason, event.dispatched_at)
-                .await;
-            return;
-        }
-
-        // A repetition loop does not end the turn either: the stream was
-        // stopped so the looped output could be taken out of context and
-        // the turn re-dispatched silently — no guidance, no fold.
-        //
-        // Handled before the completion fold for the same reason as the
-        // intercept: the fold would finalize the streaming entries, clear
-        // the in-flight-stream guard, and report the turn ended — every
-        // one of which the retry needs intact or refused as stale.
-        if event.reason == StreamCompletedReason::RepetitionLoop {
-            self.on_loop_retry(&event.session_id, event.reason, event.dispatched_at)
-                .await;
-            return;
-        }
-
-        // A retryable provider error does not end the turn either: the
-        // provider-error watchdog schedules the re-dispatch, and the turn
-        // must stay live — streaming indices, in-flight guard, ledger
-        // stream, and message queue all intact — for the stall-retry path
-        // it reuses to accept the retry. The deferral is all-or-nothing:
-        // running the fold here would destroy exactly the state the retry
-        // handler requires. Any gate miss falls through to today's settle.
-        //
-        // Handled before the completion fold, like the intercept above, and
-        // for the same class of reason.
-        if event.reason == StreamCompletedReason::Error
-            && event.retryable
-            && self.defer_provider_error_settle(event)
+            StreamCompletedReason::RuleIntercept | StreamCompletedReason::RepetitionLoop
+        ) || (event.reason == StreamCompletedReason::Error && event.retryable)
         {
+            tracing::debug!(
+                session_id = %event.session_id,
+                reason = ?event.reason,
+                "StreamCompletion left to the turn coordinator; no history fold"
+            );
             return;
         }
 
@@ -313,284 +109,20 @@ impl SessionPersistenceActor {
 
         // Entry work under the write lock: push reason-specific entries,
         // finalize token accounting, sweep dangling tool calls on hard
-        // cancel, drain queued messages on error/cancel. A `None` return
-        // means the completion was from a superseded stream generation and
-        // was dropped — emit nothing, settle nothing.
+        // cancel. A `None` return means the completion was from a
+        // superseded stream generation and was dropped — emit nothing.
         let Some(fold) = self.apply_stream_completion(event, output_tokens) else {
             tracing::debug!(
                 session_id = %event.session_id,
-                "StreamCompleted dropped (stale generation); skipping downstream events"
+                "StreamCompletion dropped (stale generation); skipping downstream events"
             );
             return;
         };
         self.emit_override_changes(&event.session_id, fold.changed_overrides)
             .await;
-
-        // Retire the completed stream in the ledger and learn what the
-        // turn wants next. A ToolUse completion records `Continue` — the
-        // tool calls are open work now, and the turn ends when the work
-        // set empties, whichever message lands last. Every other reason
-        // records `End`. A refused ack is a stale stream (a retry swapped
-        // it out) or a turn that already ended; the fold's entries landed,
-        // nothing else happens.
-        //
-        // A ToolUse ack registers the model's calls in the same critical
-        // section that retires the stream: the batch can trail the ack on
-        // the bus, and an empty work set at the ack would settle the turn
-        // before any result landed. Registering here — and idempotently at
-        // the batch — makes both orders one behaviour.
-        let tool_call_ids = event
-            .tool_calls
-            .as_ref()
-            .map_or_default(|calls| calls.iter().map(|c| c.id.clone()).collect());
-        // A terminal success on a mid-loop handoff recap is a loop round,
-        // not a turn boundary: the fold is the live turn's next continuation.
-        // Peeking, not taking — the fold (in `continue_tool_loop`) owns both
-        // field clears; consuming here would strand it before it reads.
-        let handoff_loop_continuation = self
-            .state
-            .read()
-            .try_session(&event.session_id)
-            .is_some_and(|session| {
-                session.is_handoff_pending() && session.handoff_continuation_owed()
-            });
-        // A context-continuation prompt that finished mid-loop resumes the
-        // live loop the same way: the clear already ran before it
-        // dispatched, so nothing is owed but the `Continue` — the model's
-        // resumed work dispatches on the cleared context with no `Idle` or
-        // `TurnCompleted` between. Peeked, not taken: the clear below runs
-        // on every terminal outcome of a continuation-pending stream,
-        // whatever this routing decides.
-        let continuation_loop_owed = self
-            .state
-            .read()
-            .try_session(&event.session_id)
-            .is_some_and(|session| {
-                session.is_continuation_pending() && session.continuation_loop_owed()
-            });
-        let next = match event.reason {
-            // A tool-use completion always continues the loop — the calls
-            // are open work now, whichever round asked for them.
-            StreamCompletedReason::ToolUse => jinn_kernel::common::turn_ledger::Next::Continue,
-            // The recap succeeded mid-loop: the tool loop continues — the
-            // settle runs the fold at the top of `continue_tool_loop` and
-            // dispatches the continuation, no `Idle`, no `TurnCompleted`.
-            StreamCompletedReason::Finished if handoff_loop_continuation => {
-                jinn_kernel::common::turn_ledger::Next::Continue
-            }
-            StreamCompletedReason::Finished if continuation_loop_owed => {
-                jinn_kernel::common::turn_ledger::Next::Continue
-            }
-            _ => jinn_kernel::common::turn_ledger::Next::End,
-        };
-        // The continuation prompt's stream has reached a terminal outcome
-        // on a mid-loop shape: its request is over, and the flag must not
-        // survive into the resumed loop, where a stale pending flag would
-        // read as a second continuation in flight and silence the handoff
-        // gate for the rest of the turn. A stream-rule intercept or a
-        // loop retry is not terminal and leaves it set — those return
-        // above, before this point.
-        if continuation_loop_owed {
-            self.state.with_session(|view| {
-                view.session
-                    .map()
-                    .get_or_create(&event.session_id)
-                    .end_continuation();
-            });
-        }
-        let ack = self.services.turn_ledger.ack_stream_with_calls(
-            &event.session_id,
-            &event.turn,
-            &event.stream,
-            next,
-            tool_call_ids,
-        );
-
-        match ack {
-            Err(refused) => {
-                tracing::debug!(
-                    session_id = %event.session_id,
-                    turn = ?event.turn,
-                    stream = ?event.stream,
-                    reason = ?refused,
-                    "StreamCompleted refused by the turn ledger; no settle"
-                );
-            }
-            Ok(Some(settlement)) => {
-                // The work set emptied with this retirement: the turn is
-                // over. `Continue` here means the batch landed before the
-                // stream retirement — the continuation dispatches now.
-                self.settle_turn(&event.session_id, settlement.next).await;
-            }
-            Ok(None) => {
-                // Work still open (a ToolUse whose calls run, or a drain in
-                // progress). The last closer settles.
-            }
-        }
-
         super::super::helpers::emit_history_appended(self.bus(), &event.session_id).await;
 
-        // Persist session after stream finishes.
-        if should_save {
-            self.save_active_session(&event.session_id).await;
-        }
-    }
-
-    /// Applies a turn settlement: the session's machine edge plus the turn
-    /// outcome publish.
-    ///
-    /// `Continue` dispatches the tool continuation (the work set emptied
-    /// before the stream retired — the batch won the race). `End` applies
-    /// the `Idle` edge, publishes `TurnCompleted`, and drains the queue
-    /// when the fold recorded a failure-shaped end. `Cancel` sweeps
-    /// still-pending results to `Failure` and reports the cancellation once.
-    ///
-    /// Callable from both settlement sites: the stream-completion fold, and
-    /// the tool-completion path when a close emptied the work set. The
-    /// ledger emits exactly one settlement per round — a settled entry is
-    /// swept, so later acks refuse and later closes return `None` — so
-    /// whichever site observes the settlement runs this exactly once.
-    pub(in crate::session_actor) async fn settle_turn(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-        next: jinn_kernel::common::turn_ledger::Next,
-    ) {
-        match next {
-            jinn_kernel::common::turn_ledger::Next::Continue => {
-                self.continue_tool_loop(session_id).await;
-            }
-            jinn_kernel::common::turn_ledger::Next::End => {
-                let (old, new) = self.state.with_session(|view| {
-                    let session = view.session.map().get_or_create(session_id);
-                    let old = session.phase();
-                    session.settle_to_idle();
-                    // The settled turn owns the in-flight guard; the settle
-                    // kills both. This is the projection side of the ledger's
-                    // admission: the stamp the dispatch armed is exactly the
-                    // one this turn's completion consumed.
-                    session.clear_stream_generation();
-                    (old, session.phase())
-                });
-                // The phase is a projection here; its change is broadcast so
-                // subscribers see the settle the ledger adjudicated.
-                if old != new {
-                    jinn_kernel::common::phase_events::publish_phase_change(
-                        self.bus(),
-                        session_id,
-                        old,
-                        new,
-                    )
-                    .await;
-                }
-                let last_entry = self.state.with_session(|view| {
-                    view.session
-                        .map()
-                        .get_or_create(session_id)
-                        .history()
-                        .last()
-                        .cloned()
-                });
-                let outcome = outcome_from_history(last_entry);
-                // The handoff fold: a terminal success on an idle-direct
-                // handoff recap owes the fresh context — exclude everything
-                // but the task record and pins, insert the recap, and the
-                // held request re-dispatches through the ordinary idle drain
-                // below. Cancel and error clear both handoff fields without
-                // a fold: the gate simply re-fires at the next boundary.
-                // There is no handoff-specific resume branch — the queue
-                // already holds the held request. A mid-loop recap never
-                // reaches this arm: its success acked `Continue` and folds
-                // inside `continue_tool_loop`.
-                let fold = self.state.with_session(|view| {
-                    let session = view.session.map().get_or_create(session_id);
-                    session.end_handoff(matches!(outcome, TurnOutcome::Succeeded))
-                });
-                if fold {
-                    self.run_handoff_fold(session_id).await;
-                }
-                // An idle-direct continuation's turn is over. The clear
-                // ran before the prompt dispatched, so there is no fold;
-                // the flag simply clears so the next boundary is gated
-                // afresh. The message that caused the fire already landed
-                // under the marker and rode in the prompt's request, so
-                // the idle drain below finds nothing of its own to
-                // dispatch. The progress guard stays armed across the
-                // landed message (the fire re-arms it below the push), so
-                // the next boundary is refused until a User or Intersession
-                // entry arrives after this settle.
-                self.state.with_session(|view| {
-                    view.session
-                        .map()
-                        .get_or_create(session_id)
-                        .end_continuation();
-                });
-                self.bus()
-                    .publish(TurnCompleted {
-                        session_id: session_id.clone(),
-                        outcome,
-                    })
-                    .await;
-            }
-            jinn_kernel::common::turn_ledger::Next::Cancel => {
-                // The ESC-ESC drain request, if this settle is the one the
-                // flagged cancel armed, applies here — after the last
-                // enqueue behind the cancel has landed and before the
-                // `Idle` phase change sends the queue actor in. Draining
-                // empties the buffers, so the idle transition finds nothing
-                // to re-dispatch. An unflagged cancel (bot re-run, a
-                // watchdog, a cascade child, the interrupt intent) takes
-                // nothing, and its buffered work re-dispatches as before.
-                // One `take` covers both settle routes — the inline
-                // `StartedAndSettled` and this one — so a stale request
-                // cannot outlive its settle.
-                let drain_requested = self.state.with_session(|view| {
-                    view.session
-                        .map()
-                        .get_or_create(session_id)
-                        .take_pending_cancel_drain()
-                });
-                if drain_requested {
-                    self.state.with_session(|view| {
-                        view.session
-                            .map()
-                            .get_or_create(session_id)
-                            .drain_cancelled_work_to_input();
-                    });
-                }
-                let (old, new) = self.state.with_session(|view| {
-                    let session = view.session.map().get_or_create(session_id);
-                    session.sweep_pending_tool_results_to_failure();
-                    // A cancelled handoff turn is a cancelled turn: the
-                    // flag clears with the rest of the turn's state, no
-                    // fold applies, and the gate re-fires at the next
-                    // boundary. No handoff-specific branch.
-                    session.abandon_handoff();
-                    session.end_continuation();
-                    let old = session.phase();
-                    session.settle_to_idle();
-                    // The cancelled turn owns the in-flight guard; killing it
-                    // clears the stamp, so the stall watchdog finds nothing to
-                    // re-trigger on.
-                    session.clear_stream_generation();
-                    (old, session.phase())
-                });
-                if old != new {
-                    jinn_kernel::common::phase_events::publish_phase_change(
-                        self.bus(),
-                        session_id,
-                        old,
-                        new,
-                    )
-                    .await;
-                }
-                self.bus()
-                    .publish(TurnCompleted {
-                        session_id: session_id.clone(),
-                        outcome: TurnOutcome::Canceled,
-                    })
-                    .await;
-            }
-        }
+        self.save_active_session(&event.session_id).await;
     }
 
     /// Handles `CitationsReceived`: appends a single display-only `Annotation`
@@ -1001,15 +533,6 @@ const REQUEST_REFUSED_MARKERS: &[&str] = &[
 /// re-deriving the policy from transport reasons.
 ///
 /// Note the `Cancelled` check must precede the general error check: a plain
-/// error match would swallow the cancel.
-fn outcome_from_history(last_entry: Option<ChatEntry>) -> TurnOutcome {
-    match last_entry.map(|entry| entry.kind) {
-        Some(ChatEntryKind::Error(text)) if text == "Cancelled" => TurnOutcome::Canceled,
-        Some(ChatEntryKind::Error(_)) => TurnOutcome::Error,
-        Some(_) | None => TurnOutcome::Succeeded,
-    }
-}
-
 /// Whole milliseconds from `origin` to now, by the same conversion
 /// `EntryTiming::ttft` uses — the one origin every token-path log line is
 /// measured against, so a stall is read as a gap between two lines rather

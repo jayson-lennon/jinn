@@ -1,0 +1,46 @@
+[package]
+name = "jinn-turn-coordinator"
+version.workspace = true
+edition.workspace = true
+description = "The turn coordinator slice: the one actor that owns a turn's lifecycle."
+
+[dependencies]
+jinn-turn-coordinator-msg = { workspace = true }
+jinn-turn-dispatch-msg = { workspace = true }
+jinn-inference-msg = { workspace = true }
+# The trouper runtime: ServiceActors, topics, schemas, asks.
+trouper = { workspace = true }
+jinn-core-types = { workspace = true }
+jinn-session-msg = { workspace = true }
+jinn-session-history-msg = { workspace = true }
+jinn-session-store-msg = { workspace = true }
+jinn-token-count-msg = { workspace = true }
+jinn-provider-selection = { workspace = true }
+jinn-provider-selection-msg = { workspace = true }
+jinn-kernel = { workspace = true }
+jinn-chat-input-msg = { workspace = true }
+jinn-context-assembly = { workspace = true }
+jinn-llm-support = { workspace = true }
+jinn-slices = { workspace = true }
+jinn-system-templates = { workspace = true }
+jinn-tools-msg = { workspace = true }
+jinn-common = { workspace = true }
+jinn-preferences-config = { workspace = true }
+jinn-persona-msg = { workspace = true }
+jinn-context-assembly-msg = { workspace = true }
+error-stack = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+jiff = { workspace = true }
+
+[dev-dependencies]
+jinn-auth = { workspace = true }
+jinn-testutil = { workspace = true }
+rstest = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+jinn-provider = { workspace = true }
+
+[lints]
+workspace = true

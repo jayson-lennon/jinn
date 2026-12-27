@@ -70,6 +70,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_inference_msg::StreamCompleted;
 use jinn_inference_msg::StreamCompletedReason;
@@ -94,7 +95,7 @@ pub enum StreamRuleWatchdogAction {
     /// The system entry naming the rule that looped.
     Marker(SessionId, String),
     /// The cancel that ends the turn and drops its pending resume.
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// The interrupt budget, read from the live layer with the schema's
@@ -125,6 +126,9 @@ pub struct StreamRuleWatchdogActor {
     /// observe the count, and giving the counter a shared handle would let a
     /// second component decide the same trip.
     accumulators: HashMap<SessionId, u32>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
 }
 
 impl ServiceActor for StreamRuleWatchdogActor {
@@ -160,6 +164,7 @@ impl StreamRuleWatchdogActor {
                         Ok(Self {
                             services: deps.services,
                             accumulators: HashMap::new(),
+                            turns: HashMap::new(),
                         })
                     })
                 }
@@ -190,7 +195,7 @@ impl StreamRuleWatchdogActor {
                         })
                         .await;
                 }
-                StreamRuleWatchdogAction::CancelTurn(session_id) => {
+                StreamRuleWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -199,6 +204,7 @@ impl StreamRuleWatchdogActor {
                             // re-dispatches after the settle — the rule's
                             // own resume depends on it.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -209,7 +215,7 @@ impl StreamRuleWatchdogActor {
 
 impl MsgHandler<StreamCompleted> for StreamRuleWatchdogActor {
     async fn handle(&mut self, msg: &StreamCompleted, _ctx: &mut MsgCtx<'_>) {
-        let actions = self.on_response_end(&msg.session_id, msg.reason);
+        let actions = self.on_response_end(&msg.session_id, msg.turn, msg.reason);
         self.publish_actions(actions).await;
     }
 }
@@ -256,6 +262,7 @@ impl StreamRuleWatchdogActor {
         Self {
             services,
             accumulators: HashMap::new(),
+            turns: HashMap::new(),
         }
     }
 
@@ -282,10 +289,11 @@ impl StreamRuleWatchdogActor {
     pub fn on_response_end(
         &mut self,
         session_id: &SessionId,
+        turn: TurnToken,
         reason: StreamCompletedReason,
     ) -> Vec<StreamRuleWatchdogAction> {
         match reason {
-            StreamCompletedReason::RuleIntercept => self.record_interrupt(session_id),
+            StreamCompletedReason::RuleIntercept => self.record_interrupt(session_id, turn),
             StreamCompletedReason::Finished | StreamCompletedReason::ToolUse => {
                 if let Some(count) = self.accumulators.get_mut(session_id) {
                     *count = count.saturating_sub(1);
@@ -313,6 +321,7 @@ impl StreamRuleWatchdogActor {
     /// Drops the session's accumulated interrupts.
     pub fn clear_interrupt_count(&mut self, session_id: &SessionId) {
         self.accumulators.remove(session_id);
+        self.turns.remove(session_id);
     }
 
     /// Records one rule interrupt for `session_id`, returning the actions the
@@ -324,9 +333,14 @@ impl StreamRuleWatchdogActor {
     /// an off-by-one against the configured number even though the counter is
     /// right.
     #[must_use]
-    fn record_interrupt(&mut self, session_id: &SessionId) -> Vec<StreamRuleWatchdogAction> {
+    fn record_interrupt(
+        &mut self,
+        session_id: &SessionId,
+        turn: TurnToken,
+    ) -> Vec<StreamRuleWatchdogAction> {
         let max_failures = effective_max_failures(&self.services);
         let count = self.accumulators.get(session_id).copied().unwrap_or(0) + 1;
+        self.turns.insert(session_id.clone(), turn);
         if count <= u32::from(max_failures) {
             self.accumulators.insert(session_id.clone(), count);
             return Vec::new();
@@ -337,7 +351,7 @@ impl StreamRuleWatchdogActor {
         self.accumulators.insert(session_id.clone(), 0);
         vec![
             StreamRuleWatchdogAction::Marker(session_id.clone(), trip_text(max_failures, count)),
-            StreamRuleWatchdogAction::CancelTurn(session_id.clone()),
+            StreamRuleWatchdogAction::CancelTurn(session_id.clone(), turn),
         ]
     }
 }

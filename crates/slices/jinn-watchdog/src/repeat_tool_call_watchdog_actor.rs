@@ -61,6 +61,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::tool_types::ToolCall;
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::Services;
@@ -90,7 +91,7 @@ pub(crate) enum RepeatWatchdogAction {
     /// The visible system entry naming the kill.
     Marker(SessionId, String),
     /// The cancel that ends the turn.
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// Dependencies for [`RepeatToolCallWatchdogActor`].
@@ -119,6 +120,11 @@ pub struct RepeatToolCallWatchdogActor {
     accumulators: HashMap<SessionId, u32>,
     /// Sessions that already received this turn's nudge.
     nudged: HashMap<SessionId, bool>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
     /// Dispatched-but-uncompleted calls: call id → (tool name,
     /// normalized arguments). One entry per in-flight call; cleared on
     /// its completion.
@@ -165,6 +171,7 @@ impl RepeatToolCallWatchdogActor {
                             state: deps.state,
                             accumulators: HashMap::new(),
                             nudged: HashMap::new(),
+                            turns: HashMap::new(),
                             parked: HashMap::new(),
                             previous: HashMap::new(),
                         })
@@ -199,6 +206,7 @@ impl RepeatToolCallWatchdogActor {
             state: State::new(jinn_kernel::common::app_state::AppState::default()),
             accumulators: HashMap::new(),
             nudged: HashMap::new(),
+            turns: HashMap::new(),
             parked: HashMap::new(),
             previous: HashMap::new(),
         }
@@ -231,7 +239,7 @@ impl RepeatToolCallWatchdogActor {
                         })
                         .await;
                 }
-                RepeatWatchdogAction::CancelTurn(session_id) => {
+                RepeatWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -239,6 +247,7 @@ impl RepeatToolCallWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -270,6 +279,7 @@ impl MsgHandler<ToolExecutionCompleted> for RepeatToolCallWatchdogActor {
             &name,
             &args,
             &result,
+            msg.turn,
             effective_max_repeats(&self.services),
         );
         self.publish_actions(actions).await;
@@ -315,8 +325,10 @@ impl RepeatToolCallWatchdogActor {
         tool_name: &str,
         normalized_args: &str,
         normalized_result: &str,
+        turn: TurnToken,
         max_repeats: u8,
     ) -> Vec<RepeatWatchdogAction> {
+        self.turns.insert(session_id.clone(), turn);
         if max_repeats == 0 {
             self.advance_basis(session_id, tool_name, normalized_args, normalized_result);
             return Vec::new();
@@ -384,7 +396,7 @@ impl RepeatToolCallWatchdogActor {
         self.accumulators.insert(session_id.clone(), 0);
         vec![
             RepeatWatchdogAction::Marker(session_id.clone(), kill_text(u32::from(max_repeats))),
-            RepeatWatchdogAction::CancelTurn(session_id.clone()),
+            RepeatWatchdogAction::CancelTurn(session_id.clone(), turn),
         ]
     }
 
@@ -442,6 +454,7 @@ impl RepeatToolCallWatchdogActor {
         }
         self.accumulators.remove(session_id);
         self.nudged.remove(session_id);
+        self.turns.remove(session_id);
     }
 }
 

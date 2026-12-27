@@ -34,6 +34,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_inference_msg::StreamCompleted;
 use jinn_inference_msg::StreamCompletedReason;
@@ -51,7 +52,7 @@ pub const STUCK_LOOP_WATCHDOG_PATH: &str = "stuck-loop-watchdog";
 #[derive(Debug)]
 pub enum LoopWatchdogAction {
     Marker(SessionId, String),
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// Dependencies for [`StuckLoopWatchdogActor`].
@@ -71,6 +72,9 @@ pub struct StuckLoopWatchdogActor {
     max_failures: u8,
     /// Loop counters keyed by session id.
     accumulators: HashMap<SessionId, u32>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
 }
 
 impl ServiceActor for StuckLoopWatchdogActor {
@@ -107,6 +111,7 @@ impl StuckLoopWatchdogActor {
                             services: deps.services,
                             max_failures: deps.max_failures,
                             accumulators: HashMap::new(),
+                            turns: HashMap::new(),
                         })
                     })
                 }
@@ -135,7 +140,7 @@ impl StuckLoopWatchdogActor {
                         })
                         .await;
                 }
-                LoopWatchdogAction::CancelTurn(session_id) => {
+                LoopWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -143,6 +148,7 @@ impl StuckLoopWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -153,7 +159,7 @@ impl StuckLoopWatchdogActor {
 
 impl MsgHandler<StreamCompleted> for StuckLoopWatchdogActor {
     async fn handle(&mut self, msg: &StreamCompleted, _ctx: &mut MsgCtx<'_>) {
-        let actions = self.on_stream_end(&msg.session_id, msg.reason);
+        let actions = self.on_stream_end(&msg.session_id, msg.turn, msg.reason);
         self.publish_actions(actions).await;
     }
 }
@@ -172,6 +178,7 @@ impl StuckLoopWatchdogActor {
             services,
             max_failures,
             accumulators: HashMap::new(),
+            turns: HashMap::new(),
         }
     }
 
@@ -190,11 +197,13 @@ impl StuckLoopWatchdogActor {
     pub fn on_stream_end(
         &mut self,
         session_id: &SessionId,
+        turn: TurnToken,
         reason: StreamCompletedReason,
     ) -> Vec<LoopWatchdogAction> {
         match reason {
             StreamCompletedReason::RepetitionLoop => {
                 let count = self.accumulators.get(session_id).copied().unwrap_or(0) + 1;
+                self.turns.insert(session_id.clone(), turn);
                 if count < u32::from(self.max_failures) {
                     self.accumulators.insert(session_id.clone(), count);
                     return vec![LoopWatchdogAction::Marker(
@@ -210,7 +219,7 @@ impl StuckLoopWatchdogActor {
                         session_id.clone(),
                         surrender_text(self.max_failures),
                     ),
-                    LoopWatchdogAction::CancelTurn(session_id.clone()),
+                    LoopWatchdogAction::CancelTurn(session_id.clone(), turn),
                 ]
             }
             StreamCompletedReason::Finished | StreamCompletedReason::ToolUse => {
@@ -236,6 +245,7 @@ impl StuckLoopWatchdogActor {
             return;
         }
         self.accumulators.remove(session_id);
+        self.turns.remove(session_id);
     }
 }
 

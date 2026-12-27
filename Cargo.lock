@@ -3534,6 +3534,8 @@ dependencies = [
  "jinn-tools",
  "jinn-tools-msg",
  "jinn-tui",
+ "jinn-turn-coordinator",
+ "jinn-turn-coordinator-msg",
  "jinn-turn-dispatch",
  "jinn-turn-dispatch-msg",
  "jinn-watchdog",
@@ -5664,6 +5666,7 @@ dependencies = [
  "jinn-token-count-msg",
  "jinn-tools",
  "jinn-tools-msg",
+ "jinn-turn-coordinator-msg",
  "jinn-turn-dispatch-msg",
  "jinn-work-time-msg",
  "marked-path",
@@ -6308,6 +6311,59 @@ dependencies = [
  "trouper",
  "unicode-segmentation",
  "wherror",
+]
+
+[[package]]
+name = "jinn-turn-coordinator"
+version = "1.52.0"
+dependencies = [
+ "error-stack",
+ "jiff",
+ "jinn-auth",
+ "jinn-chat-input-msg",
+ "jinn-common",
+ "jinn-context-assembly",
+ "jinn-context-assembly-msg",
+ "jinn-core-types",
+ "jinn-inference-msg",
+ "jinn-kernel",
+ "jinn-llm-support",
+ "jinn-persona-msg",
+ "jinn-preferences-config",
+ "jinn-provider",
+ "jinn-provider-selection",
+ "jinn-provider-selection-msg",
+ "jinn-session-history-msg",
+ "jinn-session-msg",
+ "jinn-session-store-msg",
+ "jinn-slices",
+ "jinn-system-templates",
+ "jinn-testutil",
+ "jinn-token-count-msg",
+ "jinn-tools-msg",
+ "jinn-turn-coordinator-msg",
+ "jinn-turn-dispatch-msg",
+ "parking_lot",
+ "rstest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "trouper",
+]
+
+[[package]]
+name = "jinn-turn-coordinator-msg"
+version = "1.52.0"
+dependencies = [
+ "jinn-core-types",
+ "jinn-preferences-config",
+ "jinn-slices",
+ "jinn-token-count-msg",
+ "jinn-turn-dispatch-msg",
+ "rstest",
+ "serde",
+ "serde_json",
+ "trouper",
 ]
 
 [[package]]

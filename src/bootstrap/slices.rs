@@ -196,7 +196,8 @@ async fn activate_independent_slices(ctx: &mut Ctx<'_>) -> Result<(), ActivateEr
     jinn_bot::activate(&mut ctx.host(), state_snapshot, services_snapshot);
     let state_snapshot = ctx.state().clone();
     let services_snapshot = ctx.services().clone();
-    jinn_turn_dispatch::activate(&mut ctx.host(), state_snapshot, services_snapshot);
+    let handoff_prompt = ctx.handoff_prompt.clone();
+    jinn_turn_coordinator::activate(&mut ctx.host(), state_snapshot, services_snapshot, handoff_prompt);
     let state_snapshot = ctx.state().clone();
     let services_snapshot = ctx.services().clone();
     jinn_inference::activate(&mut ctx.host(), state_snapshot, services_snapshot.clone());

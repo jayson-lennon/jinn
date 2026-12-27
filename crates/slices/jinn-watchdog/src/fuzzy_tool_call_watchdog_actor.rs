@@ -35,6 +35,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::tool_types::ToolCall;
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::Services;
@@ -64,7 +65,7 @@ pub(crate) enum FuzzyWatchdogAction {
     /// The visible system entry naming the kill.
     Marker(SessionId, String),
     /// The cancel that ends the turn.
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// Dependencies for [`FuzzyToolCallWatchdogActor`].
@@ -88,6 +89,9 @@ pub struct FuzzyToolCallWatchdogActor {
     accumulators: HashMap<SessionId, u32>,
     /// Sessions that already received this turn's nudge.
     nudged: HashMap<SessionId, bool>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
     /// Dispatched-but-uncompleted calls: call id → (tool name,
     /// normalized arguments). One entry per in-flight call; cleared on
     /// its completion.
@@ -134,6 +138,7 @@ impl FuzzyToolCallWatchdogActor {
                             state: deps.state,
                             accumulators: HashMap::new(),
                             nudged: HashMap::new(),
+                            turns: HashMap::new(),
                             parked: HashMap::new(),
                             previous: HashMap::new(),
                         })
@@ -165,6 +170,7 @@ impl FuzzyToolCallWatchdogActor {
             state: State::new(jinn_kernel::common::app_state::AppState::default()),
             accumulators: HashMap::new(),
             nudged: HashMap::new(),
+            turns: HashMap::new(),
             parked: HashMap::new(),
             previous: HashMap::new(),
         }
@@ -197,7 +203,7 @@ impl FuzzyToolCallWatchdogActor {
                         })
                         .await;
                 }
-                FuzzyWatchdogAction::CancelTurn(session_id) => {
+                FuzzyWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -205,6 +211,7 @@ impl FuzzyToolCallWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -244,6 +251,7 @@ impl MsgHandler<ToolExecutionCompleted> for FuzzyToolCallWatchdogActor {
             config.max_repeats,
             config.similarity,
             config.max_argument_chars,
+            msg.turn,
         );
         self.publish_actions(actions).await;
     }
@@ -284,7 +292,9 @@ impl FuzzyToolCallWatchdogActor {
         max_repeats: u8,
         similarity: f32,
         max_argument_chars: usize,
+        turn: TurnToken,
     ) -> Vec<FuzzyWatchdogAction> {
+        self.turns.insert(session_id.clone(), turn);
         let skipped =
             max_argument_chars > 0 && normalized_args.chars().count() > max_argument_chars;
 
@@ -361,7 +371,7 @@ impl FuzzyToolCallWatchdogActor {
         self.accumulators.insert(session_id.clone(), 0);
         vec![
             FuzzyWatchdogAction::Marker(session_id.clone(), kill_text(u32::from(max_repeats))),
-            FuzzyWatchdogAction::CancelTurn(session_id.clone()),
+            FuzzyWatchdogAction::CancelTurn(session_id.clone(), turn),
         ]
     }
 
@@ -409,6 +419,7 @@ impl FuzzyToolCallWatchdogActor {
         }
         self.accumulators.remove(session_id);
         self.nudged.remove(session_id);
+        self.turns.remove(session_id);
     }
 }
 

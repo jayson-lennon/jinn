@@ -68,6 +68,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_inference_msg::StreamActivity;
@@ -92,6 +93,11 @@ pub const STALL_WATCHDOG_PATH: &str = "stall-watchdog";
 struct SessionStall {
     /// Whether an LLM stream is believed to be in flight.
     armed: bool,
+    /// The turn the armed stream belongs to, as the dispatch named it.
+    ///
+    /// Stamped on every action the trip emits, so the coordinator can drop
+    /// a retry or cancel that lands after this turn already settled.
+    turn: TurnToken,
     /// Elapsed-time timestamp of the last stream activity (or arm time),
     /// in milliseconds since spawn, from the monotonic clock.
     last_event_ms: u64,
@@ -248,7 +254,7 @@ impl StallWatchdogActor {
                 StallAction::RetryStalledSession(command) => {
                     self.services.bus.publish(command).await;
                 }
-                StallAction::CancelTurn(session_id) => {
+                StallAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -256,6 +262,7 @@ impl StallWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -271,7 +278,7 @@ impl StallWatchdogActor {
 pub enum StallAction {
     Marker(SessionId, String),
     RetryStalledSession(RetryStalledSession),
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// The actor's self-addressed heartbeat: advances time and publishes
@@ -290,7 +297,7 @@ impl MsgHandler<StallTick> for StallWatchdogActor {
 
 impl MsgHandler<SendToLlmProvider> for StallWatchdogActor {
     async fn handle(&mut self, msg: &SendToLlmProvider, _ctx: &mut MsgCtx<'_>) {
-        self.on_stream_start(&msg.session_id, self.now_ms());
+        self.on_stream_start(&msg.session_id, msg.turn, self.now_ms());
     }
 }
 
@@ -363,9 +370,15 @@ impl StallWatchdogActor {
     /// so clearing the count on arm would restart every retry at attempt 1 and
     /// the budget could never exhaust. The budget is therefore cleared by the
     /// surrender path instead, where the turn is genuinely over.
-    pub fn on_stream_start(&mut self, session_id: &SessionId, now_ms: u64) {
+    pub fn on_stream_start(
+        &mut self,
+        session_id: &SessionId,
+        turn: TurnToken,
+        now_ms: u64,
+    ) {
         let stall = self.sessions.entry(session_id.clone()).or_default();
         stall.armed = true;
+        stall.turn = turn;
         stall.last_event_ms = now_ms;
     }
 
@@ -471,6 +484,7 @@ fn trip(
             StallAction::Marker(session.clone(), retry_text(stall.restarts, max_restarts)),
             StallAction::RetryStalledSession(RetryStalledSession {
                 session_id: session.clone(),
+                turn: stall.turn,
                 attempt: stall.restarts,
                 max_restarts,
             }),
@@ -489,7 +503,7 @@ fn trip(
     stall.restarts = 0;
     vec![
         StallAction::Marker(session.clone(), give_up_text(max_restarts)),
-        StallAction::CancelTurn(session),
+        StallAction::CancelTurn(session, stall.turn),
     ]
 }
 

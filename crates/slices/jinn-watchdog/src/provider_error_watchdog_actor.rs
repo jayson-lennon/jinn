@@ -54,6 +54,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_inference_msg::StreamCompleted;
 use jinn_kernel::Services;
@@ -81,6 +82,10 @@ struct SessionRetry {
     /// Retryable provider failures since the last completed generation
     /// (`Finished` or `ToolUse`). A re-arm dispatch does not clear it.
     retries_issued: u32,
+    /// The turn whose error armed the schedule, as the completion named
+    /// it. Stamped on every action so the coordinator drops a retry or
+    /// give-up that lands after this turn already settled.
+    turn: TurnToken,
 }
 
 /// Dependencies for [`ProviderErrorWatchdogActor`].
@@ -250,7 +255,13 @@ impl MsgHandler<SendToLlmProvider> for ProviderErrorWatchdogActor {
 impl MsgHandler<StreamCompleted> for ProviderErrorWatchdogActor {
     async fn handle(&mut self, msg: &StreamCompleted, _ctx: &mut MsgCtx<'_>) {
         let actions =
-            self.on_stream_completed(&msg.session_id, msg.reason, msg.retryable, self.now_ms());
+            self.on_stream_completed(
+                &msg.session_id,
+                msg.turn,
+                msg.reason,
+                msg.retryable,
+                self.now_ms(),
+            );
         self.publish_actions(actions).await;
     }
 }
@@ -304,6 +315,7 @@ impl ProviderErrorWatchdogActor {
     pub fn on_stream_completed(
         &mut self,
         session_id: &SessionId,
+        turn: TurnToken,
         reason: jinn_inference_msg::StreamCompletedReason,
         retryable: bool,
         now_ms: u64,
@@ -315,6 +327,7 @@ impl ProviderErrorWatchdogActor {
             (jinn_inference_msg::StreamCompletedReason::Error, true) => {
                 let max = waits_ms.len() as u32;
                 let retry = self.sessions.entry(session_id.clone()).or_default();
+                retry.turn = turn;
                 let attempt = retry.retries_issued;
                 // `attempt < max` bounds the index above: `attempt` only
                 // ever grows through the branch below, one step per
@@ -330,11 +343,13 @@ impl ProviderErrorWatchdogActor {
                         ProviderErrorAction::Marker(session_id.clone(), wait_text(wait_ms)),
                     ]
                 } else {
+                    let turn = retry.turn;
                     self.sessions.remove(session_id);
                     vec![
                         ProviderErrorAction::Marker(session_id.clone(), give_up_text(max)),
                         ProviderErrorAction::GiveUp(GiveUpProviderRetries {
                             session_id: session_id.clone(),
+                            turn,
                         }),
                     ]
                 }
@@ -385,7 +400,8 @@ impl ProviderErrorWatchdogActor {
             retry.deadline_ms = None;
             actions.push(ProviderErrorAction::RetryStalledSession(
                 RetryStalledSession {
-                    session_id: session,
+                    session_id: session.clone(),
+                    turn: retry.turn,
                     attempt: attempt + 1,
                     max_restarts: waits_ms.len() as u32,
                 },

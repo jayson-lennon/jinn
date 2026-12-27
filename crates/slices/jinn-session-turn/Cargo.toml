@@ -32,6 +32,7 @@ jinn-session-store-msg = { workspace = true }
 jinn-token-count-msg = { workspace = true }
 jinn-tools-msg = { workspace = true }
 jinn-turn-dispatch-msg = { workspace = true }
+jinn-turn-coordinator-msg = { workspace = true }
 jinn-skills = { workspace = true }
 jinn-tools = { workspace = true }
 tokio-util = { workspace = true }

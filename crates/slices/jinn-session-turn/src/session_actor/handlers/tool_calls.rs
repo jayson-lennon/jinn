@@ -3,20 +3,8 @@
 //! Handles the full tool call lifecycle: creation via streaming, argument assembly,
 //! execution tracking, result collection, and batch completion routing.
 
-use jinn_context_assembly::inputs::build_assembly_inputs;
-use jinn_context_assembly::inputs_snapshot::assemble_via_service;
-use jinn_context_assembly_msg::ContextOverrideChanged;
 use jinn_core_types::PinPosition;
-use jinn_core_types::ReasoningEffort;
-use jinn_core_types::model_selection::ModelSelection;
-use jinn_inference_msg::SendToLlmProvider;
-use jinn_kernel::ProviderRegistryService;
 use jinn_kernel::common::actor_deps::BusPublish;
-use jinn_llm_support::status_footer_decoration::decorate_harness_notice;
-use jinn_llm_support::status_footer_decoration::decorate_status_footer;
-use jinn_llm_support::transcript_export::stage_transcript;
-use jinn_session_state::ChatSessionState;
-use jinn_token_count_msg::TokenRecord;
 use jinn_tools_msg::{
     ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
     ToolExecutionStarted, ToolUseStarted,
@@ -143,550 +131,8 @@ impl SessionPersistenceActor {
             session.append_tool_result_output(&event.tool_call_id, &event.output, event.kind);
         });
     }
-    /// Drains pending history mutations and steering buffer entries, emitting
-    /// ContextOverrideChanged events for any modified entries.
-    async fn apply_pending_mutations_and_steering(&self, session_id: &jinn_core_types::SessionId) {
-        // Drain and apply pending history mutations, then normalize loop
-        // layout so committed loops never contain interstitials before
-        // assembly (the read-side converter stays simple).
-        let changed = {
-            self.state.with_session(|view| {
-                let session = view.session.map().get_or_create(session_id);
-                let (count, changed) = session.drain_and_apply_pending_mutations();
-                if count > 0 {
-                    tracing::debug!(
-                        session_id = %session_id,
-                        applied = count,
-                        "applied pending history mutations"
-                    );
-                }
-                session.edit_history().normalize_loop_layout();
-                changed
-            })
-        };
-        // Emit ContextOverrideChanged events outside the write lock.
-        for entry_id in changed {
-            self.publish(ContextOverrideChanged {
-                session_id: session_id.clone(),
-                entry_id,
-            })
-            .await;
-        }
-
-        // Drain any pending steering fragments into history.
-        {
-            self.state.with_session(|view| {
-                let session = view.session.map().get_or_create(session_id);
-                if let Some(entry) = session.steering_buffer_mut().drain_into_entry() {
-                    let entry_id = entry.id.clone();
-                    let index = session.push_entry(entry);
-                    tracing::debug!(
-                        session_id = %session_id,
-                        entry_id = %entry_id,
-                        history_index = index,
-                        "drained steering entry into history at tool-batch boundary"
-                    );
-                }
-            });
-        }
-    }
-
-    /// Assembles the continuation prompt, asks the phase actor to admit
-    /// the continuation dispatch, and emits the `SendToLlmProvider`.
-    ///
-    /// The admission ask replaces the old synchronous `begin_streaming`:
-    /// a continuation whose generation was cancelled is refused here and
-    /// publishes nothing, instead of being published and torn down
-    /// downstream by the inference actor's tombstone.
-    pub(super) async fn assemble_and_send_continuation(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-    ) {
-        let stamp = jiff::Timestamp::now();
-        // The continuation joins the live turn through the ledger, minting
-        // its stream id. A turn the cancel drained (or that already
-        // settled) refuses the join — nothing is sent for a dead turn.
-        let Some(grant) = self.services.turn_ledger.mint(
-            session_id,
-            jinn_kernel::common::turn_ledger::MintKind::ToolContinuation,
-        ) else {
-            tracing::info!(
-                session_id = %session_id,
-                "tool continuation refused: no live turn behind it"
-            );
-            return;
-        };
-
-        let mut assembled = {
-            let inputs = {
-                let guard = self.state.read();
-                build_assembly_inputs(&guard, session_id)
-            };
-            match assemble_via_service(&self.services, inputs).await {
-                Ok(prompt) => prompt,
-                Err(error) => {
-                    tracing::error!(
-                        error = ?error,
-                        session_id = %session_id,
-                        "context assembly failed; continuation aborted"
-                    );
-                    // The continuation joined the live turn above; a
-                    // turn nobody dispatches must still end. Boxed: the
-                    // settle's `Next::End` arm never re-enters this loop,
-                    // but the type-level cycle through `settle_turn` →
-                    // `continue_tool_loop` → here needs one boxed edge.
-                    Box::pin(self.settle_undispatched_turn(
-                        session_id,
-                        Some(grant),
-                        "The turn could not continue: assembling its context failed.",
-                    ))
-                    .await;
-                    return;
-                }
-            }
-        };
-
-        let (provider_id, model_used, reasoning_effort, endpoint_tag) =
-            self.resolve_continuation_model(session_id, &assembled, stamp);
-
-        // Read before the footer is written in: `<c>` is the size of the
-        // context the meter describes, not including the meter.
-        let estimated_tokens = assembled.estimated_tokens();
-
-        // Freehand: the status footer rides inside the last tool result —
-        // the meter reading for the observation it came with. Written once,
-        // here, so the export below and the request carry the same bytes.
-        if let Some((footer, notice)) = self.freehand_footer(session_id) {
-            if let Some(notice) = notice {
-                decorate_harness_notice(&mut assembled.messages, &notice);
-            }
-            decorate_status_footer(&mut assembled.messages, &footer);
-        }
-
-        // A pending handoff turn is the recap request: tools stay defined
-        // (prefix continuity) but the API layer forbids calls — the recap
-        // prompt's "no commands" constraint enforced at the API, not just
-        // the prompt. The flag clears in the fold before the post-fold
-        // continuation dispatches, so that request reads absent.
-        let tool_choice = self
-            .state
-            .read()
-            .try_session(session_id)
-            .is_some_and(jinn_kernel::ChatSessionState::is_handoff_pending)
-            .then_some(jinn_inference_msg::ToolChoiceKind::None);
-
-        if self
-            .refuse_without_sign_in(session_id, model_used.as_deref())
-            .await
-            || self
-                .refuse_freehand_on_responses(session_id, model_used.as_deref())
-                .await
-        {
-            // The refusal pushed its Error entry; this ends the joined turn.
-            // Boxed for the same type-level cycle as the assembly arm above.
-            Box::pin(self.settle_undispatched_turn(session_id, Some(grant), "")).await;
-            return;
-        }
-        self.stage_transcript_for(session_id, &assembled, model_used.as_deref());
-
-        tracing::info!(
-            session_id = %session_id,
-            model = ?model_used,
-            "emitting SendToLlmProvider"
-        );
-        self.publish(SendToLlmProvider {
-            origin: jinn_inference_msg::StreamOrigin::ToolContinuation,
-            model_used,
-            reasoning_effort,
-            endpoint_tag,
-            session_id: session_id.clone(),
-            messages: assembled.messages,
-            system_prompt: assembled.system_prompt,
-            provider_id,
-            estimated_tokens,
-            tool_definitions: assembled.tool_definitions,
-            dispatched_at: stamp,
-            turn: grant.turn,
-            stream: grant.stream,
-            tool_choice,
-        })
-        .await;
-    }
-
-    /// Writes `transcript.json` for this continuation when the session is
-    /// in Freehand mode on an OpenAI-compatible model, and records what was
-    /// written. A no-op for every other session.
-    ///
-    /// Runs *before* the request is published so the file already carries
-    /// the assistant turn whose tool call the model is about to run.
-    /// The Freehand status line for this continuation and any pending change
-    /// notice, or `None` when the session is not self-editing on a
-    /// transcript-capable backend.
-    ///
-    /// `<t>` is the dispatch count: the ledger holds one record per request
-    /// and this continuation's record is already on it, so the second
-    /// dispatch reads `turn 2`.
-    ///
-    /// The notice is taken here, once. It rides the last tool result in the
-    /// request rather than the footer's trailing one: a refusal ends the
-    /// request with the rejection's own entry, and the notice still has to
-    /// reach the model.
-    fn freehand_footer(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-    ) -> Option<(String, Option<String>)> {
-        let registry = self.services.provider_registry.clone();
-        let self_edit =
-            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            if !super::transcript::transcript_active(self_edit, session, &registry) {
-                return None;
-            }
-            let ledger = session.token_ledger();
-            let elapsed_min = ledger.first().map_or(0, |record| {
-                super::streaming::elapsed_ms(record.timestamp) / 60_000
-            });
-            let footer = super::transcript::status_footer(
-                ledger.len() as u32,
-                session.context_size().unwrap_or_default(),
-                elapsed_min,
-            );
-            let notice = session.transcript_mut().pending_notice.take();
-            Some((footer, notice))
-        })
-    }
-
-    /// Resolves the continuation's model under write lock (round-robin
-    /// mutates index) and pushes the token record against the admitted
-    /// stamp. The phase transition already happened — the admission is the
-    /// write.
-    fn resolve_continuation_model(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-        assembled: &jinn_slices::AssembledPrompt,
-        stamp: jiff::Timestamp,
-    ) -> (
-        Option<String>,
-        Option<String>,
-        Option<ReasoningEffort>,
-        Option<String>,
-    ) {
-        let registry = self.services.provider_registry.clone();
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-
-            let reasoning_effort = {
-                let profile = session.profile();
-                jinn_kernel::resolve_effort(profile.reasoning_effort)
-            };
-            let (provider_id, model_used, endpoint_tag) = {
-                let is_single = matches!(session.profile().model, ModelSelection::Single(_));
-                let model = &mut session.profile_mut().model;
-                let (provider_id, model_used) = if model.is_no_provider() {
-                    (None, None)
-                } else {
-                    let resolved = model.resolve_model();
-                    (Some(resolved.clone()), Some(resolved))
-                };
-                // The routing endpoint is keyed by model, so it is
-                // resolved from the member `resolve_model` just produced
-                // — but only for a `Single` selection. An alloy rotates,
-                // and a row keyed to one of its members would pin
-                // whichever member this turn landed on. A session-level
-                // override wins over the pin: the caller asked for that
-                // route, and a config change underneath must not
-                // re-route it.
-                let endpoint_tag =
-                    routing_tag_for_turn(session, &registry, model_used.as_deref(), is_single);
-                (provider_id, model_used, endpoint_tag)
-            };
-
-            session.push_token_record(TokenRecord {
-                model_used: model_used.clone(),
-                timestamp: stamp,
-                tokens_sent: assembled.estimated_tokens(),
-                tokens_received: 0,
-                cost: None,
-                prompt_tokens: None,
-                cached_tokens: None,
-            });
-
-            (provider_id, model_used, reasoning_effort, endpoint_tag)
-        })
-    }
-
-    /// Refuses a continuation to a sign-in model with no saved credential:
-    /// pushes an `Error` entry naming the fix, and reports `true` so the
-    /// caller stops before any transcript is written or request sent. A
-    /// no-op returning `false` for every other session.
-    async fn refuse_without_sign_in(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-        model: Option<&str>,
-    ) -> bool {
-        let Some(reason) = jinn_llm_support::transcript_export::sign_in_refusal(
-            model,
-            &self.services.provider_registry,
-            &self.services.api_keys.read(),
-        ) else {
-            return false;
-        };
-        tracing::info!(session_id = %session_id, model = ?model, "continuation refused: not signed in");
-        let entry = jinn_core_types::ChatEntry::error(reason);
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            session.push_entry(entry.clone());
-        });
-        super::super::helpers::emit_history_appended(self.bus(), session_id).await;
-        self.publish(jinn_chat_input_msg::ChatEntrySubmitted {
-            session_id: session_id.clone(),
-            entry,
-        })
-        .await;
-        self.save_active_session(session_id).await;
-        true
-    }
-
-    /// Refuses a Freehand continuation to the Responses backend: pushes
-    /// an `Error` entry naming the backend and both fixes, and reports
-    /// `true` so the caller stops before any transcript is written or
-    /// request sent. A no-op returning `false` for every other session.
-    async fn refuse_freehand_on_responses(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-        model: Option<&str>,
-    ) -> bool {
-        let self_edit =
-            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
-        if !self_edit {
-            return false;
-        }
-        let Some(reason) = jinn_llm_support::transcript_export::freehand_refusal(
-            model,
-            &self.services.provider_registry,
-        ) else {
-            return false;
-        };
-        tracing::info!(session_id = %session_id, model = ?model, "freehand continuation refused: responses backend");
-        let entry = jinn_core_types::ChatEntry::error(reason);
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            session.push_entry(entry.clone());
-        });
-        super::super::helpers::emit_history_appended(self.bus(), session_id).await;
-        self.publish(jinn_chat_input_msg::ChatEntrySubmitted {
-            session_id: session_id.clone(),
-            entry,
-        })
-        .await;
-        self.save_active_session(session_id).await;
-        true
-    }
-
-    fn stage_transcript_for(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-        assembled: &jinn_slices::AssembledPrompt,
-        model: Option<&str>,
-    ) {
-        let registry = self.services.provider_registry.clone();
-        // Read fresh at every dispatch from the template cell — the one
-        // place the decision is made, so a template switch lands on the
-        // next request and never a turn later.
-        let self_edit =
-            jinn_system_templates::session::session_self_edits_locked(&self.state, session_id);
-        self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(session_id);
-            let staged = {
-                let (self_edit, history, cwd) = {
-                    let history = session.history().to_vec();
-                    let cwd = session.cwd().clone();
-                    (self_edit, history, cwd)
-                };
-                match stage_transcript(
-                    &history,
-                    &assembled.messages,
-                    &cwd,
-                    self_edit,
-                    model,
-                    &registry,
-                ) {
-                    Ok(staged) => staged,
-                    Err(error) => {
-                        tracing::warn!(%error, "freehand transcript export failed");
-                        None
-                    }
-                }
-            };
-            let Some(staged) = staged else {
-                return;
-            };
-            session.record_transcript_export(staged.hash, staged.text.0, staged.span);
-        });
-    }
-
-    /// Every open call in the turn has closed — the turn's work set is
-    /// empty. What happens next is the settlement's recorded intent: a
-    /// tool-use stream retirement recorded `Continue` (dispatch the
-    /// continuation), a turn with no more streams coming recorded `End`,
-    /// a cancelled turn recorded `Cancel`.
-    ///
-    /// There is no batch message and no buffering: order independence is
-    /// the work set's, not the bus's. Called by the stream-completion fold
-    /// and the tool-completion path when `close_call` reports a settlement.
-    ///
-    /// `End` and `Cancel` settle here, not downstream: the stream-completion
-    /// path cannot own their settle on this route — a cancel during the tool
-    /// loop finds a turn whose stream has already retired, so its stamped
-    /// completion is refused by the ledger (`Refused::StaleStream`) and the
-    /// close this settlement rode in on is the turn's last fact. The ledger
-    /// emits exactly one settlement per round, so whichever site observes
-    /// it — this close path or the completion's ack — settles exactly once.
-    pub(in crate::session_actor) async fn on_turn_work_settled(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-        next: jinn_kernel::common::turn_ledger::Next,
-    ) {
-        tracing::info!(
-            session_id = ?session_id,
-            next = ?next,
-            "turn work settled"
-        );
-        match next {
-            jinn_kernel::common::turn_ledger::Next::Continue => {
-                self.continue_tool_loop(session_id).await;
-            }
-            jinn_kernel::common::turn_ledger::Next::End
-            | jinn_kernel::common::turn_ledger::Next::Cancel => {
-                self.settle_turn(session_id, next).await;
-            }
-        }
-    }
-
-    /// Continues the tool loop after a batch completes: runs a pending
-    /// handoff fold, applies pending mutations, checks
-    /// `tool_loop_disabled`, and dispatches the next `SendToLlmProvider`
-    /// (or finishes sending if the loop is disabled).
-    ///
-    /// Called from the work-settlement sites: the session actor's completion
-    /// handler when its close emptied the work set, and the stream-completion
-    /// fold when the retirement did — which includes a mid-loop handoff: the
-    /// recap's success acks `Continue` (turn stays live, no `Idle`), and
-    /// this is the path that lands. The fold runs at the top, before the
-    /// continuation assembles, so the recap is in the dispatched context
-    /// and the cleared handoff flag leaves the continuation unconstrained.
-    pub(in crate::session_actor) async fn continue_tool_loop(
-        &self,
-        session_id: &jinn_core_types::SessionId,
-    ) {
-        // Handoff fold first: a successful recap completion routed here via
-        // `Continue` owes the fold before anything dispatches. Both
-        // handoff fields clear inside the fold, under the same write guard
-        // as the mutations — `tool_choice` reads the flag at dispatch time,
-        // so ordering here is what keeps the post-fold request
-        // unconstrained. An ordinary loop round reads no pending handoff
-        // and pays one flag check.
-        if self
-            .state
-            .read()
-            .try_session(session_id)
-            .is_some_and(jinn_kernel::ChatSessionState::is_handoff_pending)
-        {
-            self.run_handoff_fold(session_id).await;
-        }
-
-        // If tool loop is disabled, end the turn instead of continuing.
-        // This is used by judge verdict tools to prevent infinite tool-call loops.
-        // Consume-on-read: the flag is per-turn and self-clearing, the same
-        // take semantics the machine edge used to apply. A flag that survived
-        // its turn would end every later turn's continuation too.
-        let tool_loop_disabled = self.state.with_session(|view| {
-            view.session
-                .map()
-                .get_or_create(session_id)
-                .take_tool_loop_disabled()
-        });
-
-        if tool_loop_disabled {
-            // The tool loop stops here: retire the live stream and end the
-            // turn. The ledger settles the turn (work set is empty by
-            // construction on this path); the machine edge below applies
-            // the session's `Idle` view.
-            let _ = self.services.turn_ledger.finish_streaming(session_id);
-            self.state.with_session(|view| {
-                view.session
-                    .map()
-                    .get_or_create(session_id)
-                    .settle_to_idle();
-            });
-            return;
-        }
-
-        // Freehand: take the model's edit of `transcript.json` before the
-        // queued mutations drain, then say where things stand. Both are
-        // no-ops for a behavioral session.
-        self.adopt_transcript_edit(session_id).await;
-
-        self.apply_pending_mutations_and_steering(session_id).await;
-
-        // Context-continuation gate first, then the handoff gate: a
-        // tool-loop continuation is a model-request boundary like any
-        // other, and with both strategies enabled the clear wins. The
-        // continuation clears in place and pushes its marker; nothing is
-        // held, because this continuation itself is the dispatch that
-        // follows. The handoff fire converts this continuation into the
-        // recap turn — same continuation machinery (ledger join via
-        // `assemble_and_send_continuation`), nudge entry pushed ahead of
-        // it so the recap is authored with the just-completed call+result
-        // pair in-frame, and the boundary recorded so the recap's success
-        // routes back into this loop within the same turn.
-        let continued = self
-            .continuation_marker_if_gated(
-                session_id,
-                super::handoff_dispatch::HandoffBoundary::MidLoop,
-                None,
-            )
-            .await
-            .is_some();
-        if !continued
-            && let Some(nudge) = self.handoff_nudge_if_gated(
-                session_id,
-                super::handoff_dispatch::HandoffBoundary::MidLoop,
-                None,
-            )
-        {
-            self.state.with_session(|view| {
-                view.session
-                    .map()
-                    .get_or_create(session_id)
-                    .push_entry(nudge);
-            });
-            super::super::helpers::emit_history_appended(self.bus(), session_id).await;
-        }
-
-        self.assemble_and_send_continuation(session_id).await;
-    }
 }
 
-/// The routing tag this turn goes through: the session's override when it
-/// named a route, else the seed for the model the turn resolved to — but
-/// only for a `Single` selection. An alloy rotates, and a row keyed to one
-/// of its members would pin whichever member this turn landed on rather
-/// than expressing a choice.
-fn routing_tag_for_turn(
-    session: &ChatSessionState,
-    registry: &ProviderRegistryService,
-    model_used: Option<&str>,
-    is_single: bool,
-) -> Option<String> {
-    let pinned = if is_single {
-        model_used.and_then(|resolved| registry.pinned_endpoint_tag(resolved))
-    } else {
-        None
-    };
-    jinn_provider_selection::resolve_endpoint_tag(session.endpoint_override(), pinned)
-}
 
 #[cfg(test)]
 mod tests {
@@ -703,8 +149,7 @@ mod tests {
     use jinn_inference_msg::{CancelTurn, StreamCompleted, StreamCompletedReason};
     use jinn_kernel::protocol::{ChangeSource, ChatEntry, ChatEntryKind};
     use jinn_slices::PhaseView;
-    use jinn_token_count_msg::TokenRecord;
-    use jinn_tools_msg::{
+        use jinn_tools_msg::{
         ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
         ToolExecutionStarted, ToolOutputKind, ToolUseStarted,
     };
@@ -742,8 +187,7 @@ mod tests {
                     token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
                     image_converter:
                         jinn_llm_support::image_convert::ImageConverterService::unavailable(),
-                    handoff_prompt: String::new(),
-                    hook_runner: None,
+                        hook_runner: None,
                 },
             );
             Self { harness, services }
@@ -776,8 +220,7 @@ mod tests {
         jinn_core_types::turn_identity::TurnToken,
         jinn_core_types::turn_identity::StreamId,
     ) {
-        use jinn_inference_msg::SendToLlmProvider;
-        use jinn_kernel::common::app_state::AppState;
+                use jinn_kernel::common::app_state::AppState;
         use jinn_kernel::common::bus::HarnessServices;
         use jinn_kernel::common::state::State;
         use jinn_testutil::bus_harness::{TestHarness, await_recorded};
@@ -1142,8 +585,7 @@ mod tests {
     #[tokio::test]
     async fn tool_batch_completed_via_bus_emits_continuation() {
         // Given a spawned session actor with a tool-call entry in its history.
-        use jinn_inference_msg::SendToLlmProvider;
-        use jinn_kernel::common::app_state::AppState;
+                use jinn_kernel::common::app_state::AppState;
         use jinn_kernel::common::bus::HarnessServices;
         use jinn_kernel::common::state::State;
         use jinn_testutil::bus_harness::{TestHarness, await_recorded};
@@ -1222,8 +664,7 @@ mod tests {
     #[tokio::test]
     async fn canceled_after_tool_use_does_not_redispatch() {
         // Given a spawned session actor in the buffered-batch pre-cancel state.
-        use jinn_inference_msg::SendToLlmProvider;
-        use jinn_testutil::bus_harness::await_recorded;
+                use jinn_testutil::bus_harness::await_recorded;
         use std::time::Duration;
 
         let (actor, sent, _state, session_id, _turn, _stream) = spawn_buffered_batch_actor().await;
@@ -1310,8 +751,7 @@ mod tests {
         // production logs showed a >64-token burst at a `[DONE]` peak filling the
         // old bounded(64) mailbox, where BestEffort try_send silently dropped the
         // terminal event and wedged the session in Streaming forever.)
-        use jinn_inference_msg::SendToLlmProvider;
-        use jinn_inference_msg::StreamToken;
+                use jinn_inference_msg::StreamToken;
         use jinn_kernel::common::app_state::AppState;
         use jinn_kernel::common::state::State;
         use jinn_testutil::bus_harness::{TestHarness, await_recorded};

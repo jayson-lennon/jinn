@@ -20,12 +20,10 @@ use jinn_session_history_msg::PushChatEntry;
 
 use super::super::SessionPersistenceActor;
 use super::super::helpers::READ_ONLY_REFUSAL;
-use super::handoff_dispatch::HandoffBoundary;
 use jinn_context::PromptTemplateStore;
 use jinn_context::attachment_path::{PathResolveContext, PendingPath};
 use jinn_llm_support::image_convert::ResolveOutcome;
 use jinn_slices::PhaseView;
-use jinn_turn_dispatch_msg::DispatchTurn;
 
 /// Decision returned after inspecting session state in `EnqueueUserMessage`.
 enum EnqueueAction {
@@ -204,74 +202,19 @@ impl SessionPersistenceActor {
 
         match action {
             EnqueueAction::DispatchDirectly => {
-                // Context-continuation gate, then handoff gate: every
-                // model-request boundary passes through here, and the
-                // continuation is evaluated first — with both enabled the
-                // clear wins. A continuation fire lands this entry directly
-                // after its marker and dispatches the marker in place of
-                // the message, as an ordinary fresh turn below. A handoff
-                // fire swaps this entry for its nudge and parks the entry
-                // at the queue front, to re-dispatch through the ordinary
-                // idle drain after the fold.
-                let continuation_entry = self
-                    .continuation_marker_if_gated(
-                        &payload.session_id,
-                        HandoffBoundary::IdleDirect,
-                        Some(entry.clone()),
-                    )
-                    .await;
-                let (entry, entry_already_landed) = match continuation_entry {
-                    Some(marker) => (marker, true),
-                    None => {
-                        let handoff_entry = self.handoff_nudge_if_gated(
-                            &payload.session_id,
-                            HandoffBoundary::IdleDirect,
-                            Some(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
-                                entry.clone(),
-                            ))),
-                        );
-                        (handoff_entry.unwrap_or(entry), false)
-                    }
-                };
-                // Admission before the entry lands: a user message mints a
-                // fresh turn (`FreshTurn`), so the only refusal is a cancel
-                // drain in progress — in which case history stays untouched
-                // and the message is silently dropped with an error log.
-                let Some(_) = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
-                    &self.services,
-                    &self.state,
-                    &payload.session_id,
-                    jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
-                    jiff::Timestamp::now(),
-                )
-                .await
-                else {
-                    tracing::error!(
-                        session_id = %payload.session_id,
-                        "user message dropped: the ledger refused a fresh mint"
-                    );
-                    return;
-                };
-
-                self.land_user_entry(&payload.session_id, &entry, entry_already_landed);
-                super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
-
-                self.publish(ChatEntrySubmitted {
+                // Hand the entry to the turn coordinator. It admits the
+                // fresh turn, evaluates the two context-curation gates
+                // (continuation first; with both enabled the clear wins),
+                // and lands the entry by their decision: directly before
+                // the dispatch, after a continuation marker, or held at
+                // the queue front behind a handoff nudge. A refused fresh
+                // mint — a cancel drain in progress — lands nothing.
+                self.publish(jinn_turn_coordinator_msg::DispatchPrepared {
                     session_id: payload.session_id.clone(),
-                    entry: entry.clone(),
-                })
-                .await;
-
-                self.save_active_session(&payload.session_id).await;
-
-                // Hand the prepared turn to the turn-dispatch slice: it
-                // drains steering, normalizes loop layout, assembles, and
-                // publishes `SendToLlmProvider`. The turn was already
-                // admitted and minted above; the dispatch's own admission
-                // joins it, and this path publishes no phase event of its
-                // own.
-                self.publish(DispatchTurn {
-                    session_id: payload.session_id.clone(),
+                    turn: jinn_core_types::turn_identity::TurnToken::default(),
+                    kind: jinn_turn_coordinator_msg::PreparedKind::FreshUser,
+                    entry: Some(entry),
+                    held: None,
                 })
                 .await;
             }
@@ -295,7 +238,7 @@ impl SessionPersistenceActor {
     /// history slots, which the store's primary key refuses. On that path
     /// the user message the gate replaced is already in history too,
     /// directly after the marker, so this call only mints the title.
-    fn land_user_entry(
+    pub(super) fn land_user_entry(
         &self,
         session_id: &jinn_core_types::SessionId,
         entry: &ChatEntry,
@@ -575,67 +518,17 @@ impl SessionPersistenceActor {
         })
         .await;
 
-        // A resume's dispatch is a model-request boundary like any other:
-        // continuation first, then handoff — see the user-message path.
-        // Nothing is held, because a resume carries no user message that
-        // would owe a later turn.
-        let continuation_entry = self
-            .continuation_marker_if_gated(&payload.session_id, HandoffBoundary::IdleDirect, None)
-            .await;
-        let handoff_entry = if continuation_entry.is_some() {
-            None
-        } else {
-            self.handoff_nudge_if_gated(&payload.session_id, HandoffBoundary::IdleDirect, None)
-        };
-        // A fired gate pushed its own entry; a handoff nudge is the
-        // caller's to push, exactly as on the user-message path.
-        let gate_already_pushed = continuation_entry.is_some();
-        let gate_entry = continuation_entry.or(handoff_entry);
-
-        // Admission first: a resume is a fresh turn (a turn the cancel
-        // killed stays dead), so `FreshTurn`. Refused → nothing dispatches.
-        let admitted = jinn_kernel::common::turn_ledger::mint_dispatch_with_stamp(
-            &self.services,
-            &self.state,
-            &payload.session_id,
-            jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
-            jiff::Timestamp::now(),
-        )
-        .await
-        .is_some();
-        if !admitted {
-            tracing::error!(
-                session_id = %payload.session_id,
-                "resume dropped: the ledger refused a fresh mint"
-            );
-            return;
-        }
-
-        // Push a handoff nudge that replaced the dispatch. A fired
-        // continuation already pushed its own marker, so there is nothing
-        // to push for it.
-        if let Some(nudge) = gate_entry.filter(|_| !gate_already_pushed) {
-            self.state.with_session(|view| {
-                view.session
-                    .map()
-                    .get_or_create(&payload.session_id)
-                    .push_entry(nudge.clone());
-            });
-            super::super::helpers::emit_history_appended(self.bus(), &payload.session_id).await;
-            self.publish(ChatEntrySubmitted {
-                session_id: payload.session_id.clone(),
-                entry: nudge,
-            })
-            .await;
-        }
-
-        self.save_active_session(&payload.session_id).await;
-
-        // Hand the prepared turn to the turn-dispatch slice: it admits the
-        // stream with the phase actor, drains steering, assembles, resolves
-        // the model, and publishes `SendToLlmProvider`.
-        self.publish(DispatchTurn {
+        // Hand the resume to the turn coordinator: it admits the fresh
+        // turn, evaluates the two context-curation gates with nothing held
+        // (a resume carries no user message that would owe a later turn),
+        // and dispatches — the marker, a gate's replacement, or the bare
+        // history. A refused fresh mint lands nothing further.
+        self.publish(jinn_turn_coordinator_msg::DispatchPrepared {
             session_id: payload.session_id.clone(),
+            turn: payload.turn,
+            kind: jinn_turn_coordinator_msg::PreparedKind::FreshUser,
+            entry: None,
+            held: None,
         })
         .await;
     }

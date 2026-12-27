@@ -392,6 +392,7 @@ async fn prep_mode_makes_the_trigger_inert_end_to_end() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 
@@ -458,6 +459,7 @@ async fn succeeded_parent_turn_fires_its_triggered_bot() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let dispatches = jinn_testutil::bus_harness::await_recorded::<
@@ -529,12 +531,14 @@ async fn errored_and_canceled_turns_fire_nothing() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Error,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     harness
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Canceled,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -718,6 +722,7 @@ async fn manual_trigger_bot_does_not_fire_on_parent_completion() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -779,6 +784,7 @@ async fn every_sibling_bot_fires_when_the_parent_turn_succeeds() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let dispatches = jinn_testutil::bus_harness::await_recorded::<
@@ -852,6 +858,7 @@ async fn an_bot_nested_under_another_bot_does_not_fire_from_the_parents_completi
         .publish(jinn_session_msg::TurnCompleted {
             session_id: root_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -930,6 +937,7 @@ async fn a_cyclic_parent_link_does_not_hang_the_trigger_walk() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: root_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -1044,6 +1052,7 @@ async fn every_sibling_bot_lands_its_own_seeded_entry() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 
@@ -1119,6 +1128,7 @@ async fn a_second_bot_built_the_way_the_ui_builds_one_still_fires() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let submissions = jinn_testutil::bus_harness::await_recorded::<
@@ -1206,6 +1216,7 @@ async fn a_trigger_does_not_cancel_an_bot_that_is_already_running() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -1278,6 +1289,7 @@ async fn a_trigger_on_a_busy_bot_queues_its_seeded_turn_for_after_the_current_on
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has

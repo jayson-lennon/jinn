@@ -31,10 +31,95 @@ use jinn_core_types::ChatEntryId;
 use jinn_core_types::HistoryMutation;
 use jinn_core_types::entry_timing::EntryTiming;
 use jinn_core_types::{ChangeSource, ChatEntry, ChatEntryKind, ContextOverride};
-use jinn_preferences_config::schemas::HandoffCompactionConfig;
+use jinn_preferences_config::schemas::{ContinuationConfig, HandoffCompactionConfig};
 
 #[cfg(test)]
 mod gate_tests;
+
+/// stale pre-clear size.
+pub const CONTINUATION_WORKER: &str = "continuation";
+
+/// The gate's decision for one model-request boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContinuationDecision {
+    /// Fire: clear the context and dispatch the continuation prompt in
+    /// place of the pending request.
+    Fire,
+    /// Below the trigger, disabled, or no honest size — dispatch normally.
+    Pass,
+}
+
+/// Evaluates the continuation gate for one model-request boundary.
+///
+/// Fires when the estimated accumulated **work** — the same
+/// `work_size` the handoff gate reads, the assembled estimate minus the
+/// constant floor — meets the continuation section's trigger. `None`
+/// work size is a pass, never a guess.
+#[must_use]
+pub fn evaluate_continuation_gate(
+    config: &ContinuationConfig,
+    work_size: Option<u32>,
+) -> ContinuationDecision {
+    let Some(trigger) = config.resolve_trigger() else {
+        return ContinuationDecision::Pass;
+    };
+    let Some(work) = work_size else {
+        return ContinuationDecision::Pass;
+    };
+    if work >= trigger {
+        ContinuationDecision::Fire
+    } else {
+        ContinuationDecision::Pass
+    }
+}
+
+/// Whether the clear leaves `entry` in context.
+///
+/// Pins are the user's explicit keep-signal and outrank everything;
+/// already-excluded entries are skipped so a re-run is a no-op on them.
+/// A user force-include is not protected: it is a soft pin that holds an
+/// entry against the auto-pruners, and a clear rebuilds the context.
+#[must_use]
+pub fn is_clear_protected(entry: &ChatEntry) -> bool {
+    entry.pin_position.is_some() || entry.context_override == ContextOverride::ForcedExclude
+}
+
+/// Builds the clear's mutation batch: worker-sourced `ForcedExclude` on
+/// every non-pinned, not-yet-excluded entry.
+///
+/// A user force-include is not filtered here because the clear is meant to
+/// exclude it: the editor admits a compaction's exclude past a soft pin
+/// and still refuses it past an actual pin, so a pin's refusal lands in
+/// the one place that owns precedence and the audit trail records it.
+#[must_use]
+pub fn build_clear_mutations(history: &[ChatEntry]) -> Vec<HistoryMutation> {
+    let source = ChangeSource::Worker {
+        name: CONTINUATION_WORKER.to_owned(),
+    };
+    history
+        .iter()
+        .filter(|entry| !is_clear_protected(entry))
+        .map(|entry| HistoryMutation::SetContextOverride {
+            entry_id: entry.id.clone(),
+            value: ContextOverride::ForcedExclude,
+            source: source.clone(),
+        })
+        .collect()
+}
+
+/// Renders the continuation prompt for one session.
+///
+/// The prompt file carries `{session_id}` placeholders; every occurrence
+/// is replaced with the session's id so the model can address it in
+/// `session_fetch` and `session_search`.
+#[must_use]
+pub fn build_continuation_prompt(
+    template: &str,
+    session_id: &jinn_core_types::SessionId,
+) -> String {
+    template.replace("{session_id}", &session_id.to_string())
+}
+
 
 /// The gate's decision for one model-request boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

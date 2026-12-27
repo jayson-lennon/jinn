@@ -314,6 +314,13 @@ pub struct StreamToken {
     pub is_thinking: bool,
     /// When the original LLM request was dispatched.
     pub dispatched_at: jiff::Timestamp,
+    /// The turn this token belongs to, as the dispatch minted it.
+    ///
+    /// The highest-volume message on the bus carries identity too, so a
+    /// consumer can refuse a straggler from a swapped-out stream without
+    /// reading the phase. Defaults to zero on a legacy wire.
+    #[serde(default)]
+    pub turn: jinn_core_types::turn_identity::TurnToken,
 }
 
 impl jinn_slices::BusMessage for StreamToken {}

@@ -15,6 +15,7 @@
 //! nothing is the complaint this replaces.
 
 use jinn_chat_input_msg::EnqueueUserMessage;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::{ChatEntryId, SessionId};
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::common::state::State;
@@ -79,6 +80,9 @@ pub fn rerun_in_state(
             // Not ESC-ESC semantics: the run about to start must carry the
             // old turn's leftovers, so nothing drains into the input box.
             drain_buffers_to_input: false,
+            // Built under the state lock with no ledger in scope: zero
+            // names the bot's live turn.
+            turn: TurnToken::default(),
         }
     });
     let (entry, reset) = activation::prepare_manual_run(session);
