@@ -29,6 +29,7 @@ impl CoordinatorActor {
     pub(crate) async fn on_dispatch_prepared(&self, msg: &DispatchPrepared) {
         let dispatch = match msg.kind {
             PreparedKind::FreshUser => Dispatch::FreshUser,
+            PreparedKind::BareTurn => Dispatch::BareTurn,
             PreparedKind::ToolContinuation => Dispatch::ToolContinuation,
             PreparedKind::Resume => Dispatch::Resume,
         };

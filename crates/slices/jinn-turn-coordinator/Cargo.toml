@@ -40,12 +40,21 @@ tracing = { workspace = true }
 jiff = { workspace = true }
 
 [dev-dependencies]
+# The lifecycle tests run the coordinator and the session actor on one
+# real bus (see `tests/bus.rs`): the history half of every turn lives in
+# the session actor, so a real-bus test that stops at the hand-off proves
+# nothing. Dev-only: the session actor lib-depends on this crate.
+jinn-session-turn = { workspace = true }
+jinn-cell-catalog = { workspace = true }
+jinn-llm-support = { workspace = true }
 jinn-auth = { workspace = true }
 jinn-testutil = { workspace = true }
 rstest = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 jinn-provider = { workspace = true }
+serde = { workspace = true }
+trouper = { workspace = true }
 
 [lints]
 workspace = true

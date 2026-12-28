@@ -518,15 +518,15 @@ impl SessionPersistenceActor {
         })
         .await;
 
-        // Hand the resume to the turn coordinator: it admits the fresh
-        // turn, evaluates the two context-curation gates with nothing held
-        // (a resume carries no user message that would owe a later turn),
-        // and dispatches — the marker, a gate's replacement, or the bare
-        // history. A refused fresh mint lands nothing further.
+        // Hand the resume to the turn coordinator as a `BareTurn`: a fresh
+        // mint over the history as it stands, with no entry to land.
+        // `FreshUser` is dropped without an entry (the cancel-race closure)
+        // and `Resume` only joins a live turn, so neither fits a resume
+        // from Idle.
         self.publish(jinn_turn_coordinator_msg::DispatchPrepared {
             session_id: payload.session_id.clone(),
             turn: payload.turn,
-            kind: jinn_turn_coordinator_msg::PreparedKind::FreshUser,
+            kind: jinn_turn_coordinator_msg::PreparedKind::BareTurn,
             entry: None,
             held: None,
         })

@@ -114,6 +114,10 @@ pub struct DispatchPrepared {
 pub enum PreparedKind {
     /// A fresh turn: the entry is already in history; mint and send.
     FreshUser,
+    /// A fresh turn with no entry to land — a session resumed from Idle.
+    /// Mints like `FreshUser` and dispatches the bare history at once;
+    /// there is no land to wait on.
+    BareTurn,
     /// A tool-loop continuation: join the live turn under a new stream.
     ToolContinuation,
     /// A resume of the live turn (stall retry, rule intercept): join it

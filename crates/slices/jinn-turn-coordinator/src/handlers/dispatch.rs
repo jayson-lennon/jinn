@@ -27,6 +27,9 @@ pub enum Dispatch {
     /// A user message on an idle session: a fresh turn, the entry pushed
     /// to history, the title minted, `ChatEntrySubmitted` published.
     FreshUser,
+    /// A fresh turn with no entry to land — a session resumed from Idle:
+    /// mints like `FreshUser` and sends the history as it stands.
+    BareTurn,
     /// The tool loop's next round: joins the live turn under a new stream.
     ToolContinuation,
     /// A resume of the live turn (stall retry, rule intercept): joins the
@@ -38,7 +41,7 @@ impl Dispatch {
     /// The mint kind each dispatch asks the ledger for.
     fn mint_kind(self) -> MintKind {
         match self {
-            Self::FreshUser => MintKind::FreshTurn,
+            Self::FreshUser | Self::BareTurn => MintKind::FreshTurn,
             Self::ToolContinuation | Self::Resume => MintKind::ToolContinuation,
         }
     }
@@ -46,7 +49,7 @@ impl Dispatch {
     /// Whether the published request is user- or loop-originated.
     fn origin(self) -> StreamOrigin {
         match self {
-            Self::FreshUser | Self::Resume => StreamOrigin::User,
+            Self::FreshUser | Self::BareTurn | Self::Resume => StreamOrigin::User,
             Self::ToolContinuation => StreamOrigin::ToolContinuation,
         }
     }
@@ -272,6 +275,7 @@ impl CoordinatorActor {
     ) -> Option<AssembledPrompt> {
         let label = match dispatch {
             Dispatch::FreshUser => "user message",
+            Dispatch::BareTurn => "session resume",
             Dispatch::ToolContinuation => "tool continuation",
             Dispatch::Resume => "resume",
         };
