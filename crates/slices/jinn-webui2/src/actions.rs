@@ -19,7 +19,8 @@ use jinn_kernel::common::actor_deps::BusPublish as _;
 use jinn_mcp_msg::McpRowBadge;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
 use jinn_preferences_config::schemas::mcp::McpServersConfig;
-use jinn_provider_selection_msg::{ProviderSwitch, RefreshModels};
+use jinn_provider_config_msg::RefreshModelsDev;
+use jinn_provider_selection_msg::ProviderSwitch;
 use jinn_session_history_msg::{
     PinChatEntry, ResetSessionContext, SetEntryContextOverride, UnpinChatEntry,
 };
@@ -1915,15 +1916,16 @@ fn session_is_working(out: &OutboundHandle, session_id: &SessionId) -> bool {
         .is_some_and(|session| session.phase().is_working())
 }
 
-/// Asks the provider registry to rediscover its models.
+/// Asks for the models to be rediscovered.
 ///
-/// Publishes the existing `RefreshModels` command (one declarant:
-/// `DiscoverActor`, the TUI's own discovery pipeline). It validates nothing
-/// and blocks on nothing: discovery is async, and the rows arrive when the
-/// model cache lands and the outbound actor pushes them. The page keeps its
-/// button busy until that push.
+/// Publishes `RefreshModelsDev` — the same command the TUI's `<c-r>` sends.
+/// The models.dev refresh actor fetches the reference file and discovery
+/// chains off its completion event, so one gesture refreshes every source
+/// in order. It validates nothing and blocks on nothing: the rows arrive
+/// when the model cache lands and the outbound actor pushes them. The page
+/// keeps its button busy until that push.
 pub async fn refresh_models(out: &OutboundHandle) -> Reply {
-    out.publish(RefreshModels).await;
+    out.publish(RefreshModelsDev).await;
     Reply::none()
 }
 

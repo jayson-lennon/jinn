@@ -10,7 +10,9 @@ block, nothing more. The active model is chosen per session at runtime.
 1. Press `<leader>sm` (normal mode) to open the model picker.
 2. Filter by typing, `<up>`/`<down>` to select, `<enter>` to confirm.
 3. `<c-r>` refreshes the model list from the provider; pick up newly
-   released models mid-session.
+   released models mid-session. The press refetches the models.dev
+   reference file first, then the providers' listings, so the new models
+   land with their input modalities already resolved.
 4. `<Tab>` multi-selects. Combine models from any mix of providers into an
    **alloy**, a composite "model" the session routes through. `<c-a>`
    toggles alloy mode. Alloys round-trip through config and session
@@ -249,9 +251,20 @@ Example shape:
 ```
 
 Model metadata can be set per model in `[[providers.<name>.model_info]]`
-tables (context length, image support, extra request body). Precedence for
-model metadata: per-model config > provider-block config > API-discovered
-cache > models.dev.
+tables (context length, input modalities, extra request body).
+`input_modalities` names any of `text`, `image`, `video`, `audio`, `file`,
+and the status bar shows one glyph per modality after the model name —
+`<tivaf>` is all five. Precedence for model metadata: per-model config >
+provider-block config > the OpenRouter listing's `architecture.input_modalities`
+> models.dev > text-only. A model OpenRouter lists with image, video, or
+audio input is usable for those inputs at once; nothing needs to be marked
+by hand.
+
+The models.dev reference file (`~/.cache/jinn/models.dev.json`) refreshes
+itself: any `<c-r>` — in the model picker or the OpenRouter market —
+refetches it unconditionally, and jinn also refetches it on its own whenever
+it is seven days old or older and you switch models, reload `providers.toml`,
+or open the market. A failed fetch keeps the standing file.
 
 `providers.toml` stays hand-authored: discovered models are served from the
 API-discovered cache, and the endpoint picker is the one automated writer;

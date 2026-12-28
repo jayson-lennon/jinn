@@ -1797,3 +1797,16 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (headless) `headless send-chat` runs its turn to completion before shutdown and exits 1 on an erroring turn; it is debug-only (`cfg(debug_assertions)`).
 - (build) `.gitattributes` marks every sha-pinned vendor asset `-text`; a new hashed path without the attribute fails a test. BECAUSE: `core.autocrlf=true` rewrites the bytes the pin verifies.
 - (freehand) Both OpenAI Responses backends refuse Freehand. BECAUSE: the subscription route rejects the system role message the transcript carries, and the API-key route would ignore it.
+- (providers) `Modality` is `Text`, `Image`, `Video`, `Audio`, `File`, bits appended in that order after `Image`. BECAUSE: `InputModalities` serialized as a bare `u8`, so a bit inserted mid-table would reinterpret every existing cache.
+- (providers) `InputModalities` serializes as OpenRouter's wire list (`["text","image"]`) and still deserializes the bare integer an older cache holds.
+- (providers) A model's input modalities come from OpenRouter's `architecture.input_modalities`, parsed by one function discovery and the market share. BECAUSE: discovery hard-coded text, so a new multimodal model was blocked before the request left.
+- (providers) An OpenRouter listing with no input modality list reads as text-only. BECAUSE: a non-OpenRouter listing publishes none, and must be unchanged.
+- (providers) The status bar shows one glyph per input modality in fixed order `t i v a f`.
+- (providers) `[[providers.<name>.model_info]] input_modalities` accepts `text`, `image`, `video`, `audio`, `file`; the vocabulary is the wire one, so a listing and the file cannot spell a modality two ways.
+- (providers) `ModelsDevRefreshActor` owns `models.dev.json`: forced by `RefreshModelsDev`, age-restricted at 7 days or older on `ModelCacheLoaded`, `MarketModelsRefreshed`, and `ProviderSwitched`. BECAUSE: nothing refreshed it and a months-old file blocked every model published since.
+- (providers) A failed models.dev fetch leaves the standing file untouched; the file is written by renaming a sibling temporary into place.
+- (providers) Every refresh gesture — the model picker's `<c-r>`, the decision picker's, the market's, `gmr`, the web UI's — publishes `RefreshModelsDev`; discovery starts on `ModelsDevRefreshed`. BECAUSE: discovery reading the old file before the fetch landed made the press useless.
+- (providers) The models.dev fetch is `jinn_provider_config::fetch_models_dev`, shared by the CLI's `jinn fetch models` and the refresh actor, so both write the same bytes.
+- (providers) `RefreshModels` (the bus command) is gone; `KernelIntent::RefreshModels` and the web client's `ClientMsg::RefreshModels` remain, each publishing `RefreshModelsDev`.
+- (providers) A cached OpenRouter model with text-only input is re-stamped from the market's cached listing on every `enrich_cache`; a set with any non-text bit is never reduced. BECAUSE: discovery's text-only record won every collision with the market's hand-off, so a refresh alone could not repair a stale cache.
+- (skills) `models-and-providers.md` states metadata precedence as per-model config > OpenRouter listing > models.dev > text-only, names the five `input_modalities` spellings and the glyph order, and names either picker's `<c-r>` as the forced models.dev refetch.

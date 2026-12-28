@@ -2,7 +2,8 @@
 //!
 //! One call returns the whole catalog as [`RawModel`] listings. The
 //! market's fields are: pricing (prompt/completion/`input_cache_read`,
-//! plus the `overrides` conditional rows), `architecture.output_modalities`
+//! plus the `overrides` conditional rows), `architecture.input_modalities`
+//! (what the model accepts) and `architecture.output_modalities`
 //! (the text-output filter), `hugging_face_id` (the ECI join's fallback
 //! key), `context_length`, and the id — which carries its variant suffix
 //! (`:free`, `:thinking`) as part of the listing, so a variant is its own
@@ -72,6 +73,11 @@ pub struct RawPricing {
 /// The listing's `architecture` block.
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawArchitecture {
+    /// Input modalities, in OpenRouter's spelling; stamped onto the
+    /// `ModelInfo` the provider cache holds. Absent on a non-OpenRouter
+    /// listing, which reads as text-only.
+    #[serde(default)]
+    pub input_modalities: Option<Vec<String>>,
     /// Output modalities; a listing without `"text"` is filtered out.
     #[serde(default)]
     pub output_modalities: Option<Vec<String>>,

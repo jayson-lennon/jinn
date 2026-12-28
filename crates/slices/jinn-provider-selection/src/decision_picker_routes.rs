@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use jinn_kernel::ChatEntry;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
+use jinn_provider_config_msg::RefreshModelsDev;
 use jinn_provider_selection_msg::ProviderCell;
-use jinn_provider_selection_msg::RefreshModels;
 use jinn_provider_selection_msg::decision::DecisionPickerState;
 use jinn_provider_selection_msg::decision::decision_picker_scope;
 use jinn_provider_selection_msg::provider_state_slot;
@@ -304,7 +304,7 @@ fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &DecisionPickerCell) -> Intent
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));
-    IntentResult::new_message(RefreshModels)
+    IntentResult::new_message(RefreshModelsDev)
 }
 
 /// Enter and Ctrl+Enter: write the session's decision model and close —

@@ -1,21 +1,24 @@
 //! Session management intent handlers - session creation, model refresh, and
 //! the project-resources refresh.
 
-use crate::RefreshModels;
 use crate::RefreshProjectResources;
 use crate::common::app_state::AppState;
 use crate::protocol::{ChatEntry, IntentResult};
+use jinn_provider_config_msg::RefreshModelsDev;
 
 use crate::session_lifecycle::validator;
 
 /// Refreshes the model list from the active provider.
+///
+/// Publishes the models.dev refresh command; discovery chains off its
+/// completion event, so one gesture refreshes every source in order.
 pub fn handle_refresh_models(state: &mut AppState) -> IntentResult {
     validator::validate_refresh_models(state);
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));
 
-    IntentResult::new_message(RefreshModels)
+    IntentResult::new_message(RefreshModelsDev)
 }
 
 /// Refreshes every project resource for the active session.
@@ -185,7 +188,7 @@ mod tests {
 
         // Then the command is published: discovery is how that state gets
         // its model list.
-        assert_eq!(result.message_names, ["RefreshModels"]);
+        assert_eq!(result.message_names, ["RefreshModelsDev"]);
     }
 
     #[rstest::rstest]

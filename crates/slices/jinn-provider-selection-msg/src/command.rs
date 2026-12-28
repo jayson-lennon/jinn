@@ -21,12 +21,6 @@ pub struct ProviderSwitch {
 
 impl BusMessage for ProviderSwitch {}
 
-/// Refresh the model list from all providers.
-#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Refresh the model list from all providers.")]
-pub struct RefreshModels;
-impl BusMessage for RefreshModels {}
-
 /// Load entries for the provider/model picker.
 ///
 /// The provider actor receives this, loads entries from the provider registry,

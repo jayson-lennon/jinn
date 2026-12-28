@@ -1,8 +1,9 @@
 //! Provider-selection slice.
 //!
 //! Owns the provider-selection family end to end: the `ProviderActor`
-//! (switch, refresh, picker loads, endpoint fetch) and `DiscoverActor`
-//! (models.dev-enriched discovery), the crossing contracts
+//! (switch, refresh, picker loads, endpoint fetch), `DiscoverActor`
+//! (models.dev-enriched discovery), and `ModelsDevRefreshActor` (the one
+//! owner of the models.dev reference file's refresh), the crossing contracts
 //! ([`jinn_provider_selection_msg`]), and the provider cell — the
 //! shared model-cache + endpoint-fetch payload kernel-resident readers
 //! consume through `AppState::provider_state`.
@@ -29,7 +30,9 @@ mod endpoint_picker_routes;
 #[cfg(test)]
 mod endpoint_picker_tests;
 pub mod entries;
+mod listing_self_heal;
 pub mod loader;
+pub mod models_dev_refresh_actor;
 pub mod provider_actor;
 pub mod provider_picker_actions;
 pub mod provider_picker_render;
@@ -70,6 +73,9 @@ pub struct ProviderSelectionHandles {
         jinn_slices::cell::TypedCell<jinn_provider_selection_msg::ProviderPickerState>,
     pub endpoint_picker_cell:
         jinn_slices::cell::TypedCell<jinn_provider_selection_msg::endpoint::EndpointPickerState>,
+    /// The models.dev refresh actor's path. Spawned before the discover
+    /// actor, whose `<c-r>` chain starts on the event this actor emits.
+    pub models_dev_refresh: ActorPath,
     /// The discover actor's path.
     pub discover: ActorPath,
     /// The provider actor's path.
@@ -124,6 +130,14 @@ pub fn activate(
     let deps = jinn_kernel::common::actor_deps::ActorDeps {
         services: services.clone(),
     };
+    // The models.dev refresh actor subscribes to three events the actors
+    // below it emit as the application is used, and the discover actor
+    // below chains its `<c-r>` off the event this one emits — so it is
+    // listening before any of them can publish.
+    let models_dev_refresh = models_dev_refresh_actor::ModelsDevRefreshActor::spawn(
+        &services.trouper_system,
+        models_dev_refresh_actor::ModelsDevRefreshActorDeps::production(deps.clone()),
+    );
     let discover = discover_actor::DiscoverActor::spawn(
         &services.trouper_system,
         discover_actor::DiscoverActorDeps {
@@ -146,6 +160,7 @@ pub fn activate(
         provider_cell,
         provider_picker_cell,
         endpoint_picker_cell,
+        models_dev_refresh,
         discover,
         provider,
     }

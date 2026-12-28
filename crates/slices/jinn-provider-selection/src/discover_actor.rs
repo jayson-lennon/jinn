@@ -1,9 +1,16 @@
 //! Model discovery actor - discovers available models from configured providers.
 //!
-//! Subscribes to `RefreshModels` commands and iterates over all configured
-//! providers, calling each provider's `list_models()` endpoint for each.
-//! Results are saved to disk as a [`ModelCache`] and emitted as a
+//! Subscribes to `ModelsDevRefreshed` — the models.dev refresh actor's
+//! "the reference file on disk is current" — and iterates over all
+//! configured providers, calling each provider's `list_models()` endpoint
+//! for each. Results are saved to disk as a [`ModelCache`] and emitted as a
 //! `ModelsRefreshed` event.
+//!
+//! Discovery is reactive on purpose. Every refresh gesture publishes
+//! [`RefreshModelsDev`] first; the refresh actor fetches (or finds the file
+//! fresh) and publishes [`ModelsDevRefreshed`]; discovery starts on that.
+//! So one press enriches from the file the press fetched, never the one it
+//! replaced.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,8 +22,8 @@ use jinn_kernel::common::state::State;
 use jinn_provider::openai_responses::service::ResponsesService;
 use jinn_provider::{Backend, LlmServiceError, ModelInfo, OpenAiCompatibleService, ProviderConfig};
 use jinn_provider_config::ModelCache;
+use jinn_provider_config_msg::ModelsDevRefreshed;
 use jinn_provider_selection_msg::ModelsRefreshed;
-use jinn_provider_selection_msg::RefreshModels;
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
@@ -28,7 +35,7 @@ pub struct DiscoverError;
 
 /// Model discovery actor.
 ///
-/// On `RefreshModels`, iterates all provider entries from the registry,
+/// On `ModelsDevRefreshed`, iterates all provider entries from the registry,
 /// builds an LLM provider for each, calls `list_models(None)`, and collects
 /// results. Saves the cache to disk and emits `ModelsRefreshed`.
 pub struct DiscoverActor {
@@ -87,15 +94,16 @@ impl DiscoverActor {
                     })
                 }
             })
-            .handles::<RefreshModels>()
+            .handles::<ModelsDevRefreshed>()
+            .emits::<ModelsRefreshed>()
             .mailbox(64, trouper::inbox::OverloadPolicy::Block)
             .start();
         path
     }
 }
 
-impl MsgHandler<RefreshModels> for DiscoverActor {
-    async fn handle(&mut self, _msg: &RefreshModels, _ctx: &mut MsgCtx<'_>) {
+impl MsgHandler<ModelsDevRefreshed> for DiscoverActor {
+    async fn handle(&mut self, _msg: &ModelsDevRefreshed, _ctx: &mut MsgCtx<'_>) {
         self.refresh_models().await;
     }
 }
@@ -358,16 +366,15 @@ mod tests {
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_kernel::common::state::State;
     use jinn_provider::LlmServiceError;
+    use jinn_provider_config_msg::ModelsDevRefreshed;
     use jinn_provider_selection_msg::ModelsRefreshed;
-    use jinn_provider_selection_msg::RefreshModels;
     use jinn_testutil::bus_harness::{TestHarness, await_recorded};
 
-    use super::{DISCOVER_ACTOR_PATH, DiscoverActor, DiscoverActorDeps};
-    use trouper::actor::ActorPath;
+    use super::{DiscoverActor, DiscoverActorDeps};
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn refresh_models_emits_models_refreshed_event() {
+    async fn a_models_dev_refreshed_event_emits_models_refreshed_event() {
         // Given a discover actor with no configured providers.
         let harness = TestHarness::new().await;
         let state = State::new(AppState::default());
@@ -381,13 +388,11 @@ mod tests {
         );
         let recorder = harness.spawn_recorder::<ModelsRefreshed>().await;
 
-        // When telling the actor to refresh (RefreshModels is a COMMAND:
-        // point-to-point to the actor's path, not a broadcast).
+        // When the models.dev refresh actor reports the reference file current
+        // (the event every refresh gesture chains off).
         harness
-            .system()
-            .tell(ActorPath::new(DISCOVER_ACTOR_PATH), RefreshModels)
-            .await
-            .expect("command delivers to the discover actor");
+            .publish(ModelsDevRefreshed { refreshed: false })
+            .await;
 
         // Then a ModelsRefreshed event is emitted (with empty results).
         let events = await_recorded(&recorder, 1, Duration::from_secs(2)).await;

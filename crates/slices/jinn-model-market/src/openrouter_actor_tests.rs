@@ -1405,6 +1405,44 @@ fn the_market_converter_agrees_with_the_deserializer(
 }
 
 #[rstest::rstest]
+#[case(&["text", "image", "video"][..], "tiv")]
+#[case(&["audio", "file", "image", "text"][..], "tiaf")]
+#[case(&["text"][..], "t")]
+fn the_market_stamps_a_listings_input_modalities_onto_its_model_info(
+    #[case] wire: &[&str],
+    #[case] shown: &str,
+) {
+    // Given a listing whose architecture names exactly `wire` as its inputs.
+    let raw = serde_json::json!({
+        "id": "author/m",
+        "architecture": {"input_modalities": wire, "output_modalities": ["text"]}
+    });
+    let model: crate::or_models::RawModel = serde_json::from_value(raw).expect("fixture parses");
+
+    // When the market builds the provider side's `ModelInfo`.
+    let info = super::model_info(&model);
+
+    // Then its input modalities are exactly what the listing named, in display order.
+    assert_eq!(info.input_modalities.display(), shown);
+}
+
+#[rstest::rstest]
+fn a_market_listing_with_no_input_modalities_reads_as_text_only() {
+    // Given a listing whose architecture block names no inputs.
+    let raw = serde_json::json!({
+        "id": "author/m",
+        "architecture": {"output_modalities": ["text"]}
+    });
+    let model: crate::or_models::RawModel = serde_json::from_value(raw).expect("fixture parses");
+
+    // When the market builds the provider side's `ModelInfo`.
+    let info = super::model_info(&model);
+
+    // Then the model is text-only, as every chat model is.
+    assert_eq!(info.input_modalities.display(), "t");
+}
+
+#[rstest::rstest]
 fn a_listing_with_no_architecture_block_is_unknown_not_text() {
     // Given a listing with no architecture block at all.
     let raw = serde_json::json!({"id": "author/m"});

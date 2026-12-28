@@ -1,0 +1,17 @@
+[package]
+name = "jinn-provider-config-msg"
+version.workspace = true
+edition.workspace = true
+description = "Provider-config crossing contracts: the models.dev reference-file refresh command and its completion event."
+
+[dependencies]
+jinn-slices = { workspace = true }
+serde = { workspace = true }
+trouper = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

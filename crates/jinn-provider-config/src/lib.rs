@@ -5,6 +5,18 @@
 //! Includes an `OpenRouter` implementation, a sample provider for UI testing,
 //! and a generic factory that supports any backend via config.
 
+/// Installs the process-wide rustls crypto provider (ring) in this crate's
+/// test binary. reqwest is built with `rustls-no-provider` (see the workspace
+/// `Cargo.toml`), so without a default provider every `reqwest::Client` panics
+/// with "No provider set" at construction. Test binaries never run `main()`.
+/// `install_default` errors on the second call; the result is deliberately
+/// ignored.
+#[cfg(test)]
+#[ctor::ctor]
+fn install_rustls_provider_for_tests() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 mod api_keys;
 mod api_keys_service;
 mod config;
@@ -14,6 +26,7 @@ mod generic_factory;
 mod legacy;
 mod model_cache;
 mod models_dev;
+mod models_dev_fetch;
 mod provider_id;
 mod registry;
 
@@ -48,6 +61,9 @@ pub use jinn_provider::{
 };
 pub use model_cache::{ModelCache, ModelCacheError, cache_path};
 pub use models_dev::ModelsDevData;
+pub use models_dev_fetch::{
+    MODELS_DEV_URL, ModelsDevCounts, ModelsDevFetchError, fetch_models_dev,
+};
 pub use provider_id::ProviderId;
 pub use registry::{
     OAUTH_PROVIDER, ProviderRegistry, SIGN_IN_BACKEND, SUBSCRIPTION_FORBIDDEN_BODY_KEYS,

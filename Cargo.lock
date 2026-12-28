@@ -4595,6 +4595,7 @@ dependencies = [
  "jinn-project-msg",
  "jinn-provider",
  "jinn-provider-config",
+ "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-session-history-msg",
  "jinn-session-init-msg",
@@ -4864,6 +4865,7 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-provider",
  "jinn-provider-config",
+ "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",
  "jinn-session-history-msg",
@@ -5155,6 +5157,7 @@ name = "jinn-provider-config"
 version = "1.52.0"
 dependencies = [
  "async-trait",
+ "ctor 0.8.0",
  "error-stack",
  "jiff",
  "jinn-auth",
@@ -5167,6 +5170,7 @@ dependencies = [
  "parking_lot",
  "reqwest 0.12.28",
  "rstest",
+ "rustls 0.23.45",
  "serde",
  "serde_json",
  "tempfile",
@@ -5175,6 +5179,17 @@ dependencies = [
  "toml_edit 0.22.27",
  "tracing",
  "wherror",
+]
+
+[[package]]
+name = "jinn-provider-config-msg"
+version = "1.52.0"
+dependencies = [
+ "jinn-slices",
+ "rstest",
+ "serde",
+ "serde_json",
+ "trouper",
 ]
 
 [[package]]
@@ -5187,10 +5202,12 @@ dependencies = [
  "jinn-cell-catalog",
  "jinn-core-types",
  "jinn-kernel",
+ "jinn-model-market-msg",
  "jinn-picker",
  "jinn-preferences-config",
  "jinn-provider",
  "jinn-provider-config",
+ "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",
  "jinn-session-msg",
@@ -5199,6 +5216,7 @@ dependencies = [
  "jinn-testutil",
  "jinn-theme",
  "marked-path",
+ "mockito",
  "ratatui",
  "rstest",
  "serde",
@@ -6413,6 +6431,7 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-profiles-msg",
  "jinn-provider-config",
+ "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",
  "jinn-session-history-msg",

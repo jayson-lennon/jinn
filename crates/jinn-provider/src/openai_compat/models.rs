@@ -32,6 +32,11 @@ struct ModelEntry {
 /// The `architecture` block of a listing entry.
 #[derive(Debug, Default, serde::Deserialize)]
 struct Architecture {
+    /// The input modalities the model accepts, in OpenRouter's spelling
+    /// (`"text"`, `"image"`, `"video"`, `"audio"`, `"file"`). Absent on every
+    /// other provider's listing, which reads as text-only.
+    #[serde(default)]
+    input_modalities: Option<Vec<String>>,
     /// The output modalities the model produces, in OpenRouter's spelling.
     #[serde(default)]
     output_modalities: crate::OutputModalities,
@@ -121,18 +126,22 @@ pub async fn list_models_with_query(
 
 impl ModelsResponse {
     /// Project the listing entries into [`ModelInfo`], stamping each entry's
-    /// own `architecture.output_modalities`. An entry with no architecture
-    /// block — every non-OpenRouter provider — reads as text.
+    /// own `architecture.input_modalities` and `architecture.output_modalities`.
+    /// An entry with no architecture block — every non-OpenRouter provider —
+    /// reads as text in and text out.
     fn into_model_infos(self) -> Vec<ModelInfo> {
         self.data
             .into_iter()
-            .map(|m| ModelInfo {
-                id: m.id,
-                context_length: m.context_length,
-                input_modalities: crate::InputModalities::text(),
-                output_modalities: m
-                    .architecture
-                    .map_or_else(crate::OutputModalities::text, |a| a.output_modalities),
+            .map(|m| {
+                let architecture = m.architecture.unwrap_or_default();
+                ModelInfo {
+                    id: m.id,
+                    context_length: m.context_length,
+                    input_modalities: crate::input_modalities_from_listing(
+                        architecture.input_modalities.as_deref(),
+                    ),
+                    output_modalities: architecture.output_modalities,
+                }
             })
             .collect()
     }
@@ -169,6 +178,41 @@ mod tests {
         // Then the entry is marked as a decision model.
         let models = parsed.into_model_infos();
         assert!(models[0].output_modalities.is_decision_model());
+    }
+
+    #[rstest::rstest]
+    #[case(&["text", "image", "video"][..], "tiv")]
+    #[case(&["audio", "file", "image", "text", "video"][..], "tivaf")]
+    #[case(&["text"][..], "t")]
+    fn a_listing_entry_carries_the_input_modalities_its_architecture_names(
+        #[case] input: &[&str],
+        #[case] shown: &str,
+    ) {
+        // Given a listing entry whose architecture names its input modalities.
+        let raw = serde_json::json!({
+            "data": [{"id": "moonshotai/kimi-k3.2-flash", "architecture": {"input_modalities": input}}]
+        });
+
+        // When parsing it.
+        let parsed: ModelsResponse = serde_json::from_value(raw).expect("parse");
+
+        // Then the model's input modalities are exactly what was named.
+        let models = parsed.into_model_infos();
+        assert_eq!(models[0].input_modalities.display(), shown);
+    }
+
+    #[rstest::rstest]
+    fn a_listing_entry_with_no_input_modalities_reads_as_text_only() {
+        // Given a listing entry with an architecture block that names no inputs,
+        // as every non-OpenRouter provider returns.
+        let raw = r#"{"data":[{"id":"llama3","architecture":{"output_modalities":["text"]}}]}"#;
+
+        // When parsing it.
+        let parsed: ModelsResponse = serde_json::from_str(raw).expect("parse");
+
+        // Then the model's input is text-only.
+        let models = parsed.into_model_infos();
+        assert_eq!(models[0].input_modalities.display(), "t");
     }
 
     #[rstest::rstest]

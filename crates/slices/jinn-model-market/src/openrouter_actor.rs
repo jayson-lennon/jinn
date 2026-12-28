@@ -84,6 +84,7 @@ use jinn_model_market_msg::ValsLoaded;
 use jinn_model_market_msg::model_page_url;
 use jinn_provider::Backend;
 use jinn_provider::ModelInfo;
+use jinn_provider_config_msg::RefreshModelsDev;
 use jinn_provider_selection_msg::ProviderModelsDiscovered;
 use jinn_session_history_msg::PushChatEntry;
 use jinn_slices::TypedCell;
@@ -295,6 +296,7 @@ impl OpenRouterMarketActor {
             .emits::<RefreshFailed>()
             .emits::<MarketModelsRefreshed>()
             .emits::<ProviderModelsDiscovered>()
+            .emits::<RefreshModelsDev>()
             .emits::<PushChatEntry>()
             .mailbox(64, trouper::inbox::OverloadPolicy::Block)
             .start();
@@ -602,6 +604,11 @@ impl OpenRouterMarketActor {
         market_cache::drop_file(&self.models_cache_path());
         drop_all_endpoint_files(&self.cache_dir);
 
+        // The models.dev reference file is the other half of a full
+        // refresh. Forced, and published before this actor's own fetch so
+        // the two downloads run concurrently; the refresh actor owns it.
+        self.publish(RefreshModelsDev).await;
+
         // The stale detail id is the one the pane was showing; the
         // refetch is forced because its cache levels are gone.
         let stale = {
@@ -781,17 +788,29 @@ fn openrouter_provider_name(registry: &jinn_provider_config::ProviderRegistry) -
 
 /// One listing as the provider side's `ModelInfo`.
 ///
-/// Output modalities are read off the listing's own architecture block in
-/// OpenRouter's spelling, the same way discovery reads them, so a model
-/// the two sources both name carries the same mark from each. A listing
-/// with no block, or an empty one, reads as text.
+/// Input and output modalities are read off the listing's own architecture
+/// block in OpenRouter's spelling, through the same functions discovery
+/// reads them with, so a model the two sources both name carries the same
+/// marks from each. A listing with no block, or an empty one, reads as text
+/// in and text out.
 fn model_info(model: &RawModel) -> ModelInfo {
     ModelInfo {
         id: model.id.clone(),
         context_length: model.context_length,
-        input_modalities: jinn_provider::InputModalities::text(),
+        input_modalities: wire_input_modalities(model),
         output_modalities: wire_output_modalities(model),
     }
+}
+
+/// The listing's input modalities in the cache's vocabulary, read through
+/// the one function discovery's listing reader uses.
+fn wire_input_modalities(model: &RawModel) -> jinn_provider::InputModalities {
+    jinn_provider::input_modalities_from_listing(
+        model
+            .architecture
+            .as_ref()
+            .and_then(|a| a.input_modalities.as_deref()),
+    )
 }
 
 /// The listing's output modalities in the cache's vocabulary.

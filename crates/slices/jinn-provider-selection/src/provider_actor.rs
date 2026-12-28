@@ -425,20 +425,31 @@ impl ProviderActor {
     }
 
     /// The one enrichment pipeline every cache write walks: registry
-    /// context lengths, then models.dev, then `providers.toml` overrides
-    /// — so a model's metadata resolves the same way whichever source
-    /// named it.
+    /// context lengths, then the OpenRouter listing's input modalities,
+    /// then models.dev, then `providers.toml` overrides — so a model's
+    /// metadata resolves the same way whichever source named it, and the
+    /// precedence is listing > models.dev > text-only, with config over
+    /// all three.
     fn enrich_cache(&self, mut cache: ModelCache) -> ModelCache {
         {
             let registry = self.deps.services.provider_registry.read();
             merge_context_lengths_from_registry(&mut cache, &registry);
+            // The listing outranks models.dev, and both only add: a
+            // text-only cached model takes what the listing names, and a
+            // model already carrying a bit is left for models.dev to add to.
+            crate::listing_self_heal::heal_from_market_listing(
+                &mut cache,
+                registry.config(),
+                &crate::listing_self_heal::market_listing_path(&self.deps.services.paths),
+            );
         }
         let models_dev = jinn_provider_config::ModelsDevData::load(
             &self.deps.services.paths.models_dev_user_path(),
         );
         merge_models_dev_data(&mut cache, &models_dev);
         // Config overrides apply last so explicit per-model values beat
-        // models.dev enrichment (which unconditionally stamps the Image bit).
+        // the listing and models.dev enrichment (which unconditionally
+        // stamps the Image bit).
         {
             let registry = self.deps.services.provider_registry.read();
             apply_config_overrides(&mut cache, registry.config());
@@ -793,18 +804,20 @@ fn inject_block_level_static_models(
     }
 }
 
-/// Parses config modality strings ("text", "image") into `InputModalities`.
-/// Unknown strings log a warning and are ignored; `None` (field unset)
-/// returns `None` so the discovered value is kept.
+/// Parses config modality strings — `"text"`, `"image"`, `"video"`, `"audio"`,
+/// `"file"` — into `InputModalities`. The vocabulary is the wire one
+/// [`InputModalities`] itself deserializes from, so `providers.toml` and an
+/// OpenRouter listing cannot spell a modality two ways. Unknown strings log a
+/// warning and are ignored; `None` (field unset) returns `None` so the
+/// discovered value is kept.
 fn parse_modalities(spec: Option<&[String]>) -> Option<InputModalities> {
     let spec = spec?;
     let mut out = InputModalities::default();
     for s in spec {
-        match s.as_str() {
-            "text" => out.insert(Modality::Text),
-            "image" => out.insert(Modality::Image),
-            other => tracing::warn!(
-                modality = other,
+        match Modality::from_wire(s) {
+            Some(modality) => out.insert(modality),
+            None => tracing::warn!(
+                modality = %s,
                 "unknown input modality in providers.toml model_info"
             ),
         }
@@ -1716,6 +1729,23 @@ mod tests {
         std::fs::write(path, body.to_string()).expect("write models.dev");
     }
 
+    /// Seeds a market models listing into the harness's temp OpenRouter cache
+    /// dir, in the shape the market actor writes (`{fetched_at, value}`),
+    /// naming `inputs` for `model_id`. This is what the self-heal reads.
+    fn seed_market_listing(
+        services: &jinn_kernel::common::services::Services,
+        model_id: &str,
+        inputs: &[&str],
+    ) {
+        let path = crate::listing_self_heal::market_listing_path(&services.paths);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create cache dir");
+        let body = serde_json::json!({
+            "fetched_at": "2026-12-27T22:04:48.772502911Z",
+            "value": {"data": [{"id": model_id, "architecture": {"input_modalities": inputs, "output_modalities": ["text"]}}]}
+        });
+        std::fs::write(path, body.to_string()).expect("write market listing");
+    }
+
     fn config_with_model_info() -> ProvidersConfig {
         config_with_model_info_modalities(vec!["text".to_owned(), "image".to_owned()])
     }
@@ -1772,6 +1802,112 @@ mod tests {
                 .input_modalities
                 .contains(Modality::Image)
         );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn model_info_naming_every_wire_modality_lands_each_bit() {
+        // Given a registry whose model_info names all five modalities.
+        let ctx = create_ctx().await;
+        let services = ctx.deps.services.clone();
+        seed_models_dev(&services, "llama3", false);
+        let config = config_with_model_info_modalities(
+            ["video", "audio", "file", "image", "text"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
+        let registry = ProviderRegistry::from_config(config).expect("registry");
+        services.provider_registry.replace(registry);
+        ctx.spawn_provider_actor();
+
+        // When a cache load applies the config override.
+        ctx.harness
+            .publish(ModelCacheLoaded {
+                cache: cache_with_ollama_llama3(Some(8192)),
+            })
+            .await;
+        let loaded = ctx.await_model_cache().await;
+
+        // Then the model carries every named modality, in display order.
+        assert_eq!(
+            loaded.entries["ollama"][0].input_modalities.display(),
+            "tivaf"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn model_cache_loaded_heals_a_text_only_openrouter_model_from_the_market_listing() {
+        // Given an OpenRouter block, a cache that recorded its model as
+        // text-only (as discovery did before it read input modalities), and
+        // a market listing that names text, image, and video for it.
+        let ctx = create_ctx().await;
+        let services = ctx.deps.services.clone();
+        seed_market_listing(
+            &services,
+            "moonshotai/kimi-k3.2-flash",
+            &["text", "image", "video"],
+        );
+        let registry =
+            ProviderRegistry::from_config(openrouter_config_with("moonshotai/kimi-k3.2-flash"))
+                .expect("registry");
+        services.provider_registry.replace(registry);
+        ctx.spawn_provider_actor();
+
+        let mut cache = ModelCache::new();
+        cache.entries.insert(
+            "router".to_owned(),
+            vec![ModelInfo {
+                id: "moonshotai/kimi-k3.2-flash".to_owned(),
+                context_length: Some(1_048_576),
+                input_modalities: InputModalities::text(),
+                output_modalities: OutputModalities::text(),
+            }],
+        );
+
+        // When a cache load walks the enrichment pipeline.
+        ctx.harness.publish(ModelCacheLoaded { cache }).await;
+        let loaded = ctx.await_model_cache().await;
+
+        // Then the model carries what the listing named — the stale cache healed on load.
+        assert_eq!(
+            loaded.entries["router"][0].input_modalities.display(),
+            "tiv"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn model_cache_loaded_never_reduces_a_models_input_modalities() {
+        // Given a cache that already records image, and a market listing
+        // that names only text for the same model.
+        let ctx = create_ctx().await;
+        let services = ctx.deps.services.clone();
+        seed_market_listing(&services, "m", &["text"]);
+        let registry =
+            ProviderRegistry::from_config(openrouter_config_with("m")).expect("registry");
+        services.provider_registry.replace(registry);
+        ctx.spawn_provider_actor();
+
+        let mut standing = InputModalities::text();
+        standing.insert(Modality::Image);
+        let mut cache = ModelCache::new();
+        cache.entries.insert(
+            "router".to_owned(),
+            vec![ModelInfo {
+                id: "m".to_owned(),
+                context_length: None,
+                input_modalities: standing,
+                output_modalities: OutputModalities::text(),
+            }],
+        );
+
+        // When a cache load walks the enrichment pipeline.
+        ctx.harness.publish(ModelCacheLoaded { cache }).await;
+        let loaded = ctx.await_model_cache().await;
+
+        // Then the image bit is still there — enrichment only ever adds.
+        assert_eq!(loaded.entries["router"][0].input_modalities.display(), "ti");
     }
 
     #[rstest::rstest]

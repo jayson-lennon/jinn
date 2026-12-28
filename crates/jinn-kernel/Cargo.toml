@@ -46,6 +46,7 @@ jinn-session-msg = { workspace = true }
 jinn-session-state = { workspace = true }
 jinn-provider = { workspace = true }
 jinn-provider-config = { workspace = true }
+jinn-provider-config-msg = { workspace = true }
 
 
 # External deps

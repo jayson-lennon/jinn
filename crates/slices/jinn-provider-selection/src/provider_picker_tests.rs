@@ -1064,10 +1064,11 @@ async fn refresh_requests_the_model_reload() {
     // When pressing ctrl-r.
     let result = wired.fire("refresh-provider-picker");
 
-    // Then the provider actor is told to refresh.
+    // Then the models.dev refresh is asked first — discovery chains off its
+    // completion, so this is the one command the press sends.
     assert!(
-        published(&result, "RefreshModels"),
-        "ctrl-r should refresh the model cache, got: {:?}",
+        published(&result, "RefreshModelsDev"),
+        "ctrl-r should refresh the models.dev reference file before discovery, got: {:?}",
         result.message_names
     );
 }

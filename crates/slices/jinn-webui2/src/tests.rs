@@ -6467,15 +6467,16 @@ async fn teardown_tree_with_a_busy_child_publishes_anyway() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn refresh_models_publishes_the_discovery_command() {
+async fn refresh_models_publishes_the_models_dev_refresh_command() {
     // Given a page.
     let h = harness();
 
     // When the page asks for a refresh.
     say(&h, ClientMsg::RefreshModels).await;
 
-    // Then discovery is asked to run.
-    assert_eq!(h.audit.names(), ["RefreshModels"]);
+    // Then the models.dev refresh is asked to run — discovery chains off
+    // its completion, so this is the one command the page sends.
+    assert_eq!(h.audit.names(), ["RefreshModelsDev"]);
 }
 
 // ---------------------------------------------------------------------------
