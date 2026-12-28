@@ -103,10 +103,14 @@ The bottom 2 rows of the main column.
 
 - **Line 1**: the session's working directory (shortened).
 - **Line 2**: token stats (context used / budget), turn count, working time,
-  and the model: `({provider})/{model}`, or "no model selected". The right
-  side swaps to a transient hint when one is showing (e.g. "yanked 42
-  terminal lines to the clipboard"); during a hint the model name yields
-  its spot and returns after.
+  and the model: `({provider})/{model} <ti>`, or "no model selected". The
+  angle-bracketed glyphs are the model's input modalities, one per
+  modality, always in this order: `t` text, `i` image, `v` video, `a`
+  audio. Every model shows `t`; `<t>` alone is a text-only model, and an
+  image attachment to one is refused before it is sent (see
+  `chat-input-tokens.md`). The right side swaps to a transient hint when
+  one is showing (e.g. "yanked 42 terminal lines to the clipboard"); during
+  a hint the model name yields its spot and returns after.
 
 ## Minimap column
 The 1-column strip between the chat log and the border: a token-density map
