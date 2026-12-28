@@ -45,6 +45,10 @@ jiff = { workspace = true }
 # the session actor, so a real-bus test that stops at the hand-off proves
 # nothing. Dev-only: the session actor lib-depends on this crate.
 jinn-session-turn = { workspace = true }
+# The watchdog tests spawn a real watchdog beside the turn pair: the
+# watchdog's action must carry the live turn's token or the coordinator
+# drops it, and only a spawned watchdog proves the stamp.
+jinn-watchdog = { workspace = true }
 jinn-cell-catalog = { workspace = true }
 jinn-llm-support = { workspace = true }
 jinn-auth = { workspace = true }

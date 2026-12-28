@@ -6343,6 +6343,7 @@ dependencies = [
  "jinn-token-count-msg",
  "jinn-tools-msg",
  "jinn-turn-coordinator-msg",
+ "jinn-watchdog",
  "parking_lot",
  "rstest",
  "serde",
