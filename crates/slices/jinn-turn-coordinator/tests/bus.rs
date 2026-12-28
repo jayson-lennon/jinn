@@ -289,3 +289,330 @@ async fn finished_stream_settles_succeeded_after_the_history_fold() {
         "the assistant entry landed before the settle"
     );
 }
+
+// ---- helpers for the mid-turn tests ----
+
+/// Drives a fresh user turn to its request and returns the request, so a
+/// test can publish stream facts against its grant.
+async fn in_flight(bus: &Bus, text: &str) -> SendToLlmProvider {
+    bus.harness
+        .publish(DispatchPrepared {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::default(),
+            kind: PreparedKind::FreshUser,
+            entry: Some(ChatEntry::user(text)),
+            held: None,
+        })
+        .await;
+    bus.one_send().await
+}
+
+/// A tool-use stream for the request's turn: the model asked for one call.
+fn tool_use(
+    sent: &SendToLlmProvider,
+    session_id: &SessionId,
+    call: &str,
+) -> jinn_inference_msg::StreamCompleted {
+    jinn_inference_msg::StreamCompleted {
+        reason: jinn_inference_msg::StreamCompletedReason::ToolUse,
+        tool_calls: Some(vec![jinn_core_types::ToolCall::new(
+            jinn_core_types::ToolCallId::new(call),
+            "read_file".to_owned(),
+            "{}".to_owned(),
+        )]),
+        assistant_content: None,
+        ..finished(sent, session_id)
+    }
+}
+
+fn tool_done(
+    session_id: &SessionId,
+    turn: TurnToken,
+    call: &str,
+) -> jinn_tools_msg::ToolExecutionCompleted {
+    jinn_tools_msg::ToolExecutionCompleted {
+        session_id: session_id.clone(),
+        turn,
+        synthesized: false,
+        result: jinn_core_types::ToolResult {
+            tool_call_id: jinn_core_types::ToolCallId::new(call),
+            name: "read_file".to_owned(),
+            content: "ok".to_owned(),
+            success: true,
+            full_content: None,
+            truncation: None,
+            pin_position: None,
+            attachments: Vec::new(),
+        },
+    }
+}
+
+// ---- CancelTurn ----
+
+#[rstest::rstest]
+#[tokio::test]
+async fn cancel_mid_stream_completes_canceled_and_returns_to_idle() {
+    // Given a turn in flight.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "helloo").await;
+
+    // When the user cancels the live turn.
+    bus.harness
+        .publish(jinn_inference_msg::CancelTurn {
+            session_id: bus.session_id.clone(),
+            drain_buffers_to_input: false,
+            turn: sent.turn,
+        })
+        .await;
+
+    // Then the turn completes `Canceled`, a cancelled entry is in history,
+    // and the session is `Idle`.
+    assert_eq!(bus.one_completion().await, TurnOutcome::Canceled);
+    let history = bus.history();
+    assert!(
+        matches!(
+            history.last().map(|e| &e.kind),
+            Some(jinn_core_types::ChatEntryKind::Error(_))
+        ),
+        "the cancelled entry landed before the settle"
+    );
+    assert_eq!(bus.phase(), jinn_slices::PhaseView::Idle);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_cancel_turn_is_dropped() {
+    // Given an idle session — no turn is live, so no token is live.
+    let bus = Bus::new().await;
+
+    // When a cancel arrives naming a turn that is not live.
+    bus.harness
+        .publish(jinn_inference_msg::CancelTurn {
+            session_id: bus.session_id.clone(),
+            drain_buffers_to_input: false,
+            turn: TurnToken::from_counter(7),
+        })
+        .await;
+
+    // Then nothing completes, nothing settles, and the session stays `Idle`.
+    tokio::time::sleep(QUIET).await;
+    assert!(bus.completed.drain().is_empty(), "no TurnCompleted");
+    assert!(bus.settles.drain().is_empty(), "no SettleTurnHistory");
+    assert_eq!(bus.phase(), jinn_slices::PhaseView::Idle);
+}
+
+// ---- the tool round ----
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tool_round_register_then_close_continues_the_loop() {
+    // Given a turn whose model asked for one tool call.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "read it").await;
+    bus.harness
+        .publish(tool_use(&sent, &bus.session_id, "call-1"))
+        .await;
+    let registered = bus
+        .harness
+        .spawn_recorder::<jinn_turn_coordinator_msg::ToolBatchRegistered>()
+        .await;
+
+    // When the orchestrator registers the batch and the tool completes.
+    bus.harness
+        .publish(jinn_turn_coordinator_msg::RegisterToolBatch {
+            session_id: bus.session_id.clone(),
+            turn: sent.turn,
+            call_ids: vec![jinn_core_types::ToolCallId::new("call-1")],
+        })
+        .await;
+    let [reg] = await_recorded(&registered, 1, WAIT)
+        .await
+        .try_into()
+        .expect("the batch registered");
+    assert_eq!(reg.call_ids.len(), 1);
+    bus.harness
+        .publish(tool_done(&bus.session_id, sent.turn, "call-1"))
+        .await;
+
+    // Then the loop continues: a second request goes out under the same
+    // turn, carrying the tool result, and no turn has completed.
+    let next = await_recorded(&bus.sends, 1, WAIT).await;
+    assert_eq!(next.len(), 1, "the tool-loop continuation dispatched");
+    assert!(bus.completed.drain().is_empty(), "the turn is still open");
+    assert_eq!(next[0].turn, sent.turn, "joined the live turn");
+}
+
+// ---- RetryStalledSession ----
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stall_retry_rewinds_then_redispatches_under_the_same_turn() {
+    // Given a turn in flight whose stream has stalled.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "helloo").await;
+    bus.sends.drain();
+    let rewinds = bus
+        .harness
+        .spawn_recorder::<jinn_turn_coordinator_msg::RewindForRetry>()
+        .await;
+
+    // When the stall watchdog asks for a retry of the live turn.
+    bus.harness
+        .publish(jinn_session_msg::RetryStalledSession {
+            session_id: bus.session_id.clone(),
+            turn: sent.turn,
+            attempt: 1,
+            max_restarts: 3,
+        })
+        .await;
+
+    // Then the coordinator asks the session actor to rewind, and once the
+    // rewind lands a new request goes out joined to the same turn.
+    let [_rewind] = await_recorded(&rewinds, 1, WAIT)
+        .await
+        .try_into()
+        .expect("one rewind");
+    let next = await_recorded(&bus.sends, 1, WAIT).await;
+    assert_eq!(next.len(), 1, "the retry re-dispatched");
+    assert_eq!(next[0].turn, sent.turn, "joined the live turn");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_retry_is_dropped() {
+    // Given an idle session.
+    let bus = Bus::new().await;
+    let rewinds = bus
+        .harness
+        .spawn_recorder::<jinn_turn_coordinator_msg::RewindForRetry>()
+        .await;
+
+    // When a stall retry names a turn that is not live.
+    bus.harness
+        .publish(jinn_session_msg::RetryStalledSession {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::from_counter(9),
+            attempt: 1,
+            max_restarts: 3,
+        })
+        .await;
+
+    // Then no rewind is asked for and nothing is sent.
+    tokio::time::sleep(QUIET).await;
+    assert!(rewinds.drain().is_empty(), "no rewind for a dead turn");
+    assert!(bus.sends.drain().is_empty(), "no request");
+}
+
+// ---- GiveUpProviderRetries ----
+
+/// An error stream for the request's turn: the inference actor's report
+/// of a failed attempt.
+fn error_stream(
+    sent: &SendToLlmProvider,
+    session_id: &SessionId,
+    retryable: bool,
+) -> jinn_inference_msg::StreamCompleted {
+    jinn_inference_msg::StreamCompleted {
+        reason: jinn_inference_msg::StreamCompletedReason::Error,
+        assistant_content: None,
+        retryable,
+        ..finished(sent, session_id)
+    }
+}
+
+/// The inference actor's error report as it goes out on the wire: the
+/// error entry first, then the stream's completion — two messages, one
+/// mailbox, in that order (`inference_actor::emit_stream_error`). A test
+/// that publishes only the completion folds a history the entry never
+/// reached, and reads the wrong outcome.
+async fn publish_provider_error(bus: &Bus, sent: &SendToLlmProvider, retryable: bool) {
+    bus.harness
+        .publish(jinn_session_history_msg::PushChatEntry {
+            session_id: bus.session_id.clone(),
+            entry: ChatEntry::error("provider unreachable"),
+            pin: None,
+        })
+        .await;
+    bus.harness
+        .publish(error_stream(sent, &bus.session_id, retryable))
+        .await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn give_up_after_a_retryable_error_completes_error() {
+    // Given a turn whose provider attempt failed retryably: the error
+    // entry is in history and the turn is held for the watchdog.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "helloo").await;
+    publish_provider_error(&bus, &sent, true).await;
+    tokio::time::sleep(QUIET).await;
+    assert!(
+        bus.completed.drain().is_empty(),
+        "a retryable error holds the turn"
+    );
+
+    // When the watchdog gives up on it.
+    bus.harness
+        .publish(jinn_session_msg::GiveUpProviderRetries {
+            session_id: bus.session_id.clone(),
+            turn: sent.turn,
+        })
+        .await;
+
+    // Then the turn completes `Error` and the session is `Idle`.
+    assert_eq!(bus.one_completion().await, TurnOutcome::Error);
+    assert_eq!(bus.phase(), jinn_slices::PhaseView::Idle);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn retryable_error_alone_holds_the_turn_open() {
+    // Given a turn in flight.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "helloo").await;
+
+    // When the provider fails retryably.
+    publish_provider_error(&bus, &sent, true).await;
+
+    // Then no turn completes and the session is not `Idle`: the watchdog
+    // owns the next move.
+    tokio::time::sleep(QUIET).await;
+    assert!(bus.completed.drain().is_empty(), "no TurnCompleted");
+    assert_ne!(bus.phase(), jinn_slices::PhaseView::Idle);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn terminal_error_settles_error_at_once() {
+    // Given a turn in flight.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "helloo").await;
+
+    // When the provider fails terminally.
+    publish_provider_error(&bus, &sent, false).await;
+
+    // Then the turn completes `Error` without waiting on any watchdog.
+    assert_eq!(bus.one_completion().await, TurnOutcome::Error);
+    assert_eq!(bus.phase(), jinn_slices::PhaseView::Idle);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_give_up_is_dropped() {
+    // Given an idle session.
+    let bus = Bus::new().await;
+
+    // When a give-up names a turn that is not live.
+    bus.harness
+        .publish(jinn_session_msg::GiveUpProviderRetries {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::from_counter(11),
+        })
+        .await;
+
+    // Then nothing completes or settles.
+    tokio::time::sleep(QUIET).await;
+    assert!(bus.completed.drain().is_empty(), "no TurnCompleted");
+    assert!(bus.settles.drain().is_empty(), "no SettleTurnHistory");
+}
