@@ -899,6 +899,8 @@ mod tests {
         reason = "test code"
     )]
 
+    use std::fmt::Write as _;
+
     use super::{CompiledSet, scan_path_args};
     use jinn_core_types::SessionId;
     use jinn_preferences_config::schemas::StreamRuleConfig;
@@ -1983,8 +1985,10 @@ mod tests {
             .map(|hit| hit.name.clone())
     }
 
-    /// The JSON string literal for `raw`, so a fixture's quotes and
-    /// backslashes ride the buffer the way a real tool call serializes them.
+    /// The JSON string literal for `raw`, so a fixture's quotes, backslashes,
+    /// and control characters ride the buffer the way a real tool call
+    /// serializes them: a newline arrives as the two bytes `\\n`, never as a
+    /// raw line break, which a JSON string cannot hold.
     fn serde_json_string(raw: &str) -> String {
         let mut out = String::with_capacity(raw.len() + 2);
         out.push('"');
@@ -1992,6 +1996,12 @@ mod tests {
             match ch {
                 '"' => out.push_str("\\\""),
                 '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                other if other.is_control() => {
+                    let _ = write!(out, "\\u{:04x}", other as u32);
+                }
                 other => out.push(other),
             }
         }
@@ -2293,6 +2303,99 @@ mod tests {
             failures.len(),
             failures.join("\n  ")
         );
+    }
+
+    /// Every subcommand either VCS offers under `stash`; the rule names none
+    /// of them, so each is the same case to it: a stash.
+    #[rstest::rstest]
+    #[case::fossil_bare("fossil stash")]
+    #[case::fossil_save("fossil stash save")]
+    #[case::fossil_snapshot("fossil stash snapshot")]
+    #[case::fossil_list("fossil stash list")]
+    #[case::fossil_show("fossil stash show")]
+    #[case::fossil_pop("fossil stash pop")]
+    #[case::fossil_apply("fossil stash apply")]
+    #[case::fossil_drop("fossil stash drop")]
+    #[case::fossil_goto("fossil stash goto")]
+    #[case::fossil_branch("fossil stash branch")]
+    #[case::fossil_create("fossil stash create")]
+    #[case::git_bare("git stash")]
+    #[case::git_push("git stash push")]
+    #[case::git_save("git stash save")]
+    #[case::git_list("git stash list")]
+    #[case::git_show("git stash show")]
+    #[case::git_pop("git stash pop")]
+    #[case::git_apply("git stash apply")]
+    #[case::git_drop("git stash drop")]
+    #[case::git_branch("git stash branch")]
+    #[case::git_create("git stash create")]
+    #[case::git_store("git stash store")]
+    #[case::git_clear("git stash clear")]
+    fn no_stash_fires_on_every_stash_subcommand_of_either_vcs(#[case] command: &str) {
+        // Given the shipped set.
+        let set = shipped_set();
+
+        // When a stash subcommand of either VCS streams into one bash call.
+        let fired = fired_for(&set, command);
+
+        // Then it fires `no-stash`: no subcommand is an exception, read-only
+        // ones included, so an agent cannot keep the habit by switching verb.
+        assert_eq!(fired.as_deref(), Some("no-stash"));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn no_stash_fires_on_the_user_reported_redirected_bare_fossil_stash() {
+        // Given the shipped set.
+        let set = shipped_set();
+
+        // When the command that escaped the former rule streams: the bare
+        // fossil form on its own line, behind a stderr merge, piped to head,
+        // and followed by `|| true`.
+        let fired = fired_for(&set, "fossil stash 2>&1 | head -1 || true");
+
+        // Then it fires: a redirect and a trailing operator are more command,
+        // never a reason to stay quiet.
+        assert_eq!(fired.as_deref(), Some("no-stash"));
+    }
+
+    #[rstest::rstest]
+    #[case::no_indent("echo x\nfossil stash")]
+    #[case::indented("echo x\n    git stash list")]
+    #[case::redirected("echo x\nfossil stash 2>&1 | head -1 || true")]
+    fn no_stash_fires_on_a_command_at_the_start_of_a_line(#[case] command: &str) {
+        // Given the shipped set.
+        let set = shipped_set();
+
+        // When a multi-line command puts the stash on a fresh line, so the
+        // word follows a newline rather than an envelope head or an operator.
+        let fired = fired_for(&set, command);
+
+        // Then it fires: a line start is command position.
+        assert_eq!(fired.as_deref(), Some("no-stash"));
+    }
+
+    #[rstest::rstest]
+    #[case::echo_double("echo \"git stash\"")]
+    #[case::echo_single("echo 'fossil stash is forbidden'")]
+    #[case::comment("# git stash is forbidden")]
+    #[case::grep_alternation("grep -rn 'a\\| git stash' src/")]
+    #[case::rg_pattern("rg 'git stash' docs/")]
+    #[case::grep_word("cat notes.txt | grep git stash")]
+    #[case::dot_file("git stash.py")]
+    #[case::suffixed("git stashed")]
+    #[case::glued_tool("mygit stash")]
+    #[case::glued_word("fossilstash")]
+    fn no_stash_stays_silent_on_a_quoted_or_glued_mention(#[case] command: &str) {
+        // Given the shipped set.
+        let set = shipped_set();
+
+        // When the stash words appear as the object of another command, or
+        // glued into a longer word.
+        let fired = fired_for(&set, command);
+
+        // Then nothing fires: a mention is not a stash.
+        assert!(fired.is_none(), "{command:?} fired {fired:?}");
     }
 
     #[rstest::rstest]
