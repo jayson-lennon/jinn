@@ -36,6 +36,7 @@ const QUIET: Duration = Duration::from_millis(250);
 /// leaves out, because its reply is the test's to script.
 struct Bus {
     harness: TestHarness,
+    services: Services,
     state: State,
     session_id: SessionId,
     sends: Recorder<SendToLlmProvider>,
@@ -74,7 +75,12 @@ impl Bus {
                 hook_runner: None,
             },
         );
-        CoordinatorActor::spawn(harness.system(), state.clone(), services, String::new());
+        CoordinatorActor::spawn(
+            harness.system(),
+            state.clone(),
+            services.clone(),
+            String::new(),
+        );
 
         let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
         let completed = harness.spawn_recorder::<TurnCompleted>().await;
@@ -82,6 +88,7 @@ impl Bus {
         let phases = harness.spawn_recorder::<SessionPhaseChanged>().await;
         Self {
             harness,
+            services,
             state,
             session_id,
             sends,
@@ -615,4 +622,213 @@ async fn stale_give_up_is_dropped() {
     tokio::time::sleep(QUIET).await;
     assert!(bus.completed.drain().is_empty(), "no TurnCompleted");
     assert!(bus.settles.drain().is_empty(), "no SettleTurnHistory");
+}
+
+// ---- SessionPhaseChanged: the idle drain ----
+
+/// A queued message on the session's turn queue, waiting for `Idle`.
+fn enqueue_queued(bus: &Bus, text: &str) {
+    bus.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&bus.session_id);
+        session.enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
+            ChatEntry::user(text),
+        )));
+    });
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_edge_drains_the_queued_message_to_the_wire() {
+    // Given a session that goes busy then idle, with a message queued.
+    let bus = Bus::new().await;
+    let sent = in_flight(&bus, "first").await;
+    enqueue_queued(&bus, "queued while busy");
+    bus.sends.drain();
+
+    // When the first turn finishes and the session reports `Idle`.
+    bus.harness.publish(finished(&sent, &bus.session_id)).await;
+    bus.one_completion().await;
+
+    // Then the queued message is dispatched: a request carries its text.
+    let next = await_recorded(&bus.sends, 1, WAIT).await;
+    let texts = user_texts(&next[0]);
+    assert_eq!(
+        texts.last().map(String::as_str),
+        Some("queued while busy"),
+        "the queued message is the request's last user turn"
+    );
+    assert!(
+        bus.state
+            .read()
+            .session
+            .get(&bus.session_id)
+            .expect("session")
+            .message_queue()
+            .is_empty(),
+        "the queue drained"
+    );
+}
+
+// ---- the gate fires ----
+
+/// Arms the continuation gate so the next user turn fires it: the
+/// strategy is `Continuation` with a one-token fire line, and the session's
+/// work size is set the way the size actor sets it after an assembly.
+fn arm_continuation_gate(bus: &Bus) {
+    bus.services
+        .config
+        .put(&jinn_preferences_config::schemas::context_curation::ContextCurationConfig {
+            strategy: jinn_preferences_config::schemas::context_curation::ContextCurationStrategy::Continuation,
+            ..Default::default()
+        })
+        .expect("strategy set");
+    bus.services
+        .config
+        .put(
+            &jinn_preferences_config::schemas::continuation::ContinuationConfig {
+                workset_trigger_tokens: Some(1),
+                ..Default::default()
+            },
+        )
+        .expect("trigger set");
+    bus.state.with_session(|view| {
+        let session = view.session.map().get_or_create(&bus.session_id);
+        session.push_entry(ChatEntry::user("earlier message"));
+        session.set_context_sizes(10_000, 100);
+    });
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn idle_direct_gate_fire_dispatches_once_after_the_marker() {
+    // Given an idle session with the continuation gate armed.
+    let bus = Bus::new().await;
+    arm_continuation_gate(&bus);
+
+    // When a fresh user turn arrives and the gate fires.
+    bus.harness
+        .publish(DispatchPrepared {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::default(),
+            kind: PreparedKind::FreshUser,
+            entry: Some(ChatEntry::user("after the clear")),
+            held: None,
+        })
+        .await;
+
+    // Then exactly one request goes out — not two — and the history it
+    // assembled from holds the marker before the user's entry.
+    let sent = bus.one_send().await;
+    tokio::time::sleep(QUIET).await;
+    assert!(
+        bus.sends.drain().is_empty(),
+        "a fired gate dispatches exactly once"
+    );
+    let history = bus.history();
+    let marker_at = history
+        .iter()
+        .position(|e| matches!(&e.kind, jinn_core_types::ChatEntryKind::Continuation { .. }))
+        .expect("the continuation marker landed");
+    let user_at = history
+        .iter()
+        .position(|e| matches!(&e.kind, jinn_core_types::ChatEntryKind::User { display, .. } if display == "after the clear"))
+        .expect("the user entry landed after the marker");
+    assert!(marker_at < user_at, "marker before entry");
+    let texts = user_texts(&sent);
+    assert_eq!(
+        texts.len(),
+        2,
+        "the wire carries the continuation prompt and the user's entry: {texts:?}"
+    );
+    assert!(
+        texts[0].contains("context window was just cleared"),
+        "the continuation prompt rides first"
+    );
+    assert_eq!(texts[1], "after the clear");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_gate_landed_is_dropped() {
+    // Given an idle session — nothing is staged for a gate.
+    let bus = Bus::new().await;
+
+    // When a gate's landed fact names a turn that is not live.
+    bus.harness
+        .publish(jinn_turn_coordinator_msg::GateLanded {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::from_counter(21),
+            boundary: jinn_turn_coordinator_msg::Boundary::IdleDirect,
+        })
+        .await;
+
+    // Then no request goes out.
+    tokio::time::sleep(QUIET).await;
+    assert!(
+        bus.sends.drain().is_empty(),
+        "a dead turn's gate dispatches nothing"
+    );
+}
+
+// ---- stale facts the coordinator stages on ----
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_entry_landed_is_dropped() {
+    // Given an idle session — no land is staged.
+    let bus = Bus::new().await;
+
+    // When a landed fact names a turn nothing is staged for.
+    bus.harness
+        .publish(jinn_turn_coordinator_msg::EntryLanded {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::from_counter(5),
+            refused: false,
+        })
+        .await;
+
+    // Then nothing is sent and nothing settles.
+    tokio::time::sleep(QUIET).await;
+    assert!(bus.sends.drain().is_empty());
+    assert!(bus.settles.drain().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_history_folded_is_dropped() {
+    // Given an idle session — no settle is staged.
+    let bus = Bus::new().await;
+
+    // When a folded fact names a turn nothing is staged for.
+    bus.harness
+        .publish(jinn_turn_coordinator_msg::HistoryFolded {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::from_counter(5),
+        })
+        .await;
+
+    // Then nothing completes or settles.
+    tokio::time::sleep(QUIET).await;
+    assert!(bus.completed.drain().is_empty());
+    assert!(bus.settles.drain().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn stale_rewind_applied_is_dropped() {
+    // Given an idle session.
+    let bus = Bus::new().await;
+
+    // When a rewind's landing names a turn that is not live.
+    bus.harness
+        .publish(jinn_turn_coordinator_msg::RewindApplied {
+            session_id: bus.session_id.clone(),
+            turn: TurnToken::from_counter(5),
+            rewound: true,
+        })
+        .await;
+
+    // Then nothing is sent.
+    tokio::time::sleep(QUIET).await;
+    assert!(bus.sends.drain().is_empty());
 }
