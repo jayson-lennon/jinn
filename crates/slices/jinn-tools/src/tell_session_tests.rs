@@ -1125,3 +1125,267 @@ async fn a_read_only_target_refuses_the_delivery_and_is_not_marked_interacted() 
         "a refused message must not mark the target interacted"
     );
 }
+
+// ---- every delivery reaches the provider on a real bus ----
+//
+// The turn pair (session actor + coordinator) is spawned beside the tool.
+// Each test publishes the way `tell_session` or a trigger does and ends at
+// the provider request for the *target* session — the proof that the
+// entry message these callers publish survives the hop into a turn.
+
+use crate::tools_actor_tests::spawn_session_actor_with;
+use jinn_inference_msg::SendToLlmProvider;
+use jinn_kernel::common::bus::HarnessServices;
+
+/// The fixture's two sessions with the turn pair on the harness, and a
+/// recorder for every provider request the bus sees.
+async fn turn_pair(
+    harness: &TestHarness,
+) -> (
+    State,
+    SessionId,
+    SessionId,
+    jinn_testutil::bus_harness::Recorder<SendToLlmProvider>,
+) {
+    let (state, user_id, bot_id) = fixture();
+    let services = harness.services().await;
+    spawn_session_actor_with(harness, state.clone(), services).await;
+    let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
+    (state, user_id, bot_id, sends)
+}
+
+/// The one provider request for `target`, waiting for the bus to deliver.
+async fn request_for(
+    sends: &jinn_testutil::bus_harness::Recorder<SendToLlmProvider>,
+    target: &SessionId,
+) -> SendToLlmProvider {
+    let all = await_recorded::<SendToLlmProvider>(sends, 1, Duration::from_secs(5)).await;
+    all.into_iter()
+        .find(|s| &s.session_id == target)
+        .unwrap_or_else(|| panic!("no provider request for the target session"))
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tell_session_run_to_an_idle_bot_reaches_the_provider() {
+    // Given an idle bot out of prep with the turn pair on the bus.
+    let harness = TestHarness::new().await;
+    let (state, user_id, bot_id, sends) = turn_pair(&harness).await;
+    take_out_of_prep(&state, &bot_id);
+    set_template(&state, &bot_id, "");
+    let tool_ctx = ctx(
+        &harness,
+        &state,
+        user_id.clone(),
+        &jinn_testutil::tempdir().path,
+    )
+    .await;
+
+    // When `tell_session` delivers a run to the idle bot.
+    let result = execute(
+        call(&format!(
+            r#"{{"session_id":"{bot_id}","message":"just do the thing"}}"#
+        )),
+        tool_ctx,
+    )
+    .await;
+    assert!(result.success, "{}", result.content);
+
+    // Then the bot's turn reaches the provider.
+    let sent = request_for(&sends, &bot_id).await;
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("just do the thing"))),
+        "the run's entry is on the wire"
+    );
+}
+
+/// Puts `session_id` into a busy turn the way a real one starts: the
+/// session actor lands a user message, the coordinator dispatches it, and
+/// the request is on the wire. Returns that request, whose grant the
+/// caller's stream facts must carry.
+async fn busy_turn(harness: &TestHarness, session_id: &SessionId, text: &str) -> SendToLlmProvider {
+    harness
+        .publish(EnqueueUserMessage {
+            session_id: session_id.clone(),
+            entry: ChatEntry::user(text),
+            human_typed: false,
+        })
+        .await;
+    let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
+    let first = await_recorded::<SendToLlmProvider>(&sends, 1, Duration::from_secs(5))
+        .await
+        .into_iter()
+        .next()
+        .expect("the busy turn's request");
+    // Let the bus settle so the caller's own recorder has seen this
+    // request before the caller drains it.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    first
+}
+
+/// Finishes the turn `sent` belongs to, the way the inference actor
+/// reports a completed stream.
+async fn settle_finished(harness: &TestHarness, sent: &SendToLlmProvider) {
+    harness
+        .publish(jinn_inference_msg::StreamCompleted {
+            session_id: sent.session_id.clone(),
+            reason: jinn_inference_msg::StreamCompletedReason::Finished,
+            assistant_content: Some("done".to_owned()),
+            tool_calls: None,
+            cost: None,
+            provider_completion_tokens: None,
+            provider_prompt_tokens: None,
+            cached_tokens: None,
+            thinking_content: None,
+            model_used: sent.model_used.clone(),
+            dispatched_at: sent.dispatched_at,
+            turn: sent.turn,
+            stream: sent.stream,
+            retryable: false,
+        })
+        .await;
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tell_session_queued_run_reaches_the_provider_after_the_busy_turn_ends() {
+    // Given a bot whose turn is in flight on the wire.
+    let harness = TestHarness::new().await;
+    let (state, user_id, bot_id, sends) = turn_pair(&harness).await;
+    take_out_of_prep(&state, &bot_id);
+    set_template(&state, &bot_id, "");
+    let first = busy_turn(&harness, &bot_id, "the in-flight run").await;
+    sends.drain();
+
+    // When `tell_session` queues a run behind the busy bot.
+    let tool_ctx = ctx(
+        &harness,
+        &state,
+        user_id.clone(),
+        &jinn_testutil::tempdir().path,
+    )
+    .await;
+    let result = execute(
+        call(&format!(
+            r#"{{"session_id":"{bot_id}","message":"queued run"}}"#
+        )),
+        tool_ctx,
+    )
+    .await;
+    assert!(result.success, "{}", result.content);
+
+    // Then nothing new is sent while the bot is busy.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(sends.drain().is_empty(), "a queued run waits for Idle");
+
+    // When the busy turn finishes.
+    settle_finished(&harness, &first).await;
+
+    // Then the queued run reaches the provider on the idle drain.
+    let sent = request_for(&sends, &bot_id).await;
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("queued run"))),
+        "the queued run dispatched on the idle drain"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn tell_session_interrupt_steers_the_busy_session_into_its_next_request() {
+    // Given a plain session with a turn in flight on the wire.
+    let harness = TestHarness::new().await;
+    let (state, user_id, _bot_id, sends) = turn_pair(&harness).await;
+    let target = {
+        let mut guard = state.write();
+        let t = ChatSessionState::new();
+        let id = t.session_id().clone();
+        guard.session.insert(t);
+        id
+    };
+    let first = busy_turn(&harness, &target, "the in-flight run").await;
+    sends.drain();
+    let tool_ctx = ctx(
+        &harness,
+        &state,
+        user_id.clone(),
+        &jinn_testutil::tempdir().path,
+    )
+    .await;
+
+    // When `tell_session` interrupts with `mode: "interrupt"`.
+    let result = execute(
+        call(&format!(
+            r#"{{"session_id":"{target}","message":"steer this","mode":"interrupt"}}"#
+        )),
+        tool_ctx,
+    )
+    .await;
+    assert!(result.success, "{}", result.content);
+
+    // Then the steering text is buffered — nothing is sent mid-turn.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        sends.drain().is_empty(),
+        "steering never dispatches mid-turn"
+    );
+    assert!(
+        !state
+            .read()
+            .session
+            .get(&target)
+            .expect("target")
+            .steering_buffer()
+            .is_empty(),
+        "the steering text is buffered, not sent"
+    );
+
+    // When the turn's model asks for a tool: the loop's next boundary
+    // drains the steering buffer before the continuation assembles.
+    harness
+        .publish(jinn_inference_msg::StreamCompleted {
+            session_id: target.clone(),
+            reason: jinn_inference_msg::StreamCompletedReason::ToolUse,
+            assistant_content: None,
+            tool_calls: Some(vec![jinn_core_types::ToolCall::new(
+                jinn_core_types::ToolCallId::new("steer-call"),
+                "read_file".to_owned(),
+                "{}".to_owned(),
+            )]),
+            cost: None,
+            provider_completion_tokens: None,
+            provider_prompt_tokens: None,
+            cached_tokens: None,
+            thinking_content: None,
+            model_used: first.model_used.clone(),
+            dispatched_at: first.dispatched_at,
+            turn: first.turn,
+            stream: first.stream,
+            retryable: false,
+        })
+        .await;
+    // ...and the tool completes, which is the loop's next boundary.
+    harness
+        .publish(jinn_tools_msg::ToolExecutionCompleted {
+            session_id: target.clone(),
+            turn: first.turn,
+            synthesized: false,
+            result: jinn_core_types::ToolResult {
+                tool_call_id: jinn_core_types::ToolCallId::new("steer-call"),
+                name: "read_file".to_owned(),
+                content: "ok".to_owned(),
+                success: true,
+                full_content: None,
+                truncation: None,
+                pin_position: None,
+                attachments: Vec::new(),
+            },
+        })
+        .await;
+
+    // Then the continuation request carries the steering text.
+    let sent = request_for(&sends, &target).await;
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("steer this"))),
+        "the steering text reached the next request"
+    );
+}

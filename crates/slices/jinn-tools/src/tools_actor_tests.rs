@@ -48,7 +48,7 @@ fn bash_batch_state() -> (State, jinn_core_types::SessionId) {
     clippy::unused_async,
     reason = "test fixture symmetry; body never awaits"
 )]
-async fn spawn_session_actor_with(
+pub(crate) async fn spawn_session_actor_with(
     harness: &TestHarness,
     state: State,
     services: jinn_kernel::common::services::Services,
