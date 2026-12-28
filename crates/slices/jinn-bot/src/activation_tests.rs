@@ -1541,3 +1541,93 @@ fn a_dispatch_from_a_parentless_bot_sources_the_bot_itself() {
     assert_eq!(source_session, session.session_id());
     assert_eq!(target_session, session.session_id());
 }
+
+// ---- the fired trigger's dispatch reaches the provider on a real bus ----
+
+/// Spawns the turn pair the way composition does, so an
+/// `EnqueueUserMessage` fired at a bot has a real consumer.
+async fn spawn_turn_pair(harness: &jinn_testutil::bus_harness::TestHarness, state: &State) {
+    use jinn_kernel::common::bus::HarnessServices;
+    let services = harness.services().await;
+    jinn_cell_catalog::register_all_cells(&services.slices);
+    let _ = jinn_context_assembly::service::ensure_spawned(&services.trouper_system);
+    jinn_session_turn::session_actor::SessionPersistenceActor::spawn(
+        harness.system(),
+        jinn_session_turn::session_actor::SessionPersistenceActorDeps {
+            deps: jinn_kernel::common::actor_deps::ActorDeps {
+                services: services.clone(),
+            },
+            state: state.clone(),
+            counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
+            token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
+            image_converter: jinn_llm_support::image_convert::ImageConverterService::unavailable(),
+            hook_runner: None,
+        },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state.clone(),
+        services,
+        String::new(),
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fired_trigger_dispatch_reaches_the_provider() {
+    // Given a triggered bot and its parent, with the turn pair on the bus.
+    let harness = jinn_testutil::bus_harness::TestHarness::new().await;
+    let sends = harness
+        .spawn_recorder::<jinn_inference_msg::SendToLlmProvider>()
+        .await;
+    let state = State::new(AppState::default());
+    let (parent_id, bot_id) = {
+        let mut s = state.write();
+        let parent = ChatSessionState::new();
+        let id = parent.session_id().clone();
+        s.session.insert(parent);
+        let mut bot = {
+            let read = s.session.get(&id).expect("parent").clone();
+            composed_bot_of(&read)
+        };
+        let bot_id = bot.session_id().clone();
+        bot.set_bot_trigger(jinn_bot_msg::BotTrigger::ParentCompleted);
+        bot.set_bot_behavior(jinn_bot_msg::BotBehavior::Reset);
+        bot.set_seed_template("verify: <prior_report>".to_owned());
+        bot.append_bot_report("prior finding".to_owned());
+        s.session.insert(bot);
+        (id, bot_id)
+    };
+    spawn_turn_pair(&harness, &state).await;
+    let _actor = crate::trigger_actor::BotTriggerActor::spawn(
+        harness.system(),
+        crate::trigger_actor::BotTriggerActorDeps {
+            services: harness.services().await,
+            state: state.clone(),
+        },
+    );
+
+    // When the parent's turn completes.
+    harness
+        .publish(jinn_session_msg::TurnCompleted {
+            session_id: parent_id,
+            outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
+        })
+        .await;
+
+    // Then the bot's run is on the wire for the bot's session.
+    let sent = jinn_testutil::bus_harness::await_recorded::<jinn_inference_msg::SendToLlmProvider>(
+        &sends,
+        1,
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    .into_iter()
+    .find(|s| s.session_id == bot_id)
+    .expect("the fired trigger's dispatch reached the provider");
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("verify: prior finding"))),
+        "the seeded run carries the template with the report substituted"
+    );
+}

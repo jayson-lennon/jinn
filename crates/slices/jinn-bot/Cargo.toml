@@ -41,6 +41,9 @@ trouper = { workspace = true }
 jinn-turn-coordinator = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
 jinn-context-assembly = { workspace = true }
+# The trigger's dispatch is proven on a real bus: the turn pair is spawned
+# beside the trigger so the `EnqueueUserMessage` it fires reaches a provider.
+jinn-cell-catalog = { workspace = true }
 # The discovered-skill shape the skill-set capture test builds fixtures from.
 jinn-skills-msg = { workspace = true }
 jinn-session-turn = { workspace = true }

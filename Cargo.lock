@@ -3735,6 +3735,7 @@ dependencies = [
  "jiff",
  "jinn-app-state",
  "jinn-bot-msg",
+ "jinn-cell-catalog",
  "jinn-chat-input-msg",
  "jinn-config",
  "jinn-context-assembly",
