@@ -254,7 +254,9 @@ Model metadata can be set per model in `[[providers.<name>.model_info]]`
 tables (context length, input modalities, extra request body).
 `input_modalities` names any of `text`, `image`, `video`, `audio`, `file`,
 and the status bar shows one glyph per modality after the model name —
-`<tivaf>` is all five. Precedence for model metadata: per-model config >
+`<tiva>` is every one it shows. OpenRouter's `file` tag is accepted and
+recorded but never shown: it says only that there are bytes, not what they
+are, so it would tell you nothing. Precedence for model metadata: per-model config >
 provider-block config > the OpenRouter listing's `architecture.input_modalities`
 > models.dev > text-only. A model OpenRouter lists with image, video, or
 audio input is usable for those inputs at once; nothing needs to be marked

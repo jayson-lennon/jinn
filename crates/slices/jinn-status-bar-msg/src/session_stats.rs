@@ -512,11 +512,9 @@ mod tests {
         // When computing the statistics.
         let stats = session_stats(&session(), Some(&cache), SignedDuration::ZERO);
 
-        // Then the label carries every modality's glyph, text first, in appended order.
-        assert_eq!(
-            stats.model,
-            "(openrouter)/anthropic/claude-sonnet-4 <tivaf>"
-        );
+        // Then the label carries a glyph for every modality a surface names,
+        // text first, in appended order — and none for `file`.
+        assert_eq!(stats.model, "(openrouter)/anthropic/claude-sonnet-4 <tiva>");
     }
 
     #[rstest::rstest]

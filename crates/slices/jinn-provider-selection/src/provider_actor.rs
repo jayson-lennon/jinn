@@ -1828,11 +1828,12 @@ mod tests {
             .await;
         let loaded = ctx.await_model_cache().await;
 
-        // Then the model carries every named modality, in display order.
-        assert_eq!(
-            loaded.entries["ollama"][0].input_modalities.display(),
-            "tivaf"
-        );
+        let model = &loaded.entries["ollama"][0];
+
+        // Then the model carries every named modality, `file` included —
+        // And the display shows every one a surface can name.
+        assert!(model.input_modalities.contains(Modality::File));
+        assert_eq!(model.input_modalities.display(), "tiva");
     }
 
     #[rstest::rstest]

@@ -182,7 +182,7 @@ mod tests {
 
     #[rstest::rstest]
     #[case(&["text", "image", "video"][..], "tiv")]
-    #[case(&["audio", "file", "image", "text", "video"][..], "tivaf")]
+    #[case(&["audio", "file", "image", "text", "video"][..], "tiva")]
     #[case(&["text"][..], "t")]
     fn a_listing_entry_carries_the_input_modalities_its_architecture_names(
         #[case] input: &[&str],

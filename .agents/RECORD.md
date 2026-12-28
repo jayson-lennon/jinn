@@ -1801,7 +1801,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (providers) `InputModalities` serializes as OpenRouter's wire list (`["text","image"]`) and still deserializes the bare integer an older cache holds.
 - (providers) A model's input modalities come from OpenRouter's `architecture.input_modalities`, parsed by one function discovery and the market share. BECAUSE: discovery hard-coded text, so a new multimodal model was blocked before the request left.
 - (providers) An OpenRouter listing with no input modality list reads as text-only. BECAUSE: a non-OpenRouter listing publishes none, and must be unchanged.
-- (providers) The status bar shows one glyph per input modality in fixed order `t i v a f`.
+- (providers) The status bar shows one glyph per input modality in fixed order `t i v a`. OpenRouter's `file` tag is held in the set and written to the cache, but never shown. BECAUSE: text, image, video, and audio each name what the bytes are; "file" says only that there are bytes, so anything qualifies and the glyph would tell a user nothing.
 - (providers) `[[providers.<name>.model_info]] input_modalities` accepts `text`, `image`, `video`, `audio`, `file`; the vocabulary is the wire one, so a listing and the file cannot spell a modality two ways.
 - (providers) `ModelsDevRefreshActor` owns `models.dev.json`: forced by `RefreshModelsDev`, age-restricted at 7 days or older on `ModelCacheLoaded`, `MarketModelsRefreshed`, and `ProviderSwitched`. BECAUSE: nothing refreshed it and a months-old file blocked every model published since.
 - (providers) A failed models.dev fetch leaves the standing file untouched; the file is written by renaming a sibling temporary into place.

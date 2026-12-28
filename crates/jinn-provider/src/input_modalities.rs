@@ -25,19 +25,39 @@ pub enum Modality {
     Video,
     /// Audio input.
     Audio,
-    /// File input (documents and other attachments).
+    /// OpenRouter's `"file"` tag: a file object the provider parses
+    /// server-side.
+    ///
+    /// Captured, never shown. The tag is a category error beside the
+    /// other four — text, image, video, and audio each name *what the
+    /// bytes are*, while "file" only says *that there are bytes*, so
+    /// anything at all qualifies and a user reading it learns nothing.
+    /// The bit is kept so a cache records exactly what the listing said
+    /// and nothing is reduced on read; it is kept out of [`Modality::SHOWN`]
+    /// so no surface promises a capability the name cannot describe.
     File,
 }
 
 impl Modality {
-    /// Every modality, in display order: text first, then the order the
-    /// bits were appended. The one order every surface shows.
+    /// Every modality, in bit order: text first, then the order the bits
+    /// were appended. The one order the wire list is written in.
     const ALL: [Self; 5] = [
         Modality::Text,
         Modality::Image,
         Modality::Video,
         Modality::Audio,
         Modality::File,
+    ];
+
+    /// The modalities a surface shows, in display order: text first, then
+    /// the appended order — minus [`Modality::File`], whose variant doc
+    /// says why. A set may hold more than this shows; it never shows more
+    /// than it holds.
+    const SHOWN: [Self; 4] = [
+        Modality::Text,
+        Modality::Image,
+        Modality::Video,
+        Modality::Audio,
     ];
 
     /// The single-character glyph used in compact status displays.
@@ -155,13 +175,15 @@ impl InputModalities {
 
     /// Compact ordered display, e.g. `"ti"` (text then image).
     ///
-    /// Always text-first, then the appended order. Empty when no modalities
-    /// are set (only possible for a `Default`/serde-fallback value; callers
-    /// that want to always show text should construct via
-    /// [`InputModalities::text`]).
+    /// Always text-first, then the appended order, over [`Modality::SHOWN`]
+    /// rather than [`Modality::ALL`]: a model OpenRouter tags `file` shows
+    /// `tiva`, not `tivaf`, because "file" names nothing a user can act
+    /// on (see the variant). Empty when no modalities are set (only
+    /// possible for a `Default`/serde-fallback value; callers that want to
+    /// always show text should construct via [`InputModalities::text`]).
     #[must_use]
     pub fn display(self) -> String {
-        Modality::ALL
+        Modality::SHOWN
             .into_iter()
             .filter(|modality| self.contains(*modality))
             .map(Modality::glyph)
@@ -305,14 +327,15 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn wire_list_serializes_in_display_order() {
+    fn wire_list_serializes_every_bit_in_bit_order() {
         // Given a model with every modality.
         let modalities = all_five();
 
         // When serializing.
         let value = serde_json::to_value(modalities).expect("serialize");
 
-        // Then the wire list names every modality in display order.
+        // Then the wire list names every bit the set holds, `file` included —
+        // the cache records what the listing said, whatever a surface shows.
         assert_eq!(
             value,
             serde_json::json!(["text", "image", "video", "audio", "file"])
@@ -323,7 +346,7 @@ mod tests {
     #[case(1, "t")]
     #[case(3, "ti")]
     #[case(7, "tiv")]
-    #[case(31, "tivaf")]
+    #[case(31, "tiva")]
     fn an_integer_form_resolves_through_the_bit_table(#[case] bits: u8, #[case] shown: &str) {
         // Given a cache value in the pre-wire integer form.
         let raw = serde_json::json!(bits);
@@ -367,15 +390,32 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn display_shows_one_glyph_per_modality_in_fixed_order() {
+    fn display_shows_one_glyph_per_shown_modality_in_fixed_order() {
         // Given a model with every modality.
         let modalities = all_five();
 
         // When displaying.
         let display = modalities.display();
 
-        // Then each modality has one glyph, text first, in appended order.
-        assert_eq!(display, "tivaf");
+        // Then each shown modality has one glyph, text first, in appended order.
+        assert_eq!(display, "tiva");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_file_bit_is_held_but_never_shown() {
+        // Given a model whose only non-text modality is `file`.
+        let mut modalities = InputModalities::text();
+        modalities.insert(Modality::File);
+
+        // When displaying it, and when asking what it holds.
+        let display = modalities.display();
+        let holds_file = modalities.contains(Modality::File);
+
+        // Then the bit is in the set — the cache records what the listing said —
+        // And the display shows text alone, because "file" names nothing a user can act on.
+        assert!(holds_file);
+        assert_eq!(display, "t");
     }
 
     #[rstest::rstest]
@@ -410,7 +450,7 @@ mod tests {
 
     #[rstest::rstest]
     #[case(Some(&["text", "image", "video"][..]), "tiv")]
-    #[case(Some(&["text", "image", "video", "audio", "file"][..]), "tivaf")]
+    #[case(Some(&["text", "image", "video", "audio", "file"][..]), "tiva")]
     #[case(Some(&["image", "text"][..]), "ti")]
     fn a_listing_sets_exactly_the_modalities_it_names(
         #[case] spellings: Option<&[&str]>,

@@ -1406,7 +1406,7 @@ fn the_market_converter_agrees_with_the_deserializer(
 
 #[rstest::rstest]
 #[case(&["text", "image", "video"][..], "tiv")]
-#[case(&["audio", "file", "image", "text"][..], "tiaf")]
+#[case(&["audio", "file", "image", "text"][..], "tia")]
 #[case(&["text"][..], "t")]
 fn the_market_stamps_a_listings_input_modalities_onto_its_model_info(
     #[case] wire: &[&str],
