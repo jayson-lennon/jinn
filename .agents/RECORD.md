@@ -111,7 +111,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (freehand) A self-editing session's prompt carries only the self-edit contract and user-enabled skills. BECAUSE: harness-injected context is the cage the paper removes, and identity is the persona's job.
 - (freehand) A self-editing session keeps the skill tool's guidance and drops every other tool's. BECAUSE: the skills list is user-enabled content, while other tools' guidance is harness-authored behavior.
 - (freehand) Switching to a template without self-edit reverts a pending edit and removes the transcript file. BECAUSE: a pending edit has no acceptance path once the contract is gone.
-- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: every remaining backend speaks it.
+- (freehand) Freehand export and import cover the OpenAI-compatible wire format only. BECAUSE: the user allows Freehand alone to diverge per backend.
+- (freehand) A self-editing session on the OpenAI Responses backend refuses to send and writes an Error entry. BECAUSE: the transcript is chat-shaped, and the user refused a second wire for it.
+- (session) A tool call's encrypted reasoning item is stored in `entry_blobs` and replayed before its call. BECAUSE: the Responses API rejects a function call whose reasoning item is missing.
+- (session) A reasoning item is sent only while its tool call is in context. BECAUSE: a pruned call's item would name a call the model cannot see.
+- (webui2) The web UI wire never carries a tool call's reasoning item. BECAUSE: the browser never reads it, and it is kilobytes per call.
 - (context) Pinned history entries remain conversation messages regardless of the forced system-prompt override.
 - (context) Context assembly renders the system prompt from a template over optional string slots. BECAUSE: toggles are absent slots, not code branches, so one template serves every configuration.
 - (context) The assembly template context is exactly nine optional string slots. BECAUSE: a template can only arrange sections when there is no state to compute over.
@@ -246,7 +250,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (paths) State/logs live at `~/.local/state/jinn` as `jinn.log`, else data dir without state dir.
 - (persona) Personas are markdown templates with TOML frontmatter.
 - (persona) The persona picker <leader>se switches the active session persona.
-- (providers) The provider crate supports two backends: OpenRouter and OpenAI-compatible. BECAUSE: a provider is a `providers.toml` block, and only OpenRouter has behaviour beyond the wire.
+- (providers) The provider crate supports three backends: OpenRouter, OpenAI-compatible, and OpenAI Responses. BECAUSE: a provider is a `providers.toml` block, and only OpenRouter has behaviour beyond the wire.
+- (providers) An `openai-responses` block with no models list loads and fills from discovery. BECAUSE: the listing names what the key can call, so a hand-written list is redundant.
 - (providers) Model output is text-only: the `StreamEvent` pipeline and assistant chat entries carry no image variant.
 - (providers) `--dump-requests <dir>` writes one JSON file per main dispatch and compaction provider generation send, capturing full assembled request payload verbatim.
 - (providers) `--dump-requests <dir>` CLI flag is off by default.
@@ -1242,7 +1247,7 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (mcp) Re-adding an identical entry for a running MCP server does not count as an edit. BECAUSE: the entry-hash row tracks what the running process was started with.
 - (config) jinn's own jinn.toml writes pass through the same dedupe-and-reload path as external edits. BECAUSE: readers cannot and should not distinguish the file's writer.
 - (config) A write that changes no content publishes nothing.
-- (boot) A providers.toml change rebuilds the provider registry, re-resolves API keys from scratch, re-merges the model cache, and refreshes the picker. BECAUSE: stale keys make availability checks lie.
+- (boot) A providers.toml change rebuilds the provider registry, re-resolves API keys from scratch, re-merges the model cache, and refreshes the picker; saved sign-in credentials are not API keys and survive it. BECAUSE: stale keys make availability checks lie, but a sign-in is the user's session, not a key.
 - (boot) In-flight streams keep their already-created factory. BECAUSE: a live stream holds its own service.
 - (dictation) Dictation applies [dictation] config changes at the next arm, never mid-recording. BECAUSE: tearing down a live capture and model mid-utterance loses the user's speech.
 - (discord) Discord enablement applies at gateway's idle boundary and dashboard row names pending change until applied. BECAUSE: a live conversation must not be interrupted by a config edit.
@@ -1779,3 +1784,16 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (stream-rules) `no-stash` fires on every `fossil stash` and `git stash` subcommand in command position — envelope head, chain operator, or line start — with read-only subcommands included. BECAUSE: the user forbids stashing; agents hide uncommitted work in it, waste time, then get lost.
 - (stream-rules) `no-stash` ends in a word boundary like every sibling command-word rule, so a redirect, `|| true`, or a trailing flag never defeats it. BECAUSE: the former `no-interactive-fossil-stash` whitelisted its tail and missed `fossil stash 2>&1 | head -1 || true`, which ran and blocked until timeout.
 - (stream-rules) A command word at the start of a line is in command position for `no-stash`. BECAUSE: a multi-line command puts the word after a newline, which the chain-operator anchor alone does not admit.
+- (auth) `jinn auth login <provider>` runs a loopback OAuth sign-in and stores one credential per account in a 0600 file under the app data dir; `ApiKeysService` never holds one. BECAUSE: the env-key store is rebuilt on every providers.toml reload and would wipe it.
+- (auth) An OAuth-backed request resolves its token at send time and refreshes within 5 minutes of expiry under an exclusive lock on the credential file, so two jinn processes never race a rotating refresh token.
+- (providers) `openai-api` is the API-key Responses backend and `openai-sub` the subscription one; an `openai-sub` block names its account with `account` and refuses to load when `extra_body` names a field the subscription route rejects.
+- (auth) A missing or lapsed sign-in surfaces as an Error entry naming the fix and marks the block unavailable in the picker; a lapsed credential is cleared so the next launch shows the same error.
+- (auth) `jinn auth logout <provider>` has three outcomes — revoked, refused (removed locally, naming OpenAI's error code), unreachable — and removes the account from auth.json in all three. BECAUSE: a refused revoke is not a network fault, and the user needs to know the token may still be live at the provider.
+- (auth) `jinn auth login` over a label that already holds a credential revokes the replaced grant after saving the new one; a failed revoke is one stderr line and the login exits 0. BECAUSE: each re-login otherwise left a live grant on the account.
+- (providers) An HTTP 4xx whose body names a deny-listed error code (`insufficient_quota`, `invalid_api_key`, …) is sent once, not retried, and the `Error` entry leads with the provider's `message`. BECAUSE: the pre-stream path classified by status alone, so a quota error burned the full backoff schedule before a generic error.
+- (turn) Every dispatch body that mints settles the turn on any early return before `SendToLlmProvider` is published, as an errored turn: `Idle`, one `TurnCompleted { Error }`, queued messages drained to the input box. BECAUSE: the mint lives in two crates and only the session actor settled, so a refused dispatch left a live turn the stall watchdog re-dispatched into the same refusal.
+- (turn) The turn ledger's settle authority is the session actor; the queue actor's mints are joined by `DispatchTurn`, and its abandons publish `SettleUndispatchedTurn`. BECAUSE: a turn is settled where its stream completions land. The mint-without-settle split across two actors is the next task's subject.
+- (providers) `RefreshModels` is allowed when the session's model is the `__no_provider__` placeholder, so a fresh block with no models listed can discover them. BECAUSE: the validator's refusal made discovery unreachable from exactly the state that needed it.
+- (headless) `headless send-chat` runs its turn to completion before shutdown and exits 1 on an erroring turn; it is debug-only (`cfg(debug_assertions)`).
+- (build) `.gitattributes` marks every sha-pinned vendor asset `-text`; a new hashed path without the attribute fails a test. BECAUSE: `core.autocrlf=true` rewrites the bytes the pin verifies.
+- (freehand) Both OpenAI Responses backends refuse Freehand. BECAUSE: the subscription route rejects the system role message the transcript carries, and the API-key route would ignore it.

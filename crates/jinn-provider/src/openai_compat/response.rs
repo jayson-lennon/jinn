@@ -39,6 +39,14 @@ const DETERMINISTIC_ERROR_TYPES: &[&str] = &[
     "not_found_error",
 ];
 
+/// Whether an OpenAI-compatible error `type`/`code` names a failure a
+/// retry cannot fix. The pre-stream HTTP path and the mid-stream event
+/// path both ask this, so the two agree on what is deterministic.
+#[must_use]
+pub(crate) fn deterministic_error_type(name: &str) -> bool {
+    DETERMINISTIC_ERROR_TYPES.contains(&name)
+}
+
 /// State tracked per tool call index during streaming.
 #[derive(Debug, Default)]
 struct ToolCallState {
@@ -209,11 +217,11 @@ impl StreamResponseParser {
             if let Some(state) = self.tool_states.remove(&idx).filter(|s| s.started) {
                 results.push(StreamEvent::ToolUseComplete {
                     index: idx,
-                    tool_call: ToolCall {
-                        id: jinn_core_types::ToolCallId::from(state.id),
-                        name: state.name,
-                        arguments: state.arguments_buffer,
-                    },
+                    tool_call: ToolCall::new(
+                        jinn_core_types::ToolCallId::from(state.id),
+                        state.name,
+                        state.arguments_buffer,
+                    ),
                 });
             }
         }

@@ -1,8 +1,8 @@
 //! Backend discriminator for LLM providers.
 //!
 //! Maps to provider configuration strings. A backend earns a variant by
-//! having behaviour beyond the OpenAI-compatible wire; every provider that
-//! is only an address is an `openai-compat` block in `providers.toml`.
+//! having a wire of its own; every provider that is only an address on the
+//! Chat Completions wire is an `openai-compat` block in `providers.toml`.
 
 use wherror::Error;
 
@@ -20,6 +20,16 @@ pub enum Backend {
     /// Any OpenAI-compatible API reached at a `base_url` the provider
     /// block names. The adapter has no default address of its own.
     OpenAiCompat,
+    /// The OpenAI Responses API on an API key: typed stream events, `input`
+    /// items in place of `messages`, and reasoning items replayed between
+    /// calls. OpenAI's address is the default and `base_url` serves any
+    /// vendor on this wire.
+    OpenAiApi,
+    /// The OpenAI Responses API on a Sign in with ChatGPT subscription. The
+    /// same wire as [`OpenAiApi`], authorized by a short-lived access token
+    /// that jinn refreshes, and restricted to the fields the subscription
+    /// route accepts.
+    OpenAiSub,
 }
 
 impl std::str::FromStr for Backend {
@@ -29,6 +39,8 @@ impl std::str::FromStr for Backend {
         match s.to_lowercase().as_str() {
             "openrouter" => Ok(Self::OpenRouter),
             "openai-compat" => Ok(Self::OpenAiCompat),
+            "openai-api" => Ok(Self::OpenAiApi),
+            "openai-sub" => Ok(Self::OpenAiSub),
             _ => Err(BackendError),
         }
     }
@@ -39,6 +51,8 @@ impl std::fmt::Display for Backend {
         match self {
             Self::OpenRouter => write!(f, "openrouter"),
             Self::OpenAiCompat => write!(f, "openai-compat"),
+            Self::OpenAiApi => write!(f, "openai-api"),
+            Self::OpenAiSub => write!(f, "openai-sub"),
         }
     }
 }
@@ -53,6 +67,8 @@ mod tests {
     #[case("openai-compat", Backend::OpenAiCompat)]
     #[case("OpenRouter", Backend::OpenRouter)]
     #[case("OpenAI-Compat", Backend::OpenAiCompat)]
+    #[case("openai-api", Backend::OpenAiApi)]
+    #[case("openai-sub", Backend::OpenAiSub)]
     fn from_str_parses_known_backends(#[case] input: &str, #[case] expected: Backend) {
         // Given a known backend name.
         // When parsing the backend name.
@@ -66,7 +82,6 @@ mod tests {
     #[case("anthropic")]
     #[case("google")]
     #[case("zai")]
-    #[case("openai")]
     #[case("ollama")]
     #[case("lmstudio")]
     #[case("not-a-backend")]
@@ -82,6 +97,8 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter)]
     #[case(Backend::OpenAiCompat)]
+    #[case(Backend::OpenAiApi)]
+    #[case(Backend::OpenAiSub)]
     fn display_roundtrips(#[case] backend: Backend) {
         // Given a backend.
         // When displaying it and parsing the result back.

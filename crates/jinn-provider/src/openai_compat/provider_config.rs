@@ -1,9 +1,10 @@
-//! Per-backend configuration for OpenAI-compatible providers.
+//! Per-backend configuration shared by the OpenAI-wire adapters.
 //!
 //! Each [`Backend`] variant maps to a [`ProviderConfig`]: OpenRouter with
-//! its default address and attribution headers, and the generic
-//! OpenAI-compatible adapter with no address of its own. A provider block
-//! on `openai-compat` names its `base_url`; that is what makes a provider.
+//! its default address and attribution headers, the generic OpenAI-compatible
+//! adapter with no address of its own, and the Responses adapter with
+//! OpenAI's address as its default. A provider block on `openai-compat`
+//! names its `base_url`; that is what makes a provider.
 
 use crate::Backend;
 
@@ -32,6 +33,8 @@ impl From<&Backend> for ProviderConfig {
         match backend {
             Backend::OpenRouter => Self::openrouter(),
             Backend::OpenAiCompat => Self::openai_compat(),
+            Backend::OpenAiApi => Self::openai_api(),
+            Backend::OpenAiSub => Self::openai_sub(),
         }
     }
 }
@@ -71,6 +74,36 @@ impl ProviderConfig {
             name: "OpenAI-compatible",
             default_base_url: "",
             chat_endpoint: "chat/completions",
+            models_endpoint: "models",
+            custom_headers: vec![],
+        }
+    }
+
+    /// The Responses adapter: OpenAI's address by default, and the one
+    /// endpoint it posts to. `base_url` on the provider block serves any
+    /// vendor that speaks the same wire.
+    /// OpenAI's Responses API on an API key.
+    #[must_use]
+    pub fn openai_api() -> Self {
+        Self {
+            backend: Backend::OpenAiApi,
+            name: "OpenAI",
+            default_base_url: "https://api.openai.com/v1/",
+            chat_endpoint: "responses",
+            models_endpoint: "models",
+            custom_headers: vec![],
+        }
+    }
+
+    /// OpenAI's Responses API on a Sign in with ChatGPT subscription. The
+    /// address is fixed: the subscription route exists only at OpenAI.
+    #[must_use]
+    pub fn openai_sub() -> Self {
+        Self {
+            backend: Backend::OpenAiSub,
+            name: "OpenAI (ChatGPT plan)",
+            default_base_url: "https://api.openai.com/v1/",
+            chat_endpoint: "responses",
             models_endpoint: "models",
             custom_headers: vec![],
         }
@@ -150,6 +183,12 @@ mod tests {
     #[rstest::rstest]
     #[case(Backend::OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1/")]
     #[case(Backend::OpenAiCompat, "OpenAI-compatible", "")]
+    #[case(Backend::OpenAiApi, "OpenAI", "https://api.openai.com/v1/")]
+    #[case(
+        Backend::OpenAiSub,
+        "OpenAI (ChatGPT plan)",
+        "https://api.openai.com/v1/"
+    )]
     fn backend_maps_to_correct_config(
         #[case] backend: Backend,
         #[case] expected_name: &str,

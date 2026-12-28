@@ -198,6 +198,23 @@ pub struct GiveUpProviderRetries {
     pub session_id: SessionId,
 }
 
+/// Settle a turn the turn-dispatch slice minted and then could not
+/// dispatch: a refusal (no sign-in, Freehand on a backend that forbids
+/// it) or a context-assembly failure. The queue actor has already
+/// pushed the terminal `Error` entry and retired the stream in the
+/// ledger; this is the session-side half of the settle — the `Idle`
+/// projection, the error arm's queue drain, and `TurnCompleted`.
+///
+/// The queue actor is the only publisher. The session actor gates on a
+/// live turn, so a settle racing a cancel is refused with one warn and
+/// publishes nothing.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Settle a turn the dispatcher minted but could not dispatch.")]
+pub struct SettleUndispatchedTurn {
+    /// The session whose minted turn never reached the provider.
+    pub session_id: SessionId,
+}
+
 /// Emitted after a session's close workflow has completed.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
 #[schema(description = "A session close workflow completed.")]
@@ -238,6 +255,7 @@ pub struct SessionArchiveFailed {
 
 impl jinn_slices::BusMessage for MarkSessionInteracted {}
 impl jinn_slices::BusMessage for GiveUpProviderRetries {}
+impl jinn_slices::BusMessage for SettleUndispatchedTurn {}
 impl jinn_slices::BusMessage for RetryStalledSession {}
 impl jinn_slices::BusMessage for SessionClosed {}
 impl jinn_slices::BusMessage for SessionRemoved {}

@@ -52,7 +52,8 @@ fn main() {
             | jinn_cli::cli::Commands::Mcp { .. }
             | jinn_cli::cli::Commands::Browser { .. }
             | jinn_cli::cli::Commands::Remote { .. }
-            | jinn_cli::cli::Commands::Lua { .. },
+            | jinn_cli::cli::Commands::Lua { .. }
+            | jinn_cli::cli::Commands::Auth { .. },
         ) => TracingMode::Headless { log_path },
         #[cfg(debug_assertions)]
         Some(jinn_cli::cli::Commands::Headless { .. }) => TracingMode::Headless { log_path },
@@ -71,8 +72,14 @@ fn main() {
         }
     };
 
-    if let Err(e) = app.dispatch(cli) {
-        eprintln!("error: {e:?}");
-        std::process::exit(1);
+    let exit_code = match app.dispatch(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:?}");
+            std::process::exit(1);
+        }
+    };
+    if let Some(code) = exit_code {
+        std::process::exit(code.0);
     }
 }

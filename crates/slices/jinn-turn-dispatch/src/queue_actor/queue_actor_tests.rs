@@ -42,6 +42,7 @@ use jinn_kernel::common::turn_ledger::MintKind;
 use jinn_kernel::protocol::ChatEntry;
 use jinn_kernel::{ProviderEntry, ProvidersConfig};
 use jinn_session_msg::SessionPhaseChanged;
+use jinn_session_msg::SettleUndispatchedTurn;
 use jinn_session_store_msg::PersistSession;
 use jinn_slices::PhaseView;
 use jinn_turn_dispatch_msg::DispatchTurn;
@@ -581,6 +582,179 @@ async fn dispatch_user_message_keeps_degraded_token_literal_through_re_expand() 
         !expanded.contains("file://"),
         "queue drain must not revert to file://: {expanded}"
     );
+}
+
+/// The label every sign-in test's block names.
+const ACCOUNT: &str = "me";
+
+/// Points the services' registry at one `openai-sub` block serving `model`.
+fn register_responses_model(services: &Services, model: &str) {
+    let config = ProvidersConfig {
+        providers: std::collections::BTreeMap::from([(
+            "openai".to_owned(),
+            ProviderEntry {
+                model_info: Vec::new(),
+                backend: "openai-sub".to_owned(),
+                models: vec![model.to_owned()],
+                base_url: None,
+                api_key_env: None,
+                account: Some(ACCOUNT.to_owned()),
+                requires_key: false,
+                extra_body: None,
+                context_length: None,
+            },
+        )]),
+        aliases: vec![],
+        default_provider: None,
+        endpoint_defaults: vec![],
+    };
+    services
+        .provider_registry
+        .replace(jinn_kernel::ProviderRegistry::from_config(config).expect("registry"));
+}
+
+/// Saves a signed-in account `ACCOUNT` into the services' sign-in store.
+fn sign_in(services: &Services) {
+    services
+        .api_keys
+        .read()
+        .sign_in_store()
+        .expect("the rig opens a store")
+        .save(
+            "openai",
+            &jinn_auth::Account {
+                label: ACCOUNT.to_owned(),
+                client_id: "oaiapp_1".to_owned(),
+                subject: "user_1".to_owned(),
+                email: Some("me@example.com".to_owned()),
+                id_token: jinn_auth::secret::Secret::new("idt".to_owned()),
+                access_token: jinn_auth::secret::Secret::new("atk".to_owned()),
+                refresh_token: jinn_auth::secret::Secret::new("rtk".to_owned()),
+                expires_at: jiff::Timestamp::now().as_second() + 3600,
+                saved_at: 1,
+                scopes: vec!["openid".to_owned()],
+            },
+        )
+        .expect("save");
+}
+
+/// Puts a self-editing `freehand` template into the state's template cell.
+fn catalog_with_freehand(state: &State) {
+    use jinn_system_templates_msg::{SystemTemplate, SystemTemplates, system_templates_slot};
+    let slices = state
+        .read()
+        .frontend
+        .slices()
+        .expect("slices attached")
+        .clone();
+    let cell = slices
+        .reader::<SystemTemplates>(&system_templates_slot())
+        .expect("the catalog registers the template cell");
+    cell.update(|slot| {
+        slot.replace_templates(vec![SystemTemplate {
+            name: "freehand".to_owned(),
+            description: String::new(),
+            source: String::new(),
+            self_edit: true,
+        }]);
+    });
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_refuses_freehand_on_the_subscription_backend() {
+    // Given a self-editing session whose model is on the Responses backend.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    sign_in(&actor.services);
+    catalog_with_freehand(&state);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+        session.profile_mut().system_template = "freehand".to_owned();
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("edit my context"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then an Error entry naming the backend was pushed, and no request went out.
+    let state = state.read();
+    let session = state.session(&sid);
+    let errors: Vec<&str> = session
+        .history()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            jinn_kernel::protocol::ChatEntryKind::Error(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        errors.iter().any(|t| t.contains("OpenAI Responses")),
+        "the refusal names the backend: {errors:?}"
+    );
+    drop(state);
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_is_not_refused_on_the_chat_wire() {
+    // Given a self-editing session whose model is on the Chat Completions wire.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    catalog_with_freehand(&state);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+        session.profile_mut().system_template = "freehand".to_owned();
+    }
+    // Put the model on the Chat Completions wire instead: a key backend,
+    // so the sign-in account goes with the backend it belongs to.
+    {
+        let mut registry = actor.services.provider_registry.config_snapshot();
+        let block = registry.providers.get_mut("openai").expect("the block");
+        block.backend = "openai-compat".to_owned();
+        block.account = None;
+        block.base_url = Some("http://localhost:1/v1".to_owned());
+        actor
+            .services
+            .provider_registry
+            .replace(jinn_kernel::ProviderRegistry::from_config(registry).expect("registry"));
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("edit my context"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then no Error entry was pushed for the refusal, and a request went out.
+    let has_refusal = {
+        let state = state.read();
+        state.session(&sid).history().iter().any(|e| {
+            matches!(&e.kind, jinn_kernel::protocol::ChatEntryKind::Error(t) if t.contains("OpenAI Responses"))
+        })
+    };
+    assert!(!has_refusal, "the chat wire is not refused");
+    assert!(!audit.of_type::<SendToLlmProvider>().is_empty());
 }
 
 #[rstest::rstest]
@@ -1264,7 +1438,7 @@ async fn dispatch_turn_refused_when_no_generation_was_minted() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn dispatch_turn_with_assembly_failure_publishes_nothing() {
+async fn dispatch_turn_with_assembly_failure_aborts_the_dispatch() {
     // Given a session whose assembly will fail (no service spawned).
     let (bus, audit) = jinn_kernel::BusService::new_recording();
     let services = Services::new_fake_with_bus(bus.clone()).await;
@@ -1294,8 +1468,41 @@ async fn dispatch_turn_with_assembly_failure_publishes_nothing() {
         audit.of_type::<SendToLlmProvider>().is_empty(),
         "assembly failure must abort the dispatch"
     );
-    // And no PersistSession followed.
-    assert!(audit.of_type::<PersistSession>().is_empty());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_turn_with_assembly_failure_settles_the_turn_the_session_actor_minted() {
+    // Given a session whose assembly will fail (no service spawned), with
+    // the turn the session actor minted live behind it.
+    let (bus, audit) = jinn_kernel::BusService::new_recording();
+    let services = Services::new_fake_with_bus(bus.clone()).await;
+    let state = State::new(AppState::default_with_scope_focus());
+    let actor = QueueActor {
+        state: state.clone(),
+        services,
+    };
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        state.session_mut_or_create(&sid).begin_sending();
+    }
+    mint_live_generation(&actor.services, &sid);
+
+    // When handling DispatchTurn.
+    actor
+        .handle_dispatch_turn(&DispatchTurn {
+            session_id: sid.clone(),
+        })
+        .await;
+
+    // Then the stranded turn is settled and handed to the session side.
+    assert_eq!(actor.services.turn_ledger.view(&sid), PhaseView::Idle);
+    assert_eq!(
+        audit.of_type::<SettleUndispatchedTurn>().len(),
+        1,
+        "exactly one session-side settle"
+    );
 }
 
 #[rstest::rstest]
@@ -1457,6 +1664,7 @@ async fn services_pinning(model: &str, tag: Option<&str>) -> Services {
                 ],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,
@@ -1497,6 +1705,7 @@ async fn services_seeding(seeds: &[(&str, &str)]) -> Services {
                 ],
                 base_url: None,
                 api_key_env: None,
+                account: None,
                 requires_key: false,
                 extra_body: None,
                 context_length: None,
@@ -1762,4 +1971,189 @@ async fn dispatch_does_not_force_an_endpoint_for_an_alloy() {
         sends.first().expect("one send").endpoint_tag.is_none(),
         "an alloy must never have a pinned endpoint forced"
     );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_refuses_a_sign_in_model_with_no_sign_in() {
+    // Given a session on an openai-sub model, and nobody signed in.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then an Error entry names the fix, and no request went out.
+    let errors = error_texts(&state, &sid);
+    assert!(
+        errors.iter().any(|t| t.contains("jinn auth login openai")),
+        "the refusal names the fix: {errors:?}"
+    );
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_sign_in_refusal_settles_the_minted_turn() {
+    // Given a session on an openai-sub model, and nobody signed in.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then the ledger reads the turn as settled, and the session-side
+    // settle was asked for — once, with no provider request.
+    assert_eq!(actor.services.turn_ledger.view(&sid), PhaseView::Idle);
+    assert_eq!(
+        audit.of_type::<SettleUndispatchedTurn>().len(),
+        1,
+        "exactly one session-side settle"
+    );
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_freehand_refusal_settles_the_minted_turn() {
+    // Given a signed-in, self-editing session whose model is on the Responses backend.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    sign_in(&actor.services);
+    catalog_with_freehand(&state);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+        session.profile_mut().system_template = "freehand".to_owned();
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(
+            &sid,
+            &ChatEntry::user("edit my context"),
+            StreamOrigin::User,
+        )
+        .await;
+
+    // Then the ledger reads the turn as settled, and the session-side
+    // settle was asked for — once, with no provider request.
+    assert_eq!(actor.services.turn_ledger.view(&sid), PhaseView::Idle);
+    assert_eq!(
+        audit.of_type::<SettleUndispatchedTurn>().len(),
+        1,
+        "exactly one session-side settle"
+    );
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_turn_sign_in_refusal_settles_the_turn_the_session_actor_minted() {
+    // Given a session on an openai-sub model nobody is signed in to, whose
+    // turn the session actor already minted and handed over.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+        session.push_entry(ChatEntry::user("hello"));
+    }
+    mint_live_generation(&actor.services, &sid);
+    assert_ne!(actor.services.turn_ledger.view(&sid), PhaseView::Idle);
+
+    // When the queue actor dispatches the prepared turn.
+    actor.dispatch_prepared(&sid).await;
+
+    // Then the ledger reads the turn as settled, and the session-side
+    // settle was asked for — once, with no provider request.
+    assert_eq!(actor.services.turn_ledger.view(&sid), PhaseView::Idle);
+    assert_eq!(
+        audit.of_type::<SettleUndispatchedTurn>().len(),
+        1,
+        "exactly one session-side settle"
+    );
+    assert!(
+        audit.of_type::<SendToLlmProvider>().is_empty(),
+        "no provider request is published"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn dispatch_user_message_is_not_refused_once_the_account_is_signed_in() {
+    // Given a session on an openai-sub model, and its account signed in.
+    let (actor, state, audit) = create_actor().await;
+    register_responses_model(&actor.services, "gpt-5");
+    sign_in(&actor.services);
+    let sid = session_id();
+    {
+        let mut state = state.write();
+        let session = state.session_mut_or_create(&sid);
+        session.profile_mut().model =
+            jinn_core_types::model_selection::ModelSelection::Single("openai/gpt-5".to_owned());
+    }
+
+    // When dispatching a user message.
+    actor
+        .dispatch_user_message(&sid, &ChatEntry::user("hello"), StreamOrigin::User)
+        .await;
+
+    // Then no sign-in error was pushed, and the request went out.
+    let errors = error_texts(&state, &sid);
+    assert!(
+        !errors.iter().any(|t| t.contains("jinn auth login")),
+        "no sign-in error: {errors:?}"
+    );
+    assert!(
+        !audit.of_type::<SendToLlmProvider>().is_empty(),
+        "the request is published"
+    );
+}
+
+/// Every `Error` entry text in the session's history.
+fn error_texts(state: &State, sid: &SessionId) -> Vec<String> {
+    let state = state.read();
+    state
+        .session(sid)
+        .history()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            jinn_kernel::protocol::ChatEntryKind::Error(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
 }

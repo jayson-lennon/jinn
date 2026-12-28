@@ -146,6 +146,13 @@ pub fn prepare(
         return Ok(Prepared::Handled);
     }
 
+    // The auth client intercepts for the same reason: it needs the app data
+    // dir and a browser, never a config read or a session store.
+    if let Some(jinn_cli::cli::Commands::Auth { subcommand }) = &cli.command {
+        crate::auth_cli::run(subcommand.clone(), runtime);
+        return Ok(Prepared::Handled);
+    }
+
     // The Lua runner intercepts for the same reason, and never returns:
     // it owns the process exit code (the script's own code, 124 on
     // timeout, 2 on harness trouble), so it prints, flushes, and exits

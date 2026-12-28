@@ -62,11 +62,11 @@ async fn spawn_singleton_actor(
 }
 
 fn echo_call() -> ToolCall {
-    ToolCall {
-        id: "tc_1".into(),
-        name: "mcp__singleton__echo".to_owned(),
-        arguments: r#"{"message":"hi"}"#.to_owned(),
-    }
+    ToolCall::new(
+        "tc_1".into(),
+        "mcp__singleton__echo".to_owned(),
+        r#"{"message":"hi"}"#.to_owned(),
+    )
 }
 
 #[rstest::rstest]

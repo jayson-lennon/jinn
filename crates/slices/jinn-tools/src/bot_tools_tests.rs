@@ -27,11 +27,7 @@ use crate::tool_types::ToolContext;
 
 /// Builds a tool call with the given JSON arguments.
 fn call(name: &str, arguments: &str) -> ToolCall {
-    ToolCall {
-        id: "tc_att_1".into(),
-        name: name.to_owned(),
-        arguments: arguments.to_owned(),
-    }
+    ToolCall::new("tc_att_1".into(), name.to_owned(), arguments.to_owned())
 }
 
 /// Builds a tool context wired to the harness bus and shared state, rooted at

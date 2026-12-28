@@ -198,15 +198,15 @@ mod tests {
             .join("plan.md")
             .expect("temp root joins a bare name");
 
-        let call = ToolCall {
-            id: "call_1".into(),
-            name: "save_plan".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_1".into(),
+            "save_plan".into(),
+            serde_json::json!({
                 "path": file_path.to_string_lossy(),
                 "content": "# Plan\nDo the thing."
             })
             .to_string(),
-        };
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -227,15 +227,15 @@ mod tests {
             .join("plan.md")
             .expect("temp root joins a bare name");
 
-        let call = ToolCall {
-            id: "call_2".into(),
-            name: "save_plan".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_2".into(),
+            "save_plan".into(),
+            serde_json::json!({
                 "path": file_path.to_string_lossy(),
                 "content": "plan text"
             })
             .to_string(),
-        };
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -250,11 +250,7 @@ mod tests {
     async fn execute_no_pin_on_bad_json() {
         // Given a call with invalid JSON.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_3".into(),
-            name: "save_plan".into(),
-            arguments: "not json".to_owned(),
-        };
+        let call = ToolCall::new("call_3".into(), "save_plan".into(), "not json".to_owned());
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -279,15 +275,15 @@ mod tests {
             .join("plan.md")
             .expect("blocked file joins a bare name");
 
-        let call = ToolCall {
-            id: "call_4".into(),
-            name: "save_plan".into(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_4".into(),
+            "save_plan".into(),
+            serde_json::json!({
                 "path": file_path.to_string_lossy(),
                 "content": "will fail"
             })
             .to_string(),
-        };
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -317,15 +313,15 @@ mod tests {
             .join("plan.md")
             .expect("readonly dir joins a bare name");
 
-        let call = ToolCall {
-            id: "call_4b".into(),
-            name: "save_plan".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_4b".into(),
+            "save_plan".to_owned(),
+            serde_json::json!({
                 "path": file_path.to_string_lossy(),
                 "content": "will fail"
             })
             .to_string(),
-        };
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -346,15 +342,15 @@ mod tests {
             .expect("temp root joins a bare name");
         let plan_body = "# My Secret Plan\nStep 1: Do the thing.";
 
-        let call = ToolCall {
-            id: "call_5".into(),
-            name: "save_plan".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_5".into(),
+            "save_plan".to_owned(),
+            serde_json::json!({
                 "path": file_path.to_string_lossy(),
                 "content": plan_body
             })
             .to_string(),
-        };
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -388,15 +384,15 @@ mod tests {
             .join_all([".plans", "my-task", "plan.md"])
             .expect("temp root joins a bare name");
 
-        let call = ToolCall {
-            id: "call_6".into(),
-            name: "save_plan".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_6".into(),
+            "save_plan".to_owned(),
+            serde_json::json!({
                 "path": file_path.to_string_lossy(),
                 "content": "plan content"
             })
             .to_string(),
-        };
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;
@@ -437,15 +433,15 @@ mod tests {
             model_name_resolver: None,
         };
 
-        let call = ToolCall {
-            id: "call_7".into(),
-            name: "save_plan".to_owned(),
-            arguments: serde_json::json!({
+        let call = ToolCall::new(
+            "call_7".into(),
+            "save_plan".to_owned(),
+            serde_json::json!({
                 "path": "relative.md",
                 "content": "relative content"
             })
             .to_string(),
-        };
+        );
 
         // When executing with a relative path.
         let result = execute(call, ctx).await;
@@ -465,11 +461,11 @@ mod tests {
     async fn execute_returns_error_on_bad_json() {
         // Given a save_plan call with invalid JSON.
         let dir = jinn_testutil::tempdir();
-        let call = ToolCall {
-            id: "call_8".into(),
-            name: "save_plan".to_owned(),
-            arguments: "not json".to_owned(),
-        };
+        let call = ToolCall::new(
+            "call_8".into(),
+            "save_plan".to_owned(),
+            "not json".to_owned(),
+        );
 
         // When executing the save_plan tool.
         let result = execute(call, test_ctx(&dir.path)).await;

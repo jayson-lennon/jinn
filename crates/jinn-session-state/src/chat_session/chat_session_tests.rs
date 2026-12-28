@@ -933,6 +933,7 @@ fn begin_tool_call_creates_entry_with_empty_arguments() {
             name: "echo".into(),
             arguments: String::new(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }
@@ -965,6 +966,7 @@ fn append_tool_call_delta_accumulates_arguments() {
             name: "echo".to_owned(),
             arguments: r#"{"input":"hello"}"#.to_owned(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }
@@ -1080,6 +1082,7 @@ fn finalize_tool_call_overwrites_arguments() {
             name: "echo".to_owned(),
             arguments: r#"{"input":"world"}"#.to_owned(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }
@@ -1106,6 +1109,7 @@ fn finalize_tool_call_pushes_new_entry_when_not_found() {
             name: "echo".to_owned(),
             arguments: r#"{"input":"hi"}"#.to_owned(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }
@@ -1133,6 +1137,7 @@ fn first_tool_call_tracks_arguments() {
             name: "echo".to_owned(),
             arguments: r#"{"a":1}"#.to_owned(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }
@@ -1167,6 +1172,7 @@ fn second_tool_call_tracks_independent_arguments() {
             name: "get_time".to_owned(),
             arguments: "{}".to_owned(),
             child_session: None,
+            reasoning_item: None,
         }
     );
 }

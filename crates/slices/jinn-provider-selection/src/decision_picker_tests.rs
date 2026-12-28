@@ -659,8 +659,7 @@ async fn every_key_the_footer_advertises_is_bound_in_the_picker_scope() {
 #[rstest::rstest]
 #[tokio::test]
 async fn ctrl_r_publishes_the_model_refresh() {
-    // Given an open picker, with a session on a model — the refresh is
-    // gated on one, so a session on no provider would correctly decline.
+    // Given an open picker, with a session on a model.
     let wired = Wired::new().await;
     wired.open();
     wired.set_session_model("openrouter/gpt-4");
@@ -681,21 +680,23 @@ async fn ctrl_r_publishes_the_model_refresh() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn ctrl_r_declines_when_the_session_has_no_provider() {
-    // Given an open picker over a session on no provider.
+async fn ctrl_r_publishes_the_model_refresh_with_no_model_selected() {
+    // Given an open picker over a session with no model selected — the
+    // state a fresh provider block is in, and the one that needs discovery.
     let wired = Wired::new().await;
     wired.open();
 
     // When pressing ctrl-r.
     let result = wired.fire("refresh-decision-picker");
 
-    // Then nothing is published.
+    // Then the provider actor is told to refresh: the refresh runs over
+    // every configured block, not the session's model.
     assert!(
-        !result
+        result
             .message_names
             .iter()
             .any(|n| n.contains("RefreshModels")),
-        "ctrl-r with no provider must not refresh, got: {:?}",
+        "ctrl-r with no model selected should still refresh, got: {:?}",
         result.message_names
     );
 }
