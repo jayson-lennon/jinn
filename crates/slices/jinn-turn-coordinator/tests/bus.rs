@@ -789,6 +789,55 @@ fn arm_continuation_gate(bus: &Bus) {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn mid_loop_gate_fire_dispatches_one_continuation() {
+    // Given the continuation gate armed at a one-token work set, and a
+    // turn whose model asked for one tool call, registered and closed.
+    let bus = Bus::new().await;
+    arm_continuation_gate(&bus);
+    let sent = in_flight(&bus, "read it").await;
+    bus.harness
+        .publish(tool_use(&sent, &bus.session_id, "call-1"))
+        .await;
+    tokio::time::sleep(QUIET).await;
+    bus.harness
+        .publish(jinn_turn_coordinator_msg::RegisterToolBatch {
+            session_id: bus.session_id.clone(),
+            turn: sent.turn,
+            call_ids: vec![jinn_core_types::ToolCallId::new("call-1")],
+        })
+        .await;
+    tokio::time::sleep(QUIET).await;
+    bus.sends.drain();
+
+    // When the call closes and the loop continues past the gate.
+    bus.harness
+        .publish(tool_done(&bus.session_id, sent.turn, "call-1"))
+        .await;
+
+    // Then exactly one continuation is dispatched, joined to the same
+    // turn, and the marker landed in history ahead of it.
+    let next = await_recorded(&bus.sends, 1, WAIT).await;
+    let [next] = <[SendToLlmProvider; 1]>::try_from(next).expect("exactly one continuation");
+    tokio::time::sleep(QUIET).await;
+    assert!(
+        bus.sends.drain().is_empty(),
+        "a mid-loop gate fire dispatches exactly once"
+    );
+    assert_eq!(
+        next.turn, sent.turn,
+        "the continuation joined the live turn"
+    );
+    assert!(
+        bus.history()
+            .iter()
+            .any(|e| matches!(&e.kind, jinn_core_types::ChatEntryKind::Continuation { .. })),
+        "the continuation marker landed"
+    );
+    assert!(bus.completed.drain().is_empty(), "the turn is still open");
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn idle_direct_gate_fire_dispatches_once_after_the_marker() {
     // Given an idle session with the continuation gate armed.
     let bus = Bus::new().await;
