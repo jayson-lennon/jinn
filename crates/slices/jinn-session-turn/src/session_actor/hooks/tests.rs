@@ -493,7 +493,13 @@ async fn a_proceeding_hook_sends_the_message_through_todays_path() {
 
     // Then the message is dispatched exactly as an unhooked one is.
     assert_eq!(history_kinds(&actor, &id), vec!["User"]);
-    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 1);
+    assert_eq!(
+        audit
+            .of_type::<jinn_inference_msg::SendToLlmProvider>()
+            .len(),
+        1,
+        "the message reached the provider"
+    );
 }
 
 #[rstest::rstest]
@@ -1551,7 +1557,13 @@ async fn load_skills_naming_a_loaded_skill_sends_the_message() {
         history_kinds(&actor, &id),
         vec!["ToolCall", "ToolResult", "User"]
     );
-    assert_eq!(audit.of_type::<DispatchPrepared>().len(), 1);
+    assert_eq!(
+        audit
+            .of_type::<jinn_inference_msg::SendToLlmProvider>()
+            .len(),
+        1,
+        "the message reached the provider"
+    );
 }
 
 #[rstest::rstest]

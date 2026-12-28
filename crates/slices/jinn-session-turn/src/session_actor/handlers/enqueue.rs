@@ -1087,11 +1087,11 @@ mod tests {
             "expected user entry in history"
         );
 
-        // And the prepared turn was handed to the turn-dispatch slice.
-        let handoffs = audit.of_type::<jinn_turn_coordinator_msg::DispatchPrepared>();
-        assert_eq!(handoffs.len(), 1, "expected one DispatchPrepared handoff");
-        assert_eq!(handoffs[0].session_id, session_id);
-        // And no dispatch was published kernel-side (the slice owns it).
+        // And the turn reached the provider: one request on the wire for
+        // this session, carrying the entry — the hand-off survived the hop.
+        let sent = audit.of_type::<jinn_inference_msg::SendToLlmProvider>();
+        assert_eq!(sent.len(), 1, "expected one provider request");
+        assert_eq!(sent[0].session_id, session_id);
     }
 
     #[rstest::rstest]
@@ -1419,12 +1419,9 @@ mod tests {
 
         // Then the turn was handed off for dispatch (the provider_id
         // resolution itself lives in the turn-dispatch slice's tests).
-        let handoffs = audit.of_type::<jinn_turn_coordinator_msg::DispatchPrepared>();
-        assert_eq!(
-            handoffs.len(),
-            1,
-            "expected one DispatchPrepared handoff when idle"
-        );
+        let sent = audit.of_type::<jinn_inference_msg::SendToLlmProvider>();
+        assert_eq!(sent.len(), 1, "expected one provider request when idle");
+        assert_eq!(sent[0].provider_id, None, "no provider is selected");
     }
 
     #[rstest::rstest]
@@ -1619,9 +1616,12 @@ mod tests {
         let session = guard.session.get(&session_id).expect("session");
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "vision model turn must be handed off for dispatch"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
     }
 
@@ -1711,9 +1711,12 @@ mod tests {
         let session = guard.session.get(&session_id).expect("session");
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "text-only message must hand off for dispatch even to an unknown model"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
     }
 
@@ -1774,9 +1777,12 @@ mod tests {
 
         // Then the turn was handed off for dispatch — the coordinator's
         // mint writes the `Streaming` projection from here.
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "expected a DispatchPrepared handoff for resume from Idle"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
 
         // And no item was queued (we dispatched inline, not via the queue).
@@ -1842,9 +1848,12 @@ mod tests {
         let session = guard.session.get(&session_id).expect("session");
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "nonexistent @path turn should be handed off"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
     }
 
@@ -1906,9 +1915,12 @@ mod tests {
         let session = guard.session.get(&session_id).expect("session");
         assert_eq!(session.phase(), PhaseView::Streaming);
         drop(guard);
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "non-image @path turn should be handed off"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
     }
 
@@ -2037,9 +2049,12 @@ mod tests {
         });
         assert_eq!(attachments, Some(1), "exactly one attachment expected");
         drop(guard);
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "mixed message turn should be handed off"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
     }
 
@@ -2090,9 +2105,12 @@ mod tests {
         });
         assert_eq!(attachments, Some(1), "exactly one attachment expected");
         drop(guard);
-        assert!(
-            audit.contains_name("DispatchPrepared"),
-            "mixed message turn should be handed off"
+        assert_eq!(
+            audit
+                .of_type::<jinn_inference_msg::SendToLlmProvider>()
+                .len(),
+            1,
+            "the turn reached the provider: one request"
         );
     }
 
