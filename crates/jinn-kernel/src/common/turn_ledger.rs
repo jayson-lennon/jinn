@@ -618,10 +618,17 @@ impl TurnLedger {
         })
     }
 
-    /// Marks a settled entry and sweeps the map, so the map stays bounded by
-    /// live turns without a read path that writes.
+    /// Retires every settled entry, keeping the session's record so its
+    /// turn and stream counters survive the turn. A token names one turn
+    /// for the session's whole life: the next turn is never the last one's
+    /// number again, which is what a stale-token guard compares against.
+    /// A closed session's record leaves through [`Self::remove`].
     fn sweep_settled(turns: &mut HashMap<SessionId, SessionTurns>) {
-        turns.retain(|_, record| record.entry.as_ref().is_none_or(|entry| !entry.settled));
+        for record in turns.values_mut() {
+            if record.entry.as_ref().is_some_and(|entry| entry.settled) {
+                record.entry = None;
+            }
+        }
     }
 
     /// Runs the settle intent when the work set has emptied.
@@ -1104,6 +1111,37 @@ mod tests {
         assert_eq!(ledger.view(&sid), PhaseView::Idle);
         let result = ledger.call(&sid, &grant.turn, Req::Any, || ());
         assert_eq!(result.unwrap_err(), Refused::NoTurn);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_settled_turns_token_is_never_reused_by_the_next_turn() {
+        // Given a session whose first turn settled and was swept.
+        let ledger = TurnLedger::default();
+        let sid = session("tm-seq-survives-sweep");
+        let first = ledger.mint(&sid, MintKind::FreshTurn).expect("first mint");
+        let settled = ledger
+            .ack_stream_ended(&sid, &first.turn, &first.stream, Next::End)
+            .expect("the stream is live");
+        assert!(settled.is_some(), "an empty work set settles on the ack");
+
+        // When the session's next turn is minted.
+        let second = ledger.mint(&sid, MintKind::FreshTurn).expect("second mint");
+
+        // Then its token and stream are new, and the first turn's token is
+        // stale against it.
+        assert_ne!(
+            first.turn, second.turn,
+            "the turn counter survived the sweep"
+        );
+        assert_ne!(
+            first.stream, second.stream,
+            "the stream counter survived the sweep"
+        );
+        assert_eq!(
+            ledger.call(&sid, &first.turn, Req::Any, || ()).unwrap_err(),
+            Refused::StaleTurn
+        );
     }
 
     #[rstest::rstest]

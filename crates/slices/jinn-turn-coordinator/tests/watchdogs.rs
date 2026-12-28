@@ -6,7 +6,12 @@
 //! tests return an action struct and never reach the bus. Each test here
 //! arms a real turn, drives the watchdog past its threshold, and asserts
 //! the coordinator acted — a retry re-dispatched, a cancel settled.
-#![allow(clippy::expect_used, clippy::panic, clippy::too_many_lines)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "test code"
+)]
 
 use std::time::Duration;
 
@@ -215,7 +220,6 @@ async fn tool_call_watchdog_cancel_settles_the_live_turn() {
         .put(
             &jinn_preferences_config::schemas::tool_call_watchdog::ToolCallWatchdogConfig {
                 max_failures: 2,
-                ..Default::default()
             },
         )
         .expect("budget set");
@@ -262,7 +266,6 @@ async fn stall_watchdog_retry_redispatches_the_live_turn() {
             &jinn_preferences_config::schemas::stall_watchdog::StallWatchdogConfig {
                 timeout_secs: 1,
                 max_restarts: 3,
-                ..Default::default()
             },
         )
         .expect("stall config set");
@@ -369,12 +372,15 @@ async fn stuck_loop_watchdog_cancel_settles_the_live_turn() {
     ))
     .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let resumed = await_recorded(&bus.sends, 1, WAIT).await;
+    let [resumed] = await_recorded(&bus.sends, 1, WAIT)
+        .await
+        .try_into()
+        .expect("exactly one resumed request");
     let again = StreamCompleted {
-        turn: resumed[0].turn,
-        stream: resumed[0].stream,
+        turn: resumed.turn,
+        stream: resumed.stream,
         ..completed(
-            &resumed[0],
+            &resumed,
             &bus.session_id,
             StreamCompletedReason::RepetitionLoop,
         )
@@ -394,12 +400,13 @@ async fn stuck_loop_watchdog_cancel_settles_the_live_turn() {
     // The loop retries published non-terminal completions; the cancel's is
     // the terminal one.
     let done = await_recorded(&bus.completed, 1, WAIT).await;
-    let terminal = done
+    let terminal: Vec<_> = done
         .into_iter()
         .filter(|c| c.outcome.is_terminal())
         .collect::<Vec<_>>();
-    assert_eq!(terminal.len(), 1, "exactly one terminal completion");
-    assert_eq!(terminal[0].outcome, TurnOutcome::Canceled);
+    let [terminal] =
+        <[TurnCompleted; 1]>::try_from(terminal).expect("exactly one terminal completion");
+    assert_eq!(terminal.outcome, TurnOutcome::Canceled);
 }
 
 // ---- stream_rule: N rule intercepts on the live turn → CancelTurn stamped → Canceled ----
@@ -437,12 +444,15 @@ async fn stream_rule_watchdog_cancel_settles_the_live_turn() {
     ))
     .await;
     bus.sends.drain();
-    let resumed = await_recorded(&bus.sends, 1, WAIT).await;
+    let [resumed] = await_recorded(&bus.sends, 1, WAIT)
+        .await
+        .try_into()
+        .expect("exactly one resumed request");
     let again = StreamCompleted {
-        turn: resumed[0].turn,
-        stream: resumed[0].stream,
+        turn: resumed.turn,
+        stream: resumed.stream,
         ..completed(
-            &resumed[0],
+            &resumed,
             &bus.session_id,
             StreamCompletedReason::RuleIntercept,
         )
@@ -465,8 +475,9 @@ async fn stream_rule_watchdog_cancel_settles_the_live_turn() {
         .into_iter()
         .filter(|c| c.outcome.is_terminal())
         .collect();
-    assert_eq!(terminal.len(), 1, "exactly one terminal completion");
-    assert_eq!(terminal[0].outcome, TurnOutcome::Canceled);
+    let [terminal] =
+        <[TurnCompleted; 1]>::try_from(terminal).expect("exactly one terminal completion");
+    assert_eq!(terminal.outcome, TurnOutcome::Canceled);
 }
 
 // ---- repeat / fuzzy: the same call completed N times on one turn → CancelTurn ----
@@ -476,7 +487,7 @@ async fn stream_rule_watchdog_cancel_settles_the_live_turn() {
 async fn one_repeat_round(bus: &Bus, sent: &SendToLlmProvider, call: &str) -> SendToLlmProvider {
     let mut done = tool_failed(sent.turn, &bus.session_id, call);
     done.result.success = true;
-    done.result.content = "ok".to_owned();
+    done.result.content = "ok".into();
     bus.publish(done).await;
     bus.sends.drain();
     let [next] = await_recorded(&bus.sends, 1, WAIT)
@@ -507,7 +518,6 @@ async fn repeat_tool_call_watchdog_cancel_settles_the_live_turn() {
         .config
         .put(&jinn_preferences_config::schemas::repeat_tool_call_watchdog::RepeatToolCallWatchdogConfig {
             max_repeats: 1,
-            ..Default::default()
         })
         .expect("budget set");
     let cancels = bus.harness.spawn_recorder::<CancelTurn>().await;
@@ -561,8 +571,9 @@ async fn repeat_tool_call_watchdog_cancel_settles_the_live_turn() {
         .into_iter()
         .filter(|c| c.outcome.is_terminal())
         .collect();
-    assert_eq!(terminal.len(), 1);
-    assert_eq!(terminal[0].outcome, TurnOutcome::Canceled);
+    let [terminal] =
+        <[TurnCompleted; 1]>::try_from(terminal).expect("exactly one terminal completion");
+    assert_eq!(terminal.outcome, TurnOutcome::Canceled);
 }
 
 // ---- fuzzy: near-identical calls completed N times on one turn → CancelTurn ----
@@ -577,7 +588,8 @@ async fn fuzzy_tool_call_watchdog_cancel_settles_the_live_turn() {
         .config
         .put(&jinn_preferences_config::schemas::fuzzy_tool_call_watchdog::FuzzyToolCallWatchdogConfig {
             max_repeats: 1,
-            ..Default::default()
+            similarity: 0.85,
+            max_argument_chars: 120,
         })
         .expect("budget set");
     let cancels = bus.harness.spawn_recorder::<CancelTurn>().await;
@@ -630,6 +642,7 @@ async fn fuzzy_tool_call_watchdog_cancel_settles_the_live_turn() {
         .into_iter()
         .filter(|c| c.outcome.is_terminal())
         .collect();
-    assert_eq!(terminal.len(), 1);
-    assert_eq!(terminal[0].outcome, TurnOutcome::Canceled);
+    let [terminal] =
+        <[TurnCompleted; 1]>::try_from(terminal).expect("exactly one terminal completion");
+    assert_eq!(terminal.outcome, TurnOutcome::Canceled);
 }

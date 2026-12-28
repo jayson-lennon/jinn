@@ -181,6 +181,72 @@ STATE: list[tuple[str, str, str]] = [
     ("`message_queue`", "`SessionCoreEphemeral` (session aggregate)", "the coordinator's `Idle` drain and the session actor's enqueue path"),
 ]
 
+# The real-bus coverage: one row per message the coordinator handles and
+# per watchdog, naming the test that drives it on a bus with both actors
+# spawned. The mapping is knowledge, not derivable; the verify pass checks
+# every named test exists and every handled message has a row.
+BUS_TEST_ROOTS: list[pathlib.Path] = [
+    ROOT / "crates/slices/jinn-turn-coordinator",
+    ROOT / "crates/slices/jinn-tools",
+    ROOT / "crates/slices/jinn-bot",
+]
+
+def test_exists(name: str) -> bool:
+    pat = re.compile(r"^\s*(?:pub(?:\(crate\))?\s+)?(?:async\s+)?fn\s+" + re.escape(name) + r"\b", re.M)
+    return any(pat.search(p.read_text()) for r in BUS_TEST_ROOTS for p in r.rglob("*.rs"))
+
+# (subject, kind, proving test). `kind` is "input" for a handled message,
+# "stale" for a token-drop, "watchdog" for a spawned watchdog's action, or
+# "caller" for an entry path outside the turn system.
+COVERAGE: list[tuple[str, str, str]] = [
+    ("DispatchPrepared — idle-direct send, land in flight, landed", "input", "idle_direct_send_publishes_one_request_carrying_the_entry"),
+    ("DispatchPrepared — resume over standing history", "input", "resume_publishes_one_request_over_the_standing_history"),
+    ("DispatchPrepared — FreshUser without an entry", "input", "fresh_user_without_an_entry_publishes_nothing"),
+    ("EntryLanded — refused land settles errored", "input", "refused_land_settles_errored_without_a_request"),
+    ("StreamCompleted — Finished → Succeeded after the fold", "input", "finished_stream_settles_succeeded_after_the_history_fold"),
+    ("StreamCompleted — terminal Error settles at once", "input", "terminal_error_settles_error_at_once"),
+    ("StreamCompleted — retryable Error holds the turn open", "input", "retryable_error_alone_holds_the_turn_open"),
+    ("StreamCompleted — Canceled → Canceled and Idle", "input", "cancel_mid_stream_completes_canceled_and_returns_to_idle"),
+    ("ToolExecutionCompleted — close continues the loop", "input", "tool_round_register_then_close_continues_the_loop"),
+    ("RegisterToolBatch — answers Registered for a live turn", "input", "register_tool_batch_answers_registered_for_a_live_turn"),
+    ("CancelTurn — live turn", "input", "cancel_mid_stream_completes_canceled_and_returns_to_idle"),
+    ("RetryStalledSession — rewind then redispatch", "input", "stall_retry_rewinds_then_redispatches_under_the_same_turn"),
+    ("GiveUpProviderRetries — Error settle", "input", "give_up_after_a_retryable_error_completes_error"),
+    ("SessionPhaseChanged — Idle drains the queue", "input", "idle_edge_drains_the_queued_message_to_the_wire"),
+    ("GateLanded — idle-direct fire dispatches once", "input", "idle_direct_gate_fire_dispatches_once_after_the_marker"),
+    ("HistoryFolded — gates the End settle", "input", "finished_stream_settles_succeeded_after_the_history_fold"),
+    ("RewindApplied — continues the stall retry", "input", "stall_retry_rewinds_then_redispatches_under_the_same_turn"),
+    ("ContinuationPrepared / ContinuationFooter — tool continuation", "input", "tool_round_register_then_close_continues_the_loop"),
+    ("CancelTurn", "stale", "stale_cancel_turn_is_dropped"),
+    ("RetryStalledSession", "stale", "stale_retry_is_dropped"),
+    ("GiveUpProviderRetries", "stale", "stale_give_up_is_dropped"),
+    ("EntryLanded", "stale", "stale_entry_landed_is_dropped"),
+    ("HistoryFolded", "stale", "stale_history_folded_is_dropped"),
+    ("GateLanded", "stale", "stale_gate_landed_is_dropped"),
+    ("RewindApplied", "stale", "stale_rewind_applied_is_dropped"),
+    ("stall_watchdog", "watchdog", "stall_watchdog_retry_redispatches_the_live_turn"),
+    ("provider_error_watchdog", "watchdog", "provider_error_watchdog_retry_redispatches_the_live_turn"),
+    ("tool_call_watchdog", "watchdog", "tool_call_watchdog_cancel_settles_the_live_turn"),
+    ("stuck_loop_watchdog", "watchdog", "stuck_loop_watchdog_cancel_settles_the_live_turn"),
+    ("stream_rule_watchdog", "watchdog", "stream_rule_watchdog_cancel_settles_the_live_turn"),
+    ("repeat_tool_call_watchdog", "watchdog", "repeat_tool_call_watchdog_cancel_settles_the_live_turn"),
+    ("fuzzy_tool_call_watchdog", "watchdog", "fuzzy_tool_call_watchdog_cancel_settles_the_live_turn"),
+    ("tell_session — run", "caller", "tell_session_run_to_an_idle_bot_reaches_the_provider"),
+    ("tell_session — queued run, drained on Idle", "caller", "tell_session_queued_run_reaches_the_provider_after_the_busy_turn_ends"),
+    ("tell_session — turn to a plain session", "caller", "tell_session_turn_to_a_plain_session_reaches_the_provider"),
+    ("tell_session — interrupt steers the next request", "caller", "tell_session_interrupt_steers_the_busy_session_into_its_next_request"),
+    ("bot trigger — ParentCompleted fires the bot", "caller", "fired_trigger_dispatch_reaches_the_provider"),
+    ("spawn_subagent — the child's run", "caller", "spawn_subagent_child_run_reaches_the_provider"),
+]
+
+def handled_messages() -> list[str]:
+    src = (ROOT / "crates/slices/jinn-turn-coordinator/src/coordinator_actor.rs").read_text()
+    return sorted(set(re.findall(r"\.handles::<([A-Za-z]+)>\(\)", src)))
+
+WATCHDOG_ACTORS: list[str] = sorted(
+    p.name.removesuffix("_actor.rs") for p in (ROOT / "crates/slices/jinn-watchdog/src").glob("*_watchdog_actor.rs")
+)
+
 def build() -> str:
     lines: list[str] = []
     L = lines.append
@@ -256,6 +322,22 @@ def build() -> str:
     for mth, caller, trig in LEDGER_WRITES:
         L(f"| {mth} | {caller} | {trig} |")
     L("")
+    L("## Coverage")
+    L("")
+    L("Every message the coordinator handles, every token-carrying input's stale")
+    L("drop, every watchdog's action, and every entry path into a turn from")
+    L("outside the turn system is proven on a bus with the session actor spawned")
+    L("beside the coordinator. A test whose last assertion is that a hand-off was")
+    L("published proves nothing about the turn; each below ends at a request on")
+    L("the wire, a `TurnCompleted` outcome, an `Idle` edge, or a proven no-op.")
+    L("`--verify` fails on a handled message without a row or a named test that")
+    L("does not exist.")
+    L("")
+    L("| Subject | Kind | Proving test |")
+    L("|---|---|---|")
+    for subject, kind, test in COVERAGE:
+        L(f"| {subject} | {kind} | `{test}` |")
+    L("")
     return "\n".join(lines)
 
 def verify(text: str) -> list[str]:
@@ -307,6 +389,17 @@ def verify(text: str) -> list[str]:
     extra = [c for c in sc if c not in ("jinn-inference", "jinn-turn-coordinator")]
     if extra:
         errs.append(f"StreamCompleted: published outside inference/coordinator by {extra}")
+    # 5. coverage: every named test exists, every handled message and watchdog has a row
+    for subject, kind, test in COVERAGE:
+        if not test_exists(test):
+            errs.append(f"coverage `{subject}`: test `{test}` does not exist in the tree")
+    covered = " ".join(s for s, _, _ in COVERAGE)
+    for m in handled_messages():
+        if not re.search(r"\b" + re.escape(m) + r"\b", covered):
+            errs.append(f"coverage: handled message {m} has no row")
+    for w in WATCHDOG_ACTORS:
+        if w not in covered:
+            errs.append(f"coverage: watchdog `{w}` has no row")
     return errs
 
 def main() -> int:

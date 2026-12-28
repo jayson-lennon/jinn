@@ -294,6 +294,37 @@ async fn plain_session_receives_a_context_carrying_entry_from_the_caller() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn tell_session_turn_to_a_plain_session_reaches_the_provider() {
+    // Given the turn pair on the bus and a plain (non-bot) target with a
+    // titled caller.
+    let harness = TestHarness::new().await;
+    let dir = jinn_testutil::tempdir();
+    let (state, user_id, _bot_id, sends) = turn_pair(&harness).await;
+    let caller = ChatSessionState::new();
+    let caller_id = caller.session_id().clone();
+    state.write().session.insert(caller);
+    let tool_ctx = ctx(&harness, &state, caller_id.clone(), &dir.path).await;
+
+    // When the caller tells a plain session.
+    let result = execute(
+        call(&format!(
+            r#"{{"session_id":"{user_id}","message":"orchestrator says hello"}}"#
+        )),
+        tool_ctx,
+    )
+    .await;
+    assert!(result.success, "{}", result.content);
+
+    // Then the turn is on the wire for the target, carrying the entry.
+    let sent = request_for(&sends, &user_id).await;
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("orchestrator says hello"))),
+        "the intersession entry reached the provider"
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn plain_delivery_carries_a_titled_caller_in_the_prefix() {
     // Given a calling session with a title.
     let harness = TestHarness::new().await;
@@ -1149,7 +1180,7 @@ async fn turn_pair(
 ) {
     let (state, user_id, bot_id) = fixture();
     let services = harness.services().await;
-    spawn_session_actor_with(harness, state.clone(), services).await;
+    spawn_session_actor_with(harness, state.clone(), services);
     let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
     (state, user_id, bot_id, sends)
 }

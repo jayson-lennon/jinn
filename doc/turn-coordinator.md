@@ -108,3 +108,55 @@ is in the coordinator. Test fixtures arrange the ledger directly.
 | `begin_cancel` | `on_cancel_turn` (`handlers/cancel.rs`) | `CancelTurn` for the live turn |
 | `close_call` | `on_tool_execution_completed` (`handlers/work.rs`) | `ToolExecutionCompleted` closed the last open call |
 | `remove` | `settle_history` (`handlers/settle.rs`) — the coordinator's own `turns` map | every `End` and `Cancel` settle drops the session's `TurnFlags` |
+
+## Coverage
+
+Every message the coordinator handles, every token-carrying input's stale
+drop, every watchdog's action, and every entry path into a turn from
+outside the turn system is proven on a bus with the session actor spawned
+beside the coordinator. A test whose last assertion is that a hand-off was
+published proves nothing about the turn; each below ends at a request on
+the wire, a `TurnCompleted` outcome, an `Idle` edge, or a proven no-op.
+`--verify` fails on a handled message without a row or a named test that
+does not exist.
+
+| Subject | Kind | Proving test |
+|---|---|---|
+| DispatchPrepared — idle-direct send, land in flight, landed | input | `idle_direct_send_publishes_one_request_carrying_the_entry` |
+| DispatchPrepared — resume over standing history | input | `resume_publishes_one_request_over_the_standing_history` |
+| DispatchPrepared — FreshUser without an entry | input | `fresh_user_without_an_entry_publishes_nothing` |
+| EntryLanded — refused land settles errored | input | `refused_land_settles_errored_without_a_request` |
+| StreamCompleted — Finished → Succeeded after the fold | input | `finished_stream_settles_succeeded_after_the_history_fold` |
+| StreamCompleted — terminal Error settles at once | input | `terminal_error_settles_error_at_once` |
+| StreamCompleted — retryable Error holds the turn open | input | `retryable_error_alone_holds_the_turn_open` |
+| StreamCompleted — Canceled → Canceled and Idle | input | `cancel_mid_stream_completes_canceled_and_returns_to_idle` |
+| ToolExecutionCompleted — close continues the loop | input | `tool_round_register_then_close_continues_the_loop` |
+| RegisterToolBatch — answers Registered for a live turn | input | `register_tool_batch_answers_registered_for_a_live_turn` |
+| CancelTurn — live turn | input | `cancel_mid_stream_completes_canceled_and_returns_to_idle` |
+| RetryStalledSession — rewind then redispatch | input | `stall_retry_rewinds_then_redispatches_under_the_same_turn` |
+| GiveUpProviderRetries — Error settle | input | `give_up_after_a_retryable_error_completes_error` |
+| SessionPhaseChanged — Idle drains the queue | input | `idle_edge_drains_the_queued_message_to_the_wire` |
+| GateLanded — idle-direct fire dispatches once | input | `idle_direct_gate_fire_dispatches_once_after_the_marker` |
+| HistoryFolded — gates the End settle | input | `finished_stream_settles_succeeded_after_the_history_fold` |
+| RewindApplied — continues the stall retry | input | `stall_retry_rewinds_then_redispatches_under_the_same_turn` |
+| ContinuationPrepared / ContinuationFooter — tool continuation | input | `tool_round_register_then_close_continues_the_loop` |
+| CancelTurn | stale | `stale_cancel_turn_is_dropped` |
+| RetryStalledSession | stale | `stale_retry_is_dropped` |
+| GiveUpProviderRetries | stale | `stale_give_up_is_dropped` |
+| EntryLanded | stale | `stale_entry_landed_is_dropped` |
+| HistoryFolded | stale | `stale_history_folded_is_dropped` |
+| GateLanded | stale | `stale_gate_landed_is_dropped` |
+| RewindApplied | stale | `stale_rewind_applied_is_dropped` |
+| stall_watchdog | watchdog | `stall_watchdog_retry_redispatches_the_live_turn` |
+| provider_error_watchdog | watchdog | `provider_error_watchdog_retry_redispatches_the_live_turn` |
+| tool_call_watchdog | watchdog | `tool_call_watchdog_cancel_settles_the_live_turn` |
+| stuck_loop_watchdog | watchdog | `stuck_loop_watchdog_cancel_settles_the_live_turn` |
+| stream_rule_watchdog | watchdog | `stream_rule_watchdog_cancel_settles_the_live_turn` |
+| repeat_tool_call_watchdog | watchdog | `repeat_tool_call_watchdog_cancel_settles_the_live_turn` |
+| fuzzy_tool_call_watchdog | watchdog | `fuzzy_tool_call_watchdog_cancel_settles_the_live_turn` |
+| tell_session — run | caller | `tell_session_run_to_an_idle_bot_reaches_the_provider` |
+| tell_session — queued run, drained on Idle | caller | `tell_session_queued_run_reaches_the_provider_after_the_busy_turn_ends` |
+| tell_session — turn to a plain session | caller | `tell_session_turn_to_a_plain_session_reaches_the_provider` |
+| tell_session — interrupt steers the next request | caller | `tell_session_interrupt_steers_the_busy_session_into_its_next_request` |
+| bot trigger — ParentCompleted fires the bot | caller | `fired_trigger_dispatch_reaches_the_provider` |
+| spawn_subagent — the child's run | caller | `spawn_subagent_child_run_reaches_the_provider` |

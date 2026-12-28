@@ -1619,7 +1619,7 @@ async fn spawn_subagent_child_run_reaches_the_provider() {
     let dir = jinn_testutil::tempdir();
     let (state, parent_id) = parent_fixture(&dir.path);
     let services = harness.services().await;
-    spawn_session_actor_with(&harness, state.clone(), services).await;
+    spawn_session_actor_with(&harness, state.clone(), services);
     let ctx = spawn_subagent_ctx(&harness, &state, parent_id.clone(), &dir.path).await;
     let created_rec = harness.spawn_recorder::<SessionCreated>().await;
     let sends = harness.spawn_recorder::<SendToLlmProvider>().await;

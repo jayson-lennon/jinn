@@ -44,11 +44,7 @@ fn bash_batch_state() -> (State, jinn_core_types::SessionId) {
 /// provider call.
 /// Spawns the session actor over the test's own `services` — its ledger must
 /// be the instance the orchestrator and the fixture see.
-#[expect(
-    clippy::unused_async,
-    reason = "test fixture symmetry; body never awaits"
-)]
-pub(crate) async fn spawn_session_actor_with(
+pub(crate) fn spawn_session_actor_with(
     harness: &TestHarness,
     state: State,
     services: jinn_kernel::common::services::Services,
@@ -274,7 +270,7 @@ async fn completion_over_the_bus_continues_the_tool_loop() {
             builtin_filter: Some(vec!["bash".to_owned()]),
         },
     );
-    spawn_session_actor_with(&harness, state.clone(), services.clone()).await;
+    spawn_session_actor_with(&harness, state.clone(), services.clone());
 
     // The live turn and the mid-tool-loop shape. Production mints at
     // dispatch, and the `StreamCompleted(ToolUse)` ack retires the stream

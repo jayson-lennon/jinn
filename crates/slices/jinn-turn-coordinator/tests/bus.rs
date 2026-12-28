@@ -5,11 +5,17 @@
 //! wire, a completed turn, an idle edge, a history settle. Nothing asserts
 //! only that a hand-off was published — the hand-off's consumer is on
 //! another mailbox, and only the end shows the message survived the hop.
-#![allow(clippy::expect_used, clippy::panic, clippy::too_many_lines)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "test code"
+)]
 
 use std::time::Duration;
 
 use jinn_cell_catalog::register_all_cells;
+use jinn_chat_input_msg::EnqueueUserMessage;
 use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::{ChatEntry, SessionId};
 use jinn_inference_msg::SendToLlmProvider;
@@ -262,6 +268,86 @@ async fn fresh_user_without_an_entry_publishes_nothing() {
 
 #[rstest::rstest]
 #[tokio::test]
+async fn refused_land_settles_errored_without_a_request() {
+    // Given a busy turn on a vision-capable model, a message with an
+    // image attachment queued behind it, and the session then switched to
+    // a model the catalog does not know — the enqueue passes the session
+    // actor's gate, the drain does not pass the coordinator's.
+    let bus = Bus::new().await;
+    seed_models_dev(&bus, "vision-model", true);
+    bus.state
+        .write()
+        .session
+        .get_mut(&bus.session_id)
+        .expect("the session exists")
+        .set_model(jinn_core_types::ModelSelection::Single(
+            "acme/vision-model".to_owned(),
+        ));
+    let first = in_flight(&bus, "first").await;
+    bus.harness
+        .publish(EnqueueUserMessage {
+            session_id: bus.session_id.clone(),
+            entry: ChatEntry::user_with_attachments(
+                "describe this",
+                vec![jinn_core_types::attachment::Attachment::image(
+                    "image/png".to_owned(),
+                    vec![0x89, 0x50, 0x4e, 0x47],
+                )],
+            ),
+            human_typed: false,
+        })
+        .await;
+    tokio::time::sleep(QUIET).await;
+    bus.sends.drain();
+    bus.completed.drain();
+    bus.state
+        .write()
+        .session
+        .get_mut(&bus.session_id)
+        .expect("the session exists")
+        .set_model(jinn_core_types::ModelSelection::Single(
+            "my-uncatalogued-llama".to_owned(),
+        ));
+
+    // When the busy turn finishes and the idle drain dispatches the queued
+    // entry through the gate.
+    bus.harness.publish(finished(&first, &bus.session_id)).await;
+
+    // Then the refused land settles the turn errored: no request was
+    // sent, one `TurnCompleted { Error }` for a fresh turn, and the
+    // session is Idle.
+    let done = await_recorded(&bus.completed, 2, WAIT).await;
+    let refused_turn = done
+        .iter()
+        .find(|c| c.outcome == TurnOutcome::Error)
+        .expect("the refused land settled the turn errored");
+    assert_ne!(
+        refused_turn.turn, first.turn,
+        "the error is the refused turn's, not the finished one's"
+    );
+    assert_eq!(bus.sends.drain().len(), 0, "a refused land sends nothing");
+    assert_eq!(bus.phase(), jinn_slices::PhaseView::Idle);
+}
+
+/// Writes a models.dev cache that knows one model, with or without image
+/// input — the attachment gate's catalog.
+fn seed_models_dev(bus: &Bus, model_id: &str, supports_image: bool) {
+    let path = bus.services.paths.models_dev_user_path();
+    std::fs::create_dir_all(
+        std::path::Path::new(path.as_ref())
+            .parent()
+            .expect("the cache path has a parent"),
+    )
+    .expect("create cache dir");
+    let input = if supports_image { "image" } else { "text" };
+    let json = serde_json::json!({
+        "acme": { "models": { model_id: { "modalities": { "input": [input] } } } }
+    });
+    std::fs::write(&path, json.to_string()).expect("write models.dev.json");
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn finished_stream_settles_succeeded_after_the_history_fold() {
     // Given a turn in flight whose request went out.
     let bus = Bus::new().await;
@@ -444,9 +530,10 @@ async fn tool_round_register_then_close_continues_the_loop() {
     // Then the loop continues: a second request goes out under the same
     // turn, carrying the tool result, and no turn has completed.
     let next = await_recorded(&bus.sends, 1, WAIT).await;
-    assert_eq!(next.len(), 1, "the tool-loop continuation dispatched");
+    let [next] = <[SendToLlmProvider; 1]>::try_from(next).expect("exactly one request");
+    assert_eq!(1, 1, "the tool-loop continuation dispatched");
     assert!(bus.completed.drain().is_empty(), "the turn is still open");
-    assert_eq!(next[0].turn, sent.turn, "joined the live turn");
+    assert_eq!(next.turn, sent.turn, "joined the live turn");
 }
 
 // ---- RetryStalledSession ----
@@ -480,8 +567,9 @@ async fn stall_retry_rewinds_then_redispatches_under_the_same_turn() {
         .try_into()
         .expect("one rewind");
     let next = await_recorded(&bus.sends, 1, WAIT).await;
-    assert_eq!(next.len(), 1, "the retry re-dispatched");
-    assert_eq!(next[0].turn, sent.turn, "joined the live turn");
+    let [next] = <[SendToLlmProvider; 1]>::try_from(next).expect("exactly one request");
+    assert_eq!(1, 1, "the retry re-dispatched");
+    assert_eq!(next.turn, sent.turn, "joined the live turn");
 }
 
 #[rstest::rstest]
@@ -650,8 +738,11 @@ async fn idle_edge_drains_the_queued_message_to_the_wire() {
     bus.one_completion().await;
 
     // Then the queued message is dispatched: a request carries its text.
-    let next = await_recorded(&bus.sends, 1, WAIT).await;
-    let texts = user_texts(&next[0]);
+    let [next] = await_recorded(&bus.sends, 1, WAIT)
+        .await
+        .try_into()
+        .expect("exactly one request");
+    let texts = user_texts(&next);
     assert_eq!(
         texts.last().map(String::as_str),
         Some("queued while busy"),
@@ -679,7 +770,6 @@ fn arm_continuation_gate(bus: &Bus) {
         .config
         .put(&jinn_preferences_config::schemas::context_curation::ContextCurationConfig {
             strategy: jinn_preferences_config::schemas::context_curation::ContextCurationStrategy::Continuation,
-            ..Default::default()
         })
         .expect("strategy set");
     bus.services
@@ -687,7 +777,6 @@ fn arm_continuation_gate(bus: &Bus) {
         .put(
             &jinn_preferences_config::schemas::continuation::ContinuationConfig {
                 workset_trigger_tokens: Some(1),
-                ..Default::default()
             },
         )
         .expect("trigger set");
@@ -740,11 +829,12 @@ async fn idle_direct_gate_fire_dispatches_once_after_the_marker() {
         2,
         "the wire carries the continuation prompt and the user's entry: {texts:?}"
     );
+    let [first, second] = <[String; 2]>::try_from(texts).expect("two user texts");
     assert!(
-        texts[0].contains("context window was just cleared"),
+        first.contains("context window was just cleared"),
         "the continuation prompt rides first"
     );
-    assert_eq!(texts[1], "after the clear");
+    assert_eq!(second, "after the clear");
 }
 
 #[rstest::rstest]
