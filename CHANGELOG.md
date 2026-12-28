@@ -4,6 +4,7 @@
 
 - Add OAuth support for OpenAI.
 - `interactive_term` tool now doesn't time out when using long `wait_secs`.
+- (dev) Add a "turn coordinator" actor to manage turn handling. This should reduce turn-related bugs.
 
 ## 2026-12-24 v1.52.0
 
