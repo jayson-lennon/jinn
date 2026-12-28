@@ -317,6 +317,7 @@ impl SessionPersistenceActor {
         self.publish(GateLanded {
             session_id: msg.session_id.clone(),
             turn: msg.turn,
+            boundary: msg.boundary,
         })
         .await;
     }
@@ -338,6 +339,15 @@ impl SessionPersistenceActor {
         })
         .await;
         self.save_active_session(&msg.session_id).await;
+        // The fact the coordinator's dispatch waits on: history now holds
+        // the turn's own message, so an assembly that reads it from here
+        // sees the turn the entry opens.
+        self.publish(jinn_turn_coordinator_msg::EntryLanded {
+            session_id: msg.session_id.clone(),
+            turn: msg.turn,
+            refused: msg.refusal.is_some(),
+        })
+        .await;
     }
 
     /// The continuation gate's history half: clear to pins, push the marker.
@@ -371,6 +381,7 @@ impl SessionPersistenceActor {
         self.publish(GateLanded {
             session_id: msg.session_id.clone(),
             turn: msg.turn,
+            boundary: msg.boundary,
         })
         .await;
     }

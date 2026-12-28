@@ -128,8 +128,20 @@ impl CoordinatorActor {
 
     /// A fired gate's history half is in history. The continuation
     /// assembles against it.
+    /// The gate's history half has landed — the marker, and for an
+    /// idle-direct fire the user entry it replaced, are in history — so the
+    /// dispatch the fire replaced runs now, against a history that holds
+    /// them. The boundary names which: an idle-direct fire resumes the
+    /// turn's own request; a mid-loop fire is the tool loop's continuation.
+    /// This is the one place a fired gate dispatches from: the fire's
+    /// caller returns at the fire, so no dispatch assembles before the
+    /// marker lands.
     pub(crate) async fn on_gate_landed(&self, msg: &jinn_turn_coordinator_msg::GateLanded) {
-        self.stage_continuation(&msg.session_id, msg.turn).await;
+        let dispatch = match msg.boundary {
+            jinn_turn_coordinator_msg::Boundary::IdleDirect => Dispatch::Resume,
+            jinn_turn_coordinator_msg::Boundary::MidLoop => Dispatch::ToolContinuation,
+        };
+        self.dispatch(&msg.session_id, dispatch).await;
     }
 
     /// Admits the continuation against the live turn and stages it: the

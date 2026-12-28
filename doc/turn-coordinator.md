@@ -53,13 +53,14 @@ the live turn, at `debug`.
 
 | Message | Kind | Carries turn | Emitters | Consumers | Coordinator response |
 |---|---|---|---|---|---|
-| `LandUserEntry` | Command | **yes** | `jinn-turn-coordinator` ×2 | `jinn-session-turn` | Publishes it. The session actor pushes the user entry and records the dispatch receipt. |
 | `RecordDispatch` | Command | no | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor records the transcript dispatch row. |
 | `RecordTranscriptExport` | Command | no | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor records a transcript export row. |
 | `DrainPendingMutations` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor applies pending history mutations and drains steering. |
 | `AdoptTranscriptEdit` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor adopts the model's transcript edit. |
 | `BuildContinuationFooter` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor builds the continuation footer. |
 | `ContinuationFooter` | Event | **yes** | `jinn-session-turn` | `jinn-turn-coordinator` | `on_continuation_footer`: resumes the staged dispatch with the footer applied. |
+| `LandUserEntry` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it (`stage_land`) and stages the admitted grant; the session actor pushes the entry and answers `EntryLanded`. |
+| `EntryLanded` | Event | **yes** | `jinn-session-turn` | `jinn-turn-coordinator` | `on_entry_landed`: pops the staged grant for `(session, turn)`; `refused` settles the turn as errored, otherwise `dispatch_admitted(FreshUser)` runs against the history that now holds the entry. |
 | `RewindForRetry` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor rewinds history and answers `RewindApplied`. |
 | `RewindApplied` | Event | **yes** | `jinn-session-turn` | `jinn-turn-coordinator` | `on_rewind_applied`: mints and dispatches the resumed turn after the rewind's history half has landed. |
 | `GiveUpProviderError` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor writes the error entry and drains the queue to the input box. |
@@ -67,7 +68,7 @@ the live turn, at `debug`.
 | `RunHandoffFold` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor runs the handoff fold; both handoff flags clear when it is sent. |
 | `FireHandoff` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor writes the handoff marker entry and answers `GateLanded`. |
 | `FireContinuation` | Command | **yes** | `jinn-turn-coordinator` | `jinn-session-turn` | Publishes it. The session actor writes the continuation marker and answers `GateLanded`. |
-| `GateLanded` | Event | **yes** | `jinn-session-turn` ×2 | `jinn-turn-coordinator` | `on_gate_landed`: the gate's history half landed; dispatches the handoff or continuation prompt with the gate's `Boundary`. |
+| `GateLanded` | Event | **yes** | `jinn-session-turn` ×2 | `jinn-turn-coordinator` | `on_gate_landed`: the gate's history half landed; dispatches `Resume` for an `IdleDirect` fire or `ToolContinuation` for a `MidLoop` one. The one place a fired gate dispatches from. |
 | `ContinuationPrepared` | Event | **yes** | `jinn-session-turn` | `jinn-turn-coordinator` | `on_continuation_prepared`: the session actor has prepared a continuation; dispatches it. |
 
 ### E. Phase projection — the coordinator's outputs
@@ -85,6 +86,7 @@ the live turn, at `debug`.
 | `continuation_pending`, `continuation_loop_owed` | `CoordinatorActor.turns` (`TurnFlags`) | `handoff.rs` gate and routing; `work.rs` `Continue` arm |
 | `pending_cancel_drain` | `CoordinatorActor.turns` (`TurnFlags`) | `cancel.rs` arms it; `settle.rs` takes it into `SettleTurnHistory.drain_to_input` |
 | `pending_sends` | `CoordinatorActor` | `dispatch.rs` staged continuation, released on `ContinuationFooter` |
+| `pending_lands` | `CoordinatorActor` | `enqueue.rs` stages the admitted grant per `(session, turn)`; released on `EntryLanded` |
 | `pending_settles` | `CoordinatorActor` | `settle.rs` stages `End`/`Cancel` per `(session, turn)`; released on `HistoryFolded` |
 | `phase`, `streaming_*_indices` | `SessionCoreEphemeral` (session aggregate) | renderer; the coordinator writes `phase` only through `mint_dispatch*` and `SettleTurnHistory` |
 | `stream_dispatched_at`, `stream_request_model` | `SessionCoreEphemeral` (session aggregate) | stale-stream guard (`RecordDispatch`); cleared by `SettleTurnHistory` |

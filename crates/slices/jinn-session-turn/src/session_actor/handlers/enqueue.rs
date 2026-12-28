@@ -1159,6 +1159,104 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn idle_direct_dispatch_carries_the_user_message_on_the_wire() {
+        // Given an idle session.
+        let (actor, state, audit) = create_actor().await;
+        let session_id = state.read().session.active_session_id().clone();
+
+        // When enqueuing a user message and the two mailboxes drain as the
+        // bus would: the coordinator's land, the session actor's
+        // `EntryLanded`, the coordinator's dispatch.
+        actor
+            .handle_enqueue_user_message(&EnqueueUserMessage {
+                session_id: session_id.clone(),
+                entry: ChatEntry::user("helloo"),
+                human_typed: false,
+            })
+            .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+
+        // Then the provider request's wire messages hold the user's text:
+        // the dispatch assembled after the land, not before it.
+        let sent = audit.of_type::<jinn_inference_msg::SendToLlmProvider>();
+        assert_eq!(sent.len(), 1, "one dispatch for one idle-direct send");
+        assert!(
+            sent[0]
+                .messages
+                .iter()
+                .any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content == "helloo")),
+            "the wire messages must carry the user's entry"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn idle_direct_dispatch_is_published_only_after_the_land_lands() {
+        // Given an idle session.
+        let (actor, _state, audit) = create_actor().await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+
+        // When enqueuing a user message and only the coordinator's own
+        // publishes have run — the land is in flight, the session actor has
+        // not yet answered.
+        actor
+            .handle_enqueue_user_message(&EnqueueUserMessage {
+                session_id: session_id.clone(),
+                entry: ChatEntry::user("helloo"),
+                human_typed: false,
+            })
+            .await;
+        crate::session_actor::helpers::coordinator_for(&actor)
+            .test_handle(&jinn_turn_coordinator_msg::DispatchPrepared {
+                session_id,
+                turn: jinn_core_types::turn_identity::TurnToken::default(),
+                kind: jinn_turn_coordinator_msg::PreparedKind::FreshUser,
+                entry: Some(ChatEntry::user("helloo")),
+                held: None,
+            })
+            .await;
+
+        // Then no provider request exists yet: the dispatch waits on the
+        // session actor's `EntryLanded`, never the land's next line.
+        assert!(
+            !audit.contains_name("SendToLlmProvider"),
+            "the dispatch must not assemble before the entry lands"
+        );
+        assert_eq!(
+            audit
+                .of_type::<jinn_turn_coordinator_msg::LandUserEntry>()
+                .len(),
+            1
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn landing_a_user_entry_publishes_the_landed_fact_for_its_turn() {
+        // Given an idle session and a land the coordinator admitted.
+        let (actor, _state, audit) = create_actor().await;
+        let session_id = actor.state.read().session.active_session_id().clone();
+        let turn = jinn_core_types::turn_identity::TurnToken::from_counter(1);
+
+        // When the session actor handles the land.
+        actor
+            .on_land_user_entry(&jinn_turn_coordinator_msg::LandUserEntry {
+                session_id: session_id.clone(),
+                turn,
+                entry: ChatEntry::user("helloo"),
+                refusal: None,
+            })
+            .await;
+
+        // Then it answers with `EntryLanded` naming the same turn.
+        let landed = audit.of_type::<jinn_turn_coordinator_msg::EntryLanded>();
+        assert_eq!(landed.len(), 1);
+        assert_eq!(landed[0].turn, turn);
+        assert!(!landed[0].refused);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn handle_enqueue_user_message_sets_title_from_first_message() {
         // Given a new session with no title.
         let (actor, state, audit) = create_actor().await;

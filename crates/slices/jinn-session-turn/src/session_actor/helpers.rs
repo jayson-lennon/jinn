@@ -307,6 +307,7 @@ fn classify(entry: &jinn_slices::bus::RecordedMessage) -> Feed {
         jinn_turn_coordinator_msg::DispatchPrepared,
         CancelTurn,
         jinn_turn_coordinator_msg::HistoryFolded,
+        jinn_turn_coordinator_msg::EntryLanded,
         ToolExecutionCompleted,
         jinn_turn_coordinator_msg::RegisterToolBatch,
         RetryStalledSession,

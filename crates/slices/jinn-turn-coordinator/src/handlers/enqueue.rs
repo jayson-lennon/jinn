@@ -11,6 +11,7 @@
 
 use jinn_core_types::SessionId;
 use jinn_kernel::common::actor_deps::BusPublish;
+use jinn_kernel::common::turn_ledger::TurnGrant;
 use jinn_session_msg::SessionPhaseChanged;
 use jinn_turn_coordinator_msg::{DispatchPrepared, PreparedKind};
 
@@ -47,7 +48,9 @@ impl CoordinatorActor {
     }
 
     /// An idle-direct user send: the gates, then the entry's landing and
-    /// the dispatch — or the request a fire replaces it with.
+    /// the dispatch. A fire replaces the request and dispatches itself from
+    /// the gate's `GateLanded` fact, so this returns at the fire and
+    /// nothing assembles before the marker lands.
     async fn dispatch_fresh_user(
         &self,
         session_id: &SessionId,
@@ -68,7 +71,6 @@ impl CoordinatorActor {
             )
             .await;
         if continued {
-            self.dispatch(session_id, Dispatch::Resume).await;
             return;
         }
         let handed_off = self
@@ -84,18 +86,9 @@ impl CoordinatorActor {
             )
             .await;
         if handed_off {
-            self.dispatch(session_id, Dispatch::Resume).await;
             return;
         }
-        self.publish(jinn_turn_coordinator_msg::LandUserEntry {
-            session_id: session_id.clone(),
-            turn: grant.turn,
-            entry,
-            refusal: None,
-        })
-        .await;
-        self.dispatch_admitted(session_id, grant, Dispatch::FreshUser)
-            .await;
+        self.stage_land(session_id, grant, entry, None).await;
     }
 
     /// An `→ Idle` transition: steering first (a steered fragment always
@@ -146,18 +139,54 @@ impl CoordinatorActor {
             session_id,
             entry,
         );
+        self.stage_land(session_id, grant, entry.clone(), refusal)
+            .await;
+    }
+
+    /// Hands the turn's user entry to the session actor and stages the
+    /// admitted grant. The land is the session actor's write on its own
+    /// mailbox; the dispatch runs from the `EntryLanded` fact it answers
+    /// with, so the assembly reads a history that holds the turn's own
+    /// message. A land carrying a refusal settles the turn as errored from
+    /// the same fact — after the refused entry and its error have both
+    /// landed.
+    async fn stage_land(
+        &self,
+        session_id: &SessionId,
+        grant: TurnGrant,
+        entry: jinn_core_types::ChatEntry,
+        refusal: Option<jinn_core_types::ChatEntry>,
+    ) {
+        self.pending_lands
+            .lock()
+            .insert((session_id.clone(), grant.turn), grant);
         self.publish(jinn_turn_coordinator_msg::LandUserEntry {
             session_id: session_id.clone(),
             turn: grant.turn,
-            entry: entry.clone(),
-            refusal: refusal.clone(),
+            entry,
+            refusal,
         })
         .await;
-        if refusal.is_some() {
-            self.settle_undispatched(session_id, grant, "").await;
+    }
+
+    /// The session actor landed the turn's user entry. A fact for a turn
+    /// nothing is staged for — settled, cancelled, or already dispatched —
+    /// is dropped; a refused land settles the turn as errored; otherwise
+    /// the staged dispatch runs against the history that now holds it.
+    pub(crate) async fn on_entry_landed(&self, msg: &jinn_turn_coordinator_msg::EntryLanded) {
+        let Some(grant) = self
+            .pending_lands
+            .lock()
+            .remove(&(msg.session_id.clone(), msg.turn))
+        else {
+            tracing::debug!(session_id = %msg.session_id, turn = %msg.turn.get(), "entry landed with no staged dispatch");
+            return;
+        };
+        if msg.refused {
+            self.settle_undispatched(&msg.session_id, grant, "").await;
             return;
         }
-        self.dispatch_admitted(session_id, grant, Dispatch::FreshUser)
+        self.dispatch_admitted(&msg.session_id, grant, Dispatch::FreshUser)
             .await;
     }
 }

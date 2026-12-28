@@ -362,6 +362,12 @@ pub struct GateLanded {
     pub session_id: SessionId,
     /// The turn the gate fired for.
     pub turn: TurnToken,
+    /// The boundary the gate fired at: an idle-direct fire's dispatch is a
+    /// resume of the turn's own request, a mid-loop fire's is the tool
+    /// loop's continuation. The coordinator dispatches from this fact alone,
+    /// so the boundary rides on it rather than on a dispatch the fire's
+    /// caller makes before the marker lands.
+    pub boundary: Boundary,
 }
 
 /// Read the Freehand footer for a continuation whose receipt is already
@@ -425,6 +431,26 @@ pub struct RewindApplied {
 
 impl jinn_slices::BusMessage for RewindApplied {}
 impl jinn_slices::BusMessage for RunHandoffFold {}
+/// The session actor has landed a user entry in history: the entry is
+/// pushed, saved, and announced, so a dispatch that assembles from history
+/// reads the turn's own message. The coordinator stages the dispatch it
+/// admitted and runs it only after this fact, so assembly never reads a
+/// history the land has not reached yet.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
+#[schema(description = "A user entry has landed in history for its turn.")]
+pub struct EntryLanded {
+    /// The session whose history gained the entry.
+    pub session_id: SessionId,
+    /// The turn the entry opens.
+    #[serde(default)]
+    pub turn: TurnToken,
+    /// The landing carried a refusal, so the dispatch it preceded is
+    /// refused: the coordinator settles the turn as errored instead of
+    /// assembling.
+    pub refused: bool,
+}
+
+impl jinn_slices::BusMessage for EntryLanded {}
 /// The session actor's history half of a stream completion has landed: the
 /// assistant entry is finalized, or the error or cancellation entry is
 /// written. The coordinator reads the history tail for a turn's outcome

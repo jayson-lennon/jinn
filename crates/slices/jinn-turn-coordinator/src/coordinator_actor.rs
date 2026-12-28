@@ -29,7 +29,7 @@ use jinn_kernel::common::services::bus_service::BusService;
 use jinn_kernel::common::state::State;
 use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseChanged};
 use jinn_tools_msg::ToolExecutionCompleted;
-use jinn_turn_coordinator_msg::{DispatchPrepared, HistoryFolded, RegisterToolBatch};
+use jinn_turn_coordinator_msg::{DispatchPrepared, EntryLanded, HistoryFolded, RegisterToolBatch};
 
 use jinn_core_types::turn_identity::TurnToken;
 
@@ -64,6 +64,18 @@ pub struct CoordinatorActor {
         std::collections::HashMap<
             (jinn_core_types::SessionId, TurnToken),
             crate::handlers::dispatch::Staged,
+        >,
+    >,
+    /// Dispatches staged until the session actor's land of the turn's user
+    /// entry lands: assembly reads history from `State`, and the land is
+    /// the session actor's write on its own mailbox, so a dispatch that
+    /// assembled on the publish's next line could read a history without
+    /// the turn's own message. Keyed by session and turn so a land for a
+    /// settled turn finds nothing to dispatch.
+    pub pending_lands: parking_lot::Mutex<
+        std::collections::HashMap<
+            (jinn_core_types::SessionId, TurnToken),
+            jinn_kernel::common::turn_ledger::TurnGrant,
         >,
     >,
     /// Settles staged until the session actor's history fold lands: the
@@ -145,6 +157,7 @@ impl CoordinatorActor {
                             turns: TurnStates::default(),
                             handoff_prompt,
                             pending_sends: parking_lot::Mutex::default(),
+                            pending_lands: parking_lot::Mutex::default(),
                             pending_settles: parking_lot::Mutex::default(),
                         })
                     })
@@ -157,6 +170,7 @@ impl CoordinatorActor {
             // Work facts.
             .handles::<StreamCompleted>()
             .handles::<HistoryFolded>()
+            .handles::<EntryLanded>()
             .handles::<ToolExecutionCompleted>()
             .handles::<RegisterToolBatch>()
             // Watchdog controls.
@@ -260,6 +274,12 @@ impl MsgHandler<HistoryFolded> for CoordinatorActor {
     }
 }
 
+impl MsgHandler<EntryLanded> for CoordinatorActor {
+    async fn handle(&mut self, msg: &EntryLanded, _ctx: &mut MsgCtx<'_>) {
+        self.on_entry_landed(msg).await;
+    }
+}
+
 impl MsgHandler<RegisterToolBatch> for CoordinatorActor {
     async fn handle(&mut self, msg: &RegisterToolBatch, _ctx: &mut MsgCtx<'_>) {
         self.on_register_tool_batch(msg).await;
@@ -313,6 +333,7 @@ pub mod test_support {
                 turns: TurnStates::default(),
                 handoff_prompt: String::new(),
                 pending_sends: parking_lot::Mutex::default(),
+                pending_lands: parking_lot::Mutex::default(),
                 pending_settles: parking_lot::Mutex::default(),
             }
         }
@@ -332,6 +353,7 @@ pub mod test_support {
                 CancelTurn => |s, m| s.on_cancel_turn(m),
                 StreamCompleted => |s, m| s.on_stream_completed(m),
                 jinn_turn_coordinator_msg::HistoryFolded => |s, m| s.on_history_folded(m),
+                jinn_turn_coordinator_msg::EntryLanded => |s, m| s.on_entry_landed(m),
                 ToolExecutionCompleted => |s, m| s.on_tool_execution_completed(&m.session_id, &m.result.tool_call_id),
                 RegisterToolBatch => |s, m| s.on_register_tool_batch(m),
                 RetryStalledSession => |s, m| s.on_retry_stalled_session(m),
@@ -449,7 +471,9 @@ mod tests {
     use jinn_kernel::common::bus::HarnessServices;
     use jinn_slices::PhaseView;
     use jinn_testutil::bus_harness::{TestHarness, await_recorded};
-    use jinn_turn_coordinator_msg::{DispatchPrepared, PreparedKind, RegisterToolBatch};
+    use jinn_turn_coordinator_msg::{
+        DispatchPrepared, EntryLanded, LandUserEntry, PreparedKind, RegisterToolBatch,
+    };
 
     /// A coordinator on a harness bus with the assembly service it asks.
     async fn spawn_coordinator(harness: &TestHarness) -> jinn_kernel::State {
@@ -462,8 +486,9 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn fresh_user_dispatch_mints_the_turn_and_writes_the_streaming_projection() {
-        // Given a coordinator and an idle session.
+    async fn fresh_user_dispatch_mints_then_waits_for_the_land_before_sending() {
+        // Given an idle session and a coordinator on the bus, with the
+        // session actor absent — the land it hands off has no answerer.
         let harness = TestHarness::new().await;
         let state = spawn_coordinator(&harness).await;
         let session_id: SessionId = {
@@ -472,6 +497,7 @@ mod tests {
             guard.session.active_session_id().clone()
         };
         let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
+        let lands = harness.spawn_recorder::<LandUserEntry>().await;
 
         // When a fresh user turn is handed off for dispatch.
         harness
@@ -485,21 +511,38 @@ mod tests {
             })
             .await;
 
-        // Then the provider request left with the turn's identity on it.
-        let sent = await_recorded(&sends, 1, std::time::Duration::from_secs(10)).await;
-        assert_eq!(sent.len(), 1, "exactly one provider request");
-
-        // And the session reads `Streaming` — the mint's projection.
+        // Then the entry was handed to the session actor, and the session
+        // reads `Streaming` — the mint's projection.
+        let [landed] = await_recorded(&lands, 1, std::time::Duration::from_secs(10))
+            .await
+            .try_into()
+            .expect("the entry was handed to the session actor once");
         let phase = state
             .read()
             .session
             .get(&session_id)
             .map(jinn_kernel::ChatSessionState::phase);
-        assert_eq!(
-            phase,
-            Some(PhaseView::Streaming),
-            "the mint writes the Streaming projection"
+        assert_eq!(phase, Some(PhaseView::Streaming), "the mint's projection");
+        // And no provider request exists: the dispatch waits on the land.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(
+            sends.drain().is_empty(),
+            "no provider request before the entry lands"
         );
+
+        // When the session actor answers that the entry has landed.
+        harness
+            .bus()
+            .publish(EntryLanded {
+                session_id: session_id.clone(),
+                turn: landed.turn,
+                refused: false,
+            })
+            .await;
+
+        // Then exactly one provider request follows.
+        let sent = await_recorded(&sends, 1, std::time::Duration::from_secs(10)).await;
+        assert_eq!(sent.len(), 1, "exactly one provider request after the land");
     }
 
     #[rstest::rstest]
