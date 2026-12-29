@@ -106,6 +106,16 @@ const LIBRARIES: &[(&str, &str, &str)] = &[
         "examples/jsm/utils/BufferGeometryUtils.js",
     ),
     ("three", "0.185.0", "examples/jsm/utils/SkeletonUtils.js"),
+    // Kanti Tiny: an English text-to-speech voice that runs in the page.
+    // Plain ES modules, not UMD: `index.js` exports `speak`/`say`/`stream`
+    // and spawns a module worker from a Blob of `voice.js`'s source, which
+    // carries the gzipped engine as base64. The relative imports between the
+    // four files are load-bearing, so they are served flat under one
+    // directory with their upstream names.
+    ("kanti-tts", "1.0.0", "index.js"),
+    ("kanti-tts", "1.0.0", "core.js"),
+    ("kanti-tts", "1.0.0", "voice.js"),
+    ("kanti-tts", "1.0.0", "element.js"),
 ];
 
 /// Library directory names under `/vendor/`, one per upstream package the
@@ -127,6 +137,7 @@ const LIBRARY_DIRS: &[(&str, &str)] = &[
     ("@highlightjs/cdn-assets", "highlightjs"),
     ("matter-js", "matter"),
     ("three", "three"),
+    ("kanti-tts", "kanti"),
 ];
 
 /// License rows: (package, version, package-relative file, served name).
@@ -154,6 +165,17 @@ const LICENSES: &[(&str, &str, &str, &str)] = &[
     ),
     ("matter-js", "0.20.0", "LICENSE", "matter/LICENSE"),
     ("three", "0.185.0", "LICENSE", "three/LICENSE"),
+    // Kanti's Apache-2.0 licence, plus the two notices it requires every
+    // copy to ship: NOTICE and the CMU Pronouncing Dictionary licence the
+    // engine's word data is made from.
+    ("kanti-tts", "1.0.0", "LICENSE", "kanti/LICENSE"),
+    ("kanti-tts", "1.0.0", "NOTICE", "kanti/NOTICE"),
+    (
+        "kanti-tts",
+        "1.0.0",
+        "CMUDICT-LICENSE",
+        "kanti/CMUDICT-LICENSE",
+    ),
 ];
 
 /// The 20 woff2 fonts `katex.min.css` references by relative URL; the

@@ -69,6 +69,62 @@ bytes = 43514
 encoding = "gzip"
 
 [[assets]]
+served = "kanti/CMUDICT-LICENSE"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "67428bd3c982dc97b729f424c3a86e9addf87a2c26623c39a4af70e1f0223bd8"
+bytes = 1982
+encoding = "identity"
+
+[[assets]]
+served = "kanti/LICENSE"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+bytes = 11358
+encoding = "identity"
+
+[[assets]]
+served = "kanti/NOTICE"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "513c359ed11a06a81066f074ffac5a8cf47d3679d89c3d62ed6c67e979bc98d4"
+bytes = 480
+encoding = "identity"
+
+[[assets]]
+served = "kanti/core.js"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "8cc40d0980a69e92b6a8426ca12f4bad1dfabae3e4390a6177c626e0fa0b5b1d"
+bytes = 1430
+encoding = "gzip"
+
+[[assets]]
+served = "kanti/element.js"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "4e01ec2b3278b3ba8c47d8c995a8702d3229afbdd3fdf3f23d41e05049a10dfa"
+bytes = 632
+encoding = "gzip"
+
+[[assets]]
+served = "kanti/index.js"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "a621cd0e999049386a059b0383ee13a2bd6964db9b3969b0e5f30c9a4af045ac"
+bytes = 923
+encoding = "gzip"
+
+[[assets]]
+served = "kanti/voice.js"
+package = "kanti-tts"
+version = "1.0.0"
+sha256 = "519a3c8f1b3b3d10e6c64afff9c5c3b4b671116b6f7130bdff8c3c6d35c4aa8b"
+bytes = 248234
+encoding = "gzip"
+
+[[assets]]
 served = "katex/LICENSE"
 package = "katex"
 version = "0.19.1"

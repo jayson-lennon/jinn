@@ -106,6 +106,16 @@ the canvas server itself, so the artifact works offline.
   <!-- 2D rigid-body physics: -->
   <!-- <script src="/vendor/matter/matter.min.js"></script> -->
 
+  <!-- Offline English text → speech (Kanti Tiny). ES module, not a script
+       tag: it exports `speak`, `say`, and `stream`, and runs the voice in a
+       worker it builds itself. Browsers only allow audio after a user
+       gesture, so call `speak(text)` from a click or key handler.
+       English only. -->
+  <!-- <script type="module">
+    import { speak } from '/vendor/kanti/index.js';
+    document.querySelector('#read-aloud').addEventListener('click', () => speak(document.querySelector('#passage').textContent));
+  </script> -->
+
   <!-- Real 3D scenes (math surfaces, gamedev, molecules, models):
        ES module + import map — uncomment BOTH blocks. Addons are separate
        files that import the bare `three` specifier, so the map must come

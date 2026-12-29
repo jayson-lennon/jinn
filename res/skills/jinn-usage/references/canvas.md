@@ -15,9 +15,9 @@ link to open it.
 What you get:
 
 - **Libraries included.** Chart.js, Mermaid, KaTeX, three.js, p5, Vega,
-  and more are embedded in the jinn binary and served offline at
-  `/vendor/…`; the agent picks one, and npm and the network stay out of
-  it.
+  Kanti Tiny (speech), and more are embedded in the jinn binary and
+  served offline at `/vendor/…`; the agent picks one, and npm and the
+  network stay out of it.
 - **Live reload.** Every save to the page (or any file under its
   directory, at any depth) refreshes your tab. Say "make the bars red"
   and watch it change: the tab is a live view of the files.
@@ -311,6 +311,7 @@ verified against this exact vendored build; stay inside them.
 | Physics simulation (gravity, collisions)                        | **matter.js**                            |
 | True 3D scenes — math surfaces, gamedev, molecules, model files | **three.js**                             |
 | Highlighted code snippets in the artifact                       | **highlight.js**                         |
+| Speech: read a passage aloud, say a flashcard, narrate           | **Kanti Tiny** (text → speech)           |
 
 Default to Chart.js for a plain "chart of this data" ask; reach further
 down the table only when the ask names the richer shapes.
@@ -336,6 +337,7 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the saved theme choice (it follows the OS only).                                    |
 | `/vendor/matter/matter.min.js`                            | matter.js              | 2D rigid-body physics: gravity, collisions, constraints.                                                                                                  | Ties to your own canvas/render loop; it simulates, you draw.                                                                                                                                     |
 | `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `canvas/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
+| `/vendor/kanti/index.js`                                   | Kanti Tiny              | Offline English text → speech in the page: `import { speak } from '/vendor/kanti/index.js'` and call `speak(text)` from a click or key handler. | ES module, not a script tag. English only.                                                                                                                                                          |
 | `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link.         | Pure CSS custom properties; does not style charts.                                                                                                                                               |
 
 ### The mapping: what to build for the request
