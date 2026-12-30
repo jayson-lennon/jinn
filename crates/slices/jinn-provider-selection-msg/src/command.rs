@@ -98,3 +98,32 @@ pub struct SetSessionEndpoint {
 }
 
 impl BusMessage for SetSessionEndpoint {}
+
+/// Fetch one model's OpenRouter routing endpoints.
+///
+/// The catalog fetch actor performs the request and publishes
+/// [`OpenRouterEndpointsFetched`](crate::OpenRouterEndpointsFetched);
+/// the model market writes its detail page from that event. The market
+/// publishes this after its own debounce has settled on a model, so
+/// `model_id` is the one request the navigation landed on.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Fetch one model's OpenRouter routing endpoints.")]
+pub struct FetchOpenRouterEndpoints {
+    /// Full model id (`openrouter/{author}/{slug}[:variant]`).
+    pub model_id: String,
+}
+
+impl BusMessage for FetchOpenRouterEndpoints {}
+
+/// Ask for an age-restricted catalog pass.
+///
+/// The same rule the three shared events trigger — fetch only a resource
+/// never fetched or 7 days old or older, publish only for what fetched —
+/// reached from a surface that has no fact of its own to emit. The model
+/// market's opener publishes it when its table is empty; a warm catalog
+/// makes it a no-op.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Run an age-restricted model-catalog pass.")]
+pub struct TouchCatalog;
+
+impl BusMessage for TouchCatalog {}

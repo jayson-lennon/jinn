@@ -39,6 +39,7 @@ use jinn_kernel::Services;
 use jinn_kernel::State;
 use jinn_kernel::common::provider_resolution::registry_model_name_resolver;
 use jinn_persona_msg::Personas;
+use jinn_provider_selection_msg::FetchOpenRouterEndpoints;
 use jinn_remote_msg::RunOutcome;
 use jinn_remote_msg::RunRequest;
 use jinn_remote_msg::RunResponse;
@@ -57,6 +58,37 @@ use wherror::Error;
 use crate::run_listener_actor::RunCompletionListenerActor;
 use crate::run_listener_actor::RunCompletionListenerDeps;
 use crate::settle::await_discovery_settlement;
+
+/// How long the `/endpoints` route waits for the catalog fetch actor's
+/// answer before reporting the lookup as failed.
+const ENDPOINT_REPLY_BUDGET: Duration = Duration::from_secs(30);
+
+/// Asks the catalog fetch actor for one model's routing endpoints and
+/// waits for the event that answers it.
+///
+/// A one-shot tap on `OpenRouterEndpointsFetched` is subscribed before
+/// the ask so the reply cannot race the subscription. The event
+/// broadcasts, so the tap is a reader alongside the market's and the
+/// endpoint picker's — never a competitor for a routed command. A
+/// failed fetch publishes nothing, so the wait is bounded; the timeout
+/// is the failure the route reports.
+async fn ask_catalog_for_endpoints(bus: &BusService, model: &str) -> Result<Vec<String>, String> {
+    let reply = crate::endpoint_reply::EndpointReply::spawn(bus, model);
+    bus.publish(FetchOpenRouterEndpoints {
+        model_id: model.to_owned(),
+    })
+    .await;
+    let fetched = match tokio::time::timeout(ENDPOINT_REPLY_BUDGET, reply).await {
+        Ok(Ok(fetched)) => fetched,
+        Ok(Err(_dropped)) => return Err("the catalog fetch actor is gone".to_owned()),
+        Err(_elapsed) => {
+            return Err(format!("`{model}`'s endpoints did not arrive in time"));
+        }
+    };
+    fetched
+        .result
+        .map(|endpoints| endpoints.into_iter().map(|endpoint| endpoint.tag).collect())
+}
 
 /// How long the server waits, after publishing a cancel at the deadline,
 /// for the resulting terminal `TurnCompleted` so the partial text is
@@ -185,11 +217,8 @@ pub struct RunCtx {
     /// production value is [`SETTLE_BUDGET`]; a test shortens it because
     /// its fabric has no discovery workers to answer.
     pub settle_budget: Duration,
-    /// The HTTP client the `endpoint` knob's validation borrows. Built
-    /// once with the context; never constructed per request.
-    pub http: reqwest::Client,
-    /// Test seam: answers `list_endpoint_tags` without the network.
-    /// `None` in production, which reads the provider's live list.
+    /// Test seam: answers `endpoint_tags` without the bus.
+    /// `None` in production, which asks the model catalog fetch actor.
     pub endpoint_lister: Option<EndpointLister>,
 }
 
@@ -746,22 +775,29 @@ impl RunCtx {
             personas,
             bus,
             settle_budget: SETTLE_BUDGET,
-            http: reqwest::Client::new(),
             endpoint_lister: None,
         }
     }
 
-    /// Answers `list_endpoint_tags` from the injected lister when a test
-    /// set one, else from the provider's live list.
+    /// Answers "which routing tags can `model` be sent through" from the
+    /// injected lister when a test set one, else by asking the model
+    /// catalog fetch actor — the one owner of every OpenRouter fetch —
+    /// and waiting for its event to name this model. Only OpenRouter
+    /// has routing tags: a model on any other backend answers empty
+    /// without an ask, the same rule the catalog actor skips blocks by.
     pub(crate) async fn endpoint_tags(&self, model: &str) -> Result<Vec<String>, String> {
         if let Some(lister) = &self.endpoint_lister {
             return lister(model);
         }
-        self.services
+        let on_openrouter = self
+            .services
             .provider_registry
-            .list_endpoint_tags(&self.http, &self.services.api_keys, model)
-            .await
-            .map_err(|report| format!("{report}"))
+            .get(&jinn_provider_config::ProviderId::new(model.to_owned()))
+            .is_some_and(|row| row.backend == "openrouter");
+        if !on_openrouter {
+            return Ok(Vec::new());
+        }
+        ask_catalog_for_endpoints(&self.bus, model).await
     }
 
     /// A context whose discovery gate closes after `budget` — the test

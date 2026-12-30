@@ -118,9 +118,9 @@ pub use jinn_session_history_msg::{PinChatEntry, UnpinChatEntry};
 // Provider-selection contracts are owned by the provider-selection slice's
 // msg crate (kernel→msg direction); re-exported here so the long-standing
 // `jinn_kernel::X` paths keep resolving.
-pub use jinn_provider_config_msg::{ModelsDevRefreshed, RefreshModelsDev};
 pub use jinn_provider_selection_msg::{
-    LoadProviderPickerEntries, ModelCacheLoaded, ModelsRefreshed, ProviderSwitch, ProviderSwitched,
+    ForceRefreshCatalog, LoadProviderPickerEntries, ModelCacheLoaded, ProviderSwitch,
+    ProviderSwitched,
 };
 // The prompt-scan contracts are owned by the session-init slice's msg crate
 // (kernel→msg direction, skills precedent); re-exported here so the

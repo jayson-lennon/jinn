@@ -44,10 +44,11 @@ use jinn_model_market_msg::MarketDataState;
 use jinn_model_market_msg::MarketRow;
 use jinn_model_market_msg::MarketUiState;
 use jinn_model_market_msg::OpenModelPage;
-use jinn_model_market_msg::RefreshAll;
+use jinn_model_market_msg::RefreshScoresForce;
 use jinn_model_market_msg::market_ui_scope;
 use jinn_preferences_config::protocol::app_state_command::AppStateUpdate;
 use jinn_preferences_config::protocol::app_state_command::UpdateAppState;
+use jinn_provider_selection_msg::ForceRefreshCatalog;
 use jinn_provider_selection_msg::ProviderSwitch;
 use jinn_provider_selection_msg::SetEndpointDefault;
 use jinn_provider_selection_msg::SetSessionEndpoint;
@@ -773,14 +774,23 @@ fn confirm_detail(
         .with_scope_signal(ScopeSignal::PopIf(market_ui_scope()))
 }
 
-/// `<c-r>`: refresh everything. The publish is the whole action — the
-/// actor drops the caches, refetches, and reports failures as events.
+/// `<c-r>`: refresh everything. One force goes to each fetch actor —
+/// the catalog fetch actor re-lists OpenRouter (and every provider, and
+/// models.dev), the score actor drops its caches — and the rows land
+/// back here as the fetched events arrive. The publish is the whole
+/// action; the asking session is the one the popup opened over.
 fn refresh_market(
-    _ctx: &mut ActionCtx<'_>,
-    _ui: &MarketUiCell,
+    ctx: &mut ActionCtx<'_>,
+    ui: &MarketUiCell,
     _data: &MarketDataCell,
 ) -> IntentResult {
-    IntentResult::new_message(RefreshAll)
+    let session_id = ui
+        .read()
+        .session_id
+        .clone()
+        .or_else(|| app(ctx).map(|state| state.session.active_session_id().clone()))
+        .unwrap_or_default();
+    IntentResult::new_message(ForceRefreshCatalog { session_id }).with_message(RefreshScoresForce)
 }
 
 /// Builds the `FetchEndpoints` request for one model when the data cell

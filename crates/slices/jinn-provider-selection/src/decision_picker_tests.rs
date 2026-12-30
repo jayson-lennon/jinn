@@ -667,14 +667,11 @@ async fn ctrl_r_publishes_the_model_refresh() {
     // When pressing ctrl-r.
     let result = wired.fire("refresh-decision-picker");
 
-    // Then the provider actor is told to refresh.
-    assert!(
-        result
-            .message_names
-            .iter()
-            .any(|n| n.contains("RefreshModels")),
-        "ctrl-r should refresh the model cache, got: {:?}",
-        result.message_names
+    // Then one forced fetch goes to each fetch actor.
+    assert_eq!(
+        result.message_names,
+        vec!["ForceRefreshCatalog", "RefreshScoresForce"],
+        "ctrl-r forces the catalog fetch and the score fetch"
     );
 }
 
@@ -689,14 +686,11 @@ async fn ctrl_r_publishes_the_model_refresh_with_no_model_selected() {
     // When pressing ctrl-r.
     let result = wired.fire("refresh-decision-picker");
 
-    // Then the provider actor is told to refresh: the refresh runs over
-    // every configured block, not the session's model.
+    // Then the forced fetch still goes out: it runs over every
+    // configured block, not the session's model.
     assert!(
-        result
-            .message_names
-            .iter()
-            .any(|n| n.contains("RefreshModels")),
-        "ctrl-r with no model selected should still refresh, got: {:?}",
+        result.message_names.contains(&"ForceRefreshCatalog"),
+        "ctrl-r with no model selected should still force the fetch, got: {:?}",
         result.message_names
     );
 }

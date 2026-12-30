@@ -21,12 +21,14 @@
 //! mode, ENTER keeps its drill-in and Ctrl+Enter does nothing.
 //!
 //! Two cells, two owners. [`jinn_model_market_msg::MarketDataState`] is
-//! written only by the slice's actors (fetch, parse, cache — nothing
-//! blocking ever runs on the key thread);
+//! written only by the slice's actors (parse, join, cache — nothing
+//! blocking ever runs on the key thread, and no listing is fetched here:
+//! the provider-selection slice's model-catalog fetch actor owns every
+//! request and publishes what it fetched);
 //! [`jinn_model_market_msg::MarketUiState`] is written only by the sync
 //! side (route actions, the input hook, the render pass). The opener
-//! resets the UI cell and publishes `FetchModels`; the actor serves warm
-//! cache or network.
+//! resets the UI cell and publishes `FetchModels`; the actor serves the
+//! rows it holds or asks the catalog for an age-restricted pass.
 //!
 //! `lib.rs` declares every module of the slice; the territories that
 //! fill them own whole files and never touch this one:
@@ -43,8 +45,8 @@
 //! - `eci_aliases` — the compiled-in ECI name-join alias table (T2)
 //! - `vals_aliases` — the compiled-in vals slug-join alias table (T2)
 //! - `or_models`, `or_endpoints`, `market_cache`, `rows` — the
-//!   OpenRouter fetch/cache/row-build layer (T3)
-//! - `openrouter_actor` — the models/endpoints actor (T3)
+//!   OpenRouter listing types, row-build layer, and score cache (T3)
+//! - `openrouter_actor` — the models/endpoints view actor (T3)
 //! - `help` — the `?` help card (T4)
 
 pub mod format;
@@ -121,6 +123,12 @@ pub fn activate(host: &mut SliceHost<'_, jinn_slices::RenderFacts>) {
 /// Spawns the slice's two data-plane actors: [`score_actor::
 /// ScoreMarketActor`] and [`openrouter_actor::OpenRouterMarketActor`].
 ///
+/// The OpenRouter actor performs no fetch — the provider-selection
+/// slice's model-catalog fetch actor owns every listing request and
+/// publishes what it fetched; this actor writes the market's cell from
+/// those events. Composition therefore spawns it after the provider
+/// slice's `activate`, so the facts find a subscriber.
+///
 /// Called by composition, not by [`activate`]: the spawns need `Services`
 /// (paths, api keys, the trouper system) and must run where those live —
 /// the provider-selection precedent derives its deps from `Services`
@@ -142,9 +150,9 @@ pub async fn activate_actors(services: &jinn_kernel::Services) {
     activate_actors_with(services, ActorEndpoints::production()).await;
 }
 
-/// The outbound endpoints the two market actors talk to.
+/// The outbound endpoints the score actor talks to.
 ///
-/// Production resolves all to the real constants; tests override them
+/// Production resolves both to the real constants; tests override them
 /// with dead URLs so a subscription claim never depends on the network
 /// being down (or up).
 #[derive(Clone, Debug)]
@@ -153,8 +161,6 @@ pub struct ActorEndpoints {
     pub zip_url: String,
     /// The vals leaderboard page URL the data URL is derived from.
     pub vals_page_url: String,
-    /// The OpenRouter API base URL.
-    pub base_url: String,
 }
 
 impl ActorEndpoints {
@@ -164,7 +170,6 @@ impl ActorEndpoints {
         Self {
             zip_url: score_cache::ECI_ZIP_URL.to_owned(),
             vals_page_url: score_cache::VALS_PAGE_URL.to_owned(),
-            base_url: String::new(),
         }
     }
 }
@@ -218,8 +223,6 @@ pub async fn activate_actors_with(services: &jinn_kernel::Services, endpoints: A
             deps: actor_deps,
             data: data_cell,
             ui: ui_cell,
-            base_url: endpoints.base_url,
-            cache_dir: None,
             opener: std::sync::Arc::new(openrouter_actor::DefaultPageOpener),
         },
     );

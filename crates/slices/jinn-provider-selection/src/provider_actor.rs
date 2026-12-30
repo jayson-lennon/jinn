@@ -32,8 +32,9 @@ use jinn_provider_config::{
 };
 use jinn_provider_selection_msg::endpoint::EndpointEntry;
 use jinn_provider_selection_msg::{
-    LoadEndpointPickerEntries, LoadProviderPickerEntries, ModelCacheLoaded, ModelCacheStored,
-    ModelsRefreshed, ProviderCell, ProviderModelsDiscovered, ProviderSwitch, ProviderSwitched,
+    CatalogFetchStarted, FetchOpenRouterEndpoints, LoadEndpointPickerEntries,
+    LoadProviderPickerEntries, ModelCacheLoaded, ModelCacheStored, OpenRouterEndpointsFetched,
+    OpenRouterModelsFetched, ProviderCell, ProviderModelsFetched, ProviderSwitch, ProviderSwitched,
     RefreshEndpointPickerEntries, SetEndpointDefault, SetSessionEndpoint,
 };
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
@@ -41,7 +42,7 @@ use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
 
 use crate::endpoint_loader::{
-    OwnedRouteMarkers, build_endpoint_entries, fetch_endpoints, resolve_openrouter_target,
+    OwnedRouteMarkers, build_endpoint_entries, resolve_openrouter_target,
     unavailable_endpoint_entries,
 };
 
@@ -71,6 +72,25 @@ pub struct ProviderActor {
     /// picker serves from this on open and re-fetches on-demand via `<c-r>`.
     endpoints_cache:
         std::collections::HashMap<String, (Vec<jinn_provider::EndpointInfo>, jiff::Timestamp)>,
+    /// The model whose endpoint fetch is in flight, if any, with the
+    /// markers its rows will be built from. The catalog fetch actor
+    /// performs the request; the rows land when its event names this model.
+    pending_endpoint_model: Option<(String, OwnedRouteMarkers)>,
+    /// A forced catalog fetch in progress: the session to report to, the
+    /// per-provider results landed so far, and how many are still owed.
+    /// The summary table is pushed once the last result lands.
+    forced_fetch: Option<ForcedFetch>,
+}
+
+/// One forced catalog fetch as the provider actor tracks it.
+#[derive(Debug, Clone)]
+struct ForcedFetch {
+    /// The session that asked, for the summary table's routing.
+    session_id: jinn_core_types::SessionId,
+    /// Each per-provider result the force produced, in landing order.
+    results: Vec<(String, Result<usize, String>)>,
+    /// How many per-provider results are still owed.
+    pending: u32,
 }
 
 /// Dependencies for [`ProviderActor`].
@@ -102,39 +122,27 @@ impl ServiceActor for ProviderActor {
     }
 }
 
-/// Builds the transient transcript message for a model refresh.
-fn models_refresh_transcript(event: &ModelsRefreshed) -> String {
-    if event.results.is_empty() && event.errors.is_empty() {
+/// Builds the transient summary table for a forced refresh, from the
+/// per-provider results the force produced.
+fn catalog_fetch_transcript(results: &[(String, Result<usize, String>)]) -> String {
+    if results.is_empty() {
         return "Models refreshed: no providers found".to_owned();
     }
-
-    let mut providers: Vec<&str> = event
-        .results
-        .keys()
-        .chain(event.errors.keys())
-        .map(String::as_str)
-        .collect();
-    providers.sort_unstable();
-    providers.dedup();
-
-    let rows = providers
-        .into_iter()
-        .map(|provider| {
-            if let Some(models) = event.results.get(provider) {
-                format!("| {provider} | {} | ✅ |", models.len())
-            } else if let Some(error) = event.errors.get(provider) {
-                format!("| {provider} | 0 | ❌ {error} |")
-            } else {
-                String::new()
-            }
+    let mut rows: Vec<(usize, &str, &str)> = results
+        .iter()
+        .map(|(name, result)| match result {
+            Ok(count) => (*count, name.as_str(), "✅"),
+            Err(error) => (0, name.as_str(), error.as_str()),
         })
-        .collect::<Vec<_>>();
-
-    let mut body = String::new();
-    for row in rows {
-        body.push_str(&row);
-        body.push('\n');
-    }
+        .collect();
+    rows.sort_by(|a, b| a.1.cmp(b.1));
+    let body = rows
+        .into_iter()
+        .map(|(count, name, status)| match status {
+            "✅" => format!("| {name} | {count} | ✅ |\n"),
+            error => format!("| {name} | 0 | ❌ {error} |\n"),
+        })
+        .collect::<String>();
     format!("| Provider | Models | Status |\n|----------|--------|--------|\n{body}")
 }
 
@@ -168,6 +176,8 @@ impl ProviderActor {
                             endpoint_picker_cell: deps.endpoint_picker_cell,
                             provider_picker_cell: deps.provider_picker_cell,
                             endpoints_cache: std::collections::HashMap::new(),
+                            pending_endpoint_model: None,
+                            forced_fetch: None,
                         })
                     })
                 }
@@ -176,8 +186,10 @@ impl ProviderActor {
             .handles::<LoadProviderPickerEntries>()
             .handles::<LoadEndpointPickerEntries>()
             .handles::<RefreshEndpointPickerEntries>()
-            .handles::<ModelsRefreshed>()
-            .handles::<ProviderModelsDiscovered>()
+            .handles::<CatalogFetchStarted>()
+            .handles::<ProviderModelsFetched>()
+            .handles::<OpenRouterModelsFetched>()
+            .handles::<OpenRouterEndpointsFetched>()
             .handles::<ModelCacheLoaded>()
             .handles::<SetEndpointDefault>()
             .handles::<SetSessionEndpoint>()
@@ -217,21 +229,41 @@ impl MsgHandler<RefreshEndpointPickerEntries> for ProviderActor {
     }
 }
 
-impl MsgHandler<ModelsRefreshed> for ProviderActor {
-    async fn handle(&mut self, msg: &ModelsRefreshed, _ctx: &mut MsgCtx<'_>) {
-        self.handle_models_refreshed(msg).await;
+impl MsgHandler<CatalogFetchStarted> for ProviderActor {
+    async fn handle(&mut self, msg: &CatalogFetchStarted, _ctx: &mut MsgCtx<'_>) {
+        self.handle_catalog_fetch_started(msg).await;
+    }
+}
+
+impl MsgHandler<ProviderModelsFetched> for ProviderActor {
+    async fn handle(&mut self, msg: &ProviderModelsFetched, _ctx: &mut MsgCtx<'_>) {
+        self.handle_provider_models_fetched(&msg.provider, msg.result.clone())
+            .await;
+    }
+}
+
+impl MsgHandler<OpenRouterModelsFetched> for ProviderActor {
+    async fn handle(&mut self, msg: &OpenRouterModelsFetched, _ctx: &mut MsgCtx<'_>) {
+        // With no OpenRouter block the listing has nowhere to land, but
+        // a forced pass still counted it as one result.
+        let listing = msg
+            .provider
+            .clone()
+            .map(|provider| (provider, msg.models.clone()));
+        self.handle_openrouter_models_fetched(listing, msg.models.len())
+            .await;
+    }
+}
+
+impl MsgHandler<OpenRouterEndpointsFetched> for ProviderActor {
+    async fn handle(&mut self, msg: &OpenRouterEndpointsFetched, _ctx: &mut MsgCtx<'_>) {
+        self.handle_openrouter_endpoints_fetched(msg);
     }
 }
 
 impl MsgHandler<ModelCacheLoaded> for ProviderActor {
     async fn handle(&mut self, msg: &ModelCacheLoaded, _ctx: &mut MsgCtx<'_>) {
         self.handle_model_cache_loaded(&msg.cache).await;
-    }
-}
-
-impl MsgHandler<ProviderModelsDiscovered> for ProviderActor {
-    async fn handle(&mut self, msg: &ProviderModelsDiscovered, _ctx: &mut MsgCtx<'_>) {
-        self.handle_provider_models_discovered(msg);
     }
 }
 
@@ -339,30 +371,127 @@ impl ProviderActor {
         });
     }
 
-    /// ModelsRefreshed: replace the model cache with discovery's result,
-    /// report it to the session that asked, and reload picker entries.
-    async fn handle_models_refreshed(&mut self, event: &ModelsRefreshed) {
-        let cache = ModelCache {
-            entries: event.results.clone(),
-            last_updated_at: Some(jiff::Timestamp::now()),
+    /// CatalogFetchStarted: a forced fetch began. With results owed it
+    /// opens the tally; with none it reports an empty table at once, so
+    /// the web UI's button never waits on a result that cannot come.
+    async fn handle_catalog_fetch_started(&mut self, msg: &CatalogFetchStarted) {
+        if msg.expected == 0 {
+            self.push_forced_table(&msg.session_id, &[]).await;
+            return;
+        }
+        self.forced_fetch = Some(ForcedFetch {
+            session_id: msg.session_id.clone(),
+            results: Vec::new(),
+            pending: msg.expected,
+        });
+    }
+
+    /// ProviderModelsFetched: replace that provider's entry with the
+    /// listing the catalog actor fetched — and only that provider's.
+    ///
+    /// A replacement, never an append: a model whose modalities changed
+    /// upstream must update, and one the provider dropped must go. Every
+    /// other provider's entry stands exactly as it was. With no standing
+    /// cache there is nothing to merge into and the event is dropped:
+    /// the boot load has not landed, and it will carry the full catalog.
+    /// A failed fetch leaves the standing entry alone and only counts
+    /// toward the forced tally.
+    async fn handle_provider_models_fetched(
+        &mut self,
+        provider: &str,
+        result: Result<Vec<ModelInfo>, String>,
+    ) {
+        match &result {
+            Ok(models) => self.merge_provider_listing(provider, models.clone()),
+            Err(reason) => tracing::warn!(provider, reason, "provider listing fetch failed"),
+        }
+        let count = result
+            .as_ref()
+            .map_or_else(|e| Err(e.clone()), |m| Ok(m.len()));
+        self.settle_forced_result(provider, count).await;
+    }
+
+    /// OpenRouterModelsFetched: the same replacement for the OpenRouter
+    /// block, plus the forced tally's count. With no OpenRouter block the
+    /// listing has nowhere to land — the tally records that as the
+    /// result, so the table still closes.
+    async fn handle_openrouter_models_fetched(
+        &mut self,
+        listing: Option<(String, Vec<ModelInfo>)>,
+        count: usize,
+    ) {
+        let (name, result) = match listing {
+            Some((provider, models)) => {
+                self.merge_provider_listing(&provider, models);
+                (provider, Ok(count))
+            }
+            None => (
+                "openrouter".to_owned(),
+                Err("no OpenRouter block configured".to_owned()),
+            ),
         };
-        // The replacement is deliberate: discovery's answer is the whole
-        // catalog, so a provider it no longer lists drops out here.
+        self.settle_forced_result(&name, result).await;
+    }
+
+    /// Replaces `provider`'s entry in the standing cache with `models`,
+    /// then walks the one enrichment pipeline every cache write walks
+    /// and lands the result in the registry, the cell, both pickers, and
+    /// the disk file — so a model the catalog just named resolves on the
+    /// next dispatch.
+    fn merge_provider_listing(&self, provider: &str, models: Vec<ModelInfo>) {
+        let Some(mut cache) = self.model_cache() else {
+            return;
+        };
+        cache.entries.insert(provider.to_owned(), models);
+        cache.last_updated_at = Some(jiff::Timestamp::now());
         let cache = self.enrich_cache(cache);
+        // The disk copy is written here too: the merged cache is the
+        // file's whole content, so every other provider's models ride
+        // along untouched.
+        if let Err(e) = cache.save(&self.deps.services.paths.cache_path()) {
+            tracing::warn!("failed to save model cache after a listing fetch: {e:?}");
+        }
         self.deps.services.provider_registry.merge_cache(&cache);
         self.store_model_cache(cache);
         self.handle_load_provider_picker_entries();
         self.handle_reload_decision_picker();
+    }
+
+    /// Records one per-provider result of the forced fetch in progress,
+    /// and pushes the summary table once none are owed.
+    async fn settle_forced_result(&mut self, provider: &str, result: Result<usize, String>) {
+        let Some(forced) = self.forced_fetch.as_mut() else {
+            return;
+        };
+        forced.results.push((provider.to_owned(), result));
+        forced.pending = forced.pending.saturating_sub(1);
+        if forced.pending > 0 {
+            return;
+        }
+        let Some(forced) = self.forced_fetch.take() else {
+            return;
+        };
+        self.push_forced_table(&forced.session_id, &forced.results)
+            .await;
+    }
+
+    /// Writes the forced refresh's summary table into the asking
+    /// session's history as a transient entry, and announces the cache
+    /// — the push the web UI's Refresh models button waits on. Published
+    /// only on a forced refresh: an age-restricted pass is the
+    /// application keeping its catalog current, not a user's ask to
+    /// report.
+    async fn push_forced_table(
+        &self,
+        session_id: &jinn_core_types::SessionId,
+        results: &[(String, Result<usize, String>)],
+    ) {
         self.state.with_session(|view| {
-            let session = view.session.map().get_or_create(&event.session_id);
+            let session = view.session.map().get_or_create(session_id);
             session.push_entry(jinn_core_types::ChatEntry::transient(
-                models_refresh_transcript(event),
+                catalog_fetch_transcript(results),
             ));
         });
-        // The cache is now in the cell — the push-trigger event rides
-        // strictly after the write, so a subscriber's re-read of the
-        // cell sees the merged cache (the web UI push's ordering
-        // dependency).
         self.publish_after_cache_write().await;
     }
 
@@ -376,52 +505,6 @@ impl ProviderActor {
         // Same post-write ordering as the refresh path: the web UI's
         // push must not precede the cell write it answers.
         self.publish_after_cache_write().await;
-    }
-
-    /// ProviderModelsDiscovered: fold one provider's outside listings
-    /// into the standing cache, then make them dispatchable.
-    ///
-    /// A merge, never a replacement — the standing cache is the only
-    /// record of every other provider's discovery, and this event speaks
-    /// for one provider alone. Each arriving model the cache does not
-    /// hold is appended; one it already holds keeps its record, so a
-    /// later discovery pass never regresses a model's metadata. With no
-    /// standing cache there is nothing to merge into and the event is
-    /// dropped: the boot load has not landed, and it will carry the full
-    /// catalog.
-    ///
-    /// The merged cache then walks the same pipeline the two paths above
-    /// walk, and lands in the registry, the cell, and both pickers — so
-    /// the model the market just switched the session onto resolves on
-    /// the next dispatch.
-    fn handle_provider_models_discovered(&self, event: &ProviderModelsDiscovered) {
-        let Some(mut cache) = self.model_cache() else {
-            return;
-        };
-        let standing = cache.entries.entry(event.provider.clone()).or_default();
-        let known: std::collections::HashSet<String> =
-            standing.iter().map(|model| model.id.clone()).collect();
-        standing.extend(
-            event
-                .models
-                .iter()
-                .filter(|model| !known.contains(&model.id))
-                .cloned(),
-        );
-        cache.last_updated_at = Some(jiff::Timestamp::now());
-        let cache = self.enrich_cache(cache);
-        // The disk copy is written here too, not only the cell: discovery
-        // is otherwise the file's sole writer, so a model the market
-        // introduced would vanish on the next boot until the picker's
-        // refresh ran again. The merged cache is the file's whole content,
-        // so every other provider's models ride along.
-        if let Err(e) = cache.save(&self.deps.services.paths.cache_path()) {
-            tracing::warn!("failed to save model cache after a market hand-off: {e:?}");
-        }
-        self.deps.services.provider_registry.merge_cache(&cache);
-        self.store_model_cache(cache);
-        self.handle_load_provider_picker_entries();
-        self.handle_reload_decision_picker();
     }
 
     /// The one enrichment pipeline every cache write walks: registry
@@ -548,18 +631,45 @@ impl ProviderActor {
             return;
         }
 
-        // Cache miss or forced refresh: fetch, store on success, build.
+        // Cache miss or forced refresh: ask the catalog fetch actor —
+        // the one owner of every listing fetch — and keep the model and
+        // markers so the rows can be built when its event lands. The
+        // loading flag stays up until then.
+        self.pending_endpoint_model = Some((key, markers));
+        self.publish(FetchOpenRouterEndpoints {
+            model_id: target.model_id().to_owned(),
+        })
+        .await;
+    }
+
+    /// OpenRouterEndpointsFetched: build the endpoint picker's rows when
+    /// the event names the model the picker is waiting on; otherwise it
+    /// is another reader's fetch (the market's detail page) and is left
+    /// alone. A fetch that failed publishes nothing, so the picker keeps
+    /// showing its spinner only for the model it asked for — the catalog
+    /// actor's own failure path is silent, and the next `<c-r>` asks again.
+    fn handle_openrouter_endpoints_fetched(&mut self, msg: &OpenRouterEndpointsFetched) {
+        let Some((pending_model, markers)) = self.pending_endpoint_model.take() else {
+            return;
+        };
+        if pending_model != msg.model_id && msg.model_id != format!("openrouter/{pending_model}") {
+            // Not ours: put it back and wait.
+            self.pending_endpoint_model = Some((pending_model, markers));
+            return;
+        }
+        let theme = self.state.read().frontend.theme.clone();
         let now = jiff::Timestamp::now();
-        let (entries, fetched_at) = match fetch_endpoints(&target).await {
+        let (entries, fetched_at) = match &msg.result {
             Ok(endpoints) => {
-                self.endpoints_cache.insert(key, (endpoints.clone(), now));
+                self.endpoints_cache
+                    .insert(pending_model, (endpoints.clone(), now));
                 (
-                    build_endpoint_entries(&endpoints, &theme, markers.as_ref()),
+                    build_endpoint_entries(endpoints, &theme, markers.as_ref()),
                     Some(now),
                 )
             }
             // On error: sentinel only, cache untouched, keep prior fetched_at.
-            Err(()) => (
+            Err(_) => (
                 vec![EndpointEntry::auto_route(
                     markers.is_unseeded(),
                     markers.effective_tag().is_none(),
@@ -568,7 +678,6 @@ impl ProviderActor {
                 None,
             ),
         };
-
         self.write_endpoint_items(entries);
         self.provider_cell.update(|cell| {
             // Only stamp fetched_at on a successful fetch; on error leave it.
@@ -851,8 +960,8 @@ mod tests {
     use jinn_testutil::bus_harness::{Recorder, TestHarness, await_recorded};
 
     use super::{
-        ModelCacheLoaded, ModelsRefreshed, PROVIDER_ACTOR_PATH, ProviderActor, ProviderActorDeps,
-        ProviderModelsDiscovered,
+        CatalogFetchStarted, ModelCacheLoaded, OpenRouterModelsFetched, PROVIDER_ACTOR_PATH,
+        ProviderActor, ProviderActorDeps, ProviderModelsFetched,
     };
     use jinn_core_types::model_selection::ModelSelection;
     use jinn_kernel::common::actor_deps::ActorDeps;
@@ -1026,34 +1135,42 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn cache_stored_event_fires_after_the_cell_write_on_refresh() {
-        // Given a provider actor with a tap on ModelCacheStored and a
-        // registry with one provider.
+    async fn cache_stored_event_fires_after_the_cell_write_when_a_forced_fetch_closes() {
+        // Given a provider actor with a tap on ModelCacheStored, a
+        // registry with one provider, and a standing cache.
         let ctx = create_ctx().await;
         let registry = ProviderRegistry::from_config(sample_config()).expect("registry");
         ctx.deps.services.provider_registry.replace(registry);
         let stored: Recorder<jinn_provider_selection_msg::ModelCacheStored> =
             ctx.harness.spawn_recorder().await;
         ctx.spawn_provider_actor();
+        ctx.harness
+            .publish(ModelCacheLoaded {
+                cache: cache_with_ollama_llama3(None),
+            })
+            .await;
+        let _ = ctx.await_model_cache().await;
 
-        let mut results = std::collections::HashMap::new();
-        results.insert(
-            "ollama".to_owned(),
-            vec![ModelInfo {
-                id: "llama3".to_owned(),
-                context_length: None,
-                input_modalities: InputModalities::text(),
-                output_modalities: OutputModalities::text(),
-            }],
-        );
-        let event = ModelsRefreshed {
-            session_id: ctx.state.read().session.active_session_id().clone(),
-            results,
-            errors: std::collections::HashMap::new(),
-        };
-
-        // When the refresh lands.
-        ctx.harness.publish(event).await;
+        // When a forced fetch opens with one result owed, and the result
+        // lands.
+        let session_id = ctx.state.read().session.active_session_id().clone();
+        ctx.harness
+            .publish(CatalogFetchStarted {
+                session_id,
+                expected: 1,
+            })
+            .await;
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "ollama".to_owned(),
+                result: Ok(vec![ModelInfo {
+                    id: "llama3".to_owned(),
+                    context_length: None,
+                    input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
+                }]),
+            })
+            .await;
 
         // Then exactly one ModelCacheStored was delivered, and the
         // provider cell ALREADY holds the merged cache at delivery
@@ -1066,6 +1183,90 @@ mod tests {
             cell.read().model_cache.is_some(),
             "the cell must hold the merged cache by the time the stored event is delivered"
         );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_age_restricted_result_publishes_no_stored_event() {
+        // Given a provider actor with a tap on ModelCacheStored and a
+        // standing cache — no forced fetch in progress.
+        let ctx = create_ctx().await;
+        let registry = ProviderRegistry::from_config(sample_config()).expect("registry");
+        ctx.deps.services.provider_registry.replace(registry);
+        let stored: Recorder<jinn_provider_selection_msg::ModelCacheStored> =
+            ctx.harness.spawn_recorder().await;
+        ctx.spawn_provider_actor();
+        ctx.harness
+            .publish(ModelCacheLoaded {
+                cache: cache_with_ollama_llama3(None),
+            })
+            .await;
+        let _ = ctx.await_model_cache().await;
+        stored.drain();
+
+        // When a per-provider result lands outside a forced fetch.
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "ollama".to_owned(),
+                result: Ok(vec![text_model("llama3")]),
+            })
+            .await;
+        let cache = await_entry(&ctx, "ollama", "llama3").await;
+        jinn_testutil::wait::await_settled(
+            &stored,
+            std::time::Duration::from_millis(200),
+            std::time::Duration::from_secs(10),
+        )
+        .await;
+
+        // Then the cache merged and nothing was pushed — only a forced
+        // refresh reports.
+        assert_eq!(cache.entries["ollama"].len(), 1);
+        assert!(
+            stored.is_empty(),
+            "an age-restricted pass pushes no table, got: {:?}",
+            stored.drain()
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_forced_fetch_with_nothing_configured_pushes_an_empty_table_at_once() {
+        // Given a provider actor with no providers configured and a tap
+        // on ModelCacheStored.
+        let ctx = create_ctx().await;
+        let stored: Recorder<jinn_provider_selection_msg::ModelCacheStored> =
+            ctx.harness.spawn_recorder().await;
+        ctx.spawn_provider_actor();
+        let session_id = ctx.state.read().session.active_session_id().clone();
+
+        // When a forced fetch opens with zero results owed — nothing is
+        // configured, so no per-provider event can ever follow.
+        ctx.harness
+            .publish(CatalogFetchStarted {
+                session_id: session_id.clone(),
+                expected: 0,
+            })
+            .await;
+
+        // Then the table is pushed and the cache announced once, so the
+        // web UI's button resolves rather than spinning.
+        let stored_events = await_recorded(&stored, 1, std::time::Duration::from_secs(2)).await;
+        assert_eq!(stored_events.len(), 1, "a zero-result force still closes");
+        jinn_testutil::wait::wait_for(std::time::Duration::from_secs(2), || {
+            ctx.state
+                .read()
+                .session
+                .get(&session_id)
+                .is_some_and(|s| s.history().len() == 1)
+        })
+        .await;
+        let state = ctx.state.read();
+        let session = state.session.get(&session_id).expect("session");
+        assert!(matches!(
+            &session.history()[0].kind,
+            jinn_core_types::ChatEntryKind::Transient(content) if content.contains("no providers")
+        ));
     }
 
     #[rstest::rstest]
@@ -1116,7 +1317,7 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn models_refreshed_fills_context_length_from_registry_when_api_returns_none() {
+    async fn a_landed_listing_fills_context_length_from_registry_when_api_returns_none() {
         // Given a registry with zai provider that has context_length: Some(128_000).
         let config = ProvidersConfig {
             providers: BTreeMap::from([(
@@ -1143,26 +1344,29 @@ mod tests {
         services.provider_registry.replace(registry);
         ctx.spawn_provider_actor();
 
-        // When publishing ModelsRefreshed with zai model that has context_length: None.
-        let mut results = std::collections::HashMap::new();
-        results.insert(
-            "zai".to_owned(),
-            vec![ModelInfo {
-                id: "zai-1.5".to_owned(),
-                context_length: None,
-                input_modalities: InputModalities::text(),
-                output_modalities: OutputModalities::text(),
-            }],
-        );
-        let event = ModelsRefreshed {
-            session_id: ctx.state.read().session.active_session_id().clone(),
-            results,
-            errors: std::collections::HashMap::new(),
-        };
-        ctx.harness.publish(event).await;
+        ctx.harness
+            .publish(ModelCacheLoaded {
+                cache: ModelCache::new(),
+            })
+            .await;
+        let _ = ctx.await_model_cache().await;
+
+        // When the catalog fetch actor lands a zai listing whose
+        // context_length is None.
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "zai".to_owned(),
+                result: Ok(vec![ModelInfo {
+                    id: "zai-1.5".to_owned(),
+                    context_length: None,
+                    input_modalities: InputModalities::text(),
+                    output_modalities: OutputModalities::text(),
+                }]),
+            })
+            .await;
 
         // Then the context length comes from the registry, not the API.
-        let cache = ctx.await_model_cache().await;
+        let cache = await_entry(&ctx, "zai", "zai-1.5").await;
         assert_eq!(cache.entries["zai"][0].context_length, Some(128_000));
 
         // And the model is registered in the provider registry.
@@ -1173,7 +1377,7 @@ mod tests {
             ));
         assert!(
             resolved.is_some(),
-            "model should be in registry after ModelsRefreshed"
+            "model should be in registry after its listing landed"
         );
     }
 
@@ -1213,7 +1417,7 @@ mod tests {
 
     /// A ctx with the OpenRouter registry installed and a standing cache
     /// in the cell — the state production is in once boot has loaded the
-    /// disk cache, which is the only state a hand-off can merge into.
+    /// disk cache, which is the only state a listing can merge into.
     async fn ctx_with_openrouter_and_standing_cache(static_model: &str) -> Ctx {
         let ctx = create_ctx().await;
         let registry =
@@ -1231,10 +1435,14 @@ mod tests {
         ctx
     }
 
+    /// Lands an OpenRouter listing as the catalog fetch actor publishes
+    /// it: the raw view (empty here — the provider actor reads only the
+    /// `ModelInfo` view) and the cache view.
     async fn hand_off(ctx: &Ctx, models: Vec<ModelInfo>) {
         ctx.harness
-            .publish(ProviderModelsDiscovered {
-                provider: "router".to_owned(),
+            .publish(OpenRouterModelsFetched {
+                provider: Some("router".to_owned()),
+                raw: Vec::new(),
                 models,
             })
             .await;
@@ -1255,11 +1463,11 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_market_hand_off_makes_a_new_model_resolvable() {
+    async fn a_fetched_openrouter_listing_makes_a_new_model_resolvable() {
         // Given a standing cache holding only the static model.
         let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
 
-        // When the market hands off a listing the registry has never seen.
+        // When the catalog fetch actor lands a listing the registry has never seen.
         hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
         await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
 
@@ -1273,17 +1481,17 @@ mod tests {
                 ));
         assert!(
             resolved.is_some(),
-            "a handed-off model must be resolvable by create_factory"
+            "a fetched model must be resolvable by create_factory"
         );
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_market_hand_off_lands_in_the_cell_and_the_disk_cache() {
+    async fn a_fetched_openrouter_listing_lands_in_the_cell_and_the_disk_cache() {
         // Given a standing cache holding only the static model.
         let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
 
-        // When the market hands off a listing.
+        // When an OpenRouter listing lands.
         hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
         let cache = await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
 
@@ -1295,7 +1503,7 @@ mod tests {
         );
         let disk = ModelCache::load(&ctx.deps.services.paths.cache_path())
             .expect("the disk cache loads")
-            .expect("a hand-off writes the disk cache");
+            .expect("a landed listing writes the disk cache");
         assert!(
             disk.entries["router"]
                 .iter()
@@ -1305,11 +1513,11 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_market_hand_off_keeps_a_static_model_wins_over_the_listing() {
+    async fn a_fetched_openrouter_listing_keeps_a_static_model_wins_over_the_listing() {
         // Given a static model in providers.toml and a standing cache.
         let ctx = ctx_with_openrouter_and_standing_cache("deepseek/deepseek-flash-1214").await;
 
-        // When the market hands off the same id with a different context.
+        // When the listing names the same id with a different context.
         let mut listing = text_model("deepseek/deepseek-flash-1214");
         listing.context_length = Some(1);
         hand_off(&ctx, vec![listing]).await;
@@ -1325,13 +1533,13 @@ mod tests {
                 ));
         assert!(
             resolved.is_some_and(|p| !p.is_remote),
-            "a static model must win over a market listing with the same id"
+            "a static model must win over a fetched listing with the same id"
         );
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_market_hand_off_keeps_other_providers_models() {
+    async fn a_fetched_openrouter_listing_keeps_other_providers_models() {
         // Given a standing cache that also holds an ollama model.
         let ctx = create_ctx().await;
         let mut config = openrouter_config_with("anthropic/claude-sonnet-4.5");
@@ -1365,20 +1573,86 @@ mod tests {
             .await;
         ctx.await_model_cache().await;
 
-        // When the market hands off a router listing.
+        // When an OpenRouter listing lands.
         hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
         let cache = await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
 
         // Then the ollama model is still in the cell's cache.
         assert!(
             cache.entries["ollama"].iter().any(|m| m.id == "llama3"),
-            "a hand-off must not drop another provider's models"
+            "a landed listing must not drop another provider's models"
         );
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_market_hand_off_without_a_standing_cache_is_dropped() {
+    async fn a_fetched_listing_replaces_the_providers_entry_and_drops_a_model_it_no_longer_names() {
+        // Given a standing cache whose router entry names two models.
+        let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
+        ctx.cell().update(|cell| {
+            if let Some(cache) = cell.model_cache.as_mut() {
+                cache
+                    .entries
+                    .get_mut("router")
+                    .expect("router entry")
+                    .push(text_model("gone/gone-model"));
+            }
+        });
+
+        // When a listing lands naming only the other model.
+        hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
+        let cache = await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
+
+        // Then the entry is the listing — the dropped model is gone and
+        // the standing one with it, nothing appended.
+        let ids: Vec<&str> = cache.entries["router"]
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["deepseek/deepseek-flash-1214"]);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_fetched_listing_updates_a_model_whose_modalities_changed_upstream() {
+        // Given a standing cache holding a model as text-only.
+        let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
+
+        // When the listing names the same model with an image input.
+        let mut changed = text_model("anthropic/claude-sonnet-4.5");
+        changed
+            .input_modalities
+            .insert(jinn_provider::Modality::Image);
+        hand_off(&ctx, vec![changed]).await;
+        // The id was already present, so wait on the bit the replacement
+        // carries — the one observable that distinguishes it from the
+        // standing record.
+        let cell = ctx.cell();
+        jinn_testutil::wait::await_cell(&cell, std::time::Duration::from_secs(2), |c| {
+            c.model_cache
+                .as_ref()
+                .and_then(|cache| cache.entries.get("router"))
+                .is_some_and(|models| {
+                    models.first().is_some_and(|m| {
+                        m.input_modalities.contains(jinn_provider::Modality::Image)
+                    })
+                })
+        })
+        .await;
+
+        // Then the cached model carries the new bit — a replacement, not
+        // the standing record kept on an id collision.
+        let cache = ctx.cell_model_cache().expect("cache set after the wait");
+        assert!(
+            cache.entries["router"][0]
+                .input_modalities
+                .contains(jinn_provider::Modality::Image)
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_fetched_openrouter_listing_without_a_standing_cache_is_dropped() {
         // Given an actor whose cell holds no cache — boot has not loaded
         // one, and discovery has not run.
         let ctx = create_ctx().await;
@@ -1390,7 +1664,7 @@ mod tests {
             ctx.harness.spawn_recorder().await;
         ctx.spawn_provider_actor();
 
-        // When the market hands off a listing.
+        // When an OpenRouter listing lands.
         hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
         // The settle is the signal that the actor has finished with the
         // event: a stored event would follow any write, and the stream
@@ -1406,7 +1680,7 @@ mod tests {
         // catalog, and a partial one written now would be replaced.
         assert!(
             ctx.cell_model_cache().is_none(),
-            "a hand-off with nothing to merge into must not create a cache"
+            "a listing with nothing to merge into must not create a cache"
         );
         assert!(
             ctx.deps
@@ -1416,57 +1690,103 @@ mod tests {
                     "router/deepseek/deepseek-flash-1214".to_owned(),
                 ))
                 .is_none(),
-            "a dropped hand-off must not reach the registry"
+            "a dropped listing must not reach the registry"
         );
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_market_hand_off_prints_no_transcript_entry() {
+    async fn a_fetched_openrouter_listing_outside_a_force_prints_no_table() {
         // Given a standing cache and an empty session.
         let ctx = ctx_with_openrouter_and_standing_cache("anthropic/claude-sonnet-4.5").await;
         let session_id = ctx.state.read().session.active_session_id().clone();
 
-        // When the market hands off a listing.
+        // When an OpenRouter listing lands outside a forced fetch.
         hand_off(&ctx, vec![text_model("deepseek/deepseek-flash-1214")]).await;
         await_cached(&ctx, "deepseek/deepseek-flash-1214").await;
 
-        // Then the session's history is untouched — the market's status
-        // line already carries its own outcome.
+        // Then the session's history is untouched — only a forced fetch
+        // reports.
         let history_len = ctx
             .state
             .read()
             .session
             .get(&session_id)
             .map_or(0, |s| s.history().len());
-        assert_eq!(history_len, 0, "a hand-off must not print into the chat");
+        assert_eq!(
+            history_len, 0,
+            "an age-restricted landing must not print into the chat"
+        );
+    }
+
+    /// Puts a standing (empty) cache in the cell so a landed listing has
+    /// something to merge into — the state boot leaves the actor in.
+    /// Waits until the cell's cache holds `id` under `provider`.
+    async fn await_entry(ctx: &Ctx, provider: &str, id: &str) -> ModelCache {
+        let cell = ctx.cell();
+        let (provider, id) = (provider.to_owned(), id.to_owned());
+        jinn_testutil::wait::await_cell(&cell, std::time::Duration::from_secs(2), move |c| {
+            c.model_cache
+                .as_ref()
+                .and_then(|cache| cache.entries.get(&provider))
+                .is_some_and(|models| models.iter().any(|m| m.id == id))
+        })
+        .await;
+        ctx.cell_model_cache().expect("cache set after the wait")
+    }
+
+    async fn seed_empty_standing_cache(ctx: &Ctx) {
+        ctx.harness
+            .publish(ModelCacheLoaded {
+                cache: ModelCache::new(),
+            })
+            .await;
+        // The event's write is the actor's. Wait for the actor to go
+        // quiet so the merge below is not racing the boot write: the
+        // stored event rides strictly after it.
+        let stored: Recorder<jinn_provider_selection_msg::ModelCacheStored> =
+            ctx.harness.spawn_recorder().await;
+        let _ = ctx.await_model_cache().await;
+        jinn_testutil::wait::await_settled(
+            &stored,
+            std::time::Duration::from_millis(200),
+            std::time::Duration::from_secs(10),
+        )
+        .await;
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn models_refreshed_appends_transient_result_to_session_history() {
-        // Given a provider actor and an empty session.
+    async fn a_forced_fetch_appends_its_summary_table_to_the_asking_session() {
+        // Given a provider actor with a standing cache and an empty session.
         let ctx = create_ctx().await;
         ctx.spawn_provider_actor();
+        seed_empty_standing_cache(&ctx).await;
         let session_id = ctx.state.read().session.active_session_id().clone();
-        let event = ModelsRefreshed {
-            session_id: session_id.clone(),
-            results: std::collections::HashMap::from([(
-                "ollama".to_owned(),
-                vec![ModelInfo {
-                    id: "llama3".to_owned(),
-                    context_length: Some(8192),
-                    input_modalities: InputModalities::text(),
-                    output_modalities: OutputModalities::text(),
-                }],
-            )]),
-            errors: std::collections::HashMap::new(),
-        };
+        ctx.harness
+            .publish(CatalogFetchStarted {
+                session_id: session_id.clone(),
+                expected: 2,
+            })
+            .await;
 
-        // When publishing the refresh result.
-        ctx.harness.publish(event).await;
+        // When both results the force promised have landed — one listing,
+        // one failure.
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "ollama".to_owned(),
+                result: Ok(vec![text_model("llama3")]),
+            })
+            .await;
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "zai".to_owned(),
+                result: Err("API key not resolved".to_owned()),
+            })
+            .await;
 
-        // Then the session history contains one transient refresh entry.
+        // Then the session history holds exactly one transient entry: the
+        // table, naming the provider that answered and the one that did not.
         // The wait is on the history itself: a fixed sleep would be a guess
         // at how long the actor takes, and a guess that is wrong in the
         // direction that makes the assertion pass vacuously.
@@ -1480,17 +1800,18 @@ mod tests {
         .await;
         let state = ctx.state.read();
         let session = state.session.get(&session_id).expect("session");
-        assert_eq!(session.history().len(), 1);
+        assert_eq!(session.history().len(), 1, "one table per forced fetch");
         assert!(matches!(
             &session.history()[0].kind,
             jinn_core_types::ChatEntryKind::Transient(content)
                 if content.contains("ollama") && content.contains('1')
+                    && content.contains("zai") && content.contains("API key not resolved")
         ));
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn models_refreshed_block_config_beats_api_value() {
+    async fn a_landed_listing_block_config_beats_api_value() {
         // Given a registry with ollama provider that has context_length: Some(4096).
         let config = ProvidersConfig {
             providers: BTreeMap::from([(
@@ -1517,86 +1838,64 @@ mod tests {
         services.provider_registry.replace(registry);
         ctx.spawn_provider_actor();
 
-        // When publishing ModelsRefreshed where API returns context_length: Some(8192).
-        let mut results = std::collections::HashMap::new();
-        results.insert(
-            "ollama".to_owned(),
-            vec![ModelInfo {
-                id: "llama3".to_owned(),
-                context_length: Some(8192),
-                input_modalities: InputModalities::text(),
-                output_modalities: OutputModalities::text(),
-            }],
-        );
-        let event = ModelsRefreshed {
-            session_id: ctx.state.read().session.active_session_id().clone(),
-            results,
-            errors: std::collections::HashMap::new(),
-        };
-        ctx.harness.publish(event).await;
+        seed_empty_standing_cache(&ctx).await;
+
+        // When a listing lands where the API returned context_length: Some(8192).
+        let mut listing = text_model("llama3");
+        listing.context_length = Some(8192);
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "ollama".to_owned(),
+                result: Ok(vec![listing]),
+            })
+            .await;
 
         // Then the configured block value wins over the API's.
-        let cache = ctx.await_model_cache().await;
+        let cache = await_entry(&ctx, "ollama", "llama3").await;
         assert_eq!(cache.entries["ollama"][0].context_length, Some(4096));
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn models_refreshed_leaves_none_when_neither_source_has_context_length() {
-        // Given a provider actor.
+    async fn a_landed_listing_leaves_none_when_neither_source_has_context_length() {
+        // Given a provider actor with a standing cache.
         let ctx = create_ctx().await;
+        let registry = ProviderRegistry::from_config(sample_config()).expect("registry");
+        ctx.deps.services.provider_registry.replace(registry);
         ctx.spawn_provider_actor();
+        seed_empty_standing_cache(&ctx).await;
 
-        // When publishing ModelsRefreshed where API also returns context_length: None.
-        let mut results = std::collections::HashMap::new();
-        results.insert(
-            "ollama".to_owned(),
-            vec![ModelInfo {
-                id: "llama3".to_owned(),
-                context_length: None,
-                input_modalities: InputModalities::text(),
-                output_modalities: OutputModalities::text(),
-            }],
-        );
-        let event = ModelsRefreshed {
-            session_id: ctx.state.read().session.active_session_id().clone(),
-            results,
-            errors: std::collections::HashMap::new(),
-        };
-        ctx.harness.publish(event).await;
+        // When a listing lands where the API also returned context_length: None.
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "ollama".to_owned(),
+                result: Ok(vec![text_model("llama3")]),
+            })
+            .await;
 
         // Then the context length stays unset.
-        let cache = ctx.await_model_cache().await;
+        let cache = await_entry(&ctx, "ollama", "llama3").await;
         assert_eq!(cache.entries["ollama"][0].context_length, None);
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn models_refreshed_does_not_touch_provider_not_in_registry() {
-        // Given a provider actor.
+    async fn a_landed_listing_for_a_provider_not_in_the_registry_keeps_its_own_values() {
+        // Given a provider actor with a standing cache and no groq block.
         let ctx = create_ctx().await;
         ctx.spawn_provider_actor();
+        seed_empty_standing_cache(&ctx).await;
 
-        // When publishing ModelsRefreshed with results for groq (not in registry).
-        let mut results = std::collections::HashMap::new();
-        results.insert(
-            "groq".to_owned(),
-            vec![ModelInfo {
-                id: "llama3".to_owned(),
-                context_length: None,
-                input_modalities: InputModalities::text(),
-                output_modalities: OutputModalities::text(),
-            }],
-        );
-        let event = ModelsRefreshed {
-            session_id: ctx.state.read().session.active_session_id().clone(),
-            results,
-            errors: std::collections::HashMap::new(),
-        };
-        ctx.harness.publish(event).await;
+        // When a listing lands for groq (not in the registry).
+        ctx.harness
+            .publish(ProviderModelsFetched {
+                provider: "groq".to_owned(),
+                result: Ok(vec![text_model("llama3")]),
+            })
+            .await;
 
-        // Then the unregistered provider is left as the refresh reported it.
-        let cache = ctx.await_model_cache().await;
+        // Then the unregistered provider is left as the fetch reported it.
+        let cache = await_entry(&ctx, "groq", "llama3").await;
         assert_eq!(cache.entries["groq"][0].context_length, None);
     }
 

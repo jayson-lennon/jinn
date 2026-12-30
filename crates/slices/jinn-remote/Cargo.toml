@@ -44,6 +44,7 @@ jinn-session-store-msg = { workspace = true }
 jinn-session-lifecycle-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
 jinn-persona-msg = { workspace = true }
+jinn-provider-selection-msg = { workspace = true }
 jinn-session-init-msg = { workspace = true }
 jinn-skills-msg = { workspace = true }
 jinn-mcp-msg = { workspace = true }

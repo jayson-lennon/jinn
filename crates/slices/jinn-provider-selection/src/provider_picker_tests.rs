@@ -1064,11 +1064,16 @@ async fn refresh_requests_the_model_reload() {
     // When pressing ctrl-r.
     let result = wired.fire("refresh-provider-picker");
 
-    // Then the models.dev refresh is asked first — discovery chains off its
-    // completion, so this is the one command the press sends.
+    // Then one forced fetch goes to each fetch actor: the catalog
+    // fetch re-lists every provider, and the score fetch drops its caches.
     assert!(
-        published(&result, "RefreshModelsDev"),
-        "ctrl-r should refresh the models.dev reference file before discovery, got: {:?}",
+        published(&result, "ForceRefreshCatalog"),
+        "ctrl-r should force the model-catalog fetch, got: {:?}",
+        result.message_names
+    );
+    assert!(
+        published(&result, "RefreshScoresForce"),
+        "ctrl-r should also force the score fetch, got: {:?}",
         result.message_names
     );
 }

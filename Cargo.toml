@@ -266,7 +266,6 @@ jinn-session-lifecycle-msg = { path = "crates/slices/jinn-session-lifecycle-msg"
 jinn-session-lifecycle = { path = "crates/slices/jinn-session-lifecycle" }
 jinn-session-schema = { path = "crates/jinn-session-schema" }
 jinn-provider-config = { path = "crates/jinn-provider-config" }
-jinn-provider-config-msg = { path = "crates/jinn-provider-config-msg" }
 jinn-preferences-config = { path = "crates/jinn-preferences-config" }
 jinn-preferences-msg = { path = "crates/slices/jinn-preferences-msg" }
 jinn-preferences = { path = "crates/slices/jinn-preferences" }

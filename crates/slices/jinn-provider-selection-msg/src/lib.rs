@@ -1,12 +1,13 @@
 //! Provider-selection crossing contracts — the commands and events other
 //! actors and slices consume, plus the provider cell vocabulary.
 //!
-//! The crossing-schema ids ("ProviderSwitch", "ModelsRefreshed", …) derive
-//! from the type names, so they are part of the wire contract and must not be
-//! renamed. The refresh *command* a `<c-r>` sends is not here: it is
-//! `jinn_provider_config_msg::RefreshModelsDev`, whose actor fetches the
-//! models.dev reference file before discovery — `ModelsRefreshed` is what
-//! discovery publishes when the whole chain is done. The prompt-scan pair
+//! The crossing-schema ids ("ProviderSwitch", "ForceRefreshCatalog", …)
+//! derive from the type names, so they are part of the wire contract and
+//! must not be renamed. The model-catalog refresh lives here too: one
+//! force command ([`ForceRefreshCatalog`]) and one fetched event per
+//! resource ([`ModelsDevFetched`], [`OpenRouterModelsFetched`],
+//! [`OpenRouterEndpointsFetched`], [`ProviderModelsFetched`]), all
+//! published by the model-catalog fetch actor. The prompt-scan pair
 //! (`RescanPromptTemplates`/`PromptTemplatesLoaded`) belongs to
 //! `jinn-session-init-msg`, its producer's crate.
 //!

@@ -47,6 +47,10 @@ pub use jinn_core_types::llm_message::LlmMessage;
 pub use jinn_core_types::reasoning::ReasoningEffort;
 pub use jinn_core_types::tool_types::{ServerToolType, ToolCall, ToolDefinition, ToolResult};
 pub use jinn_core_types::url_citation::UrlCitation;
+pub use openai_compat::models_listing::{
+    OrModelsError, RawArchitecture, RawModel, RawPricing, fetch_models as fetch_models_listing,
+    is_text_output, parse_price as parse_listing_price,
+};
 pub use output_modalities::{OutputModalities, OutputModality};
 
 /// The tool-choice constraint a request can carry, in provider terms.

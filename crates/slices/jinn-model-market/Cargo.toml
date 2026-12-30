@@ -17,7 +17,6 @@ jinn-picker = { workspace = true }
 jinn-preferences-config = { workspace = true }
 jinn-provider = { workspace = true }
 jinn-provider-config = { workspace = true }
-jinn-provider-config-msg = { workspace = true }
 jinn-provider-selection-msg = { workspace = true }
 jinn-selection-widget = { workspace = true }
 jinn-session-history-msg = { workspace = true }

@@ -4,21 +4,26 @@
 use crate::RefreshProjectResources;
 use crate::common::app_state::AppState;
 use crate::protocol::{ChatEntry, IntentResult};
-use jinn_provider_config_msg::RefreshModelsDev;
+use jinn_model_market_msg::RefreshScoresForce;
+use jinn_provider_selection_msg::ForceRefreshCatalog;
 
 use crate::session_lifecycle::validator;
 
-/// Refreshes the model list from the active provider.
+/// Refreshes the model list from every source.
 ///
-/// Publishes the models.dev refresh command; discovery chains off its
-/// completion event, so one gesture refreshes every source in order.
+/// Publishes the one forced catalog fetch and the one forced score
+/// fetch — the two fetch actors each own their cache, and `<c-r>`-class
+/// gestures send one force to each.
 pub fn handle_refresh_models(state: &mut AppState) -> IntentResult {
     validator::validate_refresh_models(state);
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));
 
-    IntentResult::new_message(RefreshModelsDev)
+    IntentResult::new_message(ForceRefreshCatalog {
+        session_id: state.session.active_session_id().clone(),
+    })
+    .with_message(RefreshScoresForce)
 }
 
 /// Refreshes every project resource for the active session.
@@ -186,9 +191,12 @@ mod tests {
         // When handling RefreshModels.
         let result = handle_refresh_models(&mut state);
 
-        // Then the command is published: discovery is how that state gets
-        // its model list.
-        assert_eq!(result.message_names, ["RefreshModelsDev"]);
+        // Then both fetches are forced: the catalog fetch is how that
+        // state gets its model list, and the score fetch rides along.
+        assert_eq!(
+            result.message_names,
+            ["ForceRefreshCatalog", "RefreshScoresForce"]
+        );
     }
 
     #[rstest::rstest]

@@ -22,15 +22,16 @@ use marked_path::MarkedPathAccess;
 use std::io::Write as _;
 use std::time::Duration;
 
-use jinn_model_market::ActorEndpoints;
 use jinn_model_market_msg::EciLoaded;
 use jinn_model_market_msg::EciSource;
 use jinn_model_market_msg::FetchModels;
 use jinn_model_market_msg::ModelsLoaded;
-use jinn_model_market_msg::RefreshFailed;
 use jinn_model_market_msg::RefreshScores;
 use jinn_model_market_msg::ValsLoaded;
 use jinn_model_market_msg::market_data_slot;
+use jinn_provider::RawModel;
+use jinn_provider_selection_msg::OpenRouterModelsFetched;
+use jinn_provider_selection_msg::TouchCatalog;
 use jinn_slices::TypedCell;
 use jinn_testutil::bus_harness::TestHarness;
 use jinn_testutil::bus_harness::await_recorded;
@@ -55,7 +56,6 @@ async fn composed() -> jinn_kernel::Services {
     composed_with_endpoints(jinn_model_market::ActorEndpoints {
         zip_url: "http://127.0.0.1:9/data/benchmark_data.zip".to_owned(),
         vals_page_url: "http://127.0.0.1:9/benchmarks/vals_index".to_owned(),
-        base_url: "http://127.0.0.1:9".to_owned(),
     })
     .await
 }
@@ -128,7 +128,6 @@ async fn served_scores() -> (
     let endpoints = jinn_model_market::ActorEndpoints {
         zip_url: format!("{}/data/benchmark_data.zip", server.url()),
         vals_page_url: format!("{}/benchmarks/vals_index", server.url()),
-        base_url: "http://127.0.0.1:9".to_owned(),
     };
     (server, endpoints, mock)
 }
@@ -172,7 +171,6 @@ async fn boot_loads_eci_from_seed_without_any_user_action() {
         jinn_model_market::ActorEndpoints {
             zip_url: "http://127.0.0.1:9/data/benchmark_data.zip".to_owned(),
             vals_page_url: "http://127.0.0.1:9/benchmarks/vals_index".to_owned(),
-            base_url: "http://127.0.0.1:9".to_owned(),
         },
     )
     .await;
@@ -253,7 +251,6 @@ async fn boot_extraction_lands_at_app_paths_scores_cache_dir_not_a_sibling() {
         jinn_model_market::ActorEndpoints {
             zip_url: "http://127.0.0.1:9/data/benchmark_data.zip".to_owned(),
             vals_page_url: "http://127.0.0.1:9/benchmarks/vals_index".to_owned(),
-            base_url: "http://127.0.0.1:9".to_owned(),
         },
     )
     .await;
@@ -308,67 +305,56 @@ async fn warm_boot_serves_the_app_paths_cache_without_a_request() {
 
 // ── Publishes reach the live actors ─────────────────────────────────────
 
-/// A models catalog body for the mockito OR server. No endpoints mock:
-/// under fetch-on-drill-in-only semantics a models load alone must make
-/// no endpoints request, so any one would fail the test below.
-async fn served_openrouter() -> (mockito::ServerGuard, String) {
-    let mut server = mockito::Server::new_async().await;
-    let url = server.url();
-    let catalog = serde_json::json!({
-        "data": [
-            {
-                "id": "test/model",
-                "pricing": {
-                    "prompt": "0.000003",
-                    "completion": "0.000015",
-                    "input_cache_read": "0.0000003"
-                },
-                "architecture": {"output_modalities": ["text"]},
-                "context_length": 100_000
-            }
-        ]
-    })
-    .to_string();
-    server
-        .mock("GET", "/models")
-        .with_status(200)
-        .with_body(catalog)
-        .create_async()
-        .await;
-    (server, url)
+/// One parsed text listing, as the catalog fetch actor publishes it.
+fn one_listing(id: &str) -> RawModel {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "pricing": {"prompt": "0.000003", "completion": "0.000015", "input_cache_read": "0.0000003"},
+        "architecture": {"output_modalities": ["text"]},
+        "context_length": 100_000
+    }))
+    .expect("fixture listing parses")
+}
+
+/// The fetched event the catalog fetch actor publishes for `raw`.
+fn fetched(raw: Vec<RawModel>) -> OpenRouterModelsFetched {
+    OpenRouterModelsFetched {
+        provider: Some("router".to_owned()),
+        raw,
+        models: Vec::new(),
+    }
 }
 
 #[rstest::rstest]
 #[tokio::test]
 #[timeout(Duration::from_secs(20))]
-async fn opening_the_popup_lands_rows_without_fetching_any_detail() {
-    // Given the slice composed as the boot list composes it — cells,
-    // routes, view, both actors — with the OR actor pointed at a live
-    // local mock serving ONLY the models catalog: any endpoints request
-    // hits no mock and 501s.
-    let (server, base_url) = served_openrouter().await;
-    let services = composed_with_endpoints(ActorEndpoints {
-        zip_url: "http://127.0.0.1:9/data/benchmark_data.zip".to_owned(),
-        vals_page_url: "http://127.0.0.1:9/benchmarks/vals_index".to_owned(),
-        base_url,
-    })
-    .await;
+async fn opening_the_popup_touches_the_catalog_and_lands_rows_when_it_answers() {
+    // Given the slice composed as the boot list composes it �� cells,
+    // routes, view, both actors — with a recorder on the catalog ask
+    // and on the load.
+    let services = composed().await;
     let harness = TestHarness::from_parts(services.bus.clone(), services.trouper_system.clone());
+    let asks = harness.spawn_recorder::<TouchCatalog>().await;
     let loaded_recorder = harness.spawn_recorder::<ModelsLoaded>().await;
 
     // When the opener's publish (what `open_market` mints) rides the
-    // real bus — one publish, zero navigation keypresses, then settle
-    // past the endpoint debounce.
+    // real bus — one publish, zero navigation keypresses — and the
+    // fetch actor answers with a catalog.
     services.bus.publish(FetchModels).await;
+    let touched = await_recorded::<TouchCatalog>(&asks, 1, SETTLE).await;
+    services
+        .bus
+        .publish(fetched(vec![one_listing("test/model")]))
+        .await;
     let loaded = await_recorded::<ModelsLoaded>(&loaded_recorder, 1, SETTLE).await;
 
-    // Then the table has rows AND the data cell carries no detail:
+    // Then the opener reached the live actor (one age-restricted ask),
+    // the table has rows, and the data cell carries no detail:
     // opening fetches nothing but the listing — detail rides the
     // drill-in ENTER alone.
+    assert_eq!(touched.len(), 1, "one touch per empty open");
     assert_eq!(loaded.len(), 1, "one models load");
     let data = data_of(&services);
-    // The rows landing is the positive signal that the fetch completed; the
-    // absence of a detail fetch is only meaningful once they have.
     jinn_testutil::wait::await_cell(&data, SETTLE, |read| !read.rows.is_empty()).await;
     let read = data.read();
     assert_eq!(
@@ -382,23 +368,17 @@ async fn opening_the_popup_lands_rows_without_fetching_any_detail() {
         "opening must fetch no detail, got: {:?}",
         read.detail
     );
-    drop(server);
 }
 
 #[rstest::rstest]
 #[tokio::test]
 #[timeout(Duration::from_secs(20))]
 async fn open_publishes_fetch_models_and_the_actor_answers_end_to_end() {
-    // Given the full composition with the popup route attached and a
-    // live local OR mock, and the bus recorder watching ModelsLoaded.
-    let (server, base_url) = served_openrouter().await;
-    let services = composed_with_endpoints(ActorEndpoints {
-        zip_url: "http://127.0.0.1:9/data/benchmark_data.zip".to_owned(),
-        vals_page_url: "http://127.0.0.1:9/benchmarks/vals_index".to_owned(),
-        base_url,
-    })
-    .await;
+    // Given the full composition with the popup route attached, and
+    // recorders on the ask and on the load.
+    let services = composed().await;
     let harness = TestHarness::from_parts(services.bus.clone(), services.trouper_system.clone());
+    let asks = harness.spawn_recorder::<TouchCatalog>().await;
     let loaded_recorder = harness.spawn_recorder::<ModelsLoaded>().await;
 
     // When the opener intent is dispatched through the real handler —
@@ -422,16 +402,22 @@ async fn open_publishes_fetch_models_and_the_actor_answers_end_to_end() {
     for publish in result.messages {
         publish(&services.bus);
     }
-    let loaded = await_recorded::<ModelsLoaded>(&loaded_recorder, 1, SETTLE).await;
+    let touched = await_recorded::<TouchCatalog>(&asks, 1, SETTLE).await;
 
-    // Then the opener's publish reached the live actor and the load
-    // landed — the sync path and the actor meet on the real bus.
+    // Then the opener's publish reached the live actor, which asked the
+    // fetch actor for the catalog — the sync path and the actor meet on
+    // the real bus. The actor answers the load when the catalog lands.
     assert!(
         result.message_names.contains(&"FetchModels"),
         "the opener publishes FetchModels"
     );
+    assert_eq!(touched.len(), 1, "the actor asked the fetch actor");
+    services
+        .bus
+        .publish(fetched(vec![one_listing("test/model")]))
+        .await;
+    let loaded = await_recorded::<ModelsLoaded>(&loaded_recorder, 1, SETTLE).await;
     assert_eq!(loaded.len(), 1, "the actor answered the opener");
-    drop(server);
 }
 
 #[rstest::rstest]
@@ -439,12 +425,12 @@ async fn open_publishes_fetch_models_and_the_actor_answers_end_to_end() {
 #[timeout(Duration::from_secs(20))]
 async fn published_fetch_models_reaches_the_live_actor() {
     // Given the slice composed as the boot list composes it: routes and
-    // view attached, both actors spawned over the catalog-seeded cells.
+    // view attached, both actors spawned over the catalog-seeded cells,
+    // and a recorder on the catalog ask.
     let services = composed().await;
-    // And the boot kick's unconditional last_error (score fallback over
-    // a dead URL) cleared, so the assertion below cannot be satisfied
-    // by an outcome this publish never produced.
-    data_of(&services).update(|d| d.last_error = None);
+    let asks = TestHarness::from_parts(services.bus.clone(), services.trouper_system.clone())
+        .spawn_recorder::<TouchCatalog>()
+        .await;
 
     // When the opener's FetchModels publish rides the real bus.
     services
@@ -452,32 +438,18 @@ async fn published_fetch_models_reaches_the_live_actor() {
         .publish(jinn_model_market_msg::FetchModels)
         .await;
 
-    // Then the actor answered: the empty cache dir forces the network
-    // path, which fails offline — the degraded-mode line lands in the
-    // cell. Either way the message was consumed, not dropped
-    // unsubscribed (zero outcomes is the dead-bus signature). The
-    // dead-URL connect refuses instantly on Linux, but a first
-    // reqwest connect on Windows can take seconds (proxy resolution,
-    // firewall evaluation), so the outcome is polled to a deadline
-    // rather than checked after one settle sleep.
+    // Then the actor answered: an empty cell makes it touch the catalog,
+    // and the loading flag is up while it waits. Either way the message
+    // was consumed, not dropped unsubscribed (zero outcomes is the
+    // dead-bus signature).
+    let touched = await_recorded::<TouchCatalog>(&asks, 1, Duration::from_secs(10)).await;
+    assert_eq!(
+        touched.len(),
+        1,
+        "a published FetchModels must reach the live actor"
+    );
     let data = data_of(&services);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let (fetched_at, last_error) = {
-            let cell = data.read();
-            (cell.models_fetched_at, cell.last_error.clone())
-        };
-        if fetched_at.is_some() || last_error.is_some() {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "a published FetchModels must reach the live actor and land an outcome \
-             in the data cell, got: models_fetched_at={fetched_at:?} \
-             last_error={last_error:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    jinn_testutil::wait::await_cell(&data, SETTLE, |read| read.models_loading).await;
 }
 
 #[rstest::rstest]
@@ -506,96 +478,94 @@ async fn published_refresh_scores_reaches_the_live_actor_offline_seed_stands() {
 #[rstest::rstest]
 #[tokio::test]
 #[timeout(Duration::from_secs(20))]
-async fn warm_models_cache_serves_the_popup_without_network() {
-    // Given the composed slice with a warm models disk cache in the
-    // fake Services' tempdir.
+async fn a_held_catalog_serves_the_popup_on_reopen_without_asking_again() {
+    // Given the composed slice after a catalog has landed once.
     let services = composed().await;
-    let cache_dir = services.paths.openrouter_cache_dir();
-    std::fs::create_dir_all(&cache_dir).expect("cache dir creates");
-    let rows: Vec<jinn_model_market_msg::MarketRow> = vec![jinn_model_market_msg::MarketRow {
-        id: "openrouter/a/small".to_owned(),
-        author: "a".to_owned(),
-        slug: "small".to_owned(),
-        variant: None,
-        prompt_price: 0.000_001,
-        completion_price: 0.000_002,
-        cache_read_price: None,
-        has_overrides: false,
-        context_length: Some(128_000),
-        eci: None,
-        eci_ci: None,
-        vals: None,
-        is_free: false,
-    }];
-    let now = jiff::Timestamp::now();
-    jinn_model_market::market_cache::store(
-        &cache_dir
-            .join("models.json")
-            .expect("typed parent joins a bare name"),
-        &jinn_model_market::market_cache::stamped(rows, now),
-    )
-    .expect("warm cache writes");
+    services
+        .bus
+        .publish(fetched(vec![one_listing("a/small")]))
+        .await;
+    let data = data_of(&services);
+    jinn_testutil::wait::await_cell(&data, SETTLE, |read| !read.rows.is_empty()).await;
+    let asks = TestHarness::from_parts(services.bus.clone(), services.trouper_system.clone())
+        .spawn_recorder::<TouchCatalog>()
+        .await;
 
-    // When the opener's FetchModels publish rides the bus.
+    // When the opener's FetchModels publish rides the bus again.
     services
         .bus
         .publish(jinn_model_market_msg::FetchModels)
         .await;
 
-    // Then the actor served the cache into the cell — the row on the
-    // table. (The boot kick's epoch fallback may own `last_error` on an
-    // offline box; that line names a score source, never models.)
-    let data = data_of(&services);
-    // The wait is on the cell's own content — a fixed sleep would only
-    // guess at when the actor served the cache, and the read could land
-    // before it, leaving the assertion to fail on an empty cell.
-    jinn_testutil::wait::await_cell(&data, SETTLE, |read| !read.rows.is_empty()).await;
-    let read = data.read();
+    // Then the held row is served and the catalog is not touched — the
+    // fetch actor's age rule is never consulted for a held table.
+    let first_row = {
+        let read = data.read();
+        (read.rows.first().map(|r| r.id.clone()), read.rows.clone())
+    };
     assert_eq!(
-        read.rows.first().map(|r| r.id.as_str()),
+        first_row.0.as_deref(),
         Some("openrouter/a/small"),
-        "the warm cache's row lands in the cell, got: {:?}",
-        read.rows
+        "the held row stands, got: {:?}",
+        first_row.1
     );
+    jinn_testutil::wait::await_settled(&asks, Duration::from_millis(200), SETTLE).await;
     assert!(
-        read.last_error
-            .as_deref()
-            .is_none_or(|e| !e.contains("models")),
-        "a warm models cache never reports a models fetch failure, got: {:?}",
-        read.last_error
+        asks.is_empty(),
+        "a held catalog must not touch the fetch actor, got: {:?}",
+        asks.drain()
     );
 }
 
 #[rstest::rstest]
-#[tokio::test]
-#[timeout(Duration::from_secs(20))]
-async fn refresh_failure_reports_through_the_bus() {
-    // Given the composed slice with no cache and no network, and
-    // recorders subscribed before anything publishes.
-    let services = composed().await;
-    let harness = TestHarness::from_parts(services.bus.clone(), services.trouper_system.clone());
-    let failures = harness.spawn_recorder::<RefreshFailed>().await;
-    let loaded = harness.spawn_recorder::<EciLoaded>().await;
+#[test]
+fn the_refresh_key_publishes_one_force_to_each_fetch_actor() {
+    // Given the full composition with the popup route attached.
+    let mut state = jinn_kernel::AppState::default();
 
-    // When a RefreshAll arrives (the `<c-r>` publish): both actors
-    // consume it, the score one falls back to seed, the OR one fails
-    // its fetch and reports. Both failures are guaranteed — RefreshAll
-    // clears every cache first — so both are awaited: waiting on one
-    // races the two publishes and can observe only the score failure.
-    services
-        .bus
-        .publish(jinn_model_market_msg::RefreshAll)
-        .await;
-    let reported = await_recorded::<RefreshFailed>(&failures, 2, Duration::from_secs(10)).await;
+    // When the `<c-r>` route action is dispatched through the real
+    // handler — the closures it returns are what drain onto the bus.
+    // The route's output is asserted, not the bus: a Command reaches one
+    // handler, so with the live score actor subscribed a recorder would
+    // see the publish only by winning a round-robin against it.
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let result = rt.block_on(async {
+        let services = composed().await;
+        state.frontend.attach_slices(services.slices.clone());
+        jinn_kernel::IntentHandler::handle(
+            &jinn_kernel::KernelIntent::Dynamic(jinn_slices::DynamicIntent::new(
+                jinn_model_market::market_ui_scope(),
+                "refresh-model-market",
+                "refresh",
+            )),
+            &mut state,
+            &services.slices,
+            &services.key_routes,
+            jinn_slices::empty_config_layer(),
+        )
+    });
 
-    // Then the OR actor's failure is announced on the bus (the
-    // degraded-mode path), and the score actor still answers with seed.
-    assert!(
-        reported.iter().any(|f| f.what == "models"),
-        "the models fetch failure is announced, got: {reported:?}"
+    // Then exactly one force is addressed to each fetch actor.
+    assert_eq!(
+        result
+            .message_names
+            .iter()
+            .filter(|n| **n == "ForceRefreshCatalog")
+            .count(),
+        1,
+        "one catalog force, got: {:?}",
+        result.message_names
     );
-    let score_loads = await_recorded::<EciLoaded>(&loaded, 2, Duration::from_secs(10)).await;
-    assert!(score_loads.iter().all(|e| e.source == EciSource::Seed));
+    assert_eq!(
+        result
+            .message_names
+            .iter()
+            .filter(|n| **n == "RefreshScoresForce")
+            .count(),
+        1,
+        "one score force, got: {:?}",
+        result.message_names
+    );
 }
 
 #[rstest::rstest]
@@ -603,7 +573,7 @@ async fn refresh_failure_reports_through_the_bus() {
 #[timeout(Duration::from_secs(30))]
 async fn vals_refresh_joins_a_listing_id_into_the_rows_vals_field() {
     // Given the composed slice plus a mock vals page whose payload keys
-    // a model this fixture's OpenRouter listing id names exactly.
+    // a model the listing names exactly.
     let mut server = mockito::Server::new_async().await;
     let page = format!(
         "<html><script src=\"/_astro/other.HASH.js\"></script>\
@@ -616,7 +586,7 @@ async fn vals_refresh_joins_a_listing_id_into_the_rows_vals_field() {
         .create_async()
         .await;
     let payload = serde_json::json!({
-        "metadata": {"version": "2.2", "updated": "2026-11-18"},
+        "metadata": {"version": "2.2", "updated": "2026-11"},
         "tasks": {"overall": {"a/small": {"accuracy": 42.75}}}
     })
     .to_string();
@@ -626,40 +596,26 @@ async fn vals_refresh_joins_a_listing_id_into_the_rows_vals_field() {
         .with_body(payload)
         .create_async()
         .await;
-    // The page mock above plus an OpenRouter models API mock: the join
-    // runs at row-build time from raw listings, so models must come
-    // from the network (a warm cache skips the raw retention the
-    // rebuild needs).
-    server
-        .mock("GET", "/models")
-        .with_status(200)
-        .with_body(
-            r#"{"data":[{"id":"a/small","name":"Small","created":1700000000,
-               "context_length":128000,"architecture":{"output_modalities":["text"]},
-               "pricing":{"prompt":"0.000001","completion":"0.000002"}}]}"#,
-        )
-        .create();
     let services = composed_with_endpoints(jinn_model_market::ActorEndpoints {
         zip_url: "http://127.0.0.1:9/data/benchmark_data.zip".to_owned(),
         vals_page_url: format!("{}/benchmarks/vals_index", server.url()),
-        base_url: server.url(),
     })
     .await;
     let vals_loads = TestHarness::from_parts(services.bus.clone(), services.trouper_system.clone())
         .spawn_recorder::<ValsLoaded>()
         .await;
 
-    // When the opener's refresh cycle runs to completion: FetchModels
-    // keeps the raw listings, then the scores land and the rebuild joins.
+    // When the catalog lands (the join runs at row-build time from raw
+    // listings), then the scores are forced and the rebuild joins.
     services
         .bus
-        .publish(jinn_model_market_msg::FetchModels)
+        .publish(fetched(vec![one_listing("a/small")]))
         .await;
     services
         .bus
-        .publish(jinn_model_market_msg::RefreshAll)
+        .publish(jinn_model_market_msg::RefreshScoresForce)
         .await;
-    let vals_loaded = await_recorded::<ValsLoaded>(&vals_loads, 2, Duration::from_secs(10)).await;
+    let vals_loaded = await_recorded::<ValsLoaded>(&vals_loads, 1, Duration::from_secs(10)).await;
     assert!(
         !vals_loaded.is_empty(),
         "the vals half landed ({} loads)",
@@ -667,6 +623,10 @@ async fn vals_refresh_joins_a_listing_id_into_the_rows_vals_field() {
     );
 
     // Then the projection joined the listing's accuracy into its row.
+    jinn_testutil::wait::await_cell(&data_of(&services), SETTLE, |read| {
+        read.rows.first().is_some_and(|row| row.vals.is_some())
+    })
+    .await;
     let joined = data_of(&services).read().rows[0].vals;
     assert_eq!(
         joined,

@@ -4589,13 +4589,13 @@ dependencies = [
  "jinn-llm-support",
  "jinn-mcp",
  "jinn-mcp-msg",
+ "jinn-model-market-msg",
  "jinn-persona-msg",
  "jinn-picker",
  "jinn-preferences-config",
  "jinn-project-msg",
  "jinn-provider",
  "jinn-provider-config",
- "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-session-history-msg",
  "jinn-session-init-msg",
@@ -4865,7 +4865,6 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-provider",
  "jinn-provider-config",
- "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",
  "jinn-session-history-msg",
@@ -5182,17 +5181,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jinn-provider-config-msg"
-version = "1.52.0"
-dependencies = [
- "jinn-slices",
- "rstest",
- "serde",
- "serde_json",
- "trouper",
-]
-
-[[package]]
 name = "jinn-provider-selection"
 version = "1.52.0"
 dependencies = [
@@ -5207,7 +5195,6 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-provider",
  "jinn-provider-config",
- "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",
  "jinn-session-msg",
@@ -5218,6 +5205,7 @@ dependencies = [
  "marked-path",
  "mockito",
  "ratatui",
+ "reqwest 0.12.28",
  "rstest",
  "serde",
  "serde_json",
@@ -5301,6 +5289,7 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-provider",
  "jinn-provider-config",
+ "jinn-provider-selection-msg",
  "jinn-remote-msg",
  "jinn-session-init-msg",
  "jinn-session-lifecycle-msg",
@@ -6431,7 +6420,6 @@ dependencies = [
  "jinn-preferences-config",
  "jinn-profiles-msg",
  "jinn-provider-config",
- "jinn-provider-config-msg",
  "jinn-provider-selection-msg",
  "jinn-selection-widget",
  "jinn-session-history-msg",

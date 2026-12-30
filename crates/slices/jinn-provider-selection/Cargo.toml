@@ -2,11 +2,15 @@
 name = "jinn-provider-selection"
 version.workspace = true
 edition.workspace = true
-description = "The provider-selection slice: the provider actor (switch, refresh, picker loads, endpoint fetch), the discover actor, and the provider cell."
+description = "The provider-selection slice: the provider actor (switch, cache merges, picker loads, endpoint fetch), the model-catalog fetch actor, and the provider cell."
 
 [dependencies]
 marked-path = { workspace = true }
 jinn-provider-selection-msg = { workspace = true }
+jinn-model-market-msg = { workspace = true }
+# Pinned to jinn-provider's reqwest (0.12): `list_endpoints` takes that
+# client type.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 # The trouper runtime: ServiceActors, topics, schemas.
 trouper = { workspace = true }
 # Kernel dep (turn-dispatch/watchdog precedent): the provider actor
@@ -20,8 +24,6 @@ jinn-kernel = { workspace = true }
 jinn-slices = { workspace = true }
 jinn-provider = { workspace = true }
 jinn-provider-config = { workspace = true }
-jinn-provider-config-msg = { workspace = true }
-jinn-model-market-msg = { workspace = true }
 jinn-core-types = { workspace = true }
 jinn-theme = { workspace = true }
 jinn-selection-widget = { workspace = true }
