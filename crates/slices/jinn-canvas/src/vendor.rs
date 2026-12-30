@@ -145,6 +145,41 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn kantis_readable_modules_are_plain_and_its_engine_is_gzipped() {
+        // Given the generated vendor inventory.
+        // When reading each Kanti asset's encoding.
+        // Then the three small modules are identity — readable at the
+        // committed path, so an agent learns the API by reading them —
+        // while the engine stays gzip, since its bytes are a compressed
+        // payload that would not shrink further and need not be read.
+        for path in ["kanti/index.js", "kanti/core.js", "kanti/element.js"] {
+            let asset = VENDOR_ASSETS
+                .iter()
+                .find(|a| a.path == path)
+                .unwrap_or_else(|| panic!("{path} must be vendored"));
+            assert_eq!(
+                asset.encoding, "identity",
+                "{path} must be readable plain text"
+            );
+            assert_ne!(
+                asset.bytes.first(),
+                Some(&0x1f),
+                "{path} must be its source, not a gzip container"
+            );
+            assert!(
+                std::str::from_utf8(asset.bytes).is_ok(),
+                "{path} must be readable text"
+            );
+        }
+        let voice = VENDOR_ASSETS
+            .iter()
+            .find(|a| a.path == "kanti/voice.js")
+            .expect("kanti voice.js must be vendored");
+        assert_eq!(voice.encoding, "gzip");
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn three_core_and_addons_are_vendored_gzipped() {
         // Given the generated vendor inventory.
         // When looking up the three.js core module build and every addon

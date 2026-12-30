@@ -107,13 +107,11 @@ the canvas server itself, so the artifact works offline.
   <!-- <script src="/vendor/matter/matter.min.js"></script> -->
 
   <!-- Offline English text → speech (Kanti Tiny). ES module, not a script
-       tag: it exports `speak`, `say`, and `stream`, and runs the voice in a
-       worker it builds itself. Browsers only allow audio after a user
-       gesture, so call `speak(text)` from a click or key handler.
-       English only. -->
+       tag. Design the speech into the page from its requirements — which
+       call, when it fires, and the gesture rule — see the Speech section
+       of canvas.md. Import only what that design needs. English only. -->
   <!-- <script type="module">
-    import { speak } from '/vendor/kanti/index.js';
-    document.querySelector('#read-aloud').addEventListener('click', () => speak(document.querySelector('#passage').textContent));
+    import { speak, say, stream, wav, sampleRate, KantiError } from '/vendor/kanti/index.js';
   </script> -->
 
   <!-- Real 3D scenes (math surfaces, gamedev, molecules, models):

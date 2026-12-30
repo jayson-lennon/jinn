@@ -96,25 +96,25 @@ encoding = "identity"
 served = "kanti/core.js"
 package = "kanti-tts"
 version = "1.0.0"
-sha256 = "8cc40d0980a69e92b6a8426ca12f4bad1dfabae3e4390a6177c626e0fa0b5b1d"
-bytes = 1430
-encoding = "gzip"
+sha256 = "9803de007ed3015892953356742af4c1488acb5095eadd032cc19c3fddef203a"
+bytes = 3562
+encoding = "identity"
 
 [[assets]]
 served = "kanti/element.js"
 package = "kanti-tts"
 version = "1.0.0"
-sha256 = "4e01ec2b3278b3ba8c47d8c995a8702d3229afbdd3fdf3f23d41e05049a10dfa"
-bytes = 632
-encoding = "gzip"
+sha256 = "141aee92520df12be20e52916d37c1026eb6a5c7fdce979a52c6320fc1e1b83e"
+bytes = 1557
+encoding = "identity"
 
 [[assets]]
 served = "kanti/index.js"
 package = "kanti-tts"
 version = "1.0.0"
-sha256 = "a621cd0e999049386a059b0383ee13a2bd6964db9b3969b0e5f30c9a4af045ac"
-bytes = 923
-encoding = "gzip"
+sha256 = "e7ccf03e9e0bdea8887ea6f6fce7f95bd16567241485df0f30bc3984cdf27024"
+bytes = 1906
+encoding = "identity"
 
 [[assets]]
 served = "kanti/voice.js"
