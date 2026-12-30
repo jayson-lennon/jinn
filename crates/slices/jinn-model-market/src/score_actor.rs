@@ -2,11 +2,12 @@
 //! sources off the key thread: the Epoch ECI zip and the Vals Index
 //! JSON.
 //!
-//! Handles [`RefreshScores`], [`RefreshScoresForce`], and
-//! [`MarketModelsRefreshed`]; writes only the [`MarketDataState`] cell
-//! (its score fields: `eci`, `vals`, the per-source stamps/loading/
-//! source flags, `last_error`); emits [`EciLoaded`], [`ValsLoaded`], and
-//! [`RefreshFailed`].
+//! Handles [`RefreshScores`], [`RefreshScoresForce`], and the three
+//! shared age-restricted triggers ([`ModelCacheLoaded`],
+//! [`ProviderSwitched`], [`MarketModelsRefreshed`]); writes only the
+//! [`MarketDataState`] cell (its score fields: `eci`, `vals`, the
+//! per-source stamps/loading/source flags, `last_error`); emits
+//! [`EciLoaded`], [`ValsLoaded`], and [`RefreshFailed`].
 //!
 //! Selection order per refresh, per source: a fresh disk cache (within
 //! [`SCORE_TTL_MS`], injectable clock) serves without a request; a
@@ -23,35 +24,36 @@
 //! column, the table rows, and detail mode are untouched. The converse
 //! holds: an ECI failure never blanks vals.
 //!
-//! # Two triggers, one duty
+//! # Two kinds of trigger
 //!
 //! The forced refresh — drop both cache dirs, then force the download
-//! path, refresh means refresh — is reached by two triggers: the
-//! [`RefreshScoresForce`] command, and the [`MarketModelsRefreshed`]
-//! event the OpenRouter market actor emits when the models half of
-//! `<c-r>` is done. Both run the same body, so one press refreshes the
-//! whole popup.
+//! path, refresh means refresh — is [`RefreshScoresForce`] alone, the
+//! command every refresh gesture publishes beside the catalog's own
+//! force. The age-restricted pass is [`RefreshScores`] and the three
+//! events the application emits as it is used: a fresh disk cache serves
+//! with no request, an expired one downloads. The score actor shares
+//! those triggers with the model-catalog fetch actor, so one boot or one
+//! model pick checks every cache's age — and a fresh one fetches nothing.
 //!
 //! A failed cache drop is reported as `RefreshFailed` without skipping
 //! the download attempt.
 //!
 //! # Delivery story
 //!
-//! This actor is the only declarant of [`RefreshScoresForce`] and of
-//! [`MarketModelsRefreshed`], and the only emitter of [`EciLoaded`] and
-//! [`ValsLoaded`]. One declarant per schema means the route table never
-//! engages its round-robin, so no refresh is silently lost to a second
-//! handler.
+//! This actor is the only declarant of [`RefreshScoresForce`] and the
+//! only emitter of [`EciLoaded`] and [`ValsLoaded`]. One declarant per
+//! schema means the route table never engages its round-robin, so no
+//! refresh is silently lost to a second handler.
 
 use jinn_kernel::common::actor_deps::ActorDeps;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_model_market_msg::EciLoaded;
 use jinn_model_market_msg::MarketDataState;
-use jinn_model_market_msg::MarketModelsRefreshed;
 use jinn_model_market_msg::RefreshFailed;
 use jinn_model_market_msg::RefreshScores;
 use jinn_model_market_msg::RefreshScoresForce;
 use jinn_model_market_msg::ValsLoaded;
+use jinn_provider_selection_msg::{ModelCacheLoaded, ProviderSwitched};
 use jinn_slices::cell::TypedCell;
 use trouper::actor::ActorPath;
 use trouper::actor::MsgHandler;
@@ -168,7 +170,8 @@ impl ScoreMarketActor {
             // models actor is its emitter.
             .handles::<RefreshScores>()
             .handles::<RefreshScoresForce>()
-            .handles::<MarketModelsRefreshed>()
+            .handles::<ModelCacheLoaded>()
+            .handles::<ProviderSwitched>()
             .emits::<EciLoaded>()
             .emits::<ValsLoaded>()
             .emits::<RefreshFailed>()
@@ -189,9 +192,15 @@ impl MsgHandler<RefreshScoresForce> for ScoreMarketActor {
     }
 }
 
-impl MsgHandler<MarketModelsRefreshed> for ScoreMarketActor {
-    async fn handle(&mut self, _msg: &MarketModelsRefreshed, _ctx: &mut MsgCtx<'_>) {
-        self.handle_force_refresh().await;
+impl MsgHandler<ModelCacheLoaded> for ScoreMarketActor {
+    async fn handle(&mut self, _msg: &ModelCacheLoaded, _ctx: &mut MsgCtx<'_>) {
+        self.handle_refresh_scores().await;
+    }
+}
+
+impl MsgHandler<ProviderSwitched> for ScoreMarketActor {
+    async fn handle(&mut self, _msg: &ProviderSwitched, _ctx: &mut MsgCtx<'_>) {
+        self.handle_refresh_scores().await;
     }
 }
 

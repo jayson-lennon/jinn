@@ -769,81 +769,29 @@ fn format_device_lines(devices: &[String], default: Option<&str>) -> Vec<String>
 
 /// Fetches model metadata from models.dev and saves it to the user's cache directory.
 ///
-/// Makes an HTTP GET request to `https://models.dev/api.json`, validates the
-/// response as JSON, and writes it to `~/.cache/jinn/models.dev.json`.
+/// Thin wrapper over [`jinn_provider_config::fetch_models_dev`], which the
+/// models.dev refresh actor also calls, so the CLI and the actor write the
+/// same bytes for the same upstream response.
 ///
 /// # Errors
 ///
-/// Returns an error if the HTTP request fails, the response is not valid JSON,
-/// or the file cannot be written.
+/// Returns an error if the HTTP request fails, the response is not the
+/// models.dev JSON shape, or the file cannot be written.
 async fn fetch_models() -> Result<(), Report<AppError>> {
     let target_path = jinn_kernel::AppPaths::default().models_dev_user_path();
-    fetch_models_from_url("https://models.dev/api.json", target_path).await
-}
-
-/// Fetches model metadata from a URL and saves it to the user's cache directory.
-///
-/// This is the testable core of [`fetch_models`], separated so tests can
-/// pass a mockito URL.
-async fn fetch_models_from_url(
-    url: &str,
-    output_path: MarkedPathBuf<Absolute>,
-) -> Result<(), Report<AppError>> {
-    tracing::info!(url = url, "fetching model metadata");
-
-    let response = reqwest::get(url)
-        .await
-        .change_context(AppError)
-        .attach("failed to fetch models.dev API")?;
-
-    if !response.status().is_success() {
-        return Err(
-            Report::new(AppError).attach(format!("models.dev returned HTTP {}", response.status()))
-        );
-    }
-
-    let body = response
-        .text()
-        .await
-        .change_context(AppError)
-        .attach("failed to read models.dev response")?;
-
-    // Validate that the response is valid JSON and count providers/models.
-    let (provider_count, model_count) = {
-        let parsed: serde_json::Value = serde_json::from_str(&body)
-            .change_context(AppError)
-            .attach("models.dev response is not valid JSON")?;
-
-        let mut provider_count = 0u32;
-        let mut model_count = 0u32;
-        if let serde_json::Value::Object(map) = &parsed {
-            for (_provider_name, provider_data) in map {
-                provider_count += 1;
-                if let Some(models) = provider_data.get("models").and_then(|m| m.as_object()) {
-                    model_count += models.len() as u32;
-                }
-            }
-        }
-        (provider_count, model_count)
-    };
-
-    // Write to the provided output path.
-    if let Some(parent) = output_path.as_path().parent() {
-        std::fs::create_dir_all(parent)
-            .change_context(AppError)
-            .attach("failed to create cache directory")?;
-    }
-
-    std::fs::write(&output_path, &body)
-        .change_context(AppError)
-        .attach("failed to write models.dev.json")?;
+    let counts =
+        jinn_provider_config::fetch_models_dev(jinn_provider_config::MODELS_DEV_URL, &target_path)
+            .await
+            .change_context(AppError)?;
 
     #[expect(
         clippy::print_stdout,
         reason = "the `jinn fetch models` subcommand reports its result on stdout; no TUI exists"
     )]
-    let () =
-        println!("Fetched {model_count} models from {provider_count} providers to {output_path}");
+    let () = println!(
+        "Fetched {} models from {} providers to {}",
+        counts.models, counts.providers, target_path
+    );
 
     Ok(())
 }
@@ -958,124 +906,6 @@ mod tests {
         // When loading the theme (no matching file).
         // Then it should not panic - the function logs a warning and returns.
         load_theme(&state, &user.path.as_marked_path());
-    }
-
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn fetch_models_writes_file_on_success() {
-        // Given a mock server returning valid JSON.
-        let mut server = mockito::Server::new_async().await;
-        let body = serde_json::json!({
-            "openai": {
-                "models": {
-                    "gpt-4o": { "id": "gpt-4o" },
-                    "gpt-4o-mini": { "id": "gpt-4o-mini" }
-                }
-            },
-            "anthropic": {
-                "models": {
-                    "claude-3": { "id": "claude-3" }
-                }
-            }
-        });
-        let mock = server
-            .mock("GET", "/api.json")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(body.to_string())
-            .create_async()
-            .await;
-
-        let url = format!("{}/api.json", server.url());
-        let temp_dir = jinn_testutil::tempdir();
-        let output_path = temp_dir
-            .path
-            .join("models.dev.json")
-            .expect("temp root joins a bare name");
-
-        // When fetching models.
-        let result = fetch_models_from_url(&url, output_path.clone()).await;
-
-        // Then it succeeds and the mock was called.
-        assert!(result.is_ok(), "expected success, got: {:?}", result.err());
-        mock.assert_async().await;
-
-        // And the file was written to the temp directory (not real cache).
-        assert!(
-            output_path.exists(),
-            "output file should exist at temp path"
-        );
-    }
-
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn fetch_models_returns_error_on_http_failure() {
-        // Given a mock server returning HTTP 500.
-        let mut server = mockito::Server::new_async().await;
-        let mock = server
-            .mock("GET", "/api.json")
-            .with_status(500)
-            .create_async()
-            .await;
-
-        let url = format!("{}/api.json", server.url());
-        let temp_dir = jinn_testutil::tempdir();
-        let output_path = temp_dir
-            .path
-            .join("models.dev.json")
-            .expect("temp root joins a bare name");
-
-        // When fetching models.
-        let result = fetch_models_from_url(&url, output_path).await;
-
-        // Then it returns an error (the ! in !is_success() is needed).
-        // This kills: delete ! in fetch_models.
-        assert!(result.is_err(), "expected error on HTTP 500");
-        mock.assert_async().await;
-    }
-
-    #[rstest::rstest]
-    #[tokio::test]
-    async fn fetch_models_counts_providers_and_models_correctly() {
-        // Given a mock server returning JSON with 2 providers and 3 models total.
-        let mut server = mockito::Server::new_async().await;
-        let body = serde_json::json!({
-            "provider-a": {
-                "models": {
-                    "model-1": { "id": "model-1" },
-                    "model-2": { "id": "model-2" }
-                }
-            },
-            "provider-b": {
-                "models": {
-                    "model-3": { "id": "model-3" }
-                }
-            }
-        });
-        let mock = server
-            .mock("GET", "/api.json")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(body.to_string())
-            .create_async()
-            .await;
-
-        let url = format!("{}/api.json", server.url());
-        let temp_dir = jinn_testutil::tempdir();
-        let output_path = temp_dir
-            .path
-            .join("models.dev.json")
-            .expect("temp root joins a bare name");
-
-        // When fetching models.
-        let result = fetch_models_from_url(&url, output_path).await;
-
-        // Then it succeeds.
-        // This kills: += with -= (would panic on u32 underflow in debug mode)
-        // and += with *= (would print "0 models" but still succeed - the println
-        // output in the test log shows the actual counts, making a human-readable check).
-        assert!(result.is_ok(), "expected success, got: {:?}", result.err());
-        mock.assert_async().await;
     }
 
     #[rstest::rstest]

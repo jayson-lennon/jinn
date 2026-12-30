@@ -21,8 +21,8 @@ use jinn_core_types::model_selection::ModelSelection;
 use jinn_kernel::AppCore;
 use jinn_provider_config::ModelInfo;
 use jinn_provider_selection_msg::{
-    LoadProviderPickerEntries, ModelCacheLoaded, ModelsRefreshed, ProviderCell, ProviderSwitch,
-    provider_state_slot,
+    CatalogFetchStarted, LoadProviderPickerEntries, ModelCacheLoaded, ProviderCell,
+    ProviderModelsFetched, ProviderSwitch, provider_state_slot,
 };
 use jinn_tui::TuiApp;
 use trouper::actor::ActorPath;
@@ -105,83 +105,46 @@ async fn provider_switch_sets_the_session_model() {
     assert_eq!(model, ModelSelection::Single("ollama/llama3".to_owned()));
 }
 
-#[rstest::rstest]
-#[tokio::test]
-#[timeout(Duration::from_secs(20))]
-async fn models_refreshed_merges_results_into_the_cell_cache() {
-    // Given a composed app with the provider actor live.
-    let app = composed_app().await;
-    let session_id = app.core.state.read().session.active_session_id().clone();
-
-    // When the discover actor's event arrives with one discovered model.
-    let mut results = std::collections::HashMap::new();
-    results.insert(
-        "ollama".to_owned(),
-        vec![ModelInfo {
-            id: "llama3".to_owned(),
-            context_length: Some(8192),
-            input_modalities: jinn_provider_config::InputModalities::text(),
-            output_modalities: jinn_provider_config::OutputModalities::text(),
-        }],
-    );
+/// Puts an empty standing cache in the cell the way boot does, so a
+/// landed listing has something to merge into.
+async fn boot_loads_an_empty_cache(app: &TuiApp) {
     app.services
         .bus
-        .publish(ModelsRefreshed {
-            session_id,
-            results,
-            errors: std::collections::HashMap::new(),
+        .publish(ModelCacheLoaded {
+            cache: jinn_provider_config::ModelCache::new(),
         })
         .await;
-    // The cell's cache carries the discovered model, so wait for the
-    // cell to hold it. Reading it after a fixed sleep could happen before
-    // the actor wrote it, and the assertion would prove nothing.
-    jinn_testutil::wait::await_cell(&cell_of(&app), Duration::from_secs(10), |state| {
+    jinn_testutil::wait::await_cell(&cell_of(app), Duration::from_secs(10), |state| {
         state.model_cache.is_some()
     })
     .await;
-
-    // Then the cell's cache carries the discovered model.
-    let cache = cell_of(&app)
-        .read()
-        .model_cache
-        .clone()
-        .expect("actor should have merged the discovery results");
-    assert_eq!(cache.entries["ollama"][0].id, "llama3");
-    assert_eq!(cache.entries["ollama"][0].context_length, Some(8192));
 }
 
 #[rstest::rstest]
 #[tokio::test]
 #[timeout(Duration::from_secs(20))]
-async fn models_refreshed_keeps_partial_results_when_one_provider_fails() {
-    // Given a composed app with the provider actor live.
+async fn a_landed_listing_merges_into_the_cell_cache() {
+    // Given a composed app with the provider actor live and boot's
+    // empty cache loaded.
     let app = composed_app().await;
-    let session_id = app.core.state.read().session.active_session_id().clone();
+    boot_loads_an_empty_cache(&app).await;
 
-    // When a two-provider discovery returns one result and one error.
-    let mut results = std::collections::HashMap::new();
-    results.insert(
-        "ollama".to_owned(),
-        vec![ModelInfo {
-            id: "llama3".to_owned(),
-            context_length: None,
-            input_modalities: jinn_provider_config::InputModalities::text(),
-            output_modalities: jinn_provider_config::OutputModalities::text(),
-        }],
-    );
-    let mut errors = std::collections::HashMap::new();
-    errors.insert("openai".to_owned(), "no api key".to_owned());
+    // When the catalog fetch actor lands one provider's listing.
     app.services
         .bus
-        .publish(ModelsRefreshed {
-            session_id,
-            results,
-            errors,
+        .publish(ProviderModelsFetched {
+            provider: "ollama".to_owned(),
+            result: Ok(vec![ModelInfo {
+                id: "llama3".to_owned(),
+                context_length: Some(8192),
+                input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
+            }]),
         })
         .await;
-    // The partial result is cached, so wait for the cell to hold it.
-    // Reading it after a fixed sleep could happen before the actor wrote
-    // it, and the assertion would prove nothing.
+    // The cell's cache carries the model, so wait for the cell to hold
+    // it. Reading it after a fixed sleep could happen before the actor
+    // wrote it, and the assertion would prove nothing.
     jinn_testutil::wait::await_cell(&cell_of(&app), Duration::from_secs(10), |state| {
         state
             .model_cache
@@ -190,8 +153,68 @@ async fn models_refreshed_keeps_partial_results_when_one_provider_fails() {
     })
     .await;
 
+    // Then the cell's cache carries the fetched model.
+    let cache = cell_of(&app)
+        .read()
+        .model_cache
+        .clone()
+        .expect("actor should have merged the fetched listing");
+    assert_eq!(cache.entries["ollama"][0].id, "llama3");
+    assert_eq!(cache.entries["ollama"][0].context_length, Some(8192));
+}
+
+#[rstest::rstest]
+#[tokio::test]
+#[timeout(Duration::from_secs(20))]
+async fn a_forced_fetch_keeps_partial_results_when_one_provider_fails() {
+    // Given a composed app with the provider actor live and boot's empty
+    // cache loaded, and a forced fetch opening with two results owed.
+    let app = composed_app().await;
+    boot_loads_an_empty_cache(&app).await;
+    let session_id = app.core.state.read().session.active_session_id().clone();
+    app.services
+        .bus
+        .publish(CatalogFetchStarted {
+            session_id: session_id.clone(),
+            expected: 2,
+        })
+        .await;
+
+    // When one provider's listing lands and the other's fetch fails.
+    app.services
+        .bus
+        .publish(ProviderModelsFetched {
+            provider: "ollama".to_owned(),
+            result: Ok(vec![ModelInfo {
+                id: "llama3".to_owned(),
+                context_length: None,
+                input_modalities: jinn_provider_config::InputModalities::text(),
+                output_modalities: jinn_provider_config::OutputModalities::text(),
+            }]),
+        })
+        .await;
+    app.services
+        .bus
+        .publish(ProviderModelsFetched {
+            provider: "openai".to_owned(),
+            result: Err("no api key".to_owned()),
+        })
+        .await;
+    // The summary table lands when the last result does, so wait for the
+    // session's history to hold it.
+    jinn_testutil::wait::wait_for(Duration::from_secs(10), || {
+        app.core
+            .state
+            .read()
+            .session
+            .get(&session_id)
+            .is_some_and(|s| s.history().len() == 1)
+    })
+    .await;
+
     // Then the successful provider's models are cached (the failure does
-    // not discard the partial result).
+    // not discard the partial result) and the failed one contributes no
+    // entry — and the table reports both.
     let cache = cell_of(&app)
         .read()
         .model_cache
@@ -204,6 +227,15 @@ async fn models_refreshed_keeps_partial_results_when_one_provider_fails() {
     assert!(
         !cache.entries.contains_key("openai"),
         "the failed provider contributes no entries"
+    );
+    let state = app.core.state.read();
+    let session = state.session.get(&session_id).expect("session");
+    let jinn_core_types::ChatEntryKind::Transient(table) = &session.history()[0].kind else {
+        panic!("the forced fetch reports a transient table");
+    };
+    assert!(
+        table.contains("ollama") && table.contains("openai") && table.contains("no api key"),
+        "the table names both providers and the failure: {table}"
     );
 }
 

@@ -490,6 +490,35 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
+    fn model_label_shows_one_glyph_per_input_modality_in_fixed_order() {
+        // Given a cache recording the session's model with all five input modalities.
+        let mut all_five = InputModalities::text();
+        for modality in [
+            jinn_provider_config::Modality::Image,
+            jinn_provider_config::Modality::Video,
+            jinn_provider_config::Modality::Audio,
+            jinn_provider_config::Modality::File,
+        ] {
+            all_five.insert(modality);
+        }
+        let mut cache = cache();
+        let model = cache
+            .entries
+            .get_mut(PROVIDER)
+            .and_then(|models| models.first_mut())
+            .expect("the cache holds the provider's model");
+        model.input_modalities = all_five;
+
+        // When computing the statistics.
+        let stats = session_stats(&session(), Some(&cache), SignedDuration::ZERO);
+
+        // Then the label carries a glyph for every modality a surface names,
+        // text first, in appended order — and none for `file`.
+        assert_eq!(stats.model, "(openrouter)/anthropic/claude-sonnet-4 <tiva>");
+    }
+
+    #[rstest::rstest]
+    #[test]
     fn model_label_names_the_ledgers_model_for_a_session_with_no_selection() {
         // Given a session with no selected model — a decision node — whose one
         // ledger row names the model that ran.

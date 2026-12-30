@@ -18,8 +18,8 @@ use jinn_core_types::{ModelSelection, SessionId};
 use jinn_kernel::common::actor_deps::BusPublish as _;
 use jinn_model_market_msg::{
     DetailRow, DetailSort, FetchEndpoints, FetchModels, MarketDataState, MarketEndpointRow,
-    MarketRow, MixSource, NameRun, PROJECTION_MIX, RefreshAll, SortColumn, cache_column, dollars,
-    eci_column, filter_and_sort, ms_column, name_runs, percent_column, price_per_million,
+    MarketRow, MixSource, NameRun, PROJECTION_MIX, RefreshScoresForce, SortColumn, cache_column,
+    dollars, eci_column, filter_and_sort, ms_column, name_runs, percent_column, price_per_million,
     projected_cents, projected_cents_for, resolve_mix, sorted_detail_rows, throughput_column,
     vals_column,
 };
@@ -139,9 +139,15 @@ pub async fn use_model(out: &OutboundHandle, model_id: String, tag: Option<Strin
     Reply::none()
 }
 
-/// Drops every market cache and refetches. The rows land as pushes.
+/// Forces every fetch the market reads: one force to the catalog fetch
+/// actor (which re-lists OpenRouter) and one to the score actor. The
+/// rows land as pushes when the fetched events do.
 pub async fn refresh(out: &OutboundHandle) -> Reply {
-    out.publish(RefreshAll).await;
+    let session_id = active_session(out)
+        .unwrap_or_else(|| out.state().read().session.active_session_id().clone());
+    out.publish(jinn_provider_selection_msg::ForceRefreshCatalog { session_id })
+        .await;
+    out.publish(RefreshScoresForce).await;
     Reply::none()
 }
 
@@ -216,7 +222,7 @@ fn rows_consuming(out: &OutboundHandle, view: MarketViewBody) -> Reply {
     Reply::one(ServerMsg::MarketRows(body))
 }
 
-fn active_session(out: &OutboundHandle) -> Option<SessionId> {
+pub(crate) fn active_session(out: &OutboundHandle) -> Option<SessionId> {
     let state = out.state();
     let guard = state.read();
     let id = guard.session.active_session_id().clone();
