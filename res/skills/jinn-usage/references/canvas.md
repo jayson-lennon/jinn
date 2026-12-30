@@ -15,9 +15,9 @@ link to open it.
 What you get:
 
 - **Libraries included.** Chart.js, Mermaid, KaTeX, three.js, p5, Vega,
-  and more are embedded in the jinn binary and served offline at
-  `/vendor/…`; the agent picks one, and npm and the network stay out of
-  it.
+  Kanti Tiny (speech), and more are embedded in the jinn binary and
+  served offline at `/vendor/…`; the agent picks one, and npm and the
+  network stay out of it.
 - **Live reload.** Every save to the page (or any file under its
   directory, at any depth) refreshes your tab. Say "make the bars red"
   and watch it change: the tab is a live view of the files.
@@ -240,6 +240,13 @@ chromium --headless=new --no-sandbox --disable-gpu-sandbox \
 - `--no-sandbox` is required in most agent/CI environments; keep it.
 - `--virtual-time-budget=10000` fast-forwards timers and animations so the
   page reaches its settled state before the dump (roughly ms of wall time).
+  **It fast-forwards the clock, not work**: a result that depends on a
+  Worker doing real compute, a `fetch`, or wall-clock time is not done
+  when the budget expires, and the dump shows the page as if it never
+  ran. When the verdict depends on one of those, this recipe cannot see
+  it — do not build a harness around that; check the page's input/output
+  contract instead (see _Speech_ below for the audio case), or hand the
+  URL to the user and stop.
 - `--dump-dom` prints the final DOM. **It cannot see JS variables,
   `console.log`, or the canvas bitmap** — only markup.
 
@@ -311,6 +318,7 @@ verified against this exact vendored build; stay inside them.
 | Physics simulation (gravity, collisions)                        | **matter.js**                            |
 | True 3D scenes — math surfaces, gamedev, molecules, model files | **three.js**                             |
 | Highlighted code snippets in the artifact                       | **highlight.js**                         |
+| Speech: read a passage aloud, say a flashcard, narrate           | **Kanti Tiny** (text → speech)           |
 
 Default to Chart.js for a plain "chart of this data" ask; reach further
 down the table only when the ask names the richer shapes.
@@ -336,6 +344,7 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the saved theme choice (it follows the OS only).                                    |
 | `/vendor/matter/matter.min.js`                            | matter.js              | 2D rigid-body physics: gravity, collisions, constraints.                                                                                                  | Ties to your own canvas/render loop; it simulates, you draw.                                                                                                                                     |
 | `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `canvas/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
+| `/vendor/kanti/index.js`                                   | Kanti Tiny              | Offline English text → speech in the page. ES module: `import { speak, say, stream } from '/vendor/kanti/index.js'`. Design it into the page from the requirements — see _Speech_ below. | ES module, not a script tag. English only. Browsers gate audio on a user gesture.                                                                                                                  |
 | `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link.         | Pure CSS custom properties; does not style charts.                                                                                                                                               |
 
 ### The mapping: what to build for the request
@@ -459,6 +468,73 @@ file's directory):
   template's commented block). Mixes freely with the UMD libraries —
   a KaTeX label layer over a 3D scene works; so does a Vue panel
   driving a three.js scene's uniforms.
+
+#### Speech
+
+Kanti Tiny turns English text into speech entirely in the page — no
+network, no server, no model download. It is a **capability the page
+uses**, not a feature to demo: decide what the page needs spoken and
+when, then reach for the call that fits. Do not add a "Speak" button by
+default — that is one requirement among many, and usually not the one
+the page has.
+
+Load it as a module and import what the design needs:
+
+```html
+<script type="module">
+  import { speak, say, stream, wav, sampleRate, KantiError } from '/vendor/kanti/index.js';
+</script>
+```
+
+| Export | What it does | Resolves to |
+| --- | --- | --- |
+| `speak(text)` | Synthesises and plays through Web Audio. | A promise for when playback **ends**. Rejects with `KantiError` code `GESTURE` when called outside a user gesture. |
+| `say(text)` | Synthesises without playing. | A promise for an `Int16Array` of mono PCM at `sampleRate` (24000 Hz). |
+| `stream(text, onSamples)` | Synthesises and hands chunks to `onSamples` as they are produced. | A promise for when the last chunk was handed over. |
+| `wav(samples)` | Wraps `say()`'s output in a WAV container. | `Uint8Array` of a 16-bit mono WAV file. |
+| `sampleRate` | The output rate. | `24000`. |
+| `KantiError` | The error class; `.code` is one of `TEXT`, `SEED`, `GESTURE`, `AUDIO`, `SYNTHESIS`, `WORKER`. | — |
+
+Blank text rejects with `TEXT`.
+
+**The gesture rule shapes every design.** A browser lets audio start
+only after the user has clicked, tapped, or pressed a key on the page.
+`speak()` called from a `click` handler is inside the gesture; called
+from a timer, a `load` event, or an `await` that outlived the handler,
+it is not, and rejects with `GESTURE`. Once the user has interacted,
+later calls are free — so a page that narrates on load needs one
+interaction first (a "Start" on the intro card is the honest shape),
+and a page that already has a click can speak from it.
+
+Fit the call to what the page needs:
+
+| The page needs | Use | Because |
+| --- | --- | --- |
+| Say a word when a flashcard flips, a choice is picked, a step completes | `speak(text)` from that element's handler | The interaction is already the gesture. |
+| Narrate the page on load | One "Start" interaction, then `speak()` from it | Audio cannot begin before any gesture; make the first click the unlock rather than a mysterious silence. |
+| Highlight the word being spoken, live captions, a karaoke line | `stream()` with the text split to match chunk boundaries | Chunks arrive as produced, so the page can advance in step with the audio it is about to play. |
+| A waveform, a VU meter, an audio file to download | `say()` then draw from the samples, or `wav()` for a file | Samples in hand are anything the page can draw or save. |
+| Stop, pause, or skip what is playing | `say()` and play the samples through the page's own `AudioContext` | `speak()` owns its node and exposes no handle; a page that must interrupt cannot use it. |
+
+A queue is just `await speak(...)` in sequence — calls are serialised,
+so a page that speaks several lines in a row can `for ... await` them.
+
+**Verifying speech: do not.** Headless Chromium has no speakers and no
+gesture, `--virtual-time-budget` does not wait for the Worker (see
+_Verify headlessly_), and the only real test is a human hearing it.
+Check the contract once if you must — `say('Hello.')` resolves to a
+non-empty `Int16Array` — then serve the page, hand over the URL, and
+stop. Building a browser-automation harness to prove audio plays is
+never worth it.
+
+`element.js` beside it defines a `<kanti-say>` custom element — a
+button with a built-in "Speaking…" state and error output
+(`<kanti-say text="Hello">Speak</kanti-say>`, after
+`import '/vendor/kanti/element.js'`). It is for the one design where a
+speak button *is* the requirement. Its button lives in a shadow root,
+so mark the
+`<kanti-say>` host with `data-metric` — not an inner element — for the
+click to report.
 
 #### Data in
 

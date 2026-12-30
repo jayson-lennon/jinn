@@ -1120,11 +1120,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) Charting, diagram, math, physics, widget JavaScript libraries are pre-gzipped in jinn binary, served from `/vendor/`, so canvas artifacts render offline.
 - (canvas) Server injects canvas reload script only into served artifact's HTML, never modifying on-disk artifact files.
 - (canvas) The artifact skeleton ships inside the jinn-usage skill's canvas references at `references/canvas/artifact-template.md`, not in the binary. BECAUSE: the template is a file the agent reads, not a binary constant.
+- (canvas) Kanti Tiny (`kanti-tts@1.0.0`) is vendored under `/vendor/kanti/` as ES modules, so canvas pages can speak English offline. BECAUSE: the user wanted TTS available where a page needs it, not a demo.
+- (canvas) Kanti's `index.js`, `core.js`, and `element.js` are vendored plain (identity encoding) while `voice.js` is gzipped. BECAUSE: the three small modules are the only readable documentation of the API, and a gzipped file reads as nothing.
+- (canvas) Kanti Small is not vendored; its weights are not open. BECAUSE: the user chose Tiny only.
 - (config) The `[canvas]` config section ships active in `default_jinn.toml`.
 - (config) The `[canvas]` bind defaults to `127.0.0.1:0`, an OS-assigned port per instance, and explicit values win.
 - (skills) The jinn-usage skill's canvas reference teaches write-serve-edit using file tools, then the `canvas` tool, then free editing. BECAUSE: a second skill competing for the same visual asks left the entry point ambiguous.
 - (skills) The jinn-usage skill's canvas reference teaches which vendored library fits a given visual. BECAUSE: one skill's routing table now answers every chart and show-me ask.
 - (skills) The jinn-usage skill's description names canvas authoring and the visual vocabulary that triggers it. BECAUSE: skill surfacing shows only the description, so an unmatched chart ask never loads the guide.
+- (skills) The jinn-usage skill's canvas reference carries a Speech section: the Kanti API as a table, a fit-it-to-the-canvas table keyed on what the page needs spoken and when, the gesture rule, and a "do not verify audio headlessly" rule. BECAUSE: a one-row entry sent an agent source-diving for the exports and hand-rolling a Speak-button demo the user did not want.
+- (skills) The jinn-usage skill's Speech section names Kanti's `seed` only as a `KantiError` code, never as a parameter or a voice. BECAUSE: documenting seed as "selects the voice" made an agent ship a voice dropdown for a library with one voice.
+- (skills) The jinn-usage skill's canvas reference frames TTS as a capability the page uses, not a feature to demo, and names `<kanti-say>` only as the case where a speak button is the requirement. BECAUSE: the user chose design-into-the-page over a drop-in.
+- (skills) The jinn-usage skill's headless-verification recipe states that `--virtual-time-budget` fast-forwards the clock, not Worker compute. BECAUSE: the recipe silently fails for any async result, and an agent built a CDP harness rather than hand over the URL.
 - (tools) The `canvas` tool is built-in.
 - (tools) The `canvas` tool reaches the canvas actor via the `Services.canvas_server` handle, which answers the serve ask with the resolved URL.
 - (tools) A missing path resolves against the session's working directory.

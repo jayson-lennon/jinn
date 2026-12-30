@@ -70,10 +70,21 @@ pub(crate) mod tests {
     ///
     /// Every test that reaches a given `tracing` callsite must run under
     /// this capture. `tracing` caches each callsite's interest for the whole
-    /// process from the first subscriber to see it, and a sibling test that
-    /// hits the same `info!` with no subscriber fixes it to `never` — after
-    /// which no capture on any thread sees that line again. The symptom is
-    /// a capture test that passes alone and fails under the full suite.
+    /// process the first time the callsite is hit, asking whichever
+    /// dispatcher is current on the hitting thread. A sibling test that
+    /// hits the same `info!` with no subscriber caches that callsite
+    /// `never`, after which no capture on any thread sees that line again —
+    /// the capture's own layer is never consulted, because the macro reads
+    /// the cached interest and returns before reaching any dispatcher. The
+    /// symptom is a capture test that passes alone and fails under the full
+    /// suite, and no rebuild after the fact can undo it, because the
+    /// poisoning hit may land after any rebuild.
+    ///
+    /// [`keep_callsites_alive`] closes that: a process-wide global default
+    /// whose only answer is `Interest::always()`. It is what the first hit
+    /// of every callsite asks, on every thread, so nothing is ever cached
+    /// `never`. It writes nothing; the thread-local fmt layer below still
+    /// decides what each capture sees.
     pub(crate) fn capture_traces<T: Send + 'static, F: FnOnce() -> T + Send + 'static>(
         body: F,
     ) -> (String, T) {
@@ -88,11 +99,8 @@ pub(crate) mod tests {
                 .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
                     *meta.level() <= tracing::Level::TRACE && meta.target().starts_with("jinn_auth")
                 }));
-            // The fmt layer stays outermost so its FilterId is registered;
-            // the interest-forcing layer sits beside it and writes nothing.
-            let subscriber = tracing_subscriber::registry()
-                .with(AlwaysInterested)
-                .with(writer);
+            keep_callsites_alive();
+            let subscriber = tracing_subscriber::registry().with(writer);
             let _guard = tracing::subscriber::set_default(subscriber);
             body()
         })
@@ -117,15 +125,35 @@ pub(crate) mod tests {
         (traces, result)
     }
 
+    /// Installs, once per process, a global default subscriber whose only
+    /// act is [`AlwaysInterested`]: every callsite's first hit, on any
+    /// thread, is asked of it and cached `always` instead of `never`.
+    ///
+    /// A first hit asks the hitting thread's current dispatcher, and a
+    /// thread with no thread-local default falls through to the global one —
+    /// so this is what a subscriber-less sibling's hit asks. A capture
+    /// thread asks its own layer instead, which answers the same. Either way
+    /// the cache holds `always`, and the capture's fmt layer alone decides
+    /// what is written: this layer has no writer.
+    ///
+    /// `set_global_default` is once-only by contract, so the `Once` is the
+    /// whole of the idempotence; the `Err` from a second capture is the
+    /// already-installed default and is ignored.
+    fn keep_callsites_alive() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            let global = tracing_subscriber::registry().with(AlwaysInterested);
+            let _ = tracing::subscriber::set_global_default(global);
+        });
+    }
+
     /// A layer that answers `Interest::always()` for every callsite and
     /// writes nothing.
     ///
-    /// `tracing` caches a callsite's interest per process, from whichever
-    /// subscriber first sees it. A `set_default` subscriber is thread-local,
-    /// so a callsite first hit by a sibling test with no subscriber is cached
-    /// as `never` and no later capture on any thread sees it. Forcing
-    /// interest here sidesteps the cache; the fmt layer's filter still
-    /// decides what is written.
+    /// It rides the global default (see [`keep_callsites_alive`]), so it is
+    /// the subscriber every first hit asks, whatever thread it lands on.
+    /// The per-capture fmt layer's filter still decides what is written.
     struct AlwaysInterested;
 
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AlwaysInterested {
