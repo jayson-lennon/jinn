@@ -119,8 +119,8 @@ pub use jinn_session_history_msg::{PinChatEntry, UnpinChatEntry};
 // msg crate (kernel→msg direction); re-exported here so the long-standing
 // `jinn_kernel::X` paths keep resolving.
 pub use jinn_provider_selection_msg::{
-    LoadProviderPickerEntries, ModelCacheLoaded, ModelsRefreshed, ProviderSwitch, ProviderSwitched,
-    RefreshModels,
+    ForceRefreshCatalog, LoadProviderPickerEntries, ModelCacheLoaded, ProviderSwitch,
+    ProviderSwitched,
 };
 // The prompt-scan contracts are owned by the session-init slice's msg crate
 // (kernel→msg direction, skills precedent); re-exported here so the

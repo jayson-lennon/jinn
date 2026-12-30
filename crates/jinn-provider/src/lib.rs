@@ -41,12 +41,16 @@ pub use decision::{
 pub use backend::{Backend, BackendError};
 pub use bearer::{Bearer, BearerToken};
 pub use fake::{FakeLlmServiceFactory, HungStreamFactory, ScriptedResponse, TOOL_LOOP_TRIGGER};
-pub use input_modalities::{InputModalities, Modality};
+pub use input_modalities::{InputModalities, Modality, input_modalities_from_listing};
 pub use jinn_core_types::attachment::Attachment;
 pub use jinn_core_types::llm_message::LlmMessage;
 pub use jinn_core_types::reasoning::ReasoningEffort;
 pub use jinn_core_types::tool_types::{ServerToolType, ToolCall, ToolDefinition, ToolResult};
 pub use jinn_core_types::url_citation::UrlCitation;
+pub use openai_compat::models_listing::{
+    OrModelsError, RawArchitecture, RawModel, RawPricing, fetch_models as fetch_models_listing,
+    is_text_output, parse_price as parse_listing_price,
+};
 pub use output_modalities::{OutputModalities, OutputModality};
 
 /// The tool-choice constraint a request can carry, in provider terms.
@@ -88,8 +92,10 @@ pub struct ModelInfo {
     pub id: String,
     /// Maximum context length in tokens, if the provider reports it.
     pub context_length: Option<u32>,
-    /// Input modalities the model accepts. Text is always present;
-    /// the image bit is stamped from models.dev during discovery.
+    /// Input modalities the model accepts. A listing that publishes
+    /// `architecture.input_modalities` sets them exactly as named (through
+    /// [`input_modalities_from_listing`]); models.dev may add the image bit;
+    /// a `providers.toml` `model_info` row replaces them outright.
     /// Defaults to text-only for legacy caches lacking the field.
     #[serde(default = "InputModalities::text")]
     pub input_modalities: InputModalities,

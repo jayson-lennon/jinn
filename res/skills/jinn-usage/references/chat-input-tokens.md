@@ -58,9 +58,13 @@ Pending images show as removable chips above the composer. A 5 MB
 per-image cap applies; oversize, non-image, or failed-URL sends are
 refused with a message naming the offender. Images render inline on the
 sent message in the transcript, and the same vision gate applies: the
-attachment needs a model confirmed image-capable (mark it via
-`[[providers.model_info]]` `input_modalities` in providers.toml — the
-web UI honors the marker even before the first model refresh).
+attachment needs a model with the `i` glyph. jinn reads that off the
+provider's own listing — OpenRouter publishes what each model accepts, and
+`<c-r>` in the model picker refreshes it — so a newly released vision model
+works once it appears in the picker. Only a model no listing describes (a
+local server, say) needs marking by hand, via
+`[[providers.model_info]]` `input_modalities` in providers.toml; the web UI
+honors that marker even before the first model refresh.
 
 The `#` token works in the web composer too: a `#` at a word boundary opens
 the same popup above the draft, `Tab` inserts the bare `#name`, and a tap

@@ -2,11 +2,15 @@
 name = "jinn-provider-selection"
 version.workspace = true
 edition.workspace = true
-description = "The provider-selection slice: the provider actor (switch, refresh, picker loads, endpoint fetch), the discover actor, and the provider cell."
+description = "The provider-selection slice: the provider actor (switch, cache merges, picker loads, endpoint fetch), the model-catalog fetch actor, and the provider cell."
 
 [dependencies]
 marked-path = { workspace = true }
 jinn-provider-selection-msg = { workspace = true }
+jinn-model-market-msg = { workspace = true }
+# Pinned to jinn-provider's reqwest (0.12): `list_endpoints` takes that
+# client type.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 # The trouper runtime: ServiceActors, topics, schemas.
 trouper = { workspace = true }
 # Kernel dep (turn-dispatch/watchdog precedent): the provider actor
@@ -33,6 +37,7 @@ ratatui = { workspace = true }
 unicode-segmentation = { workspace = true }
 humantime = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 error-stack = { workspace = true }
 wherror = { workspace = true }
 tracing = { workspace = true }
@@ -43,6 +48,7 @@ tokio = { workspace = true }
 # tests seed their registry through it rather than through the slice.
 jinn-cell-catalog = { workspace = true }
 jinn-testutil = { workspace = true }
+mockito = { workspace = true }
 
 serde_json = { workspace = true }
 rstest = { workspace = true }

@@ -1,11 +1,12 @@
 //! Provider-selection slice.
 //!
 //! Owns the provider-selection family end to end: the `ProviderActor`
-//! (switch, refresh, picker loads, endpoint fetch) and `DiscoverActor`
-//! (models.dev-enriched discovery), the crossing contracts
-//! ([`jinn_provider_selection_msg`]), and the provider cell — the
-//! shared model-cache + endpoint-fetch payload kernel-resident readers
-//! consume through `AppState::provider_state`.
+//! (switch, cache merges, picker loads, endpoint fetch),
+//! `ModelCatalogFetchActor` (the one owner of every model-listing fetch —
+//! models.dev, OpenRouter's listings, each provider's `/models`), the
+//! crossing contracts ([`jinn_provider_selection_msg`]), and the provider
+//! cell — the shared model-cache + endpoint-fetch payload kernel-resident
+//! readers consume through `AppState::provider_state`.
 //!
 //! It also hosts the **reasoning-effort picker**: the menu's state is a slice
 //! cell, its keys are route rows this slice attaches, and its drawing reads
@@ -21,7 +22,6 @@ pub mod decision_picker_render;
 mod decision_picker_routes;
 #[cfg(test)]
 mod decision_picker_tests;
-pub mod discover_actor;
 pub mod endpoint_loader;
 mod endpoint_picker_actions;
 pub mod endpoint_picker_render;
@@ -29,7 +29,9 @@ mod endpoint_picker_routes;
 #[cfg(test)]
 mod endpoint_picker_tests;
 pub mod entries;
+mod listing_self_heal;
 pub mod loader;
+pub mod model_catalog_fetch_actor;
 pub mod provider_actor;
 pub mod provider_picker_actions;
 pub mod provider_picker_render;
@@ -70,8 +72,8 @@ pub struct ProviderSelectionHandles {
         jinn_slices::cell::TypedCell<jinn_provider_selection_msg::ProviderPickerState>,
     pub endpoint_picker_cell:
         jinn_slices::cell::TypedCell<jinn_provider_selection_msg::endpoint::EndpointPickerState>,
-    /// The discover actor's path.
-    pub discover: ActorPath,
+    /// The model-catalog fetch actor's path.
+    pub catalog_fetch: ActorPath,
     /// The provider actor's path.
     pub provider: ActorPath,
 }
@@ -81,9 +83,10 @@ pub struct ProviderSelectionHandles {
     reason = "bootstrap assertion: broken slice wiring must abort launch, not continue degraded"
 )]
 /// Activates the slice over a composition-owned [`SliceHost`]: resolves
-/// the three cells its actors publish into, spawns the discover + provider
-/// actors (in that order — the wiring order the kernel spawn block used),
-/// and returns the handles.
+/// the three cells its actors publish into, spawns the catalog-fetch
+/// actor and then the provider actor (the fetch actor's subscriptions
+/// must be live before the provider actor can publish a trigger it
+/// handles), and returns the handles.
 ///
 /// No cell is minted here: the shared cell catalog
 /// (`jinn_cell_catalog::register_all_cells`) registers every slice cell in
@@ -124,12 +127,12 @@ pub fn activate(
     let deps = jinn_kernel::common::actor_deps::ActorDeps {
         services: services.clone(),
     };
-    let discover = discover_actor::DiscoverActor::spawn(
+    // The catalog fetch actor handles `ModelCacheLoaded` and
+    // `ProviderSwitched`, both of which the boot slice below and the
+    // provider actor emit — so its subscriptions are live first.
+    let catalog_fetch = model_catalog_fetch_actor::ModelCatalogFetchActor::spawn(
         &services.trouper_system,
-        discover_actor::DiscoverActorDeps {
-            deps: deps.clone(),
-            state: state.clone(),
-        },
+        model_catalog_fetch_actor::ModelCatalogFetchActorDeps::production(deps.clone()),
     );
     let provider = provider_actor::ProviderActor::spawn(
         &services.trouper_system,
@@ -146,7 +149,7 @@ pub fn activate(
         provider_cell,
         provider_picker_cell,
         endpoint_picker_cell,
-        discover,
+        catalog_fetch,
         provider,
     }
 }

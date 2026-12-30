@@ -31,11 +31,11 @@
 
 use jinn_core_types::model_selection::ModelSelection;
 use jinn_kernel::ChatEntry;
+use jinn_model_market_msg::RefreshScoresForce;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
-use jinn_provider_selection_msg::LoadProviderPickerEntries;
 use jinn_provider_selection_msg::ProviderPickerState;
 use jinn_provider_selection_msg::ProviderSwitch;
-use jinn_provider_selection_msg::RefreshModels;
+use jinn_provider_selection_msg::{ForceRefreshCatalog, LoadProviderPickerEntries};
 use jinn_slices::KeyRoutes;
 use jinn_slices::RouteId;
 use jinn_slices::RouteResult as IntentResult;
@@ -338,9 +338,12 @@ fn toggle_alloy(ctx: &mut ActionCtx<'_>, cell: &ProviderPickerCell) -> IntentRes
     IntentResult::empty()
 }
 
-/// Ctrl-R: refresh the model cache through the provider actor, with a
-/// transient note explaining the pause. Runs over every configured block,
-/// so it works on a session that has no model selected yet.
+/// Ctrl-R: force every model-catalog fetch, with a transient note
+/// explaining the pause. One force goes to each fetch actor — the
+/// catalog fetch actor re-lists every provider and models.dev, and the
+/// score actor drops its caches — regardless of age. Runs over every
+/// configured block, so it works on a session that has no model
+/// selected yet.
 fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &ProviderPickerCell) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
@@ -349,7 +352,10 @@ fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &ProviderPickerCell) -> Intent
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));
-    IntentResult::new_message(RefreshModels)
+    IntentResult::new_message(ForceRefreshCatalog {
+        session_id: state.session.active_session_id().clone(),
+    })
+    .with_message(RefreshScoresForce)
 }
 
 /// Enter and Ctrl+Enter: resolve single vs alloy from the checked set plus
