@@ -488,17 +488,14 @@ Load it as a module and import what the design needs:
 
 | Export | What it does | Resolves to |
 | --- | --- | --- |
-| `speak(text, seed?)` | Synthesises and plays through Web Audio. | A promise for when playback **ends**. Rejects with `KantiError` code `GESTURE` when called outside a user gesture. |
-| `say(text, seed?)` | Synthesises without playing. | A promise for an `Int16Array` of mono PCM at `sampleRate` (24000 Hz). |
-| `stream(text, onSamples, seed?)` | Synthesises and hands chunks to `onSamples` as they are produced. | A promise for when the last chunk was handed over. |
+| `speak(text)` | Synthesises and plays through Web Audio. | A promise for when playback **ends**. Rejects with `KantiError` code `GESTURE` when called outside a user gesture. |
+| `say(text)` | Synthesises without playing. | A promise for an `Int16Array` of mono PCM at `sampleRate` (24000 Hz). |
+| `stream(text, onSamples)` | Synthesises and hands chunks to `onSamples` as they are produced. | A promise for when the last chunk was handed over. |
 | `wav(samples)` | Wraps `say()`'s output in a WAV container. | `Uint8Array` of a 16-bit mono WAV file. |
 | `sampleRate` | The output rate. | `24000`. |
 | `KantiError` | The error class; `.code` is one of `TEXT`, `SEED`, `GESTURE`, `AUDIO`, `SYNTHESIS`, `WORKER`. | — |
 
-`seed` is an unsigned 32-bit integer that selects the voice; the same
-text and seed always produce the same samples, so a page can give two
-characters different seeds and the voices stay consistent across
-reloads. Blank text rejects with `TEXT`.
+Blank text rejects with `TEXT`.
 
 **The gesture rule shapes every design.** A browser lets audio start
 only after the user has clicked, tapped, or pressed a key on the page.
@@ -517,7 +514,6 @@ Fit the call to what the page needs:
 | Narrate the page on load | One "Start" interaction, then `speak()` from it | Audio cannot begin before any gesture; make the first click the unlock rather than a mysterious silence. |
 | Highlight the word being spoken, live captions, a karaoke line | `stream()` with the text split to match chunk boundaries | Chunks arrive as produced, so the page can advance in step with the audio it is about to play. |
 | A waveform, a VU meter, an audio file to download | `say()` then draw from the samples, or `wav()` for a file | Samples in hand are anything the page can draw or save. |
-| Two characters, a narrator and a quoted voice | `speak()` with a different `seed` per role | The seed is the voice, and it is deterministic. |
 | Stop, pause, or skip what is playing | `say()` and play the samples through the page's own `AudioContext` | `speak()` owns its node and exposes no handle; a page that must interrupt cannot use it. |
 
 A queue is just `await speak(...)` in sequence — calls are serialised,
@@ -535,8 +531,8 @@ never worth it.
 button with a built-in "Speaking…" state and error output
 (`<kanti-say text="Hello">Speak</kanti-say>`, after
 `import '/vendor/kanti/element.js'`). It is for the one design where a
-speak button *is* the requirement, and reads an optional `seed`
-attribute. Its button lives in a shadow root, so mark the
+speak button *is* the requirement. Its button lives in a shadow root,
+so mark the
 `<kanti-say>` host with `data-metric` — not an inner element — for the
 click to report.
 

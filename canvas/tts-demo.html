@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TTS demo</title>
+
+  <!-- REQUIRED: read the user's saved light/dark/system choice before first paint. -->
+  <script>
+  (function () {
+    var m = /(?:^|;\s*)jinn-theme=(light|dark|system)\b/.exec(document.cookie);
+    document.documentElement.setAttribute("data-jinn-theme", m ? m[1] : "system");
+  })();
+  </script>
+
+  <link rel="stylesheet" href="/vendor/canvas.css">
+
+  <style>
+    main { max-width: 640px; margin: var(--jinn-space) auto; padding: 0 var(--jinn-space); }
+    h1 { font-size: 1.4rem; margin-bottom: var(--jinn-space); }
+    p.lead { color: var(--jinn-fg-muted); margin-bottom: var(--jinn-space); }
+    .row { display: flex; gap: var(--jinn-space); align-items: center; flex-wrap: wrap; margin-bottom: var(--jinn-space); }
+    textarea {
+      width: 100%; min-height: 96px; resize: vertical; font: inherit;
+      color: var(--jinn-fg); background: var(--jinn-bg-raised);
+      border: 1px solid var(--jinn-border); border-radius: 6px; padding: 8px 10px;
+    }
+    button {
+      font: inherit; color: var(--jinn-fg); background: var(--jinn-bg-raised);
+      border: 1px solid var(--jinn-border); border-radius: 6px; padding: 6px 14px; cursor: pointer;
+    }
+    button.primary { background: var(--jinn-accent); color: var(--jinn-on-accent); border-color: transparent; }
+    button:disabled { opacity: .6; cursor: default; }
+    label { font-size: 13px; color: var(--jinn-fg-muted); }
+    select {
+      font: inherit; color: var(--jinn-fg); background: var(--jinn-bg-raised);
+      border: 1px solid var(--jinn-border); border-radius: 6px; padding: 6px 8px;
+    }
+    #status { min-height: 1.2em; font-size: 13px; }
+    #status.err { color: var(--jinn-danger); }
+    #status.ok { color: var(--jinn-ok); }
+    pre.samples {
+      margin-top: var(--jinn-space); padding: var(--jinn-space); font-size: 13px;
+      background: var(--jinn-bg-raised); border: 1px solid var(--jinn-border); border-radius: 6px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Text-to-speech demo</h1>
+    <p class="lead">Offline English speech synthesised in the page by Kanti Tiny. Pick a voice (a seed), type something, and press <strong>Speak</strong>.</p>
+
+    <textarea id="text" rows="4" aria-label="Text to speak">Hello from jinn. This is a small text to speech demo running entirely in your browser.</textarea>
+
+    <div class="row">
+      <button id="speak" class="primary" data-metric="speak-click" data-metric-voice="default">Speak</button>
+      <label>Voice
+        <select id="voice" data-metric="voice-changed">
+          <option value="1">1 — narrator</option>
+          <option value="7">7 — bright</option>
+          <option value="42">42 — low</option>
+          <option value="1337">1337 — robot-ish</option>
+        </select>
+      </label>
+      <span id="status" role="status"></span>
+    </div>
+
+    <div class="row">
+      <label>Speed <span id="rate-val">1.0×</span>
+        <input id="rate" type="range" min="0.5" max="2" step="0.1" value="1" data-metric="rate-changed">
+      </label>
+    </div>
+
+    <h2 style="font-size:1.05rem;margin-top:var(--jinn-space)">Details</h2>
+    <pre class="samples" id="details">Press Speak to synthesise.</pre>
+  </main>
+
+  <script type="module">
+    import { say, wav, sampleRate, KantiError } from '/vendor/kanti/index.js';
+
+    const $ = (id) => document.getElementById(id);
+    let audioCtx = null;
+    let currentSource = null;
+
+    function setStatus(msg, cls) {
+      const s = $('status');
+      s.textContent = msg;
+      s.className = cls || '';
+    }
+
+    function fmtError(err) {
+      if (err instanceof KantiError) return `Kanti error ${err.code}: ${err.message}`;
+      return String(err && err.message || err);
+    }
+
+    // Synthesise to PCM with say(), then play it through our own AudioContext
+    // so we can apply the rate slider and stop a running utterance.
+    async function onSpeak() {
+      const text = $('text').value.trim();
+      if (!text) { setStatus('Type something first.', 'err'); return; }
+
+      const seed = Number($('voice').value);
+      const rate = Number($('rate').value);
+      const btn = $('speak');
+      btn.disabled = true;
+      setStatus('Synthesising…');
+
+      try {
+        if (currentSource) { try { currentSource.stop(); } catch (_) {} currentSource = null; }
+
+        const t0 = performance.now();
+        const pcm = await say(text, seed);
+        const synthMs = Math.round(performance.now() - t0);
+
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+        const buf = audioCtx.createBuffer(1, pcm.length, sampleRate);
+        buf.copyToChannel(new Float32Array(pcm).map(v => v / 32768), 0);
+
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = rate;
+        src.connect(audioCtx.destination);
+        src.onended = () => { setStatus('Done.', 'ok'); btn.disabled = false; currentSource = null; };
+        src.start();
+        currentSource = src;
+
+        const secs = (pcm.length / sampleRate / rate).toFixed(2);
+        const blob = wav(pcm);
+        $('details').textContent =
+          `samples     : ${pcm.length.toLocaleString()} (Int16 mono @ ${sampleRate} Hz)\n` +
+          `raw audio   : ${secs}s at ${rate.toFixed(1)}×\n` +
+          `synthesis   : ${synthMs} ms\n` +
+          `WAV size    : ${(blob.length / 1024).toFixed(1)} KB`;
+        setStatus('Playing…');
+      } catch (err) {
+        setStatus(fmtError(err), 'err');
+        btn.disabled = false;
+      }
+    }
+
+    $('speak').addEventListener('click', onSpeak);
+    $('rate').addEventListener('input', () => { $('rate-val').textContent = Number($('rate').value).toFixed(1) + '×'; });
+    $('text').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); onSpeak(); }
+    });
+  </script>
+</body>
+</html>
