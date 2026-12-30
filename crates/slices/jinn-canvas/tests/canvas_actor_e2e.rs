@@ -512,6 +512,90 @@ async fn vendor_route_serves_three_addons_at_their_import_map_paths() {
     }
 }
 
+#[rstest::rstest]
+#[case("/vendor/kanti/index.js")]
+#[case("/vendor/kanti/core.js")]
+#[case("/vendor/kanti/element.js")]
+#[tokio::test]
+async fn vendor_route_serves_each_readable_kanti_module_plain(#[case] path: &str) {
+    // Given a serving actor.
+    let fixture = spawn_actor().await;
+    let artifact = fixture.seed("talk.html", "<html><head></head></html>");
+    let outcome = fixture
+        .handle
+        .serve(artifact.to_string_lossy().into_owned())
+        .await
+        .expect("serve succeeds");
+    let bind = bind_of_url(&outcome.url);
+
+    // When fetching one of Kanti's small, readable modules through the
+    // vendor route.
+    let raw = http_get(bind, path).await;
+
+    // Then it serves 200 as identity-encoded JavaScript — the upstream
+    // source, so reading the committed file shows the API.
+    assert_eq!(status_of(&raw), 200, "{path}");
+    assert!(
+        header_carries(&raw, "content-type", "text/javascript; charset=utf-8"),
+        "{path}"
+    );
+    assert!(!header_carries(&raw, "content-encoding", "gzip"), "{path}");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn vendor_route_serves_the_kanti_voice_gzip_marked() {
+    // Given a serving actor.
+    let fixture = spawn_actor().await;
+    let artifact = fixture.seed("talk.html", "<html><head></head></html>");
+    let outcome = fixture
+        .handle
+        .serve(artifact.to_string_lossy().into_owned())
+        .await
+        .expect("serve succeeds");
+    let bind = bind_of_url(&outcome.url);
+
+    // When fetching the Kanti engine through the vendor route.
+    let raw = http_get(bind, "/vendor/kanti/voice.js").await;
+    let head = String::from_utf8_lossy(&raw).into_owned();
+    let status = head.lines().next().unwrap_or("");
+
+    // Then it serves 200 as gzip-marked JavaScript — the one Kanti file
+    // that is a compressed payload rather than readable source.
+    assert!(status.contains("200"), "{status}");
+    assert!(head.contains("text/javascript"), "{status}");
+    assert!(head.to_ascii_lowercase().contains("content-encoding: gzip"));
+}
+
+#[rstest::rstest]
+#[case("/vendor/kanti/LICENSE")]
+#[case("/vendor/kanti/NOTICE")]
+#[case("/vendor/kanti/CMUDICT-LICENSE")]
+#[tokio::test]
+async fn vendor_route_serves_each_kanti_notice_as_plain_text(#[case] path: &str) {
+    // Given a serving actor.
+    let fixture = spawn_actor().await;
+    let artifact = fixture.seed("talk.html", "<html><head></head></html>");
+    let outcome = fixture
+        .handle
+        .serve(artifact.to_string_lossy().into_owned())
+        .await
+        .expect("serve succeeds");
+    let bind = bind_of_url(&outcome.url);
+
+    // When fetching one Kanti notice through the vendor route.
+    let raw = http_get(bind, path).await;
+
+    // Then it serves 200 as identity-encoded plain text — readable in a
+    // browser, the way every other vendored license is.
+    assert_eq!(status_of(&raw), 200, "{path}");
+    assert!(
+        header_carries(&raw, "content-type", "text/plain; charset=utf-8"),
+        "{path}"
+    );
+    assert!(!header_carries(&raw, "content-encoding", "gzip"), "{path}");
+}
+
 // -- WebSocket test client (hand-rolled; the server accepts any WS
 //    upgrade axum accepts, and the client below speaks just enough RFC
 //    6455 for one text frame).

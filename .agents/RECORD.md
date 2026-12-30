@@ -1119,11 +1119,18 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) Charting, diagram, math, physics, widget JavaScript libraries are pre-gzipped in jinn binary, served from `/vendor/`, so canvas artifacts render offline.
 - (canvas) Server injects canvas reload script only into served artifact's HTML, never modifying on-disk artifact files.
 - (canvas) The artifact skeleton ships inside the jinn-usage skill's canvas references at `references/canvas/artifact-template.md`, not in the binary. BECAUSE: the template is a file the agent reads, not a binary constant.
+- (canvas) Kanti Tiny (`kanti-tts@1.0.0`) is vendored under `/vendor/kanti/` as ES modules, so canvas pages can speak English offline. BECAUSE: the user wanted TTS available where a page needs it, not a demo.
+- (canvas) Kanti's `index.js`, `core.js`, and `element.js` are vendored plain (identity encoding) while `voice.js` is gzipped. BECAUSE: the three small modules are the only readable documentation of the API, and a gzipped file reads as nothing.
+- (canvas) Kanti Small is not vendored; its weights are not open. BECAUSE: the user chose Tiny only.
 - (config) The `[canvas]` config section ships active in `default_jinn.toml`.
 - (config) The `[canvas]` bind defaults to `127.0.0.1:0`, an OS-assigned port per instance, and explicit values win.
 - (skills) The jinn-usage skill's canvas reference teaches write-serve-edit using file tools, then the `canvas` tool, then free editing. BECAUSE: a second skill competing for the same visual asks left the entry point ambiguous.
 - (skills) The jinn-usage skill's canvas reference teaches which vendored library fits a given visual. BECAUSE: one skill's routing table now answers every chart and show-me ask.
 - (skills) The jinn-usage skill's description names canvas authoring and the visual vocabulary that triggers it. BECAUSE: skill surfacing shows only the description, so an unmatched chart ask never loads the guide.
+- (skills) The jinn-usage skill's canvas reference carries a Speech section: the Kanti API as a table, a fit-it-to-the-canvas table keyed on what the page needs spoken and when, the gesture rule, and a "do not verify audio headlessly" rule. BECAUSE: a one-row entry sent an agent source-diving for the exports and hand-rolling a Speak-button demo the user did not want.
+- (skills) The jinn-usage skill's Speech section names Kanti's `seed` only as a `KantiError` code, never as a parameter or a voice. BECAUSE: documenting seed as "selects the voice" made an agent ship a voice dropdown for a library with one voice.
+- (skills) The jinn-usage skill's canvas reference frames TTS as a capability the page uses, not a feature to demo, and names `<kanti-say>` only as the case where a speak button is the requirement. BECAUSE: the user chose design-into-the-page over a drop-in.
+- (skills) The jinn-usage skill's headless-verification recipe states that `--virtual-time-budget` fast-forwards the clock, not Worker compute. BECAUSE: the recipe silently fails for any async result, and an agent built a CDP harness rather than hand over the URL.
 - (tools) The `canvas` tool is built-in.
 - (tools) The `canvas` tool reaches the canvas actor via the `Services.canvas_server` handle, which answers the serve ask with the resolved URL.
 - (tools) A missing path resolves against the session's working directory.
@@ -1780,6 +1787,9 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (providers) A backend an older jinn wrote loads as `openai-compat` at its old address; any other unknown one is skipped with a startup notice. BECAUSE: a stale block must not take working providers down, and a skip must not be silent.
 - (providers) An `openai-compat` block needs `base_url`; the adapter has no default URL. BECAUSE: the adapter is generic, so the file carries every provider's address.
 - (providers) Reasoning effort emits nested for OpenRouter and flat for OpenAI-compatible, never clobbering a user `extra_body` key. BECAUSE: `extra_body` is the escape hatch for any provider's vocabulary.
+- (stream-rules) `no-stash` fires on every `fossil stash` and `git stash` subcommand in command position — envelope head, chain operator, or line start — with read-only subcommands included. BECAUSE: the user forbids stashing; agents hide uncommitted work in it, waste time, then get lost.
+- (stream-rules) `no-stash` ends in a word boundary like every sibling command-word rule, so a redirect, `|| true`, or a trailing flag never defeats it. BECAUSE: the former `no-interactive-fossil-stash` whitelisted its tail and missed `fossil stash 2>&1 | head -1 || true`, which ran and blocked until timeout.
+- (stream-rules) A command word at the start of a line is in command position for `no-stash`. BECAUSE: a multi-line command puts the word after a newline, which the chain-operator anchor alone does not admit.
 - (auth) `jinn auth login <provider>` runs a loopback OAuth sign-in and stores one credential per account in a 0600 file under the app data dir; `ApiKeysService` never holds one. BECAUSE: the env-key store is rebuilt on every providers.toml reload and would wipe it.
 - (auth) An OAuth-backed request resolves its token at send time and refreshes within 5 minutes of expiry under an exclusive lock on the credential file, so two jinn processes never race a rotating refresh token.
 - (providers) `openai-api` is the API-key Responses backend and `openai-sub` the subscription one; an `openai-sub` block names its account with `account` and refuses to load when `extra_body` names a field the subscription route rejects.

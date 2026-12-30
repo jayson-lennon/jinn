@@ -417,17 +417,6 @@ body = 'History rewriting invalidates every clone and is unrecoverable once the 
 positive = ['git filter-branch --env-filter x HEAD', 'git filter-repo --path secret.txt --invert-paths']
 negative = ['git log', 'rg filter-repo docs/', 'git branch --list filter-repo-me']
 
-# source: dylancaponi/claude-code-permissions (git stash drop/clear)
-# license: unlicensed (no license file upstream; shipped with per-entry credit)
-[[stream_rules.entry]]
-name = 'no-git-stash-drop'
-description = 'git stash drop/clear throws away stashed work with no recovery'
-conditions = ['(?i)\bgit\s+stash\s+(drop|clear)']
-scopes = ['tool:bash']
-body = 'Dropping stashes throws away stashed work permanently. Pop the specific stash if its contents are wanted, or leave it for the user.'
-positive = ['git stash drop', 'git stash clear', 'git stash drop stash@{0}']
-negative = ['git stash list', 'git stash pop']
-
 # ###########################################################################
 # Publishing and remote resources
 # ###########################################################################
@@ -856,29 +845,81 @@ body = 'That gdb invocation is interactive and blocks this call until it times o
 positive = ['gdb ./a.out', 'gdb target/debug/jinn', 'echo x | gdb ./a.out', 'echo x || gdb target/debug/jinn']
 negative = ['gdb --version', 'rust-gdb --batch -ex run target/debug/app', "grep -rn 'a\\| gdb x' src/"]
 
-# source: jinn (this project) -- agents habituate to git's `git stash` and
-#   emit the bare fossil form, which defaults to interactive mode and blocks
-#   the non-interactive tool call until it times out. `fossil stash save`,
-#   `list`, `show`, `pop`, and `drop` are non-interactive and stay silent.
+# ###########################################################################
+# Stashing (hides uncommitted work the agent then loses track of)
+# ###########################################################################
+
+# source: jinn (this project)
 # license: AGPL-3.0 (this project)
-# Anchors on the envelope head or the family anchor's chain operators (see
-# no-shutdown) so only command position matches (no `git stash` false
-# positive: the word boundary alone is not enough, a preceding operator or
-# envelope is required). The regex engine here has no lookahead, so "not
-# followed by a subcommand" is expressed positively: `fossil stash` must be
-# followed by end-of-command (the envelope quote), a flag (`-...`), or a
-# chain operator (`;`, `&`, `|`) -- any of which means no subcommand word
-# came next, so the interactive default would run. `fossil stash
-# save|list|show|pop|drop` puts a subcommand letter where the pattern demands
-# a flag/operator/quote and never trips.
+# A forbidden practice, not a machine-hanger: agents stash to set work
+# aside, lose the thread, and the change surfaces only when the user finds
+# the stash list. EVERY subcommand of both VCSes is caught, read-only ones
+# included, so an agent that reads the body cannot keep the habit by
+# switching tool or verb. Anchors on the envelope head, the family anchor's
+# chain operators (see no-shutdown), or the start of a line -- a multi-line
+# command puts the word after `\n`, which the chain operators alone do not
+# admit -- so a stash quoted inside an echo, a grep pattern, or a comment
+# stays silent. The tail is a plain word boundary rather than the former
+# rule's admitted-next-byte list: a redirect (`2>&1`, `> /dev/null`), a
+# `|| true`, or a flag after the words is just more command, never a reason
+# to stay quiet. The one exclusion is a dot, so a file named `git stash.py`
+# is not a stash.
 [[stream_rules.entry]]
-name = 'no-interactive-fossil-stash'
-description = 'a bare fossil stash defaults to interactive mode and blocks the tool call'
-conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+)fossil stash(?:$|(?:(?:\s+-|\s*[;&|]|")))']
+name = 'no-stash'
+description = 'stashing hides uncommitted work and the agent loses track of it'
+conditions = ['(?:"command"\s*:\s*"|(?:[;&][ \t]*|\|\||[^\\|]\|)[ \t]+|\\n[ \t]*)(?:fossil|git)\s+stash(?:[^\w.]|$)']
 scopes = ['tool:bash']
-body = 'That `fossil stash` is interactive: without a subcommand fossil opens a prompt, and this tool call cannot answer one -- it blocks until timeout. Stash non-interactively with a message: `fossil stash save -m "<what and why>"`. (`fossil stash list|show|pop|drop` are also non-interactive.)'
-positive = ['fossil stash', 'fossil stash -m "wip"', 'cd /repo && fossil stash', 'fossil stash && fossil status', 'fossil stash; fossil status', 'echo x | fossil stash', 'echo x || fossil stash']
-negative = ['fossil stash save -m "wip"', 'fossil stash list', 'fossil stash pop', 'fossil stash show stash-1', 'git stash', 'fossil status', "grep -rn 'a\\| fossil stash' src/"]
+body = 'Do not stash. A stash hides uncommitted work the session then loses track of: the change is gone from the tree, nothing in the transcript says where it went, and the user finds it only by listing stashes. Commit the work to a branch, or leave the changes in the tree where everyone can see them.'
+positive = [
+    'fossil stash',
+    'fossil stash 2>&1 | head -1 || true',
+    'fossil stash 2>/dev/null',
+    'fossil stash > /dev/null',
+    'fossil stash save',
+    'fossil stash save -m wip',
+    'fossil stash snapshot',
+    'fossil stash list',
+    'fossil stash show',
+    'fossil stash pop',
+    'fossil stash apply',
+    'fossil stash drop',
+    'fossil stash goto',
+    'fossil stash branch',
+    'fossil stash create',
+    'git stash',
+    'git stash push',
+    'git stash save wip',
+    'git stash list',
+    'git stash show',
+    'git stash pop',
+    'git stash apply',
+    'git stash drop',
+    'git stash branch wip',
+    'git stash create',
+    'git stash store',
+    'git stash clear',
+    'cd /repo && git stash',
+    'git stash && git status',
+    'git stash; git status',
+    'echo x | git stash',
+    'echo x || git stash',
+    'echo x\ngit stash',
+    'echo x\n  fossil stash 2>&1 | head -1 || true',
+]
+negative = [
+    'git status',
+    'fossil status',
+    'echo "git stash"',
+    "echo 'fossil stash is forbidden'",
+    '# git stash is forbidden',
+    "grep -rn 'a\\| git stash' src/",
+    "rg 'git stash' docs/",
+    'cat notes.txt | grep git stash',
+    'git stash.py',
+    'git stashed',
+    'mygit stash',
+    'fossilstash',
+]
 
 # ###########################################################################
 # Pipe-to-shell (the curl | sh class)
