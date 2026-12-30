@@ -259,11 +259,11 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_cancel_is_handled_while_a_cost_batch_is_in_flight() {
+    async fn a_cancels_settle_lands_while_a_cost_batch_is_in_flight() {
         // Given a streaming session on the harness, its session actor, and a
         // cost worker that holds every batch open until released.
         use jinn_kernel::common::bus::HarnessServices as _;
-        use jinn_testutil::bus_harness::{TestHarness, await_recorded};
+        use jinn_testutil::bus_harness::TestHarness;
         let harness = TestHarness::new().await;
         let services = harness.services().await;
         let state = jinn_kernel::common::state::State::new(
@@ -288,7 +288,6 @@ mod tests {
                 token_cache,
                 image_converter:
                     jinn_llm_support::image_convert::ImageConverterService::unavailable(),
-                handoff_prompt: String::new(),
                 hook_runner: None,
             },
         );
@@ -311,12 +310,12 @@ mod tests {
                 jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
             )
             .expect("fixture mint is admitted");
-        let completed = harness
+        let _completed = harness
             .spawn_recorder::<jinn_inference_msg::StreamCompleted>()
             .await;
 
         // When a cold prune batch lands — the actor hops and returns — and
-        // the turn is then cancelled while the worker still holds the batch.
+        // the turn's settle then lands while the worker still holds the batch.
         services
             .bus
             .publish(jinn_session_history_msg::SubmitHistoryMutations {
@@ -330,22 +329,42 @@ mod tests {
                 }],
             })
             .await;
+        {
+            let mut guard = state.write();
+            guard
+                .session
+                .get_mut(&session_id)
+                .expect("session")
+                .begin_streaming();
+        }
         services
             .bus
-            .publish(jinn_inference_msg::CancelTurn {
+            .publish(jinn_turn_coordinator_msg::SettleTurnHistory {
                 session_id: session_id.clone(),
-                drain_buffers_to_input: false,
+                turn: services.live_turn_token(&session_id),
+                outcome: jinn_turn_coordinator_msg::SettlementOutcome::Canceled,
+                drain_to_input: false,
             })
             .await;
 
-        // Then the cancel settles the turn BEFORE the batch is released: the
-        // session actor's mailbox was live while the tokenizing hop was open.
-        let settled = await_recorded(&completed, 1, std::time::Duration::from_secs(5)).await;
-        assert_eq!(
-            settled.len(),
-            1,
-            "the cancel must be handled while the cost batch is still held"
-        );
+        // Then the settle's history half lands BEFORE the batch is released:
+        // the phase reads Idle while the tokenizing hop is still open.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let idle = state
+                .read()
+                .session
+                .get(&session_id)
+                .is_some_and(|s| s.phase() == jinn_slices::PhaseView::Idle);
+            if idle {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the cancel's settle must land while the cost batch is still held"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         hold.add_permits(1);
     }
 }

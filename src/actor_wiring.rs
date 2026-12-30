@@ -235,7 +235,8 @@ impl ActorSystemBuilder {
         // global namespace and is not consulted outside of program
         // startup. Lifecycle scripts promise bash semantics, not the
         // user's login shell — see `jinn_common::shell`.
-        let mut ctx = crate::bootstrap::Ctx::new(&state, &mut services, handoff_prompt);
+        let mut ctx = crate::bootstrap::Ctx::new(&state, &mut services);
+        ctx.set_handoff_prompt(handoff_prompt);
         let Activated { boot, discord } = crate::bootstrap::slices::activate_all(&mut ctx).await?;
 
         // The frontend facade resolves the scope-focus and session-map

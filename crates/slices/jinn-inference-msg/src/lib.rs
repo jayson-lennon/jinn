@@ -5,10 +5,9 @@
 //! emits while driving one. Owned by the producing slice (§1 rule 5 —
 //! remove the inference actor and these messages have no producer).
 //!
-//! Kernel publishers of the commands: the queue actor's dispatch bodies
-//! (user turns, tool-loop continuations, resume turns) and the stall
-//! re-dispatch; the intent handler's cancel arm and the external
-//! coordinator's mirrored cancel request. Kernel consumers of the
+//! The turn coordinator is the sole publisher of `SendToLlmProvider` (user
+//! turns, tool-loop continuations, resume turns, stall re-dispatch); every
+//! `CancelTurn` publisher names the live turn it ends. Kernel consumers of the
 //! events: the session actor's stream/tool folds and that coordinator's
 //! stream mirror (string-based wire).
 //!
@@ -314,6 +313,13 @@ pub struct StreamToken {
     pub is_thinking: bool,
     /// When the original LLM request was dispatched.
     pub dispatched_at: jiff::Timestamp,
+    /// The turn this token belongs to, as the dispatch minted it.
+    ///
+    /// The highest-volume message on the bus carries identity too, so a
+    /// consumer can refuse a straggler from a swapped-out stream without
+    /// reading the phase. Defaults to zero on a legacy wire.
+    #[serde(default)]
+    pub turn: jinn_core_types::turn_identity::TurnToken,
 }
 
 impl jinn_slices::BusMessage for StreamToken {}

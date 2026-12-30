@@ -392,6 +392,7 @@ async fn prep_mode_makes_the_trigger_inert_end_to_end() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 
@@ -458,6 +459,7 @@ async fn succeeded_parent_turn_fires_its_triggered_bot() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let dispatches = jinn_testutil::bus_harness::await_recorded::<
@@ -529,12 +531,14 @@ async fn errored_and_canceled_turns_fire_nothing() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Error,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     harness
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Canceled,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -718,6 +722,7 @@ async fn manual_trigger_bot_does_not_fire_on_parent_completion() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -779,6 +784,7 @@ async fn every_sibling_bot_fires_when_the_parent_turn_succeeds() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let dispatches = jinn_testutil::bus_harness::await_recorded::<
@@ -852,6 +858,7 @@ async fn an_bot_nested_under_another_bot_does_not_fire_from_the_parents_completi
         .publish(jinn_session_msg::TurnCompleted {
             session_id: root_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -930,6 +937,7 @@ async fn a_cyclic_parent_link_does_not_hang_the_trigger_walk() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: root_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -987,6 +995,7 @@ async fn harness_with_session_actor() -> (jinn_testutil::bus_harness::TestHarnes
     };
     let system = deps.services.trouper_system.clone();
     drop(jinn_context_assembly::service::ensure_spawned(&system));
+    let coordinator_deps = deps.services.clone();
     jinn_session_turn::activate(
         &system,
         jinn_session_turn::session_actor::SessionPersistenceActorDeps {
@@ -995,9 +1004,14 @@ async fn harness_with_session_actor() -> (jinn_testutil::bus_harness::TestHarnes
             counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
-            handoff_prompt: String::new(),
             hook_runner: None,
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        &system,
+        state.clone(),
+        coordinator_deps,
+        String::new(),
     );
     (harness, state)
 }
@@ -1044,6 +1058,7 @@ async fn every_sibling_bot_lands_its_own_seeded_entry() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 
@@ -1119,6 +1134,7 @@ async fn a_second_bot_built_the_way_the_ui_builds_one_still_fires() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     let submissions = jinn_testutil::bus_harness::await_recorded::<
@@ -1206,6 +1222,7 @@ async fn a_trigger_does_not_cancel_an_bot_that_is_already_running() {
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id,
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -1278,6 +1295,7 @@ async fn a_trigger_on_a_busy_bot_queues_its_seeded_turn_for_after_the_current_on
         .publish(jinn_session_msg::TurnCompleted {
             session_id: parent_id.clone(),
             outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     // The trigger actor has drained its inbox, so the completion above has
@@ -1302,8 +1320,8 @@ async fn a_trigger_on_a_busy_bot_queues_its_seeded_turn_for_after_the_current_on
         .items()
         .iter()
         .map(|item| match item {
-            jinn_turn_dispatch_msg::QueueItem::UserMessage(entry) => entry.text().clone(),
-            jinn_turn_dispatch_msg::QueueItem::ToolContinuation => "tool-continuation".to_owned(),
+            jinn_session_state::QueueItem::UserMessage(entry) => entry.text().clone(),
+            jinn_session_state::QueueItem::ToolContinuation => "tool-continuation".to_owned(),
         })
         .collect();
     assert_eq!(
@@ -1522,4 +1540,94 @@ fn a_dispatch_from_a_parentless_bot_sources_the_bot_itself() {
     };
     assert_eq!(source_session, session.session_id());
     assert_eq!(target_session, session.session_id());
+}
+
+// ---- the fired trigger's dispatch reaches the provider on a real bus ----
+
+/// Spawns the turn pair the way composition does, so an
+/// `EnqueueUserMessage` fired at a bot has a real consumer.
+async fn spawn_turn_pair(harness: &jinn_testutil::bus_harness::TestHarness, state: &State) {
+    use jinn_kernel::common::bus::HarnessServices;
+    let services = harness.services().await;
+    jinn_cell_catalog::register_all_cells(&services.slices);
+    let _ = jinn_context_assembly::service::ensure_spawned(&services.trouper_system);
+    jinn_session_turn::session_actor::SessionPersistenceActor::spawn(
+        harness.system(),
+        jinn_session_turn::session_actor::SessionPersistenceActorDeps {
+            deps: jinn_kernel::common::actor_deps::ActorDeps {
+                services: services.clone(),
+            },
+            state: state.clone(),
+            counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
+            token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
+            image_converter: jinn_llm_support::image_convert::ImageConverterService::unavailable(),
+            hook_runner: None,
+        },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state.clone(),
+        services,
+        String::new(),
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn fired_trigger_dispatch_reaches_the_provider() {
+    // Given a triggered bot and its parent, with the turn pair on the bus.
+    let harness = jinn_testutil::bus_harness::TestHarness::new().await;
+    let sends = harness
+        .spawn_recorder::<jinn_inference_msg::SendToLlmProvider>()
+        .await;
+    let state = State::new(AppState::default());
+    let (parent_id, bot_id) = {
+        let mut s = state.write();
+        let parent = ChatSessionState::new();
+        let id = parent.session_id().clone();
+        s.session.insert(parent);
+        let mut bot = {
+            let read = s.session.get(&id).expect("parent").clone();
+            composed_bot_of(&read)
+        };
+        let bot_id = bot.session_id().clone();
+        bot.set_bot_trigger(jinn_bot_msg::BotTrigger::ParentCompleted);
+        bot.set_bot_behavior(jinn_bot_msg::BotBehavior::Reset);
+        bot.set_seed_template("verify: <prior_report>".to_owned());
+        bot.append_bot_report("prior finding".to_owned());
+        s.session.insert(bot);
+        (id, bot_id)
+    };
+    spawn_turn_pair(&harness, &state).await;
+    let _actor = crate::trigger_actor::BotTriggerActor::spawn(
+        harness.system(),
+        crate::trigger_actor::BotTriggerActorDeps {
+            services: harness.services().await,
+            state: state.clone(),
+        },
+    );
+
+    // When the parent's turn completes.
+    harness
+        .publish(jinn_session_msg::TurnCompleted {
+            session_id: parent_id,
+            outcome: jinn_session_msg::TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
+        })
+        .await;
+
+    // Then the bot's run is on the wire for the bot's session.
+    let sent = jinn_testutil::bus_harness::await_recorded::<jinn_inference_msg::SendToLlmProvider>(
+        &sends,
+        1,
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    .into_iter()
+    .find(|s| s.session_id == bot_id)
+    .expect("the fired trigger's dispatch reached the provider");
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("verify: prior finding"))),
+        "the seeded run carries the template with the report substituted"
+    );
 }

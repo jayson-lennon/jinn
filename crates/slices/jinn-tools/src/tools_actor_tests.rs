@@ -44,11 +44,7 @@ fn bash_batch_state() -> (State, jinn_core_types::SessionId) {
 /// provider call.
 /// Spawns the session actor over the test's own `services` — its ledger must
 /// be the instance the orchestrator and the fixture see.
-#[expect(
-    clippy::unused_async,
-    reason = "test fixture symmetry; body never awaits"
-)]
-async fn spawn_session_actor_with(
+pub(crate) fn spawn_session_actor_with(
     harness: &TestHarness,
     state: State,
     services: jinn_kernel::common::services::Services,
@@ -62,13 +58,18 @@ async fn spawn_session_actor_with(
                     services: services.clone(),
                 }
             },
-            state,
+            state: state.clone(),
             counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::unavailable(),
-            handoff_prompt: String::new(),
             hook_runner: None,
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services,
+        String::new(),
     );
 }
 
@@ -175,6 +176,7 @@ async fn orchestrator_completes_builtin_bash_batch_dispatched_over_the_bus() {
     // the same services the fixture mints into.
     let harness = TestHarness::new().await;
     let services = harness.services().await;
+    let state = State::new(jinn_kernel::AppState::default());
     let recorder = harness.spawn_recorder::<ToolExecutionCompleted>().await;
     ToolOrchestratorActor::spawn(
         harness.system(),
@@ -182,10 +184,18 @@ async fn orchestrator_completes_builtin_bash_batch_dispatched_over_the_bus() {
             deps: jinn_kernel::common::actor_deps::ActorDeps {
                 services: services.clone(),
             },
-            state: State::new(jinn_kernel::AppState::default()),
+            state: state.clone(),
             services: services.clone(),
             builtin_filter: Some(vec!["bash".to_owned()]),
         },
+    );
+    // No session actor in this fixture: the coordinator still must answer
+    // the orchestrator's registration ask, so the batch can run.
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services.clone(),
+        String::new(),
     );
 
     let session_id = jinn_core_types::SessionId::new();
@@ -260,7 +270,7 @@ async fn completion_over_the_bus_continues_the_tool_loop() {
             builtin_filter: Some(vec!["bash".to_owned()]),
         },
     );
-    spawn_session_actor_with(&harness, state.clone(), services.clone()).await;
+    spawn_session_actor_with(&harness, state.clone(), services.clone());
 
     // The live turn and the mid-tool-loop shape. Production mints at
     // dispatch, and the `StreamCompleted(ToolUse)` ack retires the stream
@@ -328,6 +338,7 @@ async fn registered_session_scoped_actor_tool_completes_its_batch() {
     let harness = TestHarness::new().await;
     let services = harness.services().await;
     let batch_recorder = harness.spawn_recorder::<ToolExecutionCompleted>().await;
+    let state = State::new(jinn_kernel::AppState::default());
     let session_id = jinn_core_types::SessionId::new();
     spawn_stub_provider(&harness, session_id.clone());
 
@@ -337,10 +348,16 @@ async fn registered_session_scoped_actor_tool_completes_its_batch() {
             deps: jinn_kernel::common::actor_deps::ActorDeps {
                 services: services.clone(),
             },
-            state: State::new(jinn_kernel::AppState::default()),
+            state: state.clone(),
             services: services.clone(),
             builtin_filter: Some(vec![]),
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services.clone(),
+        String::new(),
     );
 
     // When the provider registers an actor tool and a batch referencing it is

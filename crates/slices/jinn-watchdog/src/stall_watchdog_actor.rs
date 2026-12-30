@@ -68,6 +68,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_inference_msg::SendToLlmProvider;
 use jinn_inference_msg::StreamActivity;
@@ -92,6 +93,11 @@ pub const STALL_WATCHDOG_PATH: &str = "stall-watchdog";
 struct SessionStall {
     /// Whether an LLM stream is believed to be in flight.
     armed: bool,
+    /// The turn the armed stream belongs to, as the dispatch named it.
+    ///
+    /// Stamped on every action the trip emits, so the coordinator can drop
+    /// a retry or cancel that lands after this turn already settled.
+    turn: TurnToken,
     /// Elapsed-time timestamp of the last stream activity (or arm time),
     /// in milliseconds since spawn, from the monotonic clock.
     last_event_ms: u64,
@@ -248,7 +254,7 @@ impl StallWatchdogActor {
                 StallAction::RetryStalledSession(command) => {
                     self.services.bus.publish(command).await;
                 }
-                StallAction::CancelTurn(session_id) => {
+                StallAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -256,6 +262,7 @@ impl StallWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -271,7 +278,7 @@ impl StallWatchdogActor {
 pub enum StallAction {
     Marker(SessionId, String),
     RetryStalledSession(RetryStalledSession),
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// The actor's self-addressed heartbeat: advances time and publishes
@@ -290,7 +297,7 @@ impl MsgHandler<StallTick> for StallWatchdogActor {
 
 impl MsgHandler<SendToLlmProvider> for StallWatchdogActor {
     async fn handle(&mut self, msg: &SendToLlmProvider, _ctx: &mut MsgCtx<'_>) {
-        self.on_stream_start(&msg.session_id, self.now_ms());
+        self.on_stream_start(&msg.session_id, msg.turn, self.now_ms());
     }
 }
 
@@ -363,9 +370,10 @@ impl StallWatchdogActor {
     /// so clearing the count on arm would restart every retry at attempt 1 and
     /// the budget could never exhaust. The budget is therefore cleared by the
     /// surrender path instead, where the turn is genuinely over.
-    pub fn on_stream_start(&mut self, session_id: &SessionId, now_ms: u64) {
+    pub fn on_stream_start(&mut self, session_id: &SessionId, turn: TurnToken, now_ms: u64) {
         let stall = self.sessions.entry(session_id.clone()).or_default();
         stall.armed = true;
+        stall.turn = turn;
         stall.last_event_ms = now_ms;
     }
 
@@ -471,6 +479,7 @@ fn trip(
             StallAction::Marker(session.clone(), retry_text(stall.restarts, max_restarts)),
             StallAction::RetryStalledSession(RetryStalledSession {
                 session_id: session.clone(),
+                turn: stall.turn,
                 attempt: stall.restarts,
                 max_restarts,
             }),
@@ -489,7 +498,7 @@ fn trip(
     stall.restarts = 0;
     vec![
         StallAction::Marker(session.clone(), give_up_text(max_restarts)),
-        StallAction::CancelTurn(session),
+        StallAction::CancelTurn(session, stall.turn),
     ]
 }
 
@@ -522,7 +531,7 @@ mod tests {
         // Given a watchdog armed for a session whose turn a rule corrected.
         let session = SessionId::new();
         let mut actor = watchdog(30, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // When the intercept's TurnCompleted(RuleIntercepted) is delivered — it
         // is published on every intercept, and the turn continues after it.
@@ -541,7 +550,7 @@ mod tests {
         // Given a watchdog that has already spent one of its two restarts.
         let session = SessionId::new();
         let mut actor = watchdog(1, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         let _ = actor.on_tick(2_000);
 
         // When the turn ends.
@@ -618,7 +627,7 @@ mod tests {
             text.contains("stall-watchdog:"),
             "surrender marker must carry the watchdog prefix, got: {text:?}"
         );
-        let StallAction::CancelTurn(cancel_session) = &actions[1] else {
+        let StallAction::CancelTurn(cancel_session, _) = &actions[1] else {
             panic!("second action must be a CancelTurn, got: {actions:?}");
         };
         assert_eq!(cancel_session, session);
@@ -630,7 +639,7 @@ mod tests {
         // Given a watchdog armed for a session at t=0 with a 60s window.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
 
         // When a tick arrives 59.9 seconds later.
         let actions = actor.on_tick(60_999);
@@ -645,7 +654,7 @@ mod tests {
         // Given a watchdog armed by dispatch alone — no token ever arrived.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
 
         // When a tick arrives past the window.
         let actions = actor.on_tick(61_000);
@@ -660,7 +669,7 @@ mod tests {
         // Given a stream that produced output 50 seconds into its window.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         actor.on_stream_event(&session, 51_000);
 
         // When a tick arrives 60 seconds after the original dispatch.
@@ -676,7 +685,7 @@ mod tests {
         // Given a stalled stream that tripped once at t=61s.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         assert_restart(&actor.on_tick(61_000), &session, 1);
 
         // When the next tick arrives 4 seconds later (1s cadence).
@@ -692,11 +701,11 @@ mod tests {
         // Given a stream that stalled and was restarted once.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         assert_restart(&actor.on_tick(61_000), &session, 1);
         // And the retry re-armed the session (the dispatch the session
         // actor emits in response).
-        actor.on_stream_start(&session, 61_500);
+        actor.on_stream_start(&session, TurnToken::default(), 61_500);
 
         // When the retried stream also goes silent past the window.
         let actions = actor.on_tick(121_500);
@@ -712,7 +721,7 @@ mod tests {
         // Given a watchdog at its budget of 3 that already restarted 3 times.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         for window in 1..=3 {
             assert_restart(&actor.on_tick(window * 60_000), &session, window as u32);
         }
@@ -732,7 +741,7 @@ mod tests {
         // silent well past it.
         let session = SessionId::new();
         let mut actor = watchdog(60, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // When a jinn.toml edit shrinks the window to 1 second and the
         // next tick runs at the 2-second mark.
@@ -757,7 +766,7 @@ mod tests {
         // Given a watchdog that already surrendered for a session.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         for window in 1..=3 {
             let _ = actor.on_tick(window * 60_000);
         }
@@ -777,16 +786,16 @@ mod tests {
         // generation completed by ending in tool use.
         let session = SessionId::new();
         let mut actor = watchdog(60, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         assert_restart(&actor.on_tick(60_000), &session, 1);
         actor.on_stream_end(&session, StreamCompletedReason::ToolUse);
-        actor.on_stream_start(&session, 61_000);
+        actor.on_stream_start(&session, TurnToken::default(), 61_000);
         assert_restart(&actor.on_tick(121_000), &session, 1);
 
         // When that generation also completes in tool use and the next one
         // goes silent past the window.
         actor.on_stream_end(&session, StreamCompletedReason::ToolUse);
-        actor.on_stream_start(&session, 122_000);
+        actor.on_stream_start(&session, TurnToken::default(), 122_000);
         let actions = actor.on_tick(182_000);
 
         // Then it is attempt 1 again — each completed generation is a clean
@@ -802,14 +811,14 @@ mod tests {
         // generation reached its tool-use end.
         let session = SessionId::new();
         let mut actor = watchdog(60, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         assert_restart(&actor.on_tick(60_000), &session, 1);
-        actor.on_stream_start(&session, 61_000);
+        actor.on_stream_start(&session, TurnToken::default(), 61_000);
         assert_restart(&actor.on_tick(121_000), &session, 2);
         actor.on_stream_end(&session, StreamCompletedReason::ToolUse);
 
         // When the generation after that boundary stalls past the window.
-        actor.on_stream_start(&session, 122_000);
+        actor.on_stream_start(&session, TurnToken::default(), 122_000);
         let actions = actor.on_tick(182_000);
 
         // Then it is attempt 1 — reaching the tool-use end proves this
@@ -824,9 +833,9 @@ mod tests {
         // retry then produced output before dying again.
         let session = SessionId::new();
         let mut actor = watchdog(60, 1).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         assert_restart(&actor.on_tick(60_000), &session, 1);
-        actor.on_stream_start(&session, 61_000);
+        actor.on_stream_start(&session, TurnToken::default(), 61_000);
         actor.on_stream_event(&session, 62_000);
 
         // When that stream stalls again past the window.
@@ -844,9 +853,9 @@ mod tests {
         // the retried stream produced some output before going silent again.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         assert_restart(&actor.on_tick(60_000), &session, 1);
-        actor.on_stream_start(&session, 61_000);
+        actor.on_stream_start(&session, TurnToken::default(), 61_000);
         actor.on_stream_event(&session, 62_000);
 
         // When the second generation also stalls past the window.
@@ -863,12 +872,12 @@ mod tests {
         // Given a watchdog at a budget of 3.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // When three generations each stream output for half a window and
         // then go silent.
         for window in 1..=3u32 {
-            actor.on_stream_start(&session, u64::from(window) * 60_000);
+            actor.on_stream_start(&session, TurnToken::default(), u64::from(window) * 60_000);
             actor.on_stream_event(&session, u64::from(window) * 60_000 + 30_000);
             assert_restart(
                 &actor.on_tick(u64::from(window) * 60_000 + 90_000),
@@ -878,7 +887,7 @@ mod tests {
         }
 
         // And the fourth attempt also stalls.
-        actor.on_stream_start(&session, 270_000);
+        actor.on_stream_start(&session, TurnToken::default(), 270_000);
         let actions = actor.on_tick(330_000);
 
         // Then the watchdog surrenders — tokens on a stream that keeps dying
@@ -892,7 +901,7 @@ mod tests {
         // Given a session that exhausted the budget and was given up on.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         // Each restart re-windows the clock from its own tick, so the give-up
         // lands one window after the third restart.
         assert_restart(&actor.on_tick(60_000), &session, 1);
@@ -902,7 +911,7 @@ mod tests {
 
         // When the user sends a brand new message and the session dispatches a
         // fresh generation.
-        actor.on_stream_start(&session, 600_000);
+        actor.on_stream_start(&session, TurnToken::default(), 600_000);
 
         // Then that new generation gets the full stall window before the
         // watchdog judges it — the exhausted budget belonged to the turn that
@@ -925,12 +934,12 @@ mod tests {
         // turn genuinely completed.
         let session = SessionId::new();
         let mut actor = watchdog(60, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         assert_restart(&actor.on_tick(60_000), &session, 1);
         actor.on_stream_end(&session, StreamCompletedReason::Finished);
 
         // When a fresh turn stalls past the window.
-        actor.on_stream_start(&session, 120_000);
+        actor.on_stream_start(&session, TurnToken::default(), 120_000);
         let actions = actor.on_tick(180_000);
 
         // Then it restarts again — the completion restored the full budget
@@ -944,7 +953,7 @@ mod tests {
         // Given a stream that ended in a genuine completion.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         actor.on_stream_end(&session, StreamCompletedReason::Finished);
 
         // When ticks arrive far into the future.
@@ -960,7 +969,7 @@ mod tests {
         // Given a stream that was canceled mid-flight.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         actor.on_stream_end(&session, StreamCompletedReason::Canceled);
 
         // When ticks arrive past the window.
@@ -976,7 +985,7 @@ mod tests {
         // Given a stream that failed mid-flight.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         actor.on_stream_end(&session, StreamCompletedReason::Error);
 
         // When ticks arrive past the window.
@@ -994,7 +1003,7 @@ mod tests {
         // argument deltas — no text token ever arrives.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         // And deltas stream in right up to the end of what would be a
         // several-minute argument payload.
         for delta_at in [30_000, 58_000, 90_000, 150_000, 200_000] {
@@ -1016,7 +1025,7 @@ mod tests {
         // argument deltas.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         actor.on_stream_event(&session, 30_000);
         actor.on_stream_event(&session, 58_000);
 
@@ -1035,7 +1044,7 @@ mod tests {
         // use starting.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         actor.on_stream_event(&session, 59_000);
 
         // When a tick arrives 60 seconds after the original dispatch.
@@ -1052,7 +1061,7 @@ mod tests {
         // call completing.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         actor.on_stream_event(&session, 59_500);
 
         // When a tick arrives 60 seconds after the original dispatch.
@@ -1069,7 +1078,7 @@ mod tests {
         // a stream that emits no text at all.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         actor.on_stream_event(&session, 59_000);
 
         // When a tick arrives 60 seconds after the original dispatch.
@@ -1086,7 +1095,7 @@ mod tests {
         // before the tool batch executes.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 1_000);
+        actor.on_stream_start(&session, TurnToken::default(), 1_000);
         actor.on_stream_event(&session, 1_500);
         actor.on_stream_end(&session, StreamCompletedReason::ToolUse);
 
@@ -1109,14 +1118,14 @@ mod tests {
         // Given a session that never produced any stream event at all.
         let session = SessionId::new();
         let mut actor = watchdog(60, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // When each window elapses with no activity, re-arming as a retry
         // would between them.
         let first = actor.on_tick(60_000);
-        actor.on_stream_start(&session, 61_000);
+        actor.on_stream_start(&session, TurnToken::default(), 61_000);
         let second = actor.on_tick(121_000);
-        actor.on_stream_start(&session, 122_000);
+        actor.on_stream_start(&session, TurnToken::default(), 122_000);
         let third = actor.on_tick(182_000);
 
         // Then the first two windows restart.
@@ -1135,7 +1144,7 @@ mod tests {
         // `index` distinguishing the content blocks.
         let session = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // And the first call completes.
         actor.on_stream_event(&session, 5_000);
@@ -1158,8 +1167,8 @@ mod tests {
         let stalled = SessionId::new();
         let streaming = SessionId::new();
         let mut actor = watchdog(60, 3).await;
-        actor.on_stream_start(&stalled, 0);
-        actor.on_stream_start(&streaming, 0);
+        actor.on_stream_start(&stalled, TurnToken::default(), 0);
+        actor.on_stream_start(&streaming, TurnToken::default(), 0);
         actor.on_stream_event(&streaming, 55_000);
 
         // When a tick arrives past the window.
@@ -1182,7 +1191,7 @@ mod tests {
 
         // Then nothing panics and an unrelated session still trips normally.
         let known = SessionId::new();
-        actor.on_stream_start(&known, 0);
+        actor.on_stream_start(&known, TurnToken::default(), 0);
         let actions = actor.on_tick(60_000);
         assert_restart(&actions, &known, 1);
     }
@@ -1193,7 +1202,7 @@ mod tests {
         // Given a watchdog configured with a 5-second window.
         let session = SessionId::new();
         let mut actor = watchdog(5, 3).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // When ticks arrive at 4.9s and then 5s.
         let early = actor.on_tick(4_999);
@@ -1211,11 +1220,11 @@ mod tests {
         // Given a watchdog configured with a budget of 1.
         let session = SessionId::new();
         let mut actor = watchdog(1, 1).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
 
         // When two stall windows pass.
         let first = actor.on_tick(1_000);
-        actor.on_stream_start(&session, 1_500);
+        actor.on_stream_start(&session, TurnToken::default(), 1_500);
         let second = actor.on_tick(2_500);
 
         // Then the first window restarts and the second gives up — the
@@ -1230,7 +1239,7 @@ mod tests {
         // Given a watchdog with one stall already spent on a session.
         let session = SessionId::new();
         let mut actor = watchdog(1, 2).await;
-        actor.on_stream_start(&session, 0);
+        actor.on_stream_start(&session, TurnToken::default(), 0);
         let _ = actor.on_tick(2_000);
 
         // When the stuck-loop detector ends the stream.
@@ -1239,12 +1248,55 @@ mod tests {
         // Then the budget survives: a loop is the stuck-loop watchdog's
         // fault, not a stall — and a later silence of the same turn still
         // restarts with attempt 2, not from a reset budget.
-        actor.on_stream_start(&session, 3_000);
+        actor.on_stream_start(&session, TurnToken::default(), 3_000);
         let actions = actor.on_tick(4_500);
         assert!(
             !actions.is_empty(),
             "the stall budget must survive a loop teardown"
         );
         assert_restart(&actions, &session, 2);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_retry_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+        let turn = TurnToken::from_counter(7);
+        let mut actor = watchdog(60, 3).await;
+        actor.on_stream_start(&session, turn, 0);
+
+        let actions = actor.on_tick(60_000);
+
+        let Some(StallAction::RetryStalledSession(retry)) = actions
+            .iter()
+            .find(|a| matches!(a, StallAction::RetryStalledSession(_)))
+        else {
+            panic!("expected a retry, got: {actions:?}")
+        };
+        assert_eq!(retry.turn, turn, "the retry names the turn that stalled");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_give_up_cancel_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+        let turn = TurnToken::from_counter(9);
+        let mut actor = watchdog(60, 1).await;
+        actor.on_stream_start(&session, turn, 0);
+        let _ = actor.on_tick(60_000);
+
+        let actions = actor.on_tick(120_000);
+
+        let Some(StallAction::CancelTurn(cancel_session, cancel_turn)) = actions
+            .iter()
+            .find(|a| matches!(a, StallAction::CancelTurn(_, _)))
+        else {
+            panic!("expected a cancel, got: {actions:?}")
+        };
+        assert_eq!(
+            (cancel_session, cancel_turn),
+            (&session, &turn),
+            "the cancel names the turn that stalled"
+        );
     }
 }

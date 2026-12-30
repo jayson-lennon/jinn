@@ -21,6 +21,7 @@ jinn-session-state = { workspace = true }
 jinn-session-store-msg = { workspace = true }
 jinn-session-history-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
+jinn-turn-coordinator-msg = { workspace = true }
 jinn-tools-msg = { workspace = true }
 jinn-canvas-msg = { workspace = true }
 jinn-common = { workspace = true }
@@ -59,6 +60,7 @@ jinn-provider-config = { workspace = true }
 jinn-session-init-msg = { workspace = true }
 
 [dev-dependencies]
+jinn-turn-coordinator = { workspace = true }
 # The actor tests activate `jinn-session-turn` against the shared registry
 # to seed the session state the orchestrator's handlers read, and call the
 # assembly service's `ensure_spawned` to make sure it exists.

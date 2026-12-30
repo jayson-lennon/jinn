@@ -259,6 +259,7 @@ async fn finish_turn(ctx: &RunCtx, state: &State, run_id: &SessionId, entry: Cha
         .publish(TurnCompleted {
             session_id: run_id.clone(),
             outcome: TurnOutcome::Succeeded,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
 }
@@ -1182,6 +1183,7 @@ async fn handle_run_reports_an_error_entry_as_error_outcome() {
             .publish(TurnCompleted {
                 session_id: run_id,
                 outcome: TurnOutcome::Error,
+                turn: jinn_core_types::turn_identity::TurnToken::default(),
             })
             .await;
     });
@@ -1215,6 +1217,7 @@ async fn run_ignores_non_terminal_turn_completed() {
         .publish(TurnCompleted {
             session_id: run_id.clone(),
             outcome: TurnOutcome::RuleIntercepted,
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
         })
         .await;
     tokio::time::sleep(Duration::from_millis(50)).await;

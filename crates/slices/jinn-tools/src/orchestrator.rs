@@ -40,6 +40,7 @@ use jinn_tools_msg::{
     ProviderVisibilityChanged, ToolCallsDispatched, ToolExecutionCompleted, ToolsRegistered,
     ToolsUnregistered,
 };
+use jinn_turn_coordinator_msg::{RegisterToolBatch, ToolBatchRegistered};
 use marked_path::MarkedPathAccess as _;
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
@@ -121,6 +122,14 @@ fn lookup_registration<'a>(
     session.and_then(|m| m.get(tool_name)).or(global)
 }
 
+/// A batch the coordinator has not yet registered: the calls and the stamp
+/// they will carry once [`ToolBatchRegistered`] says they may run.
+pub(crate) struct ParkedBatch {
+    tool_calls: Vec<ToolCall>,
+    dispatched_at: Timestamp,
+    turn: jinn_core_types::turn_identity::TurnToken,
+}
+
 /// Tracks pending tool calls within a batch.
 pub(crate) struct PendingBatch {
     /// Join handles for spawned builtin tool tasks (for cancellation).
@@ -146,6 +155,10 @@ pub struct ToolOrchestratorActor {
     session_tools: HashMap<SessionId, HashMap<String, ToolRegistration>>,
     /// Session ID → pending batch tracker.
     pending: HashMap<SessionId, PendingBatch>,
+    /// Session ID → the batch parked until the coordinator registers its
+    /// calls as the turn's open work. The orchestrator never writes the
+    /// ledger: it asks, and runs the batch when the answer comes back.
+    parked: HashMap<SessionId, ParkedBatch>,
     /// Session ID → open call id → tool name, for the cancel synthesis: the
     /// ledger knows which calls are open but not what they are called, and
     /// the synthesized completion's entry keeps the tool's name.
@@ -250,9 +263,11 @@ impl ToolOrchestratorActor {
             })
             .handles::<RegisterTools>()
             .handles::<ExecuteToolBatch>()
+            .handles::<ToolBatchRegistered>()
             .handles::<CancelToolBatch>()
             .handles::<ToolExecutionCompleted>()
             .emits::<ToolCallsDispatched>()
+            .emits::<RegisterToolBatch>()
             .handles::<SessionClosed>()
             .handles::<ToolsUnregistered>()
             .handles::<ProviderVisibilityChanged>()
@@ -274,6 +289,7 @@ impl ToolOrchestratorActor {
             tools: HashMap::new(),
             session_tools: HashMap::new(),
             pending: HashMap::new(),
+            parked: HashMap::new(),
             pending_names: HashMap::new(),
             state: deps.state,
             services: deps.services,
@@ -389,6 +405,12 @@ impl MsgHandler<ExecuteToolBatch> for ToolOrchestratorActor {
             msg.turn,
         )
         .await;
+    }
+}
+
+impl MsgHandler<ToolBatchRegistered> for ToolOrchestratorActor {
+    async fn handle(&mut self, msg: &ToolBatchRegistered, _ctx: &mut MsgCtx<'_>) {
+        self.handle_tool_batch_registered(msg).await;
     }
 }
 
@@ -652,9 +674,6 @@ impl ToolOrchestratorActor {
         );
 
         if tool_calls.is_empty() {
-            // Nothing to run: there is no open work, and the turn ledger's
-            // set never saw this batch. The turn's outcome rides the events
-            // that carry identity — nothing to publish here.
             tracing::debug!(
                 session_id = ?session_id,
                 "empty tool batch; nothing to dispatch"
@@ -662,52 +681,77 @@ impl ToolOrchestratorActor {
             return;
         }
 
-        // Fused registration + dispatch: one ledger call inserts every
-        // call id as open work and runs the dispatch body. A refusal
-        // abandons the batch before anything runs.
+        // The coordinator owns the ledger: it registers the calls as the
+        // turn's open work and answers with `ToolBatchRegistered`, on which
+        // the batch runs. A refused registration produces no answer, so the
+        // parked batch is dropped by the next cancel or turn end.
         let call_ids: Vec<_> = tool_calls.iter().map(|tc| tc.id.clone()).collect();
         if self
-            .services
-            .turn_ledger
-            .register_and_dispatch(&session_id, &turn, call_ids, || ())
-            .is_err()
+            .parked
+            .insert(
+                session_id.clone(),
+                ParkedBatch {
+                    tool_calls,
+                    dispatched_at,
+                    turn,
+                },
+            )
+            .is_some()
         {
-            tracing::info!(
-                session_id = %session_id,
-                turn = ?turn,
-                count = tool_calls.len(),
-                "tool batch refused by the turn ledger; dispatching nothing"
-            );
+            tracing::debug!(session_id = %session_id, "a parked batch was replaced before its registration answered");
+        }
+        self.publish(RegisterToolBatch {
+            session_id,
+            turn,
+            call_ids,
+        })
+        .await;
+    }
+
+    /// The coordinator's answer: the calls are registered as the turn's
+    /// open work, so the batch runs. A batch that is not parked — already
+    /// run, or dropped by a cancel — runs nothing.
+    async fn handle_tool_batch_registered(&mut self, msg: &ToolBatchRegistered) {
+        let Some(parked) = self.parked.remove(&msg.session_id) else {
+            tracing::debug!(session_id = %msg.session_id, turn = %msg.turn.get(), "tool batch registration answered for a batch that is not parked");
+            return;
+        };
+        if parked.turn != msg.turn {
+            tracing::info!(session_id = %msg.session_id, parked_turn = %parked.turn.get(), turn = %msg.turn.get(), "tool batch registration answered for another turn; dispatching nothing");
             return;
         }
+        let ParkedBatch {
+            tool_calls,
+            dispatched_at,
+            turn,
+        } = parked;
 
         let mut handles = Vec::new();
         {
-            let names = self.pending_names.entry(session_id.clone()).or_default();
+            let names = self
+                .pending_names
+                .entry(msg.session_id.clone())
+                .or_default();
             for tc in &tool_calls {
                 names.insert(tc.id.clone(), tc.name.clone());
             }
         }
-        // The read-only observation point: the batch is accepted and every
-        // call will run. Consumers that need a call's arguments (the
-        // cross-call repeat watchdogs) join this event to the completion
-        // by tool_call_id.
         self.publish(ToolCallsDispatched {
-            session_id: session_id.clone(),
+            session_id: msg.session_id.clone(),
             tool_calls: tool_calls.clone(),
             turn,
         })
         .await;
         for tc in tool_calls {
             if let Some(handle) = self
-                .dispatch_tool_call(session_id.clone(), tc, dispatched_at, turn)
+                .dispatch_tool_call(msg.session_id.clone(), tc, dispatched_at, turn)
                 .await
             {
                 handles.push(handle);
             }
         }
         self.pending
-            .insert(session_id.clone(), PendingBatch { handles });
+            .insert(msg.session_id.clone(), PendingBatch { handles });
     }
 
     /// Cancels all pending tool executions for a session.
@@ -726,6 +770,9 @@ impl ToolOrchestratorActor {
         // Snapshot before removal: the open set is the cancel drain's work
         // list, and aborting must not race the synthesis reads.
         let open = self.services.turn_ledger.open_calls(session_id);
+        if self.parked.remove(session_id).is_some() {
+            tracing::debug!(session_id = ?session_id, "handle_cancel_tool_batch - dropped a parked batch");
+        }
         if let Some(batch) = self.pending.remove(session_id) {
             let handle_count = batch.handles.len();
             for handle in batch.handles {
@@ -1975,7 +2022,7 @@ mod mcp_dispatch_gate_tests {
     use jinn_session_msg::SessionClosed;
     use jinn_testutil::bus_harness::{TestHarness, await_recorded};
     use jinn_tools_msg::{CancelToolBatch, ExecuteTool, ExecuteToolBatch, RegisterTools};
-    use jinn_tools_msg::{ToolExecutionCompleted, ToolsUnregistered};
+    use jinn_tools_msg::{ToolCallsDispatched, ToolExecutionCompleted, ToolsUnregistered};
     use marked_path::MarkedPathAccess as _;
 
     use super::{ToolOrchestratorActor, ToolOrchestratorActorDeps};
@@ -2003,6 +2050,14 @@ mod mcp_dispatch_gate_tests {
                 services: services.clone(),
                 builtin_filter: None,
             },
+        );
+        // The orchestrator asks the coordinator to register a batch; the
+        // batch runs on the answer.
+        jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+            harness.system(),
+            state.clone(),
+            services.clone(),
+            String::new(),
         );
         (harness, services)
     }
@@ -2374,6 +2429,7 @@ mod mcp_dispatch_gate_tests {
                 jinn_kernel::common::turn_ledger::MintKind::FreshTurn,
             )
             .expect("fixture mint");
+        let dispatched = harness.spawn_recorder::<ToolCallsDispatched>().await;
         harness
             .publish(ExecuteToolBatch {
                 session_id: session_id.clone(),
@@ -2382,6 +2438,9 @@ mod mcp_dispatch_gate_tests {
                 turn: services.turn_ledger.live(session_id).expect("live").turn,
             })
             .await;
+        // The batch runs once the coordinator has registered its calls; the
+        // cancel below must find the open call, not a parked batch.
+        let _ = await_recorded(&dispatched, 1, Duration::from_secs(10)).await;
         // The batch is dispatched: one call open, one ExecuteTool in flight.
         services
             .turn_ledger
@@ -2510,6 +2569,12 @@ mod mcp_dispatch_gate_tests {
                 services: services.clone(),
                 builtin_filter: Some(vec!["get_time".to_owned()]),
             },
+        );
+        jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+            harness.system(),
+            state.clone(),
+            services.clone(),
+            String::new(),
         );
         (harness, services)
     }

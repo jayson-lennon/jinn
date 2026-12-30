@@ -1,19 +1,23 @@
-//! Session actor (trouper port) — owns turn progression and context state.
+//! Session actor (trouper port) — owns chat history and context state.
 //!
-//! This actor is the **sole owner** of the turn/context half of session
-//! state: chat history, input buffers, session phase transitions, tool call
-//! state, streaming tokens, and the context caches. Session persistence and
-//! loading live in the `jinn-session-store` slice; scripted setup, teardown,
-//! close, and working-directory changes live in the `jinn-session-lifecycle`
-//! slice. This actor still persists on the turn path (enqueue, streaming,
-//! tool calls) through the shared session-store service.
+//! This actor is the **sole owner** of the history half of session state:
+//! chat entries, tool-call state, streaming tokens, input buffers, the
+//! message queue, and the context caches. It is the only writer of a chat
+//! entry. Turn progression — mint, dispatch, settle, cancel, retry — is the
+//! turn coordinator's (`jinn-turn-coordinator`); this actor performs the
+//! history half of each lifecycle step on the coordinator's command and
+//! hands it the facts it decides on. Session persistence and loading live in
+//! the `jinn-session-store` slice; scripted setup, teardown, close, and
+//! working-directory changes live in the `jinn-session-lifecycle` slice.
+//! This actor still persists on the turn path (enqueue, streaming, tool
+//! calls) through the shared session-store service.
 //!
 //! # State ownership
 //!
 //! This actor **owns** the following `AppState` fields:
 //! - session history (entries, tool calls, streaming state)
-//! - session input buffers
-//! - session phase (idle → sending → streaming → idle)
+//! - session input buffers and the message queue
+//! - the `phase` projection the coordinator's mint and settle write
 //! - `active_session`, `session_load_guard`
 //!
 //! # Lock discipline
@@ -34,7 +38,7 @@ use trouper::system::ActorSystem;
 use jinn_chat_input_msg::{
     CancelMessageHold, EnqueueResumeTurn, EnqueueUserMessage, SubmitSteeringMessage,
 };
-use jinn_inference_msg::{CancelTurn, SendToLlmProvider, StreamCompleted, StreamToken};
+use jinn_inference_msg::{SendToLlmProvider, StreamCompleted, StreamToken};
 use jinn_kernel::PromptTemplatesLoaded;
 use jinn_kernel::common::actor_deps::{ActorDeps, BusPublish};
 use jinn_kernel::common::services::bus_service::BusService;
@@ -48,10 +52,7 @@ use jinn_session_history_msg::{
     ChatEntryPinChanged, PinChatEntry, PushChatEntry, ResetSessionContext, SetEntryContextOverride,
     UnpinChatEntry,
 };
-use jinn_session_msg::{
-    GiveUpProviderRetries, MarkSessionInteracted, RetryStalledSession, SettleUndispatchedTurn,
-    TurnCompleted,
-};
+use jinn_session_msg::MarkSessionInteracted;
 use jinn_skills_msg::SkillsLoaded;
 use jinn_tools_msg::{
     ToolCallReceived, ToolCallStreaming, ToolExecutionCompleted, ToolExecutionOutput,
@@ -96,9 +97,6 @@ pub struct SessionPersistenceActor {
     /// Image converter (ImageMagick) for transcoding non-native image
     /// attachments. Wraps a trait object so tests inject fakes.
     image_converter: jinn_llm_support::image_convert::ImageConverterService,
-    /// The handoff recap prompt: the launch copy, re-read at point of use
-    /// with this as the last-good fallback.
-    handoff_prompt: String,
     /// Every session's in-flight message hold (`user_prompt_submit` hooks).
     holds: hooks::Holds,
     /// Runs hook entries as child processes; tests substitute their own.
@@ -119,10 +117,6 @@ pub struct SessionPersistenceActorDeps {
     /// Auto-pruner entry token cache for the accumulation gate.
     pub token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache,
     pub image_converter: jinn_llm_support::image_convert::ImageConverterService,
-    /// The handoff-compaction recap prompt, loaded at launch and re-read
-    /// at each handoff with this copy as the last-good fallback. Empty in
-    /// test constructors that do not exercise the handoff path.
-    pub handoff_prompt: String,
     /// Runs `user_prompt_submit` hook entries as child processes. `None`
     /// builds the production runner around the resolved shell.
     pub hook_runner: Option<hooks::SharedHookRunner>,
@@ -177,7 +171,6 @@ impl SessionPersistenceActor {
                             counter: deps.counter,
                             token_cache: deps.token_cache,
                             image_converter: deps.image_converter,
-                            handoff_prompt: deps.handoff_prompt,
                             holds: hooks::Holds::default(),
                             hook_runner: deps.hook_runner.clone().unwrap_or_else(|| {
                                 std::sync::Arc::new(hooks::ProcessHookRunner::new(shell))
@@ -194,23 +187,26 @@ impl SessionPersistenceActor {
             .handles::<SubmitHistoryMutations>()
             .handles::<token_cost_worker::TokenCostsResolved>()
             .handles::<MarkSessionInteracted>()
-            .handles::<RetryStalledSession>()
-            // The provider-error watchdog's surrender: settle the turn a
-            // retryable provider error deferred once the schedule exhausts.
-            .handles::<GiveUpProviderRetries>()
-            // The turn-dispatch slice's settle of a turn it minted and then
-            // refused or could not assemble: this actor owns the phase
-            // projection and the queue drain, so the settle lands here.
-            .handles::<SettleUndispatchedTurn>()
+            // The turn coordinator's history commands: the coordinator
+            // decides what a turn does next and this actor performs the
+            // history half. The session actor remains the only writer of
+            // chat history; the coordinator never writes an entry.
+            .handles::<jinn_turn_coordinator_msg::RecordDispatch>()
+            .handles::<jinn_turn_coordinator_msg::RecordTranscriptExport>()
+            .handles::<jinn_turn_coordinator_msg::SettleTurnHistory>()
+            .handles::<jinn_turn_coordinator_msg::RewindForRetry>()
+            .handles::<jinn_turn_coordinator_msg::GiveUpProviderError>()
+            .handles::<jinn_turn_coordinator_msg::DrainPendingMutations>()
+            .handles::<jinn_turn_coordinator_msg::AdoptTranscriptEdit>()
+            .handles::<jinn_turn_coordinator_msg::BuildContinuationFooter>()
+            .handles::<jinn_turn_coordinator_msg::RunHandoffFold>()
+            .handles::<jinn_turn_coordinator_msg::FireHandoff>()
+            .handles::<jinn_turn_coordinator_msg::FireContinuation>()
+            .handles::<jinn_turn_coordinator_msg::LandUserEntry>()
             // The actor arms the in-flight-stream guard on dispatch receipt —
             // the single write point covering every `SendToLlmProvider`
-            // publisher (user, queued/steered, direct, tool-loop, stall-retry).
+            // (the coordinator is the only publisher).
             .handles::<SendToLlmProvider>()
-            // The cancel command is a broadcast: the inference actor stops the
-            // stream on it and this actor reports the turn's end. Splitting
-            // those two jobs across two commands is what let a partial cancel
-            // leave a session wedged with no turn-end signal.
-            .handles::<CancelTurn>()
             // The message hold: a settled hook run comes back as a command,
             // and a surface's escape cancels the hold.
             .handles::<hooks::MessageHoldSettled>()
@@ -225,7 +221,6 @@ impl SessionPersistenceActor {
             // schemas reaches this actor, whatever slice emitted it).
             .handles::<StreamToken>()
             .handles::<StreamCompleted>()
-            .handles::<TurnCompleted>()
             .handles::<ToolUseStarted>()
             .handles::<ToolCallReceived>()
             .handles::<ToolCallStreaming>()
@@ -353,24 +348,6 @@ impl MsgHandler<token_cost_worker::TokenCostsResolved> for SessionPersistenceAct
     }
 }
 
-impl MsgHandler<RetryStalledSession> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &RetryStalledSession, _ctx: &mut MsgCtx<'_>) {
-        self.on_retry_stalled_session(msg).await;
-    }
-}
-
-impl MsgHandler<GiveUpProviderRetries> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &GiveUpProviderRetries, _ctx: &mut MsgCtx<'_>) {
-        self.on_give_up_provider_retries(msg).await;
-    }
-}
-
-impl MsgHandler<SettleUndispatchedTurn> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &SettleUndispatchedTurn, _ctx: &mut MsgCtx<'_>) {
-        self.on_settle_undispatched_turn(msg).await;
-    }
-}
-
 impl MsgHandler<SendToLlmProvider> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &SendToLlmProvider, _ctx: &mut MsgCtx<'_>) {
         self.on_send_to_llm_provider(msg);
@@ -388,23 +365,6 @@ impl MsgHandler<StreamToken> for SessionPersistenceActor {
 impl MsgHandler<StreamCompleted> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &StreamCompleted, _ctx: &mut MsgCtx<'_>) {
         self.on_stream_completed(msg).await;
-    }
-}
-
-impl MsgHandler<CancelTurn> for SessionPersistenceActor {
-    /// The single settle entry point for a cancelled turn.
-    ///
-    /// Broadcast alongside the inference actor's own handling of the same
-    /// message, which stops the stream and publishes nothing. One actor owns
-    /// the report, so a cancel cannot settle the session twice.
-    async fn handle(&mut self, msg: &CancelTurn, _ctx: &mut MsgCtx<'_>) {
-        self.on_cancel_turn(msg).await;
-    }
-}
-
-impl MsgHandler<TurnCompleted> for SessionPersistenceActor {
-    async fn handle(&mut self, msg: &TurnCompleted, _ctx: &mut MsgCtx<'_>) {
-        self.on_turn_completed(msg).await;
     }
 }
 
@@ -429,17 +389,128 @@ impl MsgHandler<ToolCallStreaming> for SessionPersistenceActor {
 impl MsgHandler<ToolExecutionCompleted> for SessionPersistenceActor {
     async fn handle(&mut self, msg: &ToolExecutionCompleted, _ctx: &mut MsgCtx<'_>) {
         self.on_tool_execution_completed(msg).await;
-        // The consumer closes: the close's settlement drives what happens
-        // when the work set empties. A completion the ledger never admitted
-        // names a call that was never registered, so the close no-ops.
-        if let Some(settlement) = self
-            .services
-            .turn_ledger
-            .close_call(&msg.session_id, &msg.result.tool_call_id)
-        {
-            self.on_turn_work_settled(&msg.session_id, settlement.next)
-                .await;
-        }
+    }
+}
+
+// The turn coordinator's history commands — one delegation per command.
+
+impl MsgHandler<jinn_turn_coordinator_msg::RecordDispatch> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RecordDispatch,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_record_dispatch(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::SettleTurnHistory> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::SettleTurnHistory,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_settle_turn_history(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::RewindForRetry> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RewindForRetry,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_rewind_for_retry(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::GiveUpProviderError> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::GiveUpProviderError,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_give_up_provider_error(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::DrainPendingMutations> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::DrainPendingMutations,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_drain_pending_mutations(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::RecordTranscriptExport> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RecordTranscriptExport,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_record_transcript_export(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::AdoptTranscriptEdit> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::AdoptTranscriptEdit,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_adopt_transcript_edit(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::BuildContinuationFooter> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::BuildContinuationFooter,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_build_continuation_footer(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::RunHandoffFold> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::RunHandoffFold,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_run_handoff_fold(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::FireHandoff> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::FireHandoff,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_fire_handoff(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::FireContinuation> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::FireContinuation,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_fire_continuation(msg).await;
+    }
+}
+
+impl MsgHandler<jinn_turn_coordinator_msg::LandUserEntry> for SessionPersistenceActor {
+    async fn handle(
+        &mut self,
+        msg: &jinn_turn_coordinator_msg::LandUserEntry,
+        _ctx: &mut MsgCtx<'_>,
+    ) {
+        self.on_land_user_entry(msg).await;
     }
 }
 

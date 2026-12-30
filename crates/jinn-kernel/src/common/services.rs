@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use derive_more::Debug;
+use jinn_core_types::turn_identity::TurnToken;
 
 use jinn_preferences_config::{AppStateStorageService, InMemoryAppStateStorage};
 
@@ -197,6 +198,19 @@ pub struct Services {
 }
 
 impl Services {
+    /// The live turn's token for `session_id`, or zero when no turn is live.
+    ///
+    /// The one ledger read a publisher outside the turn coordinator makes:
+    /// a `CancelTurn` built where the ledger is in scope stamps the turn it
+    /// means, so the coordinator can drop it once that turn has settled.
+    /// Zero names no turn, which the coordinator reads as "the live one."
+    #[must_use]
+    pub fn live_turn_token(&self, session_id: &jinn_core_types::SessionId) -> TurnToken {
+        self.turn_ledger
+            .live(session_id)
+            .map_or_else(TurnToken::default, |live| live.turn)
+    }
+
     /// Creates a new `Services` with all fake/noop implementations.
     ///
     /// Suitable for unit tests that need a `Services` but don't test

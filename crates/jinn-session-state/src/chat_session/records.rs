@@ -172,55 +172,6 @@ impl ChatSessionState {
 
     // ----- Handoff compaction (per-session, process-local) -----
 
-    /// Whether a handoff-compaction turn is in flight.
-    pub fn is_handoff_pending(&self) -> bool {
-        self.core.ephemeral.handoff_pending
-    }
-
-    /// Marks the handoff turn as in flight: the gate fired and the recap
-    /// request replaced the pending dispatch.
-    pub fn begin_handoff(&mut self) {
-        self.core.ephemeral.handoff_pending = true;
-    }
-
-    /// Ends the handoff turn. Returns whether the caller owes the fold
-    /// (`true` only when the turn was pending and reached its terminal
-    /// success; `false` for a cancel, an error, or a turn that was never
-    /// pending).
-    ///
-    /// A non-terminal outcome (stream-rule intercept, loop retry) leaves
-    /// the flags untouched: the turn is still live and the fold still
-    /// fires at its eventual terminal completion. A terminal outcome —
-    /// success or failure — clears both handoff fields: the recap cycle's
-    /// bookkeeping is done either way, and a failure leaves nothing owed.
-    /// The success-path fold re-clears idempotently; on the mid-loop
-    /// shape the fold's call here is the clear.
-    pub fn end_handoff(&mut self, turn_is_over: bool) -> bool {
-        if !self.core.ephemeral.handoff_pending {
-            return false;
-        }
-        if turn_is_over {
-            self.core.ephemeral.handoff_pending = false;
-            self.core.ephemeral.handoff_continuation_owed = false;
-            return true;
-        }
-        // Terminal failure: the turn is over, the fold is not owed, and
-        // the owed-continuation marker must not orphan — the field pair
-        // clears together.
-        self.core.ephemeral.handoff_pending = false;
-        self.core.ephemeral.handoff_continuation_owed = false;
-        false
-    }
-
-    /// Clears both handoff fields outright — the cancel sweep's cleanup:
-    /// the turn is gone, so nothing owes the fold and no continuation is
-    /// owed. Canceling a handoff cancels the turn; there is no
-    /// handoff-specific cancel path.
-    pub fn abandon_handoff(&mut self) {
-        self.core.ephemeral.handoff_pending = false;
-        self.core.ephemeral.handoff_continuation_owed = false;
-    }
-
     /// Record that the just-run fold excluded its set: the session has
     /// folded since the last User or Intersession entry, until the next
     /// such entry arrives. The gate refuses to fold again while this
@@ -240,68 +191,6 @@ impl ChatSessionState {
     /// for a fold to summarize, so re-arm the gate's fire line.
     pub fn note_user_turn_for_fold(&mut self) {
         self.core.ephemeral.folded_since_last_user_turn = false;
-    }
-
-    /// Records that the gate fired mid-loop: the replaced request was a
-    /// live tool-loop continuation, so the recap's success must route
-    /// back into the loop instead of ending the turn. Read (never
-    /// cleared) by the completion routing; cleared alongside
-    /// [`Self::is_handoff_pending`] by [`Self::end_handoff`] and
-    /// [`Self::abandon_handoff`].
-    pub fn set_handoff_continuation_owed(&mut self) {
-        self.core.ephemeral.handoff_continuation_owed = true;
-    }
-
-    /// Whether the handoff replaced a mid-loop continuation, without
-    /// clearing — the completion routing peeks this (together with
-    /// [`Self::is_handoff_pending`]) to ack the recap's success as a loop
-    /// continuation; the clears belong to [`Self::end_handoff`] and
-    /// [`Self::abandon_handoff`].
-    #[must_use]
-    pub fn handoff_continuation_owed(&self) -> bool {
-        self.core.ephemeral.handoff_continuation_owed
-    }
-
-    // ----- Context continuation (per-session, process-local) -----
-
-    /// Whether a context continuation is in flight: the gate fired, the
-    /// context was cleared, and the continuation prompt replaced the
-    /// pending dispatch. While this holds the handoff gate passes too —
-    /// one context cannot be both cleared and summarized at one boundary.
-    pub fn is_continuation_pending(&self) -> bool {
-        self.core.ephemeral.continuation_pending
-    }
-
-    /// Marks the continuation as in flight.
-    pub fn begin_continuation(&mut self) {
-        self.core.ephemeral.continuation_pending = true;
-    }
-
-    /// Ends the in-flight continuation. Returns whether it was pending and
-    /// a loop continuation is owed (the prompt completed mid-loop and the
-    /// live tool loop must resume). A non-pending or idle-direct
-    /// continuation owes nothing. Clears both fields: the continuation has
-    /// no post-clear work of its own — the clear already ran before the
-    /// prompt dispatched — so every terminal outcome clears the same way.
-    pub fn end_continuation(&mut self) -> bool {
-        let owed = self.core.ephemeral.continuation_loop_owed;
-        self.core.ephemeral.continuation_pending = false;
-        self.core.ephemeral.continuation_loop_owed = false;
-        owed
-    }
-
-    /// Records that the continuation replaced a mid-loop continuation, so
-    /// the prompt's completion routes back into the live loop.
-    pub fn set_continuation_loop_owed(&mut self) {
-        self.core.ephemeral.continuation_loop_owed = true;
-    }
-
-    /// Whether the continuation replaced a mid-loop continuation, without
-    /// clearing — the completion routing peeks this together with
-    /// [`Self::is_continuation_pending`].
-    #[must_use]
-    pub fn continuation_loop_owed(&self) -> bool {
-        self.core.ephemeral.continuation_loop_owed
     }
 
     // ----- Discovered resources (per-session, cwd-scoped) -----

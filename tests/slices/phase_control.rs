@@ -135,7 +135,6 @@ where
             counter: TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
-            handoff_prompt: String::new(),
             hook_runner: None,
         },
     );
@@ -284,6 +283,7 @@ async fn publish_cancel(app: &TuiApp, session_id: &SessionId) {
         .bus
         .publish(CancelTurn {
             session_id: session_id.clone(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             drain_buffers_to_input: false,
         })
         .await;
@@ -293,8 +293,12 @@ async fn publish_cancel(app: &TuiApp, session_id: &SessionId) {
 async fn publish_racing_dispatch(app: &TuiApp, session_id: &SessionId) {
     app.services
         .bus
-        .publish(jinn_turn_dispatch_msg::DispatchTurn {
+        .publish(jinn_turn_coordinator_msg::DispatchPrepared {
             session_id: session_id.clone(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
+            kind: jinn_turn_coordinator_msg::PreparedKind::FreshUser,
+            entry: None,
+            held: None,
         })
         .await;
 }
@@ -303,7 +307,7 @@ async fn publish_racing_dispatch(app: &TuiApp, session_id: &SessionId) {
 // R1 — the cancelled turn's phase must not re-enter Streaming
 // ---------------------------------------------------------------------------
 
-/// R1: a `DispatchTurn` that races a cancel must not put the session
+/// R1: a `DispatchPrepared` that races a cancel must not put the session
 /// back into `Streaming`.
 ///
 /// Today: the cancel settles the session to `Idle`, the racing
@@ -554,6 +558,7 @@ async fn stream_token_after_cancel_does_not_reach_streaming() {
         .bus
         .publish(StreamToken {
             session_id: session_id.clone(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             index: 0,
             token: "late".to_owned(),
             is_thinking: false,

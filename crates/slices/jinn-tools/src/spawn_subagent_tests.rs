@@ -171,7 +171,7 @@ async fn finish_child_like_session_actor(
         child.begin_streaming();
         child.push_entry(ChatEntry::assistant(text));
         // The old finish is now the two actor halves: the session actor's
-        // entry fold, then the phase actor's machine edge.
+        // entry fold, then the turn coordinator's machine edge.
         child.finalize_entries_for_finish(false, jiff::Timestamp::now());
         child.settle_to_idle();
         old
@@ -200,7 +200,7 @@ async fn cancel_child_like_user(
         child.begin_streaming();
         // The old cancel is now the production sequence: the session actor's
         // entry fold, then the `Error("Cancelled")` entry the streaming
-        // handler pushes, then the phase actor's machine edge. Finalization
+        // handler pushes, then the turn coordinator's machine edge. Finalization
         // must precede the error entry so it lands last in history.
         child.finalize_entries_for_cancel(jiff::Timestamp::now());
         child.push_entry(ChatEntry::error("Cancelled"));
@@ -1603,4 +1603,48 @@ async fn listener_stops_on_channel_close() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(stopped, "listener must notice the closed channel and stop");
+}
+
+// ---- the child's run reaches the provider on a real bus ----
+
+use crate::tools_actor_tests::spawn_session_actor_with;
+use jinn_inference_msg::SendToLlmProvider;
+
+#[rstest::rstest]
+#[tokio::test]
+async fn spawn_subagent_child_run_reaches_the_provider() {
+    // Given a parent with the turn pair (session actor + coordinator) on
+    // the bus, so the child's entry message has a real consumer.
+    let harness = TestHarness::new().await;
+    let dir = jinn_testutil::tempdir();
+    let (state, parent_id) = parent_fixture(&dir.path);
+    let services = harness.services().await;
+    spawn_session_actor_with(&harness, state.clone(), services);
+    let ctx = spawn_subagent_ctx(&harness, &state, parent_id.clone(), &dir.path).await;
+    let created_rec = harness.spawn_recorder::<SessionCreated>().await;
+    let sends = harness.spawn_recorder::<SendToLlmProvider>().await;
+
+    // When the parent spawns a subagent.
+    let call = spawn_subagent_call(r#"{"prompt": "Do the thing.", "description": "Do the thing"}"#);
+    let pending = tokio::spawn(execute(call, ctx));
+    let created = await_recorded(&created_rec, 1, AWAIT_TIMEOUT).await;
+    let child_id = created[0].session_id.clone();
+    settle_child_discovery(&harness.bus(), &child_id, &parent_servers()).await;
+
+    // Then the child's run is on the wire for the child's session — the
+    // `EnqueueUserMessage` `spawn_subagent` publishes survived into a turn.
+    let sent = await_recorded::<SendToLlmProvider>(&sends, 1, AWAIT_TIMEOUT)
+        .await
+        .into_iter()
+        .find(|s| s.session_id == child_id)
+        .expect("the child's run reached the provider");
+    assert!(
+        sent.messages.iter().any(|m| matches!(m, jinn_core_types::LlmMessage::User { content, .. } if content.contains("Do the thing."))),
+        "the child's prompt is on the wire"
+    );
+
+    // Finish the child the way the fake did, so the parent's await resolves.
+    finish_child_like_session_actor(&harness.bus(), &state, &child_id, "All done.").await;
+    let result = pending.await.expect("task join");
+    assert!(result.success, "{}", result.content);
 }

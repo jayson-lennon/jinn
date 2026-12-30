@@ -124,8 +124,8 @@ pub fn prepare_trigger_run(
 /// (the bot itself when it has none), target the bot, `source_name`
 /// always `None`: a dispatch is not an attributed message, the seed's own
 /// structure is the formatting. Building the entry is also the title mint
-/// point: a bot never sends a genuine user message, so the queue actor's
-/// user-keyed mint would leave it untitled forever. See [`dispatch_entry`].
+/// point: a bot never sends a genuine user message, so the coordinator's
+/// user-keyed dispatch would leave it untitled forever. See [`dispatch_entry`].
 ///
 /// Dispatching is unconditional: an empty template renders to an empty
 /// seed and still dispatches, which is what lets a standalone bot take

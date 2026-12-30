@@ -22,9 +22,9 @@ use jinn_kernel::AppState;
 use jinn_kernel::common::ui_element::UiElement;
 use jinn_kernel::common::ui_registry::UiRegistry;
 use jinn_kernel::protocol::ChatEntry;
+use jinn_session_state::QueueItem;
 use jinn_slices::FocusScope;
 use jinn_theme::default_theme;
-use jinn_turn_dispatch_msg::QueueItem;
 use marked_path::MarkedPathAccess;
 
 use jinn_kernel::IntentHandler;
@@ -1752,12 +1752,12 @@ fn enter_normal_mode_does_not_drain_queue() {
     state.active_session_mut().begin_streaming();
     state
         .active_session_mut()
-        .enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+        .enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
             ChatEntry::user("msg1"),
         )));
     state
         .active_session_mut()
-        .enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+        .enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
             ChatEntry::user("msg2"),
         )));
 
@@ -1786,12 +1786,12 @@ fn enter_normal_mode_with_queue_emits_no_cancel_stream() {
     state.active_session_mut().begin_streaming();
     state
         .active_session_mut()
-        .enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+        .enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
             ChatEntry::user("msg1"),
         )));
     state
         .active_session_mut()
-        .enqueue(jinn_turn_dispatch_msg::QueueItem::UserMessage(Box::new(
+        .enqueue(jinn_session_state::QueueItem::UserMessage(Box::new(
             ChatEntry::user("msg2"),
         )));
 
@@ -5002,7 +5002,6 @@ async fn seed_mode_submission_leaves_the_entry_pinned_in_the_session() {
                 counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
                 token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
                 image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
-                handoff_prompt: String::new(),
                 hook_runner: None,
             },
         );

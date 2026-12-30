@@ -47,10 +47,16 @@ async fn spawn(harness: &TestHarness, state: State, services: Services) {
             deps: jinn_kernel::common::actor_deps::ActorDeps {
                 services: services.clone(),
             },
-            state,
-            services,
+            state: state.clone(),
+            services: services.clone(),
             builtin_filter: Some(vec!["bash".to_owned()]),
         },
+    );
+    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::spawn(
+        harness.system(),
+        state,
+        services,
+        String::new(),
     );
 }
 
