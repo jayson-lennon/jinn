@@ -1566,7 +1566,7 @@ fn i_in_detail_mode_does_not_focus_the_filter() {
 // ── Refresh ─────────────────────────────────────────────────────────────
 
 #[rstest::rstest]
-fn ctrl_r_publishes_refresh_all() {
+fn ctrl_r_publishes_one_force_to_each_fetch_actor() {
     // Given an open popup.
     let mut wired = Wired::new();
     wired.press("open-model-market", "search openrouter models");
@@ -1574,8 +1574,12 @@ fn ctrl_r_publishes_refresh_all() {
     // When <c-r> fires.
     let result = wired.press("refresh-model-market", "refresh all");
 
-    // Then the drop-everything command publishes.
-    assert_eq!(result.message_names, vec!["RefreshAll"]);
+    // Then one forced-refresh command goes to each fetch actor: the
+    // catalog re-lists every provider, the score actor drops its caches.
+    assert_eq!(
+        result.message_names,
+        vec!["ForceRefreshCatalog", "RefreshScoresForce"]
+    );
 }
 
 // ── Render: the stamp clock (§5.3) ──────────────────────────────────────

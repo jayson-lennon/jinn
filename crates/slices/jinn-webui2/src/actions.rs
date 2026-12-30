@@ -19,7 +19,7 @@ use jinn_kernel::common::actor_deps::BusPublish as _;
 use jinn_mcp_msg::McpRowBadge;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
 use jinn_preferences_config::schemas::mcp::McpServersConfig;
-use jinn_provider_selection_msg::{ProviderSwitch, RefreshModels};
+use jinn_provider_selection_msg::ProviderSwitch;
 use jinn_session_history_msg::{
     PinChatEntry, ResetSessionContext, SetEntryContextOverride, UnpinChatEntry,
 };
@@ -1916,15 +1916,19 @@ fn session_is_working(out: &OutboundHandle, session_id: &SessionId) -> bool {
         .is_some_and(|session| session.phase().is_working())
 }
 
-/// Asks the provider registry to rediscover its models.
+/// Asks for the models to be refetched.
 ///
-/// Publishes the existing `RefreshModels` command (one declarant:
-/// `DiscoverActor`, the TUI's own discovery pipeline). It validates nothing
-/// and blocks on nothing: discovery is async, and the rows arrive when the
-/// model cache lands and the outbound actor pushes them. The page keeps its
-/// button busy until that push.
+/// Publishes `ForceRefreshCatalog` and `RefreshScoresForce` — the same
+/// two commands the TUI's `<c-r>` sends, one force to each fetch actor.
+/// It validates nothing and blocks on nothing: the rows arrive when the
+/// last per-provider result lands and the provider actor pushes the
+/// merged cache. The page keeps its button busy until that push.
 pub async fn refresh_models(out: &OutboundHandle) -> Reply {
-    out.publish(RefreshModels).await;
+    let session_id = crate::market::active_session(out)
+        .unwrap_or_else(|| out.state().read().session.active_session_id().clone());
+    out.publish(jinn_provider_selection_msg::ForceRefreshCatalog { session_id })
+        .await;
+    out.publish(jinn_model_market_msg::RefreshScoresForce).await;
     Reply::none()
 }
 

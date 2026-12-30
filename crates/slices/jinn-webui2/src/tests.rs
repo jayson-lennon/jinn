@@ -6467,15 +6467,19 @@ async fn teardown_tree_with_a_busy_child_publishes_anyway() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn refresh_models_publishes_the_discovery_command() {
+async fn refresh_models_publishes_one_force_to_each_fetch_actor() {
     // Given a page.
     let h = harness();
 
     // When the page asks for a refresh.
     say(&h, ClientMsg::RefreshModels).await;
 
-    // Then discovery is asked to run.
-    assert_eq!(h.audit.names(), ["RefreshModels"]);
+    // Then the catalog fetch is forced and the score fetch is forced —
+    // the same two commands the TUI's `<c-r>` sends, nothing else.
+    assert_eq!(
+        h.audit.names(),
+        ["ForceRefreshCatalog", "RefreshScoresForce"]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -9759,9 +9763,18 @@ async fn market_refresh_publishes_the_popup_refresh() {
     // When the page presses refresh.
     say(&h, ClientMsg::MarketRefresh).await;
 
-    // Then the popup's own refresh-all is published, once.
+    // Then one force goes to each fetch actor — the catalog re-lists
+    // OpenRouter, the score actor drops its caches — and nothing else.
     assert_eq!(
-        h.audit.of_type::<jinn_model_market_msg::RefreshAll>().len(),
+        h.audit
+            .of_type::<jinn_provider_selection_msg::ForceRefreshCatalog>()
+            .len(),
+        1
+    );
+    assert_eq!(
+        h.audit
+            .of_type::<jinn_model_market_msg::RefreshScoresForce>()
+            .len(),
         1
     );
 }

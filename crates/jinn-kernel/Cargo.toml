@@ -15,6 +15,9 @@ jinn-theme = { workspace = true }
 jinn-theme-msg = { workspace = true }
 jinn-inference-msg = { workspace = true }
 jinn-provider-selection-msg = { workspace = true }
+# The `gmr` gesture forces the score fetch too; the score force command
+# is the market slice's contract.
+jinn-model-market-msg = { workspace = true }
 jinn-session-init-msg = { workspace = true }
 jinn-session-lifecycle-msg = { workspace = true }
 jinn-session-store-msg = { workspace = true }

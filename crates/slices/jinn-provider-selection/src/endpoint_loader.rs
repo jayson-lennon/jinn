@@ -1,9 +1,8 @@
-//! OpenRouter endpoint loading — target resolution, fetch, and entry
-//! building.
+//! OpenRouter endpoint loading — target resolution and entry building.
 //!
-//! The fetch has no fake seam — `list_endpoints_default_client`
-//! is a direct HTTP call — so the entry-building functions are pure and
-//! the fetch stays behind the actor's cache.
+//! The fetch is not here: the model-catalog fetch actor performs every
+//! listing request. The provider actor resolves the target, publishes
+//! the ask, and builds the entries from the fetched event.
 
 use jinn_core_types::ModelSelection;
 use jinn_provider_selection_msg::endpoint::EndpointEntry;
@@ -17,8 +16,6 @@ use jinn_provider_config as infra;
 /// model is `Single` and its configured backend resolves to OpenRouter.
 pub(crate) struct OpenRouterTarget {
     model_id: String,
-    base_url: String,
-    api_key: String,
 }
 
 impl OpenRouterTarget {
@@ -52,39 +49,9 @@ pub(crate) fn resolve_openrouter_target(
     {
         return None;
     }
-    let api_key = if resolved.requires_key {
-        let env_var = resolved.api_key_env.as_ref()?;
-        services.api_keys.get(env_var)?
-    } else {
-        String::new()
-    };
-    let base_url = resolved.base_url.clone().unwrap_or_else(|| {
-        jinn_provider::ProviderConfig::openrouter()
-            .default_base_url
-            .to_owned()
-    });
     Some(OpenRouterTarget {
         model_id: resolved.model.clone(),
-        base_url,
-        api_key,
     })
-}
-
-/// Fetches the OpenRouter endpoints for `target` from the network.
-///
-/// Returns `Ok(endpoints)` on success or `Err(())` on any failure (network,
-/// HTTP, parse). The caller decides what to render from the outcome.
-pub(crate) async fn fetch_endpoints(
-    target: &OpenRouterTarget,
-) -> Result<Vec<jinn_provider::EndpointInfo>, ()> {
-    jinn_provider::list_endpoints_default_client(
-        &target.base_url,
-        &target.model_id,
-        &target.api_key,
-        &[],
-    )
-    .await
-    .map_err(|_e| ())
 }
 
 /// The two routing facts every endpoint row is marked from.

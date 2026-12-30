@@ -26,9 +26,9 @@ use jinn_slices::SlotKey;
 /// fetched timestamp for the status line).
 #[derive(Debug, Default)]
 pub struct ProviderCell {
-    /// Last known model cache from discovery.
-    /// OWNER: ProviderActor (ModelsRefreshed / ModelCacheLoaded),
-    ///        boot's ProviderInitActor (disk load).
+    /// Last known model cache, merged one provider at a time.
+    /// OWNER: ProviderActor (ModelCacheLoaded / ProviderModelsFetched /
+    ///        OpenRouterModelsFetched), boot's ProviderInitActor (disk load).
     pub model_cache: Option<ModelCache>,
 
     /// Whether the provider picker is in alloy-selection mode.

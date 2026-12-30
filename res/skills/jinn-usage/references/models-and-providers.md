@@ -10,7 +10,10 @@ block, nothing more. The active model is chosen per session at runtime.
 1. Press `<leader>sm` (normal mode) to open the model picker.
 2. Filter by typing, `<up>`/`<down>` to select, `<enter>` to confirm.
 3. `<c-r>` refreshes the model list from the provider; pick up newly
-   released models mid-session.
+   released models mid-session. The press refetches everything at once —
+   the models.dev reference file and every provider's listing — so the
+   new models land with their input modalities already resolved. A table
+   summarizing what each provider returned lands in the chat.
 4. `<Tab>` multi-selects. Combine models from any mix of providers into an
    **alloy**, a composite "model" the session routes through. `<c-a>`
    toggles alloy mode. Alloys round-trip through config and session
@@ -38,9 +41,10 @@ markers as the model picker — `★` on the seed model, `●` on the one this
 session uses — and the detail page's title carries them beside the model's
 name. `m` toggles the pricing mix, `O` opens the highlighted model's
 openrouter.ai page in your OS default browser (in detail mode it opens the
-drilled-in model's page), `<c-r>` refetches everything — a model the
-refetch newly finds is ready to use at once, and is in the model picker
-too, with no second refresh — and `?` shows the help card.
+drilled-in model's page), `<c-r>` refetches everything — the model
+catalog (every provider's listing, so a model the refetch newly finds is
+ready to use at once and is in the model picker too, with no second
+refresh) and the benchmark scores — and `?` shows the help card.
 
 ### In the web UI
 
@@ -249,9 +253,24 @@ Example shape:
 ```
 
 Model metadata can be set per model in `[[providers.<name>.model_info]]`
-tables (context length, image support, extra request body). Precedence for
-model metadata: per-model config > provider-block config > API-discovered
-cache > models.dev.
+tables (context length, input modalities, extra request body).
+`input_modalities` names any of `text`, `image`, `video`, `audio`, `file`,
+and the status bar shows one glyph per modality after the model name —
+`<tiva>` is every one it shows. OpenRouter's `file` tag is accepted and
+recorded but never shown: it says only that there are bytes, not what they
+are, so it would tell you nothing. Precedence for model metadata: per-model config >
+provider-block config > the OpenRouter listing's `architecture.input_modalities`
+> models.dev > text-only. A model OpenRouter lists with image, video, or
+audio input is usable for those inputs at once; nothing needs to be marked
+by hand.
+
+Every model listing and reference file refreshes itself: any `<c-r>` — in
+the model picker, the decision picker, or the OpenRouter market — refetches
+all of them unconditionally, and jinn also refetches any that is seven days
+old or older (or never fetched) when you switch models, reload
+`providers.toml`, or open the market. The models.dev reference file
+(`~/.cache/jinn/models.dev.json`) follows the same rule. A failed fetch
+keeps the standing file.
 
 `providers.toml` stays hand-authored: discovered models are served from the
 API-discovered cache, and the endpoint picker is the one automated writer;
@@ -268,6 +287,8 @@ protocol.
 
 The title bar's model chip opens the web UI's model picker: a filter bar
 over rows the TUI picker's own builder made, a row click to switch, and a
-**Refresh models** button that reruns discovery. Alloys and multi-select
+**Refresh models** button that refetches every provider's listing and the
+models.dev reference file — the same refresh as the TUI's `<c-r>` — and
+reloads the picker when the last listing lands. Alloys and multi-select
 are the TUI's. `webui.md` → [What it does](webui.md#what-it-does), the
 **Model** entry.

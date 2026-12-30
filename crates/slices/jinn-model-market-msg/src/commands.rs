@@ -62,10 +62,12 @@ pub struct OpenModelPage {
 impl BusMessage for OpenModelPage {}
 
 /// Refresh the benchmark-score caches: the Epoch ECI zip and the Vals
-/// Index JSON.
+/// Index JSON, age-restricted.
 ///
-/// The boot kick publishes this: the actor serves a fresh disk cache
-/// when one exists, else downloads. On ECI total failure (no network,
+/// The boot kick publishes this, and the actor runs the same
+/// age-restricted pass on `ModelCacheLoaded` and `ProviderSwitched`: a
+/// fresh disk cache serves with no request, an expired one downloads, so
+/// a fresh cache publishes nothing. On ECI total failure (no network,
 /// first run) the actor emits [`RefreshFailed`] and the seed data
 /// stands; a vals failure reports on its own and blanks only the VALS
 /// column.
@@ -75,37 +77,13 @@ pub struct RefreshScores;
 
 impl BusMessage for RefreshScores {}
 
-/// Drop the OR models cache and the endpoint-detail caches, then refetch.
-///
-/// The models half of `<c-r>`: the OR models cache (memory + disk) and
-/// every `endpoints-*` detail file go, then the models table and the
-/// displayed model's detail refetch. Refresh means refresh — a later step
-/// failing does not roll back the earlier drops.
-///
-/// The score half is not this message's business. The models actor
-/// finishes its work and emits [`MarketModelsRefreshed`]; the score
-/// actor subscribes to that fact and refreshes both score sources in
-/// reaction, so one press refreshes the whole popup.
-///
-/// The kind is a Command, and it stays one: an imperative instruction
-/// ("refresh now") is not a fact about the past. This schema has exactly
-/// one handler — the OpenRouter market actor — so the route resolves to
-/// that actor and the delivery is unambiguous. A schema declared by two
-/// actors would be routed to one of them round-robin, silently losing
-/// half of every press; that is why the score half rides the chain
-/// event instead of sharing this command.
-#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Drop every market cache and refetch models, endpoints, and score data.")]
-pub struct RefreshAll;
-
-impl BusMessage for RefreshAll {}
-
 /// Drop the score caches and force a fresh download of both sources.
 ///
 /// The forced counterpart of [`RefreshScores`]: `RefreshScores` serves a
 /// fresh disk cache when one exists, while this command always drops the
-/// cache dirs and goes to the network. The refresh half of `<c-r>` uses
-/// it; the boot kick uses `RefreshScores`.
+/// cache dirs and goes to the network. Every refresh gesture — the
+/// market's `<c-r>`, both pickers' `<c-r>`, `gmr`, the web UI's Refresh
+/// models — publishes it beside the catalog's `ForceRefreshCatalog`.
 ///
 /// One handler, by design: the score actor is the only actor that owns
 /// the scores cache, so the command's route resolves to exactly that
@@ -116,27 +94,6 @@ impl BusMessage for RefreshAll {}
 pub struct RefreshScoresForce;
 
 impl BusMessage for RefreshScoresForce {}
-
-/// The OpenRouter models table was refreshed.
-///
-/// A past-tense fact: the models half of `<c-r>` has dropped its caches
-/// and refetched the listing. The score actor subscribes to it and
-/// refreshes both score sources in reaction, so one press refreshes the
-/// whole popup.
-///
-/// The event is a fact, not an instruction, and it is named for what
-/// happened. The models table is the join key source for the rows' ECI
-/// and VALS columns, so the score half runs after this fact lands — its
-/// own `EciLoaded`/`ValsLoaded` events then re-join the rows against the
-/// fresh indexes.
-///
-/// The OpenRouter market actor emits it and the score actor declares it:
-/// exactly one declarant, so the broadcast reaches exactly that actor.
-#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
-#[schema(description = "The OpenRouter models table was refreshed.")]
-pub struct MarketModelsRefreshed;
-
-impl BusMessage for MarketModelsRefreshed {}
 
 /// The models table landed in the data cell.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]

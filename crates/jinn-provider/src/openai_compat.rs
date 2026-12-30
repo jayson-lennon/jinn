@@ -9,6 +9,7 @@ mod citations;
 mod endpoints;
 mod factory;
 mod models;
+pub mod models_listing;
 mod provider_config;
 mod reasoning_body;
 mod request;

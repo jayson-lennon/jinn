@@ -37,6 +37,7 @@
 pub mod decide;
 pub mod decision_session;
 pub mod delivery;
+mod endpoint_reply;
 pub mod export;
 pub mod remote_actor;
 pub mod run;
@@ -145,7 +146,7 @@ pub async fn activate(
     {
         let handle = decide::RemoteDecisionHandle::new(
             services.clone(),
-            run.http.clone(),
+            reqwest::Client::new(),
             state.clone(),
             bus.clone(),
         );

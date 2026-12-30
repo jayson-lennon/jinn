@@ -126,7 +126,7 @@ async fn ctx_at(base_url: &str) -> RunCtx {
 fn handle(ctx: &RunCtx) -> std::sync::Arc<RemoteDecisionHandle> {
     RemoteDecisionHandle::new(
         ctx.services.clone(),
-        ctx.http.clone(),
+        reqwest::Client::new(),
         ctx.state.clone(),
         ctx.bus.clone(),
     )
@@ -1081,7 +1081,7 @@ mod route {
         pick_model(&ctx, MODEL);
         let _ = ctx.services.decision.set(RemoteDecisionHandle::new(
             ctx.services.clone(),
-            ctx.http.clone(),
+            reqwest::Client::new(),
             ctx.state.clone(),
             ctx.bus.clone(),
         ));

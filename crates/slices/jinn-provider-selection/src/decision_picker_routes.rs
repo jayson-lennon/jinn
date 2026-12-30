@@ -25,12 +25,12 @@
 use std::sync::Arc;
 
 use jinn_kernel::ChatEntry;
+use jinn_model_market_msg::RefreshScoresForce;
 use jinn_preferences_config::protocol::app_state_command::{AppStateUpdate, UpdateAppState};
-use jinn_provider_selection_msg::ProviderCell;
-use jinn_provider_selection_msg::RefreshModels;
 use jinn_provider_selection_msg::decision::DecisionPickerState;
 use jinn_provider_selection_msg::decision::decision_picker_scope;
 use jinn_provider_selection_msg::provider_state_slot;
+use jinn_provider_selection_msg::{ForceRefreshCatalog, ProviderCell};
 use jinn_session_msg::MarkSessionInteracted;
 use jinn_slices::KeyRoutes;
 use jinn_slices::RouteId;
@@ -289,13 +289,13 @@ fn open_decision_picker(ctx: &mut ActionCtx<'_>, cell: &DecisionPickerCell) -> I
     IntentResult::empty()
 }
 
-/// Ctrl-R: refresh the model cache through the provider actor, with a
-/// transient note explaining the pause — the provider picker's refresh,
-/// on the picker that lists decision models.
+/// Ctrl-R: force every model-catalog fetch, with a transient note
+/// explaining the pause — the provider picker's refresh, on the picker
+/// that lists decision models.
 ///
-/// Ungated, exactly as the provider picker's is: the refresh runs over
-/// every configured block. The actor re-seeds this picker's rows when the
-/// new cache lands, so the open picker fills without being reopened.
+/// Ungated, exactly as the provider picker's is: the fetch runs over
+/// every configured block. The actor re-seeds this picker's rows when
+/// the new cache lands, so the open picker fills without being reopened.
 fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &DecisionPickerCell) -> IntentResult {
     let Some(state) = app(ctx) else {
         return IntentResult::empty();
@@ -304,7 +304,10 @@ fn refresh_models(ctx: &mut ActionCtx<'_>, _cell: &DecisionPickerCell) -> Intent
     state
         .active_session_mut()
         .push_entry(ChatEntry::transient("Refreshing models..."));
-    IntentResult::new_message(RefreshModels)
+    IntentResult::new_message(ForceRefreshCatalog {
+        session_id: state.session.active_session_id().clone(),
+    })
+    .with_message(RefreshScoresForce)
 }
 
 /// Enter and Ctrl+Enter: write the session's decision model and close —

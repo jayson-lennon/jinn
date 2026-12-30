@@ -24,11 +24,9 @@ impl ScoreMarketActor {
     /// The forced refresh: drop both cache dirs unconditionally, then
     /// run the same load pipelines forced to download.
     ///
-    /// Two triggers reach this body, and both mean the same thing — the
-    /// caches must go and the data must be refetched: the
-    /// `RefreshScoresForce` command, and the `MarketModelsRefreshed`
-    /// event the models actor emits when the models half of `<c-r>` is
-    /// done.
+    /// Reached by the `RefreshScoresForce` command alone — the half of
+    /// every refresh gesture the catalog's `ForceRefreshCatalog` is the
+    /// other half of.
     ///
     /// A failed cache drop is reported against its own source and does
     /// not skip either download attempt.
