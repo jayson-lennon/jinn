@@ -54,7 +54,7 @@
 //! marker would appear and the turn would resume anyway — the loop, unbounded
 //! and indefinitely, which is the one outcome this actor exists to prevent.
 //!
-//! So the trip publishes [`CancelTurn`], which the phase actor applies as the
+//! So the trip publishes [`CancelTurn`], which the turn coordinator applies as the
 //! turn's end: the dead generation is recorded, the *pending* resume is refused
 //! at its admission ask (a resume may only join a live generation), and the
 //! user's next genuine message mints a fresh turn and dispatches normally.
@@ -70,6 +70,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_inference_msg::StreamCompleted;
 use jinn_inference_msg::StreamCompletedReason;
@@ -94,7 +95,7 @@ pub enum StreamRuleWatchdogAction {
     /// The system entry naming the rule that looped.
     Marker(SessionId, String),
     /// The cancel that ends the turn and drops its pending resume.
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// The interrupt budget, read from the live layer with the schema's
@@ -125,6 +126,9 @@ pub struct StreamRuleWatchdogActor {
     /// observe the count, and giving the counter a shared handle would let a
     /// second component decide the same trip.
     accumulators: HashMap<SessionId, u32>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
 }
 
 impl ServiceActor for StreamRuleWatchdogActor {
@@ -160,6 +164,7 @@ impl StreamRuleWatchdogActor {
                         Ok(Self {
                             services: deps.services,
                             accumulators: HashMap::new(),
+                            turns: HashMap::new(),
                         })
                     })
                 }
@@ -190,7 +195,7 @@ impl StreamRuleWatchdogActor {
                         })
                         .await;
                 }
-                StreamRuleWatchdogAction::CancelTurn(session_id) => {
+                StreamRuleWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -199,6 +204,7 @@ impl StreamRuleWatchdogActor {
                             // re-dispatches after the settle — the rule's
                             // own resume depends on it.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -209,7 +215,7 @@ impl StreamRuleWatchdogActor {
 
 impl MsgHandler<StreamCompleted> for StreamRuleWatchdogActor {
     async fn handle(&mut self, msg: &StreamCompleted, _ctx: &mut MsgCtx<'_>) {
-        let actions = self.on_response_end(&msg.session_id, msg.reason);
+        let actions = self.on_response_end(&msg.session_id, msg.turn, msg.reason);
         self.publish_actions(actions).await;
     }
 }
@@ -256,6 +262,7 @@ impl StreamRuleWatchdogActor {
         Self {
             services,
             accumulators: HashMap::new(),
+            turns: HashMap::new(),
         }
     }
 
@@ -282,10 +289,11 @@ impl StreamRuleWatchdogActor {
     pub fn on_response_end(
         &mut self,
         session_id: &SessionId,
+        turn: TurnToken,
         reason: StreamCompletedReason,
     ) -> Vec<StreamRuleWatchdogAction> {
         match reason {
-            StreamCompletedReason::RuleIntercept => self.record_interrupt(session_id),
+            StreamCompletedReason::RuleIntercept => self.record_interrupt(session_id, turn),
             StreamCompletedReason::Finished | StreamCompletedReason::ToolUse => {
                 if let Some(count) = self.accumulators.get_mut(session_id) {
                     *count = count.saturating_sub(1);
@@ -313,6 +321,7 @@ impl StreamRuleWatchdogActor {
     /// Drops the session's accumulated interrupts.
     pub fn clear_interrupt_count(&mut self, session_id: &SessionId) {
         self.accumulators.remove(session_id);
+        self.turns.remove(session_id);
     }
 
     /// Records one rule interrupt for `session_id`, returning the actions the
@@ -324,9 +333,14 @@ impl StreamRuleWatchdogActor {
     /// an off-by-one against the configured number even though the counter is
     /// right.
     #[must_use]
-    fn record_interrupt(&mut self, session_id: &SessionId) -> Vec<StreamRuleWatchdogAction> {
+    fn record_interrupt(
+        &mut self,
+        session_id: &SessionId,
+        turn: TurnToken,
+    ) -> Vec<StreamRuleWatchdogAction> {
         let max_failures = effective_max_failures(&self.services);
         let count = self.accumulators.get(session_id).copied().unwrap_or(0) + 1;
+        self.turns.insert(session_id.clone(), turn);
         if count <= u32::from(max_failures) {
             self.accumulators.insert(session_id.clone(), count);
             return Vec::new();
@@ -337,7 +351,7 @@ impl StreamRuleWatchdogActor {
         self.accumulators.insert(session_id.clone(), 0);
         vec![
             StreamRuleWatchdogAction::Marker(session_id.clone(), trip_text(max_failures, count)),
-            StreamRuleWatchdogAction::CancelTurn(session_id.clone()),
+            StreamRuleWatchdogAction::CancelTurn(session_id.clone(), turn),
         ]
     }
 }
@@ -375,7 +389,7 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..2 {
-            let _ = actor.record_interrupt(&session);
+            let _ = actor.record_interrupt(&session, TurnToken::default());
         }
 
         // When the intercept's own TurnCompleted(RuleIntercepted) is delivered —
@@ -386,7 +400,7 @@ mod tests {
         // report made the count impossible to accumulate — each interrupt zeroed
         // the one before it, so the threshold was never reached and this
         // watchdog could never cancel anything.
-        let actions = actor.record_interrupt(&session);
+        let actions = actor.record_interrupt(&session, TurnToken::default());
         assert_eq!(
             actions.len(),
             2,
@@ -401,14 +415,14 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..2 {
-            let _ = actor.record_interrupt(&session);
+            let _ = actor.record_interrupt(&session, TurnToken::default());
         }
 
         // When the turn ends for real.
         actor.on_turn_end(&session, TurnOutcome::Succeeded);
 
         // Then the next interrupt does not trip: the ended turn's debt is gone.
-        let actions = actor.record_interrupt(&session);
+        let actions = actor.record_interrupt(&session, TurnToken::default());
         assert!(actions.is_empty());
     }
 
@@ -422,7 +436,11 @@ mod tests {
         // When five responses in a row trip a rule.
         let mut actions = Vec::new();
         for _ in 0..5 {
-            actions.extend(actor.on_response_end(&session, StreamCompletedReason::RuleIntercept));
+            actions.extend(actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            ));
         }
 
         // Then the fifth produced the trip pair and the first four produced
@@ -439,7 +457,13 @@ mod tests {
 
         // When four responses in a row trip a rule.
         let actions: Vec<_> = (0..4)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
 
         // Then nothing was produced.
@@ -453,18 +477,32 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..2 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
 
         // When four more responses finish cleanly.
         for _ in 0..4 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::Finished);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::Finished,
+            );
         }
 
         // Then the count clamped at zero rather than wrapping: two further
         // interrupts leave the watchdog one short of its maximum.
         let actions: Vec<_> = (0..3)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
         assert!(actions.is_empty(), "the count must have floored at zero");
     }
@@ -476,13 +514,27 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..3 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
-        let _ = actor.on_response_end(&session, StreamCompletedReason::Finished);
+        let _ = actor.on_response_end(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::Finished,
+        );
 
         // When two more interrupts arrive.
         let actions: Vec<_> = (0..2)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
 
         // Then the watchdog did not trip: only three interrupts are counted.
@@ -496,11 +548,19 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..3 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
 
         // When the next response trips a rule again.
-        let actions = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+        let actions = actor.on_response_end(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::RuleIntercept,
+        );
 
         // Then nothing was produced: the trip left the count at zero, so the
         // model's next response is judged afresh rather than cancelled before
@@ -521,7 +581,11 @@ mod tests {
 
         // When the responses trip the watchdog.
         for _ in 0..3 {
-            actions.extend(actor.on_response_end(&session, StreamCompletedReason::RuleIntercept));
+            actions.extend(actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            ));
         }
 
         // Then the marker comes first and the cancel second, both for the
@@ -536,7 +600,7 @@ mod tests {
             text.contains("stream-rules"),
             "the marker must name the watchdog that tripped, got: {text:?}"
         );
-        let StreamRuleWatchdogAction::CancelTurn(cancel_session) = &actions[1] else {
+        let StreamRuleWatchdogAction::CancelTurn(cancel_session, _) = &actions[1] else {
             panic!("second action must be the cancel, got: {actions:?}");
         };
         assert_eq!(cancel_session, &session);
@@ -552,7 +616,11 @@ mod tests {
         // When it trips.
         let mut actions = Vec::new();
         for _ in 0..3 {
-            actions.extend(actor.on_response_end(&session, StreamCompletedReason::RuleIntercept));
+            actions.extend(actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            ));
         }
         let StreamRuleWatchdogAction::Marker(_, text) = &actions[0] else {
             panic!("the first action must be the marker, got: {actions:?}");
@@ -573,15 +641,29 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..3 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
 
         // When two responses end without the model completing anything, and
         // two more interrupts arrive.
-        let _ = actor.on_response_end(&session, StreamCompletedReason::Canceled);
-        let _ = actor.on_response_end(&session, StreamCompletedReason::Error);
+        let _ = actor.on_response_end(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::Canceled,
+        );
+        let _ = actor.on_response_end(&session, TurnToken::default(), StreamCompletedReason::Error);
         let actions: Vec<_> = (0..2)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
 
         // Then the trip fired: the retained count carried across the response
@@ -600,18 +682,32 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..2 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
 
         // When four more responses stop cleanly to run the turn's tools.
         for _ in 0..4 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::ToolUse);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::ToolUse,
+            );
         }
 
         // Then the count clamped at zero rather than wrapping: two further
         // interrupts leave the watchdog one short of its maximum.
         let actions: Vec<_> = (0..3)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
         assert!(actions.is_empty(), "the count must have floored at zero");
     }
@@ -623,13 +719,27 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..3 {
-            let _ = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &session,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
-        let _ = actor.on_response_end(&session, StreamCompletedReason::ToolUse);
+        let _ = actor.on_response_end(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::ToolUse,
+        );
 
         // When two more interrupts arrive.
         let actions: Vec<_> = (0..2)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
 
         // Then the watchdog did not trip: only three interrupts are counted —
@@ -645,18 +755,32 @@ mod tests {
         let b = SessionId::new();
         let mut actor = watchdog(2).await;
         for _ in 0..3 {
-            let _ = actor.on_response_end(&a, StreamCompletedReason::RuleIntercept);
+            let _ = actor.on_response_end(
+                &a,
+                TurnToken::default(),
+                StreamCompletedReason::RuleIntercept,
+            );
         }
 
         // When session B takes its own interrupts.
         let actions: Vec<_> = (0..2)
-            .flat_map(|_| actor.on_response_end(&b, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &b,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
 
         // Then B's trip did not fire off A's history: each session counts alone,
         // so B needed its own maximum worth of interrupts to trip.
         assert!(actions.is_empty());
-        let actions = actor.on_response_end(&b, StreamCompletedReason::RuleIntercept);
+        let actions = actor.on_response_end(
+            &b,
+            TurnToken::default(),
+            StreamCompletedReason::RuleIntercept,
+        );
         assert_eq!(actions.len(), 2, "B tripped on its own count");
     }
 
@@ -669,15 +793,58 @@ mod tests {
         let mut actor = watchdog(4).await;
 
         // When a response finishes for a session it never saw.
-        let actions = actor.on_response_end(&ghost, StreamCompletedReason::Finished);
+        let actions = actor.on_response_end(
+            &ghost,
+            TurnToken::default(),
+            StreamCompletedReason::Finished,
+        );
 
         // Then nothing happened and the watchdog still counts normally.
         assert!(actions.is_empty());
         let actions: Vec<_> = (0..4)
-            .flat_map(|_| actor.on_response_end(&session, StreamCompletedReason::RuleIntercept))
+            .flat_map(|_| {
+                actor.on_response_end(
+                    &session,
+                    TurnToken::default(),
+                    StreamCompletedReason::RuleIntercept,
+                )
+            })
             .collect();
         assert!(actions.is_empty());
-        let actions = actor.on_response_end(&session, StreamCompletedReason::RuleIntercept);
+        let actions = actor.on_response_end(
+            &session,
+            TurnToken::default(),
+            StreamCompletedReason::RuleIntercept,
+        );
         assert_eq!(actions.len(), 2);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_cancel_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+
+        let turn = TurnToken::from_counter(17);
+        let mut actor = watchdog(2).await;
+        let mut actions = Vec::new();
+        for _ in 0..3 {
+            actions.extend(actor.on_response_end(
+                &session,
+                turn,
+                StreamCompletedReason::RuleIntercept,
+            ));
+        }
+
+        let Some(StreamRuleWatchdogAction::CancelTurn(cancel_session, cancel_turn)) = actions
+            .iter()
+            .find(|a| matches!(a, StreamRuleWatchdogAction::CancelTurn(_, _)))
+        else {
+            panic!("expected a cancel, got: {actions:?}")
+        };
+        assert_eq!(
+            (cancel_session, cancel_turn),
+            (&session, &turn),
+            "the cancel names the turn that tripped"
+        );
     }
 }

@@ -84,7 +84,6 @@ pub(crate) async fn test_actor() -> super::SessionPersistenceActor {
         counter: TiktokenCounter::o200k_base(),
         token_cache: HistoryWorkerChatEntryTokenCache::default(),
         image_converter: test_image_converter(),
-        handoff_prompt: String::new(),
         holds: super::hooks::Holds::default(),
         hook_runner: std::sync::Arc::new(super::hooks::ProcessHookRunner::new("bash".to_owned())),
     }
@@ -95,7 +94,298 @@ pub(crate) fn ensure_context_assembly(system: &trouper::system::ActorSystem) {
     let _ = jinn_context_assembly::service::ensure_spawned(system);
 }
 
+/// Delivers a stream completion the way the bus does: the session actor
+/// folds it into history, then the coordinator acks the ledger and
+/// settles, then the session actor receives whatever the settle published.
+///
+/// Both actors handle `StreamCompleted`; the order is production's —
+/// the fold lands first so the history tail the coordinator reads for the
+/// outcome is the one this completion wrote.
 #[cfg(test)]
+pub(in crate::session_actor) async fn complete_stream(
+    actor: &super::SessionPersistenceActor,
+    audit: &jinn_kernel::common::services::BusAudit,
+    event: &jinn_inference_msg::StreamCompleted,
+) {
+    actor.on_stream_completed(event).await;
+    let coordinator = coordinator_for(actor);
+    coordinator.test_stream_completed(event).await;
+    deliver_bridge(actor, audit).await;
+}
+
+/// A coordinator over the same `Services` and `State` as the test's
+/// session actor: one ledger, one recording bus, two in-process actors.
+///
+/// A turn is settled by the coordinator and its history is written by the
+/// session actor; the turn's contract tests drive the first and assert on
+/// the second, so they need both over one world.
+#[cfg(test)]
+pub(in crate::session_actor) fn coordinator_for(
+    actor: &super::SessionPersistenceActor,
+) -> std::sync::Arc<jinn_turn_coordinator::coordinator_actor::CoordinatorActor> {
+    // One coordinator per world: the per-session lifecycle flags live on
+    // it, so a second instance over the same `Services` would be a second
+    // actor with empty flags, which no production path ever sees. Keyed by
+    // the `State`'s stable id, which every actor over one world shares.
+    thread_local! {
+        static COORDINATORS: std::cell::RefCell<
+            std::collections::HashMap<jinn_slices::redraw::StateId, std::sync::Arc<jinn_turn_coordinator::coordinator_actor::CoordinatorActor>>,
+        > = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    COORDINATORS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        map.entry(actor.state.id())
+            .or_insert_with(|| {
+                std::sync::Arc::new(
+                    jinn_turn_coordinator::coordinator_actor::CoordinatorActor::for_test(
+                        actor.state.clone(),
+                        actor.services.clone(),
+                    ),
+                )
+            })
+            .clone()
+    })
+}
+
+/// Seeds the coordinator's handoff-pending flags the way a fired
+/// mid-loop gate leaves them: the recap is in flight and owes a return to
+/// the live loop. The session aggregate's copy is a projection only.
+#[cfg(test)]
+pub(in crate::session_actor) fn seed_handoff_owed(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) {
+    use jinn_turn_coordinator::turns::TurnFlags;
+    coordinator_for(actor).test_set_flag(session_id, |flags: &mut TurnFlags| {
+        flags.handoff_pending = true;
+        flags.handoff_continuation_owed = true;
+    });
+}
+
+/// Seeds the coordinator's continuation-pending flags the way a fired
+/// mid-loop gate leaves them.
+#[cfg(test)]
+pub(in crate::session_actor) fn seed_continuation_owed(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) {
+    use jinn_turn_coordinator::turns::TurnFlags;
+    coordinator_for(actor).test_set_flag(session_id, |flags: &mut TurnFlags| {
+        flags.continuation_pending = true;
+        flags.continuation_loop_owed = true;
+    });
+}
+
+/// Whether the coordinator's handoff-pending flag is clear.
+#[cfg(test)]
+pub(in crate::session_actor) fn handoff_pending(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) -> bool {
+    coordinator_for(actor).test_flag(session_id, |flags| flags.handoff_pending)
+}
+
+/// Whether the coordinator's handoff-continuation-owed flag is clear.
+#[cfg(test)]
+pub(in crate::session_actor) fn handoff_continuation_owed(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) -> bool {
+    coordinator_for(actor).test_flag(session_id, |flags| flags.handoff_continuation_owed)
+}
+
+/// Whether the coordinator's continuation-pending flag is set.
+#[cfg(test)]
+pub(in crate::session_actor) fn continuation_pending(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) -> bool {
+    coordinator_for(actor).test_flag(session_id, |flags| flags.continuation_pending)
+}
+
+/// Whether the coordinator's continuation-loop-owed flag is set.
+#[cfg(test)]
+pub(in crate::session_actor) fn continuation_loop_owed(
+    actor: &super::SessionPersistenceActor,
+    session_id: &jinn_core_types::SessionId,
+) -> bool {
+    coordinator_for(actor).test_flag(session_id, |flags| flags.continuation_loop_owed)
+}
+
+/// Hands the session actor every bridge command the audit holds, in the
+/// order the coordinator publishes them — what the bus would deliver.
+///
+/// Each bridge type appears at most once per coordinator call, so the
+/// replay walks the coordinator's publish order: the dispatch receipt and
+/// the user entry first (a dispatch), the history settle before the
+/// cancelled-work drain (a settle), the retry rewinds before their
+/// re-dispatch. A type the audit does not hold is skipped.
+///
+/// The audit is left intact: the test's own assertions read it.
+#[cfg(test)]
+pub(in crate::session_actor) async fn deliver_bridge(
+    actor: &super::SessionPersistenceActor,
+    audit: &jinn_kernel::common::services::BusAudit,
+) {
+    // The bus delivers each message once, in publish order; so does this.
+    // The audit only grows, so a per-actor cursor over its entries is what
+    // tells a message already fed from a new one — a per-type replay would
+    // re-run a drain or a dispatch every time a test takes a second look.
+    thread_local! {
+        static CURSORS: std::cell::RefCell<std::collections::HashMap<jinn_slices::redraw::StateId, usize>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    // A cursor past the audit's length means the test cleared the audit
+    // between two looks; start over, as a fresh audit would.
+    let mut index = CURSORS.with(|c| c.borrow_mut().get(&actor.state.id()).copied().unwrap_or(0));
+    if index > audit.len() {
+        index = 0;
+    }
+    // The range grows under the loop: a delivered command can make the
+    // session actor publish a reply the coordinator acts on, which
+    // publishes further bridge commands. `audit.len()` is re-read each
+    // pass so each lands exactly once.
+    while let Some(feed) = audit.with_entry(index, classify) {
+        CURSORS.with(|c| c.borrow_mut().insert(actor.state.id(), index + 1));
+        index += 1;
+        match feed {
+            Feed::Session(msg) => deliver_session(actor, msg).await,
+            Feed::Coordinator(msg) => deliver_coordinator(actor, msg).await,
+            Feed::Both(msg) => deliver_both(actor, msg).await,
+            Feed::Skip => {}
+        }
+    }
+    CURSORS.with(|c| c.borrow_mut().insert(actor.state.id(), index));
+}
+
+/// A bridge message the harness can feed, with its payload owned so the
+/// audit's lock is never held across an await.
+#[cfg(test)]
+enum Feed {
+    Session(Box<dyn std::any::Any + Send>),
+    Coordinator(Box<dyn std::any::Any + Send>),
+    /// A message both actors handle, as the bus delivers it: the session
+    /// actor's fold first, then the coordinator's ack.
+    Both(Box<dyn std::any::Any + Send>),
+    Skip,
+}
+
+/// Classifies one audit entry under the audit's lock; delivery happens
+/// after, so the lock is short. Every input the coordinator `.handles` is
+/// routed to it, so the harness runs the two-actor world as the bus would.
+#[cfg(test)]
+fn classify(entry: &jinn_slices::bus::RecordedMessage) -> Feed {
+    use jinn_inference_msg::{CancelTurn, StreamCompleted};
+    use jinn_session_msg::{GiveUpProviderRetries, RetryStalledSession, SessionPhaseChanged};
+    use jinn_tools_msg::ToolExecutionCompleted;
+    use jinn_turn_coordinator_msg::*;
+    macro_rules! coordinator_inputs {
+        ($($t:ty),* $(,)?) => { $(if let Some(m) = entry.downcast::<$t>() { return Feed::Coordinator(Box::new(m.clone())); })* };
+    }
+    macro_rules! session {
+        ($($t:ty),* $(,)?) => { $(if let Some(m) = entry.downcast::<$t>() { return Feed::Session(Box::new(m.clone())); })* };
+    }
+    if let Some(m) = entry.downcast::<StreamCompleted>() {
+        return Feed::Both(Box::new(m.clone()));
+    }
+    session!(
+        RecordDispatch,
+        RecordTranscriptExport,
+        LandUserEntry,
+        RunHandoffFold,
+        SettleTurnHistory,
+        DrainPendingMutations,
+        AdoptTranscriptEdit,
+        BuildContinuationFooter,
+        RewindForRetry,
+        GiveUpProviderError
+    );
+    coordinator_inputs!(
+        ContinuationFooter,
+        jinn_turn_coordinator_msg::ContinuationPrepared,
+        jinn_turn_coordinator_msg::GateLanded,
+        jinn_turn_coordinator_msg::DispatchPrepared,
+        CancelTurn,
+        jinn_turn_coordinator_msg::HistoryFolded,
+        jinn_turn_coordinator_msg::EntryLanded,
+        ToolExecutionCompleted,
+        jinn_turn_coordinator_msg::RegisterToolBatch,
+        RetryStalledSession,
+        GiveUpProviderRetries,
+        SessionPhaseChanged
+    );
+    Feed::Skip
+}
+
+/// Delivers a `StreamCompleted` the way the bus does: the session actor
+/// folds it and publishes `HistoryFolded`; the coordinator acks and stages
+/// its settle. The fold fact is appended to the audit behind this walk,
+/// which then delivers it and the settle runs.
+#[cfg(test)]
+async fn deliver_both(actor: &super::SessionPersistenceActor, msg: Box<dyn std::any::Any + Send>) {
+    let Some(event) = msg.downcast_ref::<jinn_inference_msg::StreamCompleted>() else {
+        return;
+    };
+    actor.on_stream_completed(event).await;
+    coordinator_for(actor).test_stream_completed(event).await;
+}
+
+#[cfg(test)]
+async fn deliver_session(
+    actor: &super::SessionPersistenceActor,
+    msg: Box<dyn std::any::Any + Send>,
+) {
+    use jinn_turn_coordinator_msg::*;
+    if let Some(m) = msg.downcast_ref::<RecordDispatch>() {
+        actor.on_record_dispatch(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<RecordTranscriptExport>() {
+        actor.on_record_transcript_export(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<LandUserEntry>() {
+        actor.on_land_user_entry(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<RunHandoffFold>() {
+        actor.on_run_handoff_fold(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<SettleTurnHistory>() {
+        actor.on_settle_turn_history(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<DrainPendingMutations>() {
+        actor.on_drain_pending_mutations(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<AdoptTranscriptEdit>() {
+        actor.on_adopt_transcript_edit(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<BuildContinuationFooter>() {
+        actor.on_build_continuation_footer(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<RewindForRetry>() {
+        actor.on_rewind_for_retry(m).await;
+        return;
+    }
+    if let Some(m) = msg.downcast_ref::<GiveUpProviderError>() {
+        actor.on_give_up_provider_error(m).await;
+    }
+}
+
+#[cfg(test)]
+async fn deliver_coordinator(
+    actor: &super::SessionPersistenceActor,
+    msg: Box<dyn std::any::Any + Send>,
+) {
+    coordinator_for(actor).test_handle(&*msg).await;
+}
+
+/// A classified bridge message, with its payload owned so no lock is held across an await.
 #[cfg(test)]
 pub(crate) async fn test_actor_recording() -> (
     super::SessionPersistenceActor,
@@ -129,7 +419,6 @@ pub(crate) async fn test_actor_recording() -> (
             counter: TiktokenCounter::o200k_base(),
             token_cache: HistoryWorkerChatEntryTokenCache::default(),
             image_converter: test_image_converter(),
-            handoff_prompt: String::new(),
             holds: super::hooks::Holds::default(),
             hook_runner: test_hook_runner(),
         },
@@ -517,7 +806,6 @@ pub(crate) async fn test_actor_with_store_recording(
             counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: test_image_converter(),
-            handoff_prompt: String::new(),
             holds: super::hooks::Holds::default(),
             hook_runner: test_hook_runner(),
         },

@@ -1,0 +1,22 @@
+[package]
+name = "jinn-turn-coordinator-msg"
+version.workspace = true
+edition.workspace = true
+description = "The turn coordinator's wire contracts: the commands it sends the session actor for history surgery, and the facts it receives about a turn's work."
+
+[dependencies]
+jinn-session-state = { workspace = true }
+jinn-core-types = { workspace = true }
+jinn-token-count-msg = { workspace = true }
+jinn-preferences-config = { workspace = true }
+jinn-slices = { workspace = true }
+serde = { workspace = true }
+trouper = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+jinn-config = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

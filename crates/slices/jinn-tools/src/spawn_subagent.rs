@@ -62,6 +62,7 @@ use crate::tool_types::ToolContext;
 use crate::tool_types::tool_error;
 use jinn_chat_input_msg::EnqueueUserMessage;
 use jinn_core_types::tool_types::{ToolCall, ToolDefinition, ToolResult};
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::{ChatEntry, ChatEntryKind, ModelSelection, NameFilter, SessionId};
 use jinn_inference_msg::CancelTurn;
 use jinn_session_lifecycle_msg::SessionCreated;
@@ -414,6 +415,9 @@ async fn await_child(
                     // A timeout stop is not ESC-ESC: buffered work
                     // re-dispatches after the settle.
                     drain_buffers_to_input: false,
+                    // No ledger in scope on the await path: zero names the
+                    // child's live turn.
+                    turn: TurnToken::default(),
                 })
                 .await;
                 ChildOutcome::TimedOut(budget.as_secs())

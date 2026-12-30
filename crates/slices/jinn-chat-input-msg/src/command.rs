@@ -7,6 +7,7 @@ use marked_path::{Absolute, MarkedPathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_core_types::{ChatEntry, SessionId};
 use jinn_slices::BusMessage;
 
@@ -133,6 +134,13 @@ impl BusMessage for CancelMessageHold {}
 pub struct EnqueueResumeTurn {
     /// The session to resume.
     pub session_id: SessionId,
+    /// The turn being resumed, when the resume targets a live one.
+    ///
+    /// Zero — no turn — asks the coordinator to resume the session's live
+    /// turn if there is one, which is what the user-facing resume means
+    /// after an error or a restart.
+    #[serde(default)]
+    pub turn: TurnToken,
 }
 
 impl BusMessage for EnqueueResumeTurn {}

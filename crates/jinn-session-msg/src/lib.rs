@@ -11,6 +11,7 @@
 //! Persistence commands remain owned by their implementation boundary.
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use serde::{Deserialize, Serialize};
 
 pub mod session_origin;
@@ -96,6 +97,14 @@ pub struct WorkStateChanged {
 pub struct TurnCompleted {
     /// The session whose turn ended.
     pub session_id: SessionId,
+    /// The turn that ended, as the turn ledger minted it.
+    ///
+    /// A consumer that holds a token from an earlier event compares it
+    /// against this one before acting: a `TurnCompleted` for a turn the
+    /// consumer is no longer watching is a fact about some other turn.
+    /// Defaults to zero on a legacy wire, which equals no minted turn.
+    #[serde(default)]
+    pub turn: TurnToken,
     /// How the turn ended.
     pub outcome: TurnOutcome,
 }
@@ -183,6 +192,11 @@ pub struct UserInteracted {
 pub struct RetryStalledSession {
     /// The session whose turn has stalled.
     pub session_id: SessionId,
+    /// The turn whose stream stalled, as the watchdog observed it when it
+    /// armed. A non-zero token names one turn: the coordinator retries
+    /// only while it is live. Zero names the live turn whatever it is.
+    #[serde(default)]
+    pub turn: TurnToken,
     /// The one-based restart attempt within the current stall lineage.
     pub attempt: u32,
     /// The restart budget enforced by the watchdog.
@@ -196,23 +210,11 @@ pub struct RetryStalledSession {
 pub struct GiveUpProviderRetries {
     /// The session whose deferred error should now settle.
     pub session_id: SessionId,
-}
-
-/// Settle a turn the turn-dispatch slice minted and then could not
-/// dispatch: a refusal (no sign-in, Freehand on a backend that forbids
-/// it) or a context-assembly failure. The queue actor has already
-/// pushed the terminal `Error` entry and retired the stream in the
-/// ledger; this is the session-side half of the settle — the `Idle`
-/// projection, the error arm's queue drain, and `TurnCompleted`.
-///
-/// The queue actor is the only publisher. The session actor gates on a
-/// live turn, so a settle racing a cancel is refused with one warn and
-/// publishes nothing.
-#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Settle a turn the dispatcher minted but could not dispatch.")]
-pub struct SettleUndispatchedTurn {
-    /// The session whose minted turn never reached the provider.
-    pub session_id: SessionId,
+    /// The turn whose retries were exhausted, as the watchdog observed it
+    /// when it armed. A non-zero token names one turn: the coordinator
+    /// settles only while it is live. Zero names the live turn.
+    #[serde(default)]
+    pub turn: TurnToken,
 }
 
 /// Emitted after a session's close workflow has completed.
@@ -255,7 +257,6 @@ pub struct SessionArchiveFailed {
 
 impl jinn_slices::BusMessage for MarkSessionInteracted {}
 impl jinn_slices::BusMessage for GiveUpProviderRetries {}
-impl jinn_slices::BusMessage for SettleUndispatchedTurn {}
 impl jinn_slices::BusMessage for RetryStalledSession {}
 impl jinn_slices::BusMessage for SessionClosed {}
 impl jinn_slices::BusMessage for SessionRemoved {}
@@ -282,6 +283,7 @@ mod tests {
     use super::WorkStateChanged;
     use jiff::Timestamp;
     use jinn_core_types::SessionId;
+    use jinn_core_types::turn_identity::TurnToken;
 
     #[rstest::rstest]
     #[case(PhaseView::Idle, false)]
@@ -386,6 +388,7 @@ mod tests {
             },
             RetryStalledSession {
                 session_id: id.clone(),
+                turn: TurnToken::default(),
                 attempt: 2,
                 max_restarts: 5,
             },

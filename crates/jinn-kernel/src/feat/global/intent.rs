@@ -4,6 +4,7 @@ use crate::common::app_state::AppState;
 use crate::protocol::{IntentResult, KernelIntent};
 use jinn_chat_input_msg::ChatInputBoxState;
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 
 use super::validator;
@@ -42,6 +43,8 @@ pub fn handle_interrupt(state: &mut AppState, target: Option<&SessionId>) -> Int
             // Not ESC-ESC semantics: buffered work re-dispatches after the
             // settle, so nothing here dumps over an idle target's draft.
             drain_buffers_to_input: false,
+            // The intent handler holds no ledger: zero names the live turn.
+            turn: TurnToken::default(),
         });
     }
 
@@ -190,7 +193,7 @@ mod tests {
         let result = super::handle_interrupt(&mut state, Some(&second_id));
 
         // Then the targeted session's phase is untouched — the cancel is
-        // the phase actor's, applied when the command lands.
+        // the turn coordinator's, applied when the command lands.
         assert!(matches!(
             state.session.get_unchecked(&second_id).phase(),
             PhaseView::Streaming

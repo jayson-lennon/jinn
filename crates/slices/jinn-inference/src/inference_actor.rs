@@ -301,7 +301,7 @@ async fn process_stream_events(
     stream_id: jinn_core_types::turn_identity::StreamId,
     mut rules: Option<&mut (dyn StreamRuleSession + '_)>,
 ) -> StreamOutcome {
-    let mut accum = StreamAccumulator::new(model_id);
+    let mut accum = StreamAccumulator::new(model_id, turn);
     let mut events_seen = 0usize;
 
     while let Some(item) = stream.next().await {
@@ -806,10 +806,12 @@ struct StreamAccumulator {
     /// index for the next call, and a fresh call must not inherit the
     /// previous call's argument text.
     tool_args: HashMap<usize, String>,
+    /// The turn every token this accumulator publishes belongs to.
+    turn: jinn_core_types::turn_identity::TurnToken,
 }
 
 impl StreamAccumulator {
-    fn new(model_id: &str) -> Self {
+    fn new(model_id: &str, turn: jinn_core_types::turn_identity::TurnToken) -> Self {
         let parser = reasoning_parser::ParserFactory::new().create(model_id);
         Self {
             text: String::new(),
@@ -821,6 +823,7 @@ impl StreamAccumulator {
             parser,
             tool_names: HashMap::new(),
             tool_args: HashMap::new(),
+            turn,
         }
     }
 
@@ -839,6 +842,7 @@ impl StreamAccumulator {
             token,
             is_thinking: true,
             dispatched_at,
+            turn: self.turn,
         })
         .await;
         self.token_index += 1;
@@ -858,6 +862,7 @@ impl StreamAccumulator {
             token,
             is_thinking: false,
             dispatched_at,
+            turn: self.turn,
         })
         .await;
         self.token_index += 1;

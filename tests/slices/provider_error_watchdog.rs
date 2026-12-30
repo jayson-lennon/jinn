@@ -209,7 +209,6 @@ async fn composed_app<M: ExtraRecorders>(
             counter: TiktokenCounter::o200k_base(),
             token_cache: jinn_token_count_msg::HistoryWorkerChatEntryTokenCache::default(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
-            handoff_prompt: String::new(),
             hook_runner: None,
         },
     );
@@ -473,14 +472,19 @@ async fn a_gate_miss_settles_ordinarily_through_the_real_path() {
 async fn a_cancel_during_a_hold_settles_and_disarms_the_schedule() {
     // Given a composed app mid-hold: the dying stream's retryable error
     // was deferred, the 1s wait is running.
-    let (app, session_id, _streams, (turns,)) = composed_app((TurnCompletedTap,)).await;
+    let (app, session_id, streams_opened, (turns,)) = composed_app((TurnCompletedTap,)).await;
     send_user_message(&app, &session_id).await;
+    // The hold is the precondition: the error landed and the watchdog's
+    // 1s wait is running. A cancel published before the dispatch reaches
+    // the coordinator names no live turn and is dropped by design.
+    wait_for_marker(&app, &session_id, "retrying (attempt 1 of 2)").await;
 
     // When the user cancels before the wait elapses (ESC's publish path).
     app.services
         .bus
         .publish(jinn_inference_msg::CancelTurn {
             session_id: session_id.clone(),
+            turn: jinn_core_types::turn_identity::TurnToken::default(),
             // The ESC-ESC shape: buffered work lands in the input box.
             drain_buffers_to_input: true,
         })
@@ -510,32 +514,14 @@ async fn a_cancel_during_a_hold_settles_and_disarms_the_schedule() {
         "the cancel settle must report the turn exactly once; got {reports:?}"
     );
 
-    // And no retry marker ever lands: the schedule was disarmed by the
-    // terminal `TurnCompleted`, and the pending deadline died with it.
-    // The hold was well under the 1s wait, so any retry would have shown
-    // within this window had the disarm failed.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    let mut retried = false;
-    while tokio::time::Instant::now() < deadline {
-        retried = app
-            .core
-            .state
-            .read()
-            .session
-            .get(&session_id)
-            .is_some_and(|s| {
-                s.history()
-                    .iter()
-                    .any(|e| e.text().contains("retrying (attempt"))
-            });
-        if retried {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(
-        !retried,
-        "a cancel during a hold must disarm the pending retry"
+    // And no retry ever dispatches: the terminal `TurnCompleted` disarmed
+    // the schedule, so the 1s deadline died with it and the provider was
+    // never asked twice.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        streams_opened.load(Ordering::SeqCst),
+        1,
+        "a cancel during a hold must disarm the pending retry; the provider was asked twice"
     );
 }
 

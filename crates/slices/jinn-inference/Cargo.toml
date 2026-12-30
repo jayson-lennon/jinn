@@ -36,6 +36,7 @@ reasoning-parser = { workspace = true }
 async-trait = { workspace = true }
 
 [dev-dependencies]
+jinn-turn-coordinator = { workspace = true }
 jinn-testutil = { workspace = true }
 # The cwd tests stamp typed paths into a live session state; the typed
 # session-cwd field carries marked-path, so the tests do too.
@@ -62,11 +63,9 @@ jinn-session-store-msg = { workspace = true }
 # jinn-inference's messages; none depends on the jinn-inference impl.
 jinn-watchdog = { workspace = true }
 jinn-session-turn = { workspace = true }
-jinn-turn-dispatch = { workspace = true }
 jinn-context-assembly = { workspace = true }
 jinn-llm-support = { workspace = true }
 jinn-chat-input-msg = { workspace = true }
-jinn-turn-dispatch-msg = { workspace = true }
 jinn-token-count-msg = { workspace = true }
 
 rstest = { workspace = true }

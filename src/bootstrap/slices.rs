@@ -137,7 +137,7 @@ async fn activate_independent_slices(ctx: &mut Ctx<'_>) -> Result<(), ActivateEr
     jinn_status_bar::activate(&mut ctx.host());
     jinn_quake_bar::activate(&mut ctx.host());
     // The work-time monitor folds `WorkStateChanged`, which the session actor
-    // and the turn-dispatch queue actor both publish. Ordering is not
+    // and the turn coordinator both publish. Ordering is not
     // load-bearing against the two below — they are below — but it must
     // precede the first dispatch, or the opening edge of the first turn is
     // published to no subscriber and that turn is unmeasured.
@@ -196,7 +196,13 @@ async fn activate_independent_slices(ctx: &mut Ctx<'_>) -> Result<(), ActivateEr
     jinn_bot::activate(&mut ctx.host(), state_snapshot, services_snapshot);
     let state_snapshot = ctx.state().clone();
     let services_snapshot = ctx.services().clone();
-    jinn_turn_dispatch::activate(&mut ctx.host(), state_snapshot, services_snapshot);
+    let handoff_prompt = ctx.handoff_prompt().to_owned();
+    jinn_turn_coordinator::activate(
+        &mut ctx.host(),
+        state_snapshot,
+        services_snapshot,
+        handoff_prompt,
+    );
     let state_snapshot = ctx.state().clone();
     let services_snapshot = ctx.services().clone();
     jinn_inference::activate(&mut ctx.host(), state_snapshot, services_snapshot.clone());

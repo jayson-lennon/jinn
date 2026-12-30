@@ -457,7 +457,11 @@ mod tests {
                 jinn_kernel::common::turn_ledger::Next::Continue,
             )
             .expect("the tool-use edge must be admitted");
-        actor.assemble_and_send_continuation(&session_id).await;
+        let coordinator = crate::session_actor::helpers::coordinator_for(actor);
+        coordinator
+            .test_continue_tool_loop(&session_id, actor.services.live_turn_token(&session_id))
+            .await;
+        crate::session_actor::helpers::deliver_bridge(actor, audit).await;
         audit
             .of_type::<jinn_inference_msg::SendToLlmProvider>()
             .pop()
@@ -510,7 +514,11 @@ mod tests {
             .expect("the tool-use edge must be admitted");
         std::fs::write(&path, edited).expect("the model edits the file");
         actor.adopt_transcript_edit(&session_id).await;
-        actor.assemble_and_send_continuation(&session_id).await;
+        let coordinator = crate::session_actor::helpers::coordinator_for(actor);
+        coordinator
+            .test_continue_tool_loop(&session_id, actor.services.live_turn_token(&session_id))
+            .await;
+        crate::session_actor::helpers::deliver_bridge(actor, audit).await;
         audit
             .of_type::<jinn_inference_msg::SendToLlmProvider>()
             .pop()
@@ -969,7 +977,8 @@ mod tests {
         );
 
         // When the retryable error arrives.
-        let deferred = actor.defer_provider_error_settle(&event);
+        let deferred = crate::session_actor::helpers::coordinator_for(&actor)
+            .test_defer_provider_error_settle(&event);
 
         // Then the turn is held for the watchdog, and the edit is untouched:
         // history still edited, file still edited, snapshot still held.

@@ -656,6 +656,7 @@ pub(crate) async fn await_turn(
                 .publish(CancelTurn {
                     session_id: session_id.clone(),
                     drain_buffers_to_input: false,
+                    turn: ctx.services.live_turn_token(session_id),
                 })
                 .await;
             // The cancel's own settle is the terminal `TurnCompleted` this

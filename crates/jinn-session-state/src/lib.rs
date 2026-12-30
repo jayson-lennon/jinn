@@ -20,6 +20,9 @@ pub mod snapshot;
 pub mod steering_buffer;
 pub mod token_stats;
 pub mod tree_aggregate;
+pub mod turn_queue;
+pub mod turn_queue_item;
+
 mod tree_projection;
 pub mod turn_count;
 
@@ -62,3 +65,5 @@ pub use token_stats::aggregate_session_stats;
 pub use tree_aggregate::{FrozenTreeNode, aggregate_tree_stats, find_tree_root};
 pub use tree_projection::{snapshot_frozen_node, snapshot_frozen_node_from_snapshot};
 pub use turn_count::compute_turn_count;
+pub use turn_queue::TurnQueue;
+pub use turn_queue_item::QueueItem;

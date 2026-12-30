@@ -1038,6 +1038,7 @@ mod run_route {
             bus.publish(jinn_session_msg::TurnCompleted {
                 session_id: id,
                 outcome: jinn_session_msg::TurnOutcome::Succeeded,
+                turn: jinn_core_types::turn_identity::TurnToken::default(),
             })
             .await;
         });

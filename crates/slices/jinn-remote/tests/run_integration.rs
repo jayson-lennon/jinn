@@ -236,6 +236,7 @@ async fn spawn_fake_turn(
                 bus.publish(TurnCompleted {
                     session_id: id,
                     outcome: TurnOutcome::Succeeded,
+                    turn: jinn_core_types::turn_identity::TurnToken::default(),
                 })
                 .await;
             }

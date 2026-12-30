@@ -106,10 +106,15 @@ only, not benchmark items.
 | Vue | `vue` | 3.5.44 | MIT | https://github.com/vuejs/core |
 | matter.js | `matter-js` | 0.20.0 | MIT | https://github.com/liabru/matter-js |
 | three.js (+addons) | `three` | 0.185.0 | MIT | https://github.com/mrdoob/three.js |
+| Kanti Tiny | `kanti-tts` | 1.0.0 | Apache-2.0 | https://github.com/kantiai/kanti-tts |
 
 `canvas.css` in the same tree is jinn's own work (AGPL-3.0, like the
 rest of jinn) — it is authored, not vendored, and carries no upstream
 license file.
+
+Kanti Tiny note: the Apache-2.0 licence requires every copy to ship its
+`NOTICE` and the CMU Pronouncing Dictionary licence (`CMUDICT-LICENSE`)
+with the voice; both are served beside it at `/vendor/kanti/`.
 
 Preact/htm note: the served `preact/` directory holds the
 `@download/preact-standalone` bundle (preact + htm + hooks compiled

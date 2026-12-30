@@ -16,28 +16,39 @@ use jinn_kernel::State;
 pub struct Ctx<'a> {
     state: &'a State,
     services: &'a mut Services,
-    handoff_prompt: String,
     token_counter: jinn_llm_support::token_estimator::TiktokenCounter,
     image_converter: jinn_llm_support::image_convert::ImageConverterService,
+    /// The handoff recap prompt, read at startup by `app` and handed to
+    /// the turn coordinator — the one consumer — at activation.
+    handoff_prompt: String,
 }
 
 impl<'a> Ctx<'a> {
     /// Assembles the context for one boot.
     ///
-    /// `handoff_prompt` is read at startup and carried on the struct as
-    /// the last-good fallback its point-of-use reload falls back to. The
-    /// shell is not carried here: it was resolved at launch and rides on
-    /// the services container, so every consumer reads the same resolved
-    /// value.
+    /// The shell is not carried here: it was resolved at launch and rides
+    /// on the services container, so every consumer reads the same
+    /// resolved value.
     #[must_use]
-    pub fn new(state: &'a State, services: &'a mut Services, handoff_prompt: String) -> Self {
+    pub fn new(state: &'a State, services: &'a mut Services) -> Self {
         Self {
             state,
             services,
-            handoff_prompt,
             token_counter: jinn_llm_support::token_estimator::TiktokenCounter::o200k_base(),
             image_converter: jinn_llm_support::image_convert::ImageConverterService::system(),
+            handoff_prompt: String::new(),
         }
+    }
+
+    /// The handoff recap prompt, for the one consumer that activates with it.
+    #[must_use]
+    pub fn handoff_prompt(&self) -> &str {
+        &self.handoff_prompt
+    }
+
+    /// Hands over the startup-read handoff recap prompt.
+    pub fn set_handoff_prompt(&mut self, prompt: String) {
+        self.handoff_prompt = prompt;
     }
 
     /// The shared application state every actor writes through.
@@ -172,7 +183,6 @@ impl<'a> Ctx<'a> {
             counter: self.token_counter,
             token_cache: token_cache.map_or_default(|cell| cell.read().clone()),
             image_converter: self.image_converter.clone(),
-            handoff_prompt: self.handoff_prompt.clone(),
             // The production runner: a child process per hook entry,
             // built around the shell resolved at launch.
             hook_runner: None,

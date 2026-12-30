@@ -2,20 +2,20 @@
 //!
 //! The turn queue holds pending operations (user messages, compaction requests,
 //! tool continuations) that should be dispatched when the session transitions
-//! to `Idle` (the phase the queue actor watches for).
+//! to `Idle` (the phase the turn coordinator drains on).
 //!
 //! # Visibility
 //!
 //! - **Public:** `enqueue`, `enqueue_front`, `len`, `is_empty` - anyone can add items.
 //! - **Consumption:** `pop`, `drain` are public types here, but the sanctioned
-//!   production consumer is the turn-dispatch slice's queue actor, reached
+//!   production consumer is the turn coordinator's idle drain, reached
 //!   through `ChatSessionState::dequeue`/`ChatSessionState::drain_queue`
 //!   (the session-field wrappers keep the pop path feature-restricted).
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
-use super::queue_item::QueueItem;
+use crate::turn_queue_item::QueueItem;
 
 /// Per-session turn dispatch queue.
 ///
@@ -63,16 +63,16 @@ impl TurnQueue {
 
     /// Pop the front item from the queue, if any.
     ///
-    /// The sanctioned production consumer is the turn-dispatch queue actor,
-    /// reached through `ChatSessionState::dequeue`.
+    /// The sanctioned production consumer is the turn coordinator's idle
+    /// drain, reached through `ChatSessionState::dequeue`.
     pub fn pop(&mut self) -> Option<QueueItem> {
         self.inner.pop_front()
     }
 
     /// Drain all queued items, returning them in order.
     ///
-    /// The sanctioned production consumer is the turn-dispatch queue actor,
-    /// reached through `ChatSessionState::drain_queue`.
+    /// The production consumer is the turn coordinator, reached through
+    /// `ChatSessionState::dequeue` on the idle transition.
     pub fn drain(&mut self) -> VecDeque<QueueItem> {
         std::mem::take(&mut self.inner)
     }

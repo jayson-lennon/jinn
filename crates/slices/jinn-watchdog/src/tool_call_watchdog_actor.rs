@@ -24,6 +24,7 @@ use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 use jinn_inference_msg::CancelTurn;
 use jinn_kernel::Services;
 use jinn_preferences_config::schemas::ToolCallWatchdogConfig;
@@ -41,7 +42,7 @@ pub const TOOL_CALL_WATCHDOG_PATH: &str = "tool-call-watchdog";
 #[derive(Debug)]
 pub enum ToolWatchdogAction {
     Marker(SessionId, String),
-    CancelTurn(SessionId),
+    CancelTurn(SessionId, TurnToken),
 }
 
 /// The failure budget, read from the live layer with the schema's
@@ -71,6 +72,9 @@ pub struct ToolCallWatchdogActor {
     services: Services,
     /// Failure counters keyed by session id.
     accumulators: HashMap<SessionId, u32>,
+    /// The turn each accumulated count belongs to, stamped on the cancel
+    /// the trip emits so the coordinator drops it once that turn settled.
+    turns: HashMap<SessionId, TurnToken>,
 }
 
 impl ServiceActor for ToolCallWatchdogActor {
@@ -106,6 +110,7 @@ impl ToolCallWatchdogActor {
                         Ok(Self {
                             services: deps.services,
                             accumulators: HashMap::new(),
+                            turns: HashMap::new(),
                         })
                     })
                 }
@@ -134,7 +139,7 @@ impl ToolCallWatchdogActor {
                         })
                         .await;
                 }
-                ToolWatchdogAction::CancelTurn(session_id) => {
+                ToolWatchdogAction::CancelTurn(session_id, turn) => {
                     self.services
                         .bus
                         .publish(CancelTurn {
@@ -142,6 +147,7 @@ impl ToolCallWatchdogActor {
                             // A watchdog stop is not ESC-ESC: buffered work
                             // re-dispatches after the settle.
                             drain_buffers_to_input: false,
+                            turn,
                         })
                         .await;
                 }
@@ -152,7 +158,7 @@ impl ToolCallWatchdogActor {
 
 impl MsgHandler<ToolExecutionCompleted> for ToolCallWatchdogActor {
     async fn handle(&mut self, msg: &ToolExecutionCompleted, _ctx: &mut MsgCtx<'_>) {
-        let actions = self.on_tool_result(&msg.session_id, msg.result.success);
+        let actions = self.on_tool_result(&msg.session_id, msg.turn, msg.result.success);
         self.publish_actions(actions).await;
     }
 }
@@ -185,6 +191,7 @@ impl ToolCallWatchdogActor {
         Self {
             services,
             accumulators: HashMap::new(),
+            turns: HashMap::new(),
         }
     }
 
@@ -198,6 +205,7 @@ impl ToolCallWatchdogActor {
     pub fn on_tool_result(
         &mut self,
         session_id: &SessionId,
+        turn: TurnToken,
         success: bool,
     ) -> Vec<ToolWatchdogAction> {
         let session = session_id.clone();
@@ -209,6 +217,7 @@ impl ToolCallWatchdogActor {
         }
         let count = self.accumulators.get(&session).copied().unwrap_or(0) + 1;
         let max_failures = services_max_failures(&self.services);
+        self.turns.insert(session.clone(), turn);
         if count < u32::from(max_failures) {
             self.accumulators.insert(session, count);
             return Vec::new();
@@ -218,7 +227,7 @@ impl ToolCallWatchdogActor {
         self.accumulators.insert(session.clone(), 0);
         vec![
             ToolWatchdogAction::Marker(session.clone(), trip_text(max_failures, count)),
-            ToolWatchdogAction::CancelTurn(session),
+            ToolWatchdogAction::CancelTurn(session, turn),
         ]
     }
 
@@ -237,6 +246,7 @@ impl ToolCallWatchdogActor {
             return;
         }
         self.accumulators.remove(session_id);
+        self.turns.remove(session_id);
     }
 }
 
@@ -275,7 +285,7 @@ mod tests {
         // When four tool results fail in a row.
         let mut actions = Vec::new();
         for call in 1..=4 {
-            actions.extend(actor.on_tool_result(&session, false));
+            actions.extend(actor.on_tool_result(&session, TurnToken::default(), false));
             let _ = call;
         }
 
@@ -290,14 +300,18 @@ mod tests {
             text.contains('4'),
             "trip text must name the failure count, got: {text:?}"
         );
-        let ToolWatchdogAction::CancelTurn(cancel_session) = &actions[1] else {
+        let ToolWatchdogAction::CancelTurn(cancel_session, _) = &actions[1] else {
             panic!("second action must be the cancel, got: {actions:?}");
         };
         assert_eq!(cancel_session, &session);
 
         // And the accumulator was zeroed: the next lone failure produces
         // nothing (the latch prevents an immediate re-kill).
-        assert!(actor.on_tool_result(&session, false).is_empty());
+        assert!(
+            actor
+                .on_tool_result(&session, TurnToken::default(), false)
+                .is_empty()
+        );
     }
 
     #[rstest::rstest]
@@ -308,7 +322,7 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         let _: Vec<_> = (0..3)
-            .flat_map(|_| actor.on_tool_result(&session, false))
+            .flat_map(|_| actor.on_tool_result(&session, TurnToken::default(), false))
             .collect();
 
         // When a jinn.toml edit tightens the budget to 2 and one more
@@ -318,7 +332,10 @@ mod tests {
             .config
             .put(&ToolCallWatchdogConfig { max_failures: 2 })
             .expect("the fake layer accepts the seed");
-        let actions: Vec<_> = actor.on_tool_result(&session, false).into_iter().collect();
+        let actions: Vec<_> = actor
+            .on_tool_result(&session, TurnToken::default(), false)
+            .into_iter()
+            .collect();
 
         // Then the edit governs the *next* check: the tightened budget
         // trips, not the old one.
@@ -337,7 +354,7 @@ mod tests {
 
         // When three failures arrive.
         let actions: Vec<_> = (0..3)
-            .flat_map(|_| actor.on_tool_result(&session, false))
+            .flat_map(|_| actor.on_tool_result(&session, TurnToken::default(), false))
             .collect();
 
         // Then nothing was produced.
@@ -350,18 +367,18 @@ mod tests {
         // Given a watchdog that has seen two failures.
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
-        let _ = actor.on_tool_result(&session, false);
-        let _ = actor.on_tool_result(&session, false);
+        let _ = actor.on_tool_result(&session, TurnToken::default(), false);
+        let _ = actor.on_tool_result(&session, TurnToken::default(), false);
 
         // When three successes follow.
         for _ in 0..3 {
-            let _ = actor.on_tool_result(&session, true);
+            let _ = actor.on_tool_result(&session, TurnToken::default(), true);
         }
 
         // Then the counter debited to zero and floored there: the next two
         // failures alone cannot trip it.
         let actions: Vec<_> = (0..2)
-            .flat_map(|_| actor.on_tool_result(&session, false))
+            .flat_map(|_| actor.on_tool_result(&session, TurnToken::default(), false))
             .collect();
         assert!(actions.is_empty(), "successes must have debited to 0");
     }
@@ -373,12 +390,12 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..3 {
-            let _ = actor.on_tool_result(&session, false);
+            let _ = actor.on_tool_result(&session, TurnToken::default(), false);
         }
-        let _ = actor.on_tool_result(&session, true);
+        let _ = actor.on_tool_result(&session, TurnToken::default(), true);
 
         // When a fourth failure arrives.
-        let actions = actor.on_tool_result(&session, false);
+        let actions = actor.on_tool_result(&session, TurnToken::default(), false);
 
         // Then the watchdog did not trip — only three failures are counted.
         assert!(actions.is_empty());
@@ -392,16 +409,16 @@ mod tests {
         let a = SessionId::new();
         let b = SessionId::new();
         let mut actor = watchdog(2).await;
-        let _ = actor.on_tool_result(&a, false);
-        let _ = actor.on_tool_result(&a, false);
+        let _ = actor.on_tool_result(&a, TurnToken::default(), false);
+        let _ = actor.on_tool_result(&a, TurnToken::default(), false);
 
         // When session B fails once.
-        let actions = actor.on_tool_result(&b, false);
+        let actions = actor.on_tool_result(&b, TurnToken::default(), false);
 
         // Then B's trip did not fire off A's history: each session counts
         // alone (B needs its own second failure).
         assert!(actions.is_empty());
-        let actions = actor.on_tool_result(&b, false);
+        let actions = actor.on_tool_result(&b, TurnToken::default(), false);
         assert_eq!(actions.len(), 2, "B tripped on its own count");
     }
 
@@ -413,8 +430,8 @@ mod tests {
         let mut actor = watchdog(2).await;
 
         // When two failures arrive.
-        let _ = actor.on_tool_result(&session, false);
-        let actions = actor.on_tool_result(&session, false);
+        let _ = actor.on_tool_result(&session, TurnToken::default(), false);
+        let actions = actor.on_tool_result(&session, TurnToken::default(), false);
 
         // Then it tripped at 2, per the config — where the default of 4
         // would still be one failure short.
@@ -428,12 +445,12 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..3 {
-            let _ = actor.on_tool_result(&session, false);
+            let _ = actor.on_tool_result(&session, TurnToken::default(), false);
         }
 
         // When that turn ends and a new turn logs one more failure.
         actor.on_turn_end(&session, TurnOutcome::Succeeded);
-        let actions = actor.on_tool_result(&session, false);
+        let actions = actor.on_tool_result(&session, TurnToken::default(), false);
 
         // Then the watchdog did not trip: the ended turn's count was cleared.
         assert!(actions.is_empty());
@@ -446,13 +463,13 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..3 {
-            let _ = actor.on_tool_result(&session, false);
+            let _ = actor.on_tool_result(&session, TurnToken::default(), false);
         }
 
         // When the turn ends because the watchdog itself cancelled it, and the
         // next turn logs one more failure.
         actor.on_turn_end(&session, TurnOutcome::Succeeded);
-        let actions = actor.on_tool_result(&session, false);
+        let actions = actor.on_tool_result(&session, TurnToken::default(), false);
 
         // Then it does not trip. Retaining the count across a turn that ended
         // is what made a session that tripped once one failure away from
@@ -467,13 +484,13 @@ mod tests {
         let session = SessionId::new();
         let mut actor = watchdog(4).await;
         for _ in 0..4 {
-            let _ = actor.on_tool_result(&session, false);
+            let _ = actor.on_tool_result(&session, TurnToken::default(), false);
         }
 
         // When the trip's own turn end is reported and the next turn logs one
         // failure.
         actor.on_turn_end(&session, TurnOutcome::Succeeded);
-        let actions = actor.on_tool_result(&session, false);
+        let actions = actor.on_tool_result(&session, TurnToken::default(), false);
 
         // Then it does not trip: a count of one is not four.
         assert!(actions.is_empty());
@@ -492,7 +509,7 @@ mod tests {
 
         // Then nothing happens and the watchdog still trips normally later.
         for call in 1..=4 {
-            let actions = actor.on_tool_result(&session, false);
+            let actions = actor.on_tool_result(&session, TurnToken::default(), false);
             if call == 4 {
                 assert_eq!(actions.len(), 2);
             } else {
@@ -509,17 +526,42 @@ mod tests {
         let mut actor = watchdog(4).await;
 
         // When a success arrives for a session it never saw.
-        let actions = actor.on_tool_result(&session, true);
+        let actions = actor.on_tool_result(&session, TurnToken::default(), true);
 
         // Then nothing was produced and nothing tripped afterwards.
         assert!(actions.is_empty());
         for call in 1..=4 {
-            let actions = actor.on_tool_result(&session, false);
+            let actions = actor.on_tool_result(&session, TurnToken::default(), false);
             if call == 4 {
                 assert_eq!(actions.len(), 2);
             } else {
                 assert!(actions.is_empty());
             }
         }
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_cancel_carries_the_turn_it_armed_on() {
+        let session = SessionId::new();
+
+        let turn = TurnToken::from_counter(23);
+        let mut actor = watchdog(4).await;
+        let mut actions = Vec::new();
+        for _ in 0..4 {
+            actions.extend(actor.on_tool_result(&session, turn, false));
+        }
+
+        let Some(ToolWatchdogAction::CancelTurn(cancel_session, cancel_turn)) = actions
+            .iter()
+            .find(|a| matches!(a, ToolWatchdogAction::CancelTurn(_, _)))
+        else {
+            panic!("expected a cancel, got: {actions:?}")
+        };
+        assert_eq!(
+            (cancel_session, cancel_turn),
+            (&session, &turn),
+            "the cancel names the turn that tripped"
+        );
     }
 }

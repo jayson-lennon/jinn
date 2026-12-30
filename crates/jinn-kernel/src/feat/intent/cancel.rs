@@ -35,6 +35,7 @@ use crate::AppState;
 use crate::IntentResult;
 use crate::protocol::KernelIntent;
 use jinn_core_types::SessionId;
+use jinn_core_types::turn_identity::TurnToken;
 
 /// Whether `session_id`, or any descendant a cancel would reach, has running
 /// work — the one condition that raises the cancel-stream prompt, keeps it
@@ -205,6 +206,8 @@ pub(crate) fn try_handle_cancel_stream_prompt(
         let mut result = IntentResult::empty().with_message(jinn_inference_msg::CancelTurn {
             session_id: session_id.clone(),
             drain_buffers_to_input: true,
+            // The intent handler holds no ledger: zero names the live turn.
+            turn: TurnToken::default(),
         });
 
         // Also cancel any running lifecycle command.
@@ -274,6 +277,9 @@ pub fn cascade_descendants(
                         // whatever its own input box holds — only the
                         // confirmed ESC-ESC on the session itself drains.
                         drain_buffers_to_input: false,
+                        // The intent handler holds no ledger: zero names
+                        // the child's live turn.
+                        turn: TurnToken::default(),
                     })
                     .merge(cascade_descendants(state, &child_id, visited));
             }
@@ -667,7 +673,7 @@ mod tests {
 
         // When that session's own turn finishes and the escape confirms.
         // The old finish is now the two actor halves: the session actor's
-        // entry fold, then the phase actor's machine edge.
+        // entry fold, then the turn coordinator's machine edge.
         state
             .active_session_mut()
             .finalize_entries_for_finish(false, jiff::Timestamp::now());
@@ -696,7 +702,7 @@ mod tests {
 
         // When the turn finishes and the app polls. The old finish is now
         // the two actor halves: the session actor's entry fold, then the
-        // phase actor's machine edge.
+        // turn coordinator's machine edge.
         state
             .active_session_mut()
             .finalize_entries_for_finish(false, jiff::Timestamp::now());

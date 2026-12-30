@@ -78,7 +78,7 @@ pub async fn launch_for_test(core: AppCore, mut services: jinn_kernel::Services)
         activate_theme(&mut services);
         activate_persona(&mut services);
         activate_token_count(&mut services, core.state.clone()).await;
-        activate_turn_dispatch(&mut services, core.state.clone()).await;
+        activate_turn_coordinator(&mut services, core.state.clone()).await;
         activate_inference(&mut services).await;
         activate_watchdog(&mut services, &core.state).await;
         activate_citations(&mut services).await;
@@ -389,7 +389,7 @@ pub fn activate_work_time(services: &mut jinn_kernel::Services) {
 /// `Idle` phase event or a `DispatchTurn` — subscribe is the readiness
 /// point. Async because the drain awaits relay startup on the ambient
 /// tokio runtime.
-pub async fn activate_turn_dispatch(
+pub async fn activate_turn_coordinator(
     services: &mut jinn_kernel::Services,
     state: jinn_kernel::State,
 ) {
@@ -403,7 +403,7 @@ pub async fn activate_turn_dispatch(
         &services.key_routes,
         &services.trouper_system,
     );
-    jinn_turn_dispatch::activate(&mut host, state, services_snapshot);
+    jinn_turn_coordinator::activate(&mut host, state, services_snapshot, String::new());
 }
 
 /// Activates the inference slice: spawns the inference actor (trouper

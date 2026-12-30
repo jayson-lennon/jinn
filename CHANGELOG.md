@@ -4,9 +4,11 @@
 
 - Add OAuth support for OpenAI.
 - `interactive_term` tool now doesn't time out when using long `wait_secs`.
+- (dev) Add a "turn coordinator" actor to manage turn handling. This should reduce turn-related bugs.
 - Block git/Fossil stashing in `stream_rules.toml`.
 - Model listings now update after 7 days.
 - Model input modalities are now reported correctly.
+- Add `Kanti Tiny` TTS to `canvas`.
 
 ## 2026-12-24 v1.52.0
 

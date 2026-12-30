@@ -287,11 +287,11 @@ impl ChatSessionState {
         steering
             .into_iter()
             .chain(queue.into_iter().filter_map(|item| match item {
-                jinn_turn_dispatch_msg::QueueItem::UserMessage(entry) => match &entry.kind {
+                crate::QueueItem::UserMessage(entry) => match &entry.kind {
                     ChatEntryKind::User { display, .. } => Some(display.clone()),
                     _ => None,
                 },
-                jinn_turn_dispatch_msg::QueueItem::ToolContinuation => None,
+                crate::QueueItem::ToolContinuation => None,
             }))
             .collect()
     }

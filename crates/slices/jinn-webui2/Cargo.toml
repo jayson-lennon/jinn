@@ -147,7 +147,6 @@ jinn-theme = { workspace = true }
 # The queue-depth tests put real items on a session's turn queue, the way
 # the session actor does on a busy-phase enqueue; the item type is this
 # crate's and is not re-exported by anything the web UI depends on in production.
-jinn-turn-dispatch-msg = { workspace = true }
 # The test store implements the store trait's async methods.
 async-trait = { workspace = true }
 # The route tests dispatch through the real router via oneshot.

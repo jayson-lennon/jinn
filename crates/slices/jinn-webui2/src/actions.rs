@@ -513,8 +513,9 @@ async fn enqueue(out: &OutboundHandle, text: String, images: Vec<ImageUploadBody
 pub async fn cancel(out: &OutboundHandle) -> Reply {
     let session_id = out.state().read().session.active_session_id().clone();
     out.publish(CancelTurn {
-        session_id,
+        session_id: session_id.clone(),
         drain_buffers_to_input: true,
+        turn: out.services().live_turn_token(&session_id),
     })
     .await;
     Reply::none()
