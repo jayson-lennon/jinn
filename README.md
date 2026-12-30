@@ -99,6 +99,7 @@ Embedded libraries include:
 - [Vue](https://vuejs.org)
 - [Preact + htm](https://preactjs.com)
 - [highlight.js](https://highlightjs.org)
+- [Kanti AI TTS](https://kantiai.com/)
 
 #### Applets
 
