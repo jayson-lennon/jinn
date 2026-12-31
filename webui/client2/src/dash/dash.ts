@@ -33,6 +33,7 @@ export function applySessionStats(
     working: msg.working,
     model: msg.model,
     tree: msg.tree,
+    slate: msg.slate ?? null,
   };
   store.set((s) => {
     s.dashStats = stats;

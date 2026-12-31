@@ -569,6 +569,39 @@ async fn enqueue(
     Reply::none()
 }
 
+/// Sends a slate **Build** as a user entry in `session_id` — the session
+/// the slate belongs to, never whichever one the web UI is viewing.
+///
+/// The same `EnqueueUserMessage` a send publishes, marked human-typed
+/// because the user pressed the button. The turn dispatcher routes by the
+/// named session's own phase: idle dispatches at once, busy queues the
+/// entry behind the running turn. Nothing here reads a phase, so there
+/// is no busy refusal to hit — the sessions doing the most work are the
+/// ones a Build must not fail on.
+pub async fn slate_build(
+    out: &OutboundHandle,
+    session_id: &jinn_core_types::SessionId,
+    text: String,
+) -> jinn_slate_msg::SlateFrame {
+    if text.trim().is_empty() {
+        return jinn_slate_msg::SlateFrame::BuildRefused {
+            error: Refusal::EmptyText.sentence(),
+        };
+    }
+    // Order is parity with the composer: the session is marked interacted
+    // before the enqueue, each publish awaited so the order holds.
+    out.publish(MarkSessionInteracted {
+        session_id: session_id.clone(),
+    })
+    .await;
+    out.publish(EnqueueUserMessage::human(
+        session_id.clone(),
+        ChatEntry::user(text),
+    ))
+    .await;
+    jinn_slate_msg::SlateFrame::BuildAccepted
+}
+
 /// Cancels the running turn.
 ///
 /// Mirrors the terminal: `CancelTurn` with `drain_buffers_to_input: true`,

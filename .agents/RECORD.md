@@ -1154,6 +1154,23 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) Page root's theme attribute selects light, dark, or system, with system following the OS setting. BECAUSE: the user wants canvas pages and web UI to share a look in both themes.
 - (canvas) The theme toggle is an agent-pasted artifact snippet, not a canvas server injection. BECAUSE: the agent must read and change the control when pages need more than the default.
 - (canvas) A browser host-scoped theme cookie ensures one choice covers all canvas pages and applets. BECAUSE: Canvas/applet servers bind different ports, so storage keys are per-port but cookies are not.
+- (slate) The `slate` tool serves an artifact on the web UI bind at `/slate/<session-id>` and returns that URL. BECAUSE: the web UI socket already knows the session, so no second listener or cross-origin hop is needed.
+- (slate) The slate script is injected into the served response and never written to the artifact. BECAUSE: any regular HTML page becomes a slate without the agent authoring one.
+- (slate) A Build is a normal user entry in the owning session, sent as a structured `<slate-build>` block of text. BECAUSE: the rewrite is a real turn with tools, and text works on any model.
+- (slate) A Build on a busy session queues; it is never refused. BECAUSE: the sessions doing the most work are the ones a Build would otherwise fail on.
+- (slate) The Build button's done is the session's phase settling to idle. BECAUSE: the agent makes many edits before it is finished, so a reload is not completion.
+- (slate) The Build's status lives on the Build button; there is no separate status pill. BECAUSE: a counter and a status in one slot taught the eye to skip both.
+- (slate) Putting the bar away is use mode: a pill with the count stays, and nothing else. BECAUSE: use mode is the app, so it has no chrome of its own.
+- (slate) A slate page with no viewport meta gets one injected; a page that declares its own keeps it. BECAUSE: a phone lays a 980px page out zoomed, and the bar needs the real width.
+- (slate) Drawn regions and notes survive reloads until Build clears them. BECAUSE: a hot-reload mid-Build must not erase the user's work.
+- (slate) The canvas serves and behaves exactly as before; slate only reuses its vendor table, root-serving, and canonicalization. BECAUSE: slate is a separate feature that shares the libraries rather than copying them.
+- (slate) A serve binds the artifact to the session in its blob map, written through the store actor. BECAUSE: the store owns the session map, so the slate actor asks rather than writes.
+- (slate) A session becoming active re-serves its bound slate with no tool call. BECAUSE: the user should not have to ask again for a page they already have.
+- (slate) A binding whose file has vanished is cleared on activation. BECAUSE: a dash link to a page that cannot load is worse than no link.
+- (slate) A session leaving the live map drops its slate; losing active status never does. BECAUSE: a loaded-but-background session must keep its page.
+- (slate) The dash's Slate row is always present: an open link while served, `(none)` otherwise. BECAUSE: the user wants the page one click away and the dash's shape fixed.
+- (slate) A page request for a bound-but-unserved session serves the binding before answering. BECAUSE: startup hydration loads sessions without activating them, so no activation would ever re-serve.
+- (slate) A slate page asks the session's phase on connect, and the server sends it unbidden too. BECAUSE: a page that reloaded mid-Build must learn idle from the server, never infer it from frames it missed.
 - (applets) A saved applet reports no clicks. BECAUSE: the applets server injects no tracker and has no route to receive a report.
 - (chat) First user message after canvas activity carries canvas-metrics XML block prepended by session-turn enqueue path, which drains and clears buffer.
 - (chat) User entries in chat-log view render via ordered display-formatter registry before markdown, matching display text.

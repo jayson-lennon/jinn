@@ -31,6 +31,11 @@ What you get:
   server: same URL, your tab follows to the new page. Artifacts live in
   your project directory as plain HTML files; edit them by hand if you
   like.
+- **Revisions are a slate.** Once the page is on screen and the user
+  wants it *changed*, serve it with the `slate` tool instead: the same
+  page gains a layer where the user draws a box and types a note, and
+  **Build** sends the box, the note, and the picked elements' markup
+  back as one message. See [`slate.md`](slate.md).
 - **Light/dark.** A canvas page follows your OS light/dark setting and
   mirrors the web UI's palette in both themes: its page surfaces, its text
   greys, and its accent, error, success, and warning inks. It carries none

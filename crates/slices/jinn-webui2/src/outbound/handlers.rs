@@ -280,6 +280,15 @@ pub(crate) fn phase_changed(
         msg.new_phase,
         queue_len,
     ));
+    // The slate pages of this session alone: their pill reads the phase,
+    // and a slate for another session must never see it.
+    handle.deps.slate_connections.send_to(
+        &msg.session_id,
+        &jinn_slate_msg::SlateFrame::Phase {
+            phase: msg.new_phase,
+            queue_len,
+        },
+    );
     handle.broadcast(&crate::frames::sessions(
         &handle.deps.state,
         handle.settles(),
@@ -1439,9 +1448,24 @@ pub(crate) fn dash_stats_body(
         cost: stats.cost_label(),
         working: stats.working_label(),
     };
+    // The slate row is the registry's, not the session's: the record is
+    // what the slate actor serves *now*, and a binding whose file is gone
+    // is cleared from the registry rather than left as a dead link.
+    let slate = handle
+        .slate_registry()
+        .and_then(|registry| registry.get(session_id))
+        .zip(handle.origin())
+        .map(|(_record, origin)| {
+            format!(
+                "{origin}{}/{}",
+                jinn_slate_msg::SLATE_ROUTE_PREFIX,
+                session_id
+            )
+        });
     Some(SessionStatsBody {
         session_id: session_id.clone(),
         is_record: session.is_read_only(),
+        slate,
         cwd: stats.cwd_display,
         cache_hit_percent: stats.cache_hit_percent,
         tokens_sent: labels.sent,

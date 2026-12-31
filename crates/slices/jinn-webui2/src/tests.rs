@@ -55,6 +55,9 @@ struct Harness {
     handle: OutboundHandle,
     audit: jinn_slices::bus::BusAudit,
     state: State,
+    /// The listener-origin slot the dash's slate link is built from; a
+    /// test fills it to stand in for a bound listener.
+    origin: std::sync::Arc<std::sync::OnceLock<String>>,
     /// The asking connection's cancel flag. A harness is one connection,
     /// so one flag serves every dispatch the test makes, as the reader
     /// would hand the real one to each of a connection's dispatches.
@@ -125,7 +128,11 @@ fn outbound_deps(
     bus: BusService,
     services: jinn_kernel::Services,
     seed: &Seed,
-) -> (crate::outbound::OutboundActorDeps, State) {
+) -> (
+    crate::outbound::OutboundActorDeps,
+    State,
+    std::sync::Arc<std::sync::OnceLock<String>>,
+) {
     // One `Slices`, registered with the catalog once, is both the registry
     // the cells are resolved from and the one the state carries: the
     // frontend and the session map each attach it, so `tool_registry()` on
@@ -210,14 +217,17 @@ fn outbound_deps(
             .expect("the test config accepts the profile list");
     }
 
+    let origin: std::sync::Arc<std::sync::OnceLock<String>> = std::sync::Arc::default();
     (
         crate::outbound::OutboundActorDeps {
             state: state.clone(),
             bus,
             connections: ConnectionRegistry::default(),
+            slate_connections: crate::connections::SlateConnectionRegistry::default(),
             revisions: RevisionTracker::default(),
             settles: crate::settle::SettleTracker::default(),
             config: services.config.clone(),
+            origin: std::sync::Arc::clone(&origin),
             services,
             provider_cell,
             work_time_cell,
@@ -233,6 +243,7 @@ fn outbound_deps(
             session_picker_cell,
         },
         state,
+        origin,
     )
 }
 
@@ -241,13 +252,14 @@ fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed)
     let services = jinn_kernel::TestServices::builder()
         .providers(providers)
         .build();
-    let (deps, state) = outbound_deps(bus, services, seed);
+    let (deps, state, origin) = outbound_deps(bus, services, seed);
     let handle = OutboundHandle::new(deps);
 
     Harness {
         handle,
         audit,
         state,
+        origin,
         jump_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }
 }
@@ -8122,6 +8134,7 @@ async fn spawn_listener_and_collect_notes() -> (Vec<jinn_slices::ServiceStatusUp
             outbound: h.handle.clone(),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(fabric.bus()),
+            slate_registry: jinn_slate_msg::SlateRegistry::new(),
         }),
         bus: fabric.bus(),
     };
@@ -8853,6 +8866,63 @@ fn opening_a_dash_is_answered_with_the_statistics_for_the_active_session() {
     let body = one_stats(&frames).expect("one session_stats frame");
     assert_eq!(body.session_id, active_id(&h.state));
     assert_eq!(body.turn_count, 1);
+}
+
+#[rstest::rstest]
+#[test]
+fn opening_a_dash_is_answered_with_the_slate_link_while_the_session_has_a_slate() {
+    // Given a bound listener and a slate registry holding the active
+    // session's slate.
+    let h = harness();
+    let session = active_id(&h.state);
+    let _ = h.origin.set("http://127.0.0.1:4000".to_owned());
+    let registry = jinn_slate_msg::SlateRegistry::new();
+    let (reload_tx, _keep) = tokio::sync::broadcast::channel(1);
+    let artifact =
+        jinn_canvas::server::canonical_artifact(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+            .expect("the crate directory resolves");
+    registry.insert(
+        session.clone(),
+        jinn_slate_msg::SlateRecord {
+            artifact,
+            reload_tx,
+        },
+    );
+    let _ = h
+        .handle
+        .services()
+        .slate_registry
+        .set(std::sync::Arc::new(registry));
+
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
+
+    // Then the statistics frame carries the slate's URL.
+    let body = one_stats(&frames).expect("one session_stats frame");
+    assert_eq!(
+        body.slate.as_deref(),
+        Some(format!("http://127.0.0.1:4000/slate/{session}").as_str())
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn opening_a_dash_is_answered_without_a_slate_link_while_the_session_has_none() {
+    // Given a bound listener and an empty slate registry.
+    let h = harness();
+    let _ = h.origin.set("http://127.0.0.1:4000".to_owned());
+    let _ = h
+        .handle
+        .services()
+        .slate_registry
+        .set(std::sync::Arc::new(jinn_slate_msg::SlateRegistry::new()));
+
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
+
+    // Then the statistics frame carries no slate.
+    let body = one_stats(&frames).expect("one session_stats frame");
+    assert!(body.slate.is_none());
 }
 
 #[rstest::rstest]
@@ -10212,7 +10282,7 @@ async fn spawned_outbound(mailbox: crate::outbound::OutboundMailbox) -> SpawnedO
     use jinn_kernel::common::bus::HarnessServices as _;
     let fabric = jinn_testutil::bus_harness::TestHarness::new().await;
     let services = fabric.services().await;
-    let (deps, state) = outbound_deps(fabric.bus(), services.clone(), &Seed::default());
+    let (deps, state, _origin) = outbound_deps(fabric.bus(), services.clone(), &Seed::default());
     let session_id = active_id(&state);
     let handle = crate::outbound::spawn_with_mailbox(fabric.system(), deps, mailbox);
     SpawnedOutbound {

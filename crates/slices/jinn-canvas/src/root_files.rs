@@ -249,7 +249,7 @@ fn classify(target: &MarkedPathBuf<Absolute>) -> Result<Resolved, Refusal> {
 
 /// Serves one request that reached the fallback: a file's bytes with its
 /// content type, or a directory's listing. Everything else is a 404.
-pub(crate) async fn serve_from_root(root: MarkedPathBuf<Absolute>, raw_path: String) -> Response {
+pub async fn serve_from_root(root: MarkedPathBuf<Absolute>, raw_path: String) -> Response {
     let read = tokio::task::spawn_blocking(move || match resolve(&root, &raw_path) {
         Ok(Resolved::File(path)) => std::fs::read(path.as_path()).map_or_else(
             |e| {

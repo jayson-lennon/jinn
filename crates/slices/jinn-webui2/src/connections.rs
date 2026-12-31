@@ -184,3 +184,104 @@ mod tests {
         assert_ne!(a, b);
     }
 }
+
+/// Every open slate-page socket, by the session it belongs to.
+///
+/// The slate page's socket is separate from the web UI's, and so is its
+/// registry: a `Phase` frame for session A must reach A's slate pages and
+/// no others, which the broadcast registry above cannot say. Each
+/// connection registers under its session; a phase relay addresses one
+/// session's connections alone.
+#[derive(Debug, Clone, Default)]
+pub struct SlateConnectionRegistry {
+    inner: Arc<Mutex<SlateInner>>,
+}
+
+#[derive(Debug, Default)]
+struct SlateInner {
+    next_id: u64,
+    by_session: std::collections::HashMap<
+        jinn_core_types::SessionId,
+        std::collections::HashMap<ConnectionId, UnboundedSender<jinn_slate_msg::SlateFrame>>,
+    >,
+}
+
+impl SlateConnectionRegistry {
+    /// Adds a connection for `session` and returns its receiver and guard.
+    pub fn register_for(
+        &self,
+        session: jinn_core_types::SessionId,
+    ) -> (
+        ConnectionId,
+        UnboundedReceiver<jinn_slate_msg::SlateFrame>,
+        SlateConnectionGuard,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut inner = self.inner.lock();
+        let id = ConnectionId(inner.next_id);
+        inner.next_id += 1;
+        inner
+            .by_session
+            .entry(session.clone())
+            .or_default()
+            .insert(id, tx);
+        let guard = SlateConnectionGuard {
+            registry: self.clone(),
+            session,
+            id: Some(id),
+        };
+        (id, rx, guard)
+    }
+
+    /// Sends one frame to every slate page of `session`, dropping any
+    /// whose receiver has gone.
+    pub fn send_to(
+        &self,
+        session: &jinn_core_types::SessionId,
+        frame: &jinn_slate_msg::SlateFrame,
+    ) {
+        let mut inner = self.inner.lock();
+        let Some(connections) = inner.by_session.get_mut(session) else {
+            return;
+        };
+        connections.retain(|_, tx| tx.send(frame.clone()).is_ok());
+        if connections.is_empty() {
+            inner.by_session.remove(session);
+        }
+    }
+
+    /// How many slate pages are open for `session`.
+    #[cfg(test)]
+    #[must_use]
+    pub fn len_for(&self, session: &jinn_core_types::SessionId) -> usize {
+        self.inner
+            .lock()
+            .by_session
+            .get(session)
+            .map_or(0, std::collections::HashMap::len)
+    }
+}
+
+/// A slate connection's lifetime: dropping it unregisters the
+/// connection under its session.
+#[derive(Debug)]
+pub struct SlateConnectionGuard {
+    registry: SlateConnectionRegistry,
+    session: jinn_core_types::SessionId,
+    id: Option<ConnectionId>,
+}
+
+impl Drop for SlateConnectionGuard {
+    fn drop(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
+        };
+        let mut inner = self.registry.inner.lock();
+        if let Some(connections) = inner.by_session.get_mut(&self.session) {
+            connections.remove(&id);
+            if connections.is_empty() {
+                inner.by_session.remove(&self.session);
+            }
+        }
+    }
+}
