@@ -147,9 +147,14 @@ draw. Two tools, one rule: *click once to select, click again to note,
   its note; its `E1 ✕` tag removes it. A `✓` joins the tag once a note
   is saved.
 
+In a note box, **Ctrl+Enter** (Cmd+Enter on a Mac) saves the note and
+closes the box; a plain Enter is a newline in the note, and **Esc**
+closes it keeping the text.
+
 A **Use** toggle hides every slate affordance so the app fills the page.
 Boxes and notes survive hot reloads and browser reloads until a Build
-completes. On a phone the toolbar is a vertical stack with a **▾ tools**
+completes; when the session goes idle after a Build, every region and
+element clears, in either mode. On a phone the toolbar is a vertical stack with a **▾ tools**
 fold so it covers the app only while an action is being chosen; the
 user can type into the note box with the OS's own dictation, and jinn
 adds no voice capture.

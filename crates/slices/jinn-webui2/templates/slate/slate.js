@@ -202,6 +202,15 @@
     noteBox.id = 'slate-note';
     noteArea = document.createElement('textarea');
     noteArea.placeholder = 'What should change here?';
+    // Ctrl+Enter (Cmd+Enter on a Mac) saves the note and closes the box:
+    // the same path as the Close button, which keeps the text. A plain
+    // Enter stays a newline in the note.
+    noteArea.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        closeNote();
+      }
+    });
     noteBox.appendChild(noteArea);
     var row = document.createElement('div');
     row.className = 'slate-note-row';
@@ -209,6 +218,7 @@
     closeBtn.className = 'slate-btn';
     closeBtn.type = 'button';
     closeBtn.textContent = 'Close';
+    closeBtn.title = 'Save the note and close (Ctrl+Enter)';
     closeBtn.addEventListener('click', closeNote);
     row.appendChild(closeBtn);
     noteBox.appendChild(row);
@@ -879,8 +889,15 @@
         return;
       case 'build_accepted':
         // The entry is in the session; the dispatcher runs it now or
-        // behind the running turn. Waiting begins.
-        if (pill === 'sent') setPill('waiting');
+        // behind the running turn. Waiting begins — and the Build is now
+        // guaranteed to run, so the next idle is its end. Marking it here
+        // is what survives a hot-reload that lands between the accept and
+        // the first working frame, which would otherwise leave the page
+        // waiting forever with the selections still drawn.
+        if (pill === 'sent') {
+          sawWorking = true;
+          setPill('waiting');
+        }
         return;
       case 'build_refused':
         setPill('failed');
@@ -908,16 +925,14 @@
       if (pill === 'sent') setPill('waiting');
       return;
     }
-    // idle
-    if (!sawWorking) {
-      // The entry may still be queued behind nothing: idle before any
-      // work is the moment just before dispatch, not after it.
-      return;
-    }
+    // idle: the Build's turn has ended.
     if (sawCancelling) {
       setPill('canceled');
       return;
     }
+    // Done: the agent finished. Everything the user drew has been sent
+    // and acted on, so every region and element clears — in either mode,
+    // the state is empty, and the next build-mode render draws nothing.
     setPill('done');
     state = { regions: [], elements: [] };
     clearStore();
