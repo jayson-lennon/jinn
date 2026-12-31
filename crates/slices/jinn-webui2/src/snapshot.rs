@@ -93,6 +93,7 @@ pub fn snapshot(
                     queue_len: 0,
                 },
                 model_label: String::new(),
+                input_modalities: Vec::new(),
                 title: String::new(),
                 persona: String::new(),
                 context_label: String::new(),
@@ -125,6 +126,9 @@ pub fn snapshot(
         // The model a reader sees this session as using — for a decision
         // node, the model its ledger records, since its profile selects none.
         model_label: active.model_display().unwrap_or_default().to_owned(),
+        // Filled by the handle when the frame is sent: the list needs the
+        // model cache, which this read of the state does not hold.
+        input_modalities: Vec::new(),
         title: active.title().unwrap_or(UNTITLED).to_owned(),
         persona: active.persona_name().to_owned(),
         // The profile the session was last loaded from, empty when none.

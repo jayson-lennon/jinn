@@ -1127,6 +1127,7 @@ const test = base.extend({
       prompt: stage.prompt === true,
       market: stage.market === true,
       profiles: stage.profiles === true,
+      modelCache: stage.modelCache === true,
     });
     await use(run);
     await teardownJinn(run);

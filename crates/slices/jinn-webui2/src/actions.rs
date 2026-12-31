@@ -172,7 +172,7 @@ fn refused_with(message: impl Into<String>) -> Reply {
 /// a displayed value changes. With no session in memory the reply is empty.
 pub(crate) fn dash_open(out: &OutboundHandle) -> Reply {
     let session_id = out.state().read().session.active_session_id().clone();
-    out.dash_opened(&session_id);
+    out.dash_opened();
     let Some(frames) = dash_frames(out, &session_id) else {
         return Reply::none();
     };
@@ -439,8 +439,16 @@ fn snapshot_reply(out: &OutboundHandle) -> Reply {
     let session_id = frame.meta.session_id.clone().unwrap_or_default();
     out.mark_delivered(&session_id, &frame.window);
     crate::outbound::with_status_figure(out, &mut frame.meta);
+    let mut frames = crate::frames::snapshot_frames(&frame);
+    // The dash's figures ride the activation too, so the page holds the
+    // model's inputs and the statistics from the moment it lands — no dash
+    // to open first. Absent when the session is not in memory.
+    frames.extend(
+        crate::outbound::dash_stats_body(out, &session_id)
+            .map(|body| ServerMsg::SessionStats(Box::new(body))),
+    );
     Reply {
-        frames: crate::frames::snapshot_frames(&frame),
+        frames,
         ..Reply::default()
     }
 }

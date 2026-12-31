@@ -372,8 +372,15 @@ export interface SessionStats {
   turn_count: number;
   working: string;
   model: string;
+  /** The model's input modalities, spelled out. Absent from an older
+   *  server's frame, which leaves the page's value unchanged. */
+  input_modalities?: InputModality[];
   tree: TreeStats | null;
 }
+
+/** What a model takes as input, in OpenRouter's vocabulary. `file` is held
+ *  in the cache and never sent, so the page never sees it. */
+export type InputModality = 'text' | 'image' | 'video' | 'audio';
 
 /** A directory-path verdict from the server, resolved the way the terminal
  *  cwd popup resolves one. Internally tagged by `kind` on the wire — the
@@ -534,6 +541,9 @@ export type ServerMsg =
       session_id: string | null;
       phase: { session_id: string; phase: Phase; queue_len: number };
       model_label: string;
+      /** The active model's input modalities. Empty when no session is
+       *  active; absent from an older server's frame. */
+      input_modalities?: InputModality[];
       title: string;
       /** The session's persona, as the status bar shows it. Empty when no
        *  session is active. */
@@ -579,7 +589,14 @@ export type ServerMsg =
     }
   | { type: 'phase'; session_id: string; phase: Phase; queue_len: number }
   | { type: 'sessions'; rows: SessionRow[]; library: SessionRow[]; hydrating: boolean }
-  | { type: 'model'; session_id: string; label: string }
+  | {
+      type: 'model';
+      session_id: string;
+      label: string;
+      /** The switched-to model's input modalities; absent from an older
+       *  server's frame. */
+      input_modalities?: InputModality[];
+    }
   | { type: 'title'; session_id: string; title: string }
   /** The status bar's two facts, pushed when either changed. The figure is
    *  the server's own formatted string — the terminal's — so the page

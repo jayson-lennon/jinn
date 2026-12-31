@@ -135,6 +135,13 @@ pub struct SessionMetaBody {
     pub phase: PhaseBody,
     /// The active session's current model label (empty when none).
     pub model_label: String,
+    /// The active model's input modalities, in OpenRouter's vocabulary —
+    /// `text`, `image`, `video`, `audio`. Empty when no session is active.
+    /// Carried beside the label so the page holds the fact from the
+    /// moment it lands or switches, with no dash to open first.
+    /// Serde-defaulted: an older server's frame reads as naming none.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
     /// The active session's title (empty when no session is active).
     pub title: String,
     /// The active session's persona name (empty when no session is active).
@@ -604,6 +611,12 @@ pub struct ModelBody {
     pub session_id: SessionId,
     /// The human-readable model label.
     pub label: String,
+    /// The model's input modalities, in OpenRouter's vocabulary — `text`,
+    /// `image`, `video`, `audio` — so the page knows what it may attach
+    /// without a dash. Text-only for a model no listing describes.
+    /// Serde-defaulted: an older server's frame reads as naming none.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
 }
 
 /// The session's title, after a rename lands.
@@ -1378,6 +1391,12 @@ pub struct SessionStatsBody {
     /// The provider, model, reasoning effort and modalities, as the bar's
     /// right side shows them.
     pub model: String,
+    /// The active model's input modalities, in OpenRouter's vocabulary —
+    /// `text`, `image`, `video`, `audio` — spelled out beside the glyphs
+    /// the label carries. Serde-defaulted: an older server's frame reads as
+    /// naming none, and the page keeps what it holds.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
     /// The tree's totals; absent while the tree has one session.
     pub tree: Option<TreeStatsBody>,
 }

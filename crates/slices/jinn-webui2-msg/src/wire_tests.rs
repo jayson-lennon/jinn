@@ -610,6 +610,7 @@ fn server_session_meta_round_trips() {
             queue_len: 0,
         },
         model_label: "ollama/llama3".to_owned(),
+        input_modalities: Vec::new(),
         title: "title".to_owned(),
         persona: "coding-assistant".to_owned(),
         context_label: "12.0%/200k".to_owned(),
@@ -661,6 +662,7 @@ fn server_session_meta_without_active_session_round_trips() {
             queue_len: 0,
         },
         model_label: String::new(),
+        input_modalities: Vec::new(),
         title: String::new(),
         persona: String::new(),
         context_label: String::new(),
@@ -910,13 +912,18 @@ fn server_model_round_trips() {
     let msg = ServerMsg::Model(ModelBody {
         session_id: SessionId::new(),
         label: "openai/gpt".to_owned(),
+        input_modalities: vec!["text".to_owned(), "image".to_owned()],
     });
 
     // When it round-trips.
     let back = roundtrip_server(&msg);
 
-    // Then the label is unchanged.
+    // Then the label and the input list are unchanged.
     assert_eq!(json_of(&back), json_of(&msg));
+    let ServerMsg::Model(body) = back else {
+        unreachable!("the frame's own tag names a model message");
+    };
+    assert_eq!(body.input_modalities, ["text", "image"]);
 }
 
 #[rstest]
@@ -1125,6 +1132,7 @@ fn session_meta_carries_prompt_templates() {
             queue_len: 0,
         },
         model_label: String::new(),
+        input_modalities: Vec::new(),
         title: String::new(),
         revision: 0,
         theme: String::new(),
@@ -1486,6 +1494,7 @@ fn server_variant_carries_its_snake_case_tag() {
                 session_id: None,
                 phase: phase.clone(),
                 model_label: String::new(),
+                input_modalities: Vec::new(),
                 title: String::new(),
                 persona: String::new(),
                 context_label: String::new(),
@@ -1535,6 +1544,7 @@ fn server_variant_carries_its_snake_case_tag() {
             ServerMsg::Model(ModelBody {
                 session_id: session.clone(),
                 label: String::new(),
+                input_modalities: Vec::new(),
             }),
             "model",
         ),
@@ -2560,6 +2570,7 @@ fn session_meta_carries_the_theme() {
             queue_len: 0,
         },
         model_label: String::new(),
+        input_modalities: Vec::new(),
         title: String::new(),
         persona: String::new(),
         context_label: String::new(),
@@ -3076,7 +3087,8 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
         cost: "$0.01900".to_owned(),
         turn_count: 3,
         working: "01:02:03".to_owned(),
-        model: "(openrouter)/m [high] <t>".to_owned(),
+        model: "(openrouter)/m [high] <ti>".to_owned(),
+        input_modalities: vec!["text".to_owned(), "image".to_owned()],
         tree: Some(tree_stats()),
     }));
 
@@ -3100,7 +3112,8 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
             "cost": "$0.01900",
             "turn_count": 3,
             "working": "01:02:03",
-            "model": "(openrouter)/m [high] <t>",
+            "model": "(openrouter)/m [high] <ti>",
+            "input_modalities": ["text", "image"],
             "tree": {
                 "session_count": 2,
                 "cache_hit_percent": 96,
@@ -3131,6 +3144,7 @@ fn server_session_stats_carries_an_absent_tree_as_null() {
         turn_count: 0,
         working: "00:00:00".to_owned(),
         model: "no model selected".to_owned(),
+        input_modalities: Vec::new(),
         tree: None,
     }));
 
@@ -3158,6 +3172,7 @@ fn a_decision_records_stats_frame_says_it_is_a_record() {
         turn_count: 0,
         working: "00:00:00".to_owned(),
         model: "(typesafe)/jev-1.14-20261014 <t>".to_owned(),
+        input_modalities: Vec::new(),
         tree: None,
     }));
 

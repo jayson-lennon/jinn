@@ -522,6 +522,37 @@ function writeApplet(root, applet) {
   );
 }
 
+/**
+ * Writes a model cache into the scratch root recording the sample model as
+ * taking every input.
+ *
+ * A fresh root has no cache file, so boot never publishes `ModelCacheLoaded`
+ * and the `model_info` row in providers.toml never reaches the provider cell:
+ * the sample model reads as unrecorded, text-only. A spec that needs the
+ * sample model to show as multimodal stages this; the cache's own
+ * `input_modalities` is what the status bar and the dash read.
+ */
+function writeModelCache(root) {
+  const dir = path.join(root, "cache", "jinn");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "model_cache.json"),
+    JSON.stringify({
+      entries: {
+        sample: [
+          {
+            id: "sample",
+            context_length: 200000,
+            input_modalities: ["text", "image", "video", "audio"],
+            output_modalities: ["text"],
+          },
+        ],
+      },
+      last_updated_at: nowStamp(),
+    }),
+  );
+}
+
 /** Writes one scratch root: the skeleton, the config files, and any staged resources. */
 function writeScratch(root, webui2Port, stage = {}) {
   writeSkeleton(root);
@@ -530,6 +561,7 @@ function writeScratch(root, webui2Port, stage = {}) {
   if (stage.applet) writeApplet(root, scratchApplet);
   if (stage.prompt) writePrompt(root, scratchPrompt);
   if (stage.market) writeMarket(root);
+  if (stage.modelCache) writeModelCache(root);
 }
 
 /**
@@ -692,6 +724,7 @@ export async function bootJinn(options = {}) {
     prompt: options.prompt === true,
     market: options.market === true,
     profiles: options.profiles === true,
+    modelCache: options.modelCache === true,
   });
   const run = {
     webui2Port,
