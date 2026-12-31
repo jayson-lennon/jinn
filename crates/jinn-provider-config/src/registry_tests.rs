@@ -13,6 +13,7 @@ use super::registry::*;
 use crate::api_keys::ApiKeys;
 use crate::config::{AliasEntry, EndpointDefault, ModelInfoEntry, ProviderEntry, ProvidersConfig};
 use crate::provider_id::ProviderId;
+use marked_path::MarkedPathAccess as _;
 
 /// A one-provider map.
 fn one(name: &str, entry: ProviderEntry) -> BTreeMap<String, ProviderEntry> {
@@ -1567,9 +1568,9 @@ fn a_sign_in_block_with_an_allowed_body_key_loads() {
 #[rstest::rstest]
 fn a_sign_in_block_is_unavailable_until_its_account_is_signed_in() {
     // Given a registry with an openai-sub block naming 'me', and nobody signed in.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = jinn_testutil::tempdir();
     let store = Arc::new(
-        jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json"))
+        jinn_auth::CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
             .expect("an absolute path"),
     );
     let keys = ApiKeys::new().with_sign_in_store(store.clone());
@@ -1591,9 +1592,9 @@ fn a_sign_in_block_is_unavailable_until_its_account_is_signed_in() {
 #[rstest::rstest]
 fn a_sign_in_block_is_available_once_its_account_is_signed_in() {
     // Given a registry with an openai-sub block naming 'me', and 'me' signed in.
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = jinn_testutil::tempdir();
     let store = Arc::new(
-        jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json"))
+        jinn_auth::CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
             .expect("an absolute path"),
     );
     let keys = ApiKeys::new().with_sign_in_store(store.clone());

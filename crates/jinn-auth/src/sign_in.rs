@@ -271,6 +271,7 @@ mod tests {
     use crate::credential_store::Account;
     use crate::openai::{Endpoints, OpenAiOAuth};
     use crate::secret::Secret;
+    use marked_path::MarkedPathAccess as _;
 
     /// The refresh token every fixture account carries; the one value no
     /// sign-out sentence may ever print.
@@ -283,13 +284,13 @@ mod tests {
         store: CredentialStore,
         oauth: OpenAiOAuth,
         /// Kept alive so the credential file outlives the test.
-        _dir: tempfile::TempDir,
+        _dir: jinn_testutil::JinnTempDir,
     }
 
     fn rig(revoke_url: String) -> Rig {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
         let account = Account {
             label: "me".to_owned(),
             client_id: "oaiapp_1".to_owned(),

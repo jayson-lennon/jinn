@@ -577,8 +577,19 @@ mod process_tests {
     use super::*;
     use jinn_core_types::SessionId;
 
-    /// A request with no skills, in the temp dir, bound to no port.
-    fn request(command: &str, timeout_secs: u64) -> HookRunRequest {
+    /// A scratch directory a hook child can run in, as the string a
+    /// request takes. The caller keeps the returned `TestRoot` alive
+    /// until the child has been spawned: the directory is the child's
+    /// cwd, and `Command::current_dir` needs it on disk at spawn.
+    fn scratch_cwd() -> (jinn_testutil::TestRoot, String) {
+        use jinn_testutil::MarkedPathAccess as _;
+        let root = jinn_testutil::TestRoot::new();
+        let path = root.path().as_path().to_string_lossy().into_owned();
+        (root, path)
+    }
+
+    /// A request with no skills, running in `cwd`, bound to no port.
+    fn request(command: &str, timeout_secs: u64, cwd: &str) -> HookRunRequest {
         HookRunRequest {
             entry: HooksConfigEntry {
                 command: command.to_owned(),
@@ -586,15 +597,19 @@ mod process_tests {
             },
             prompt: "review this".to_owned(),
             session_id: SessionId::new(),
-            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            cwd: cwd.to_owned(),
             capabilities: HookSessionCapabilities::default(),
             remote_port: None,
         }
     }
 
     async fn run(command: &str, timeout_secs: u64) -> HookRun {
+        let (_cwd_root, cwd) = scratch_cwd();
         ProcessHookRunner::new("sh".to_owned())
-            .run(request(command, timeout_secs), CancellationToken::new())
+            .run(
+                request(command, timeout_secs, &cwd),
+                CancellationToken::new(),
+            )
             .await
     }
 
@@ -634,8 +649,10 @@ mod process_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn a_child_that_outlives_its_timeout_fails_naming_it() {
-        // Given a hook that sleeps past its entry's timeout.
+        // Given a hook that sleeps past its entry's timeout, in a cwd
+        // that exists for as long as the child runs.
         let runner = ProcessHookRunner::new("sh".to_owned());
+        let (_cwd_root, cwd) = scratch_cwd();
         let entries = vec![HooksConfigEntry {
             command: "sleep 5".to_owned(),
             timeout_secs: 1,
@@ -648,7 +665,7 @@ mod process_tests {
             &entries,
             "review this",
             &SessionId::new(),
-            &std::env::temp_dir().to_string_lossy(),
+            &cwd,
             HookSessionCapabilities::default(),
             None,
             &CancellationToken::new(),
@@ -665,8 +682,9 @@ mod process_tests {
     #[tokio::test]
     async fn a_command_that_cannot_be_spawned_fails_naming_it() {
         // When the hook's shell does not exist.
+        let (_cwd_root, cwd) = scratch_cwd();
         let outcome = ProcessHookRunner::new("/no/such/shell".to_owned())
-            .run(request("true", 0), CancellationToken::new())
+            .run(request("true", 0, &cwd), CancellationToken::new())
             .await;
 
         // Then the run fails, naming the spawn.
@@ -707,6 +725,7 @@ mod process_tests {
         let mut request = request(
             r#"printf '{\"replace_text\":\"%s %s\"}' "$(pwd)" "$JINN_SESSION_ID""#,
             0,
+            "",
         );
         request.session_id = session_id.clone();
         request.cwd = cwd.path().as_path().to_string_lossy().into_owned();
@@ -735,8 +754,9 @@ mod process_tests {
         cancel.cancel();
 
         // When the run starts.
+        let (_cwd_root, cwd) = scratch_cwd();
         let outcome = ProcessHookRunner::new("sh".to_owned())
-            .run(request("sleep 5", 0), cancel)
+            .run(request("sleep 5", 0, &cwd), cancel)
             .await;
 
         // Then it fails as cancelled, without waiting for the sleep.

@@ -61,7 +61,11 @@ pub fn authored_telemetry_source() -> &'static [u8] {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "test assertions need expect")]
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "test code: a failed expect or panic aborts the test loudly"
+    )]
     use super::MAX_EMBEDDED_BYTES;
     use crate::VENDOR_ASSETS;
 
