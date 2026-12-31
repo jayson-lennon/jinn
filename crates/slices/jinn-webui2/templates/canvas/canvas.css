@@ -73,7 +73,7 @@
   position: absolute;
   top: 10px;
   left: 50%;
-  transform: trancanvasX(-50%);
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -208,7 +208,7 @@
   transition: background 0.15s, transform 0.05s;
 }
 .canvas-build:active:not(:disabled) {
-  transform: trancanvasY(1px);
+  transform: translateY(1px);
 }
 .canvas-build:disabled {
   background: var(--canvas-bar-well);
@@ -275,7 +275,7 @@
   position: absolute;
   top: 10px;
   left: 50%;
-  transform: trancanvasX(-50%);
+  transform: translateX(-50%);
   display: none;
   align-items: center;
   gap: 7px;
@@ -493,7 +493,7 @@
 .canvas-region .canvas-tag {
   /* A region's tag sits just outside its top-left corner so the box
    * stays unobscured; it is a child, so it still rides the region. */
-  transform: trancanvasY(-100%);
+  transform: translateY(-100%);
   border-radius: 4px 4px 0 0;
 }
 .canvas-region.has-note .canvas-tag {
@@ -515,7 +515,7 @@
 }
 .canvas-picked-label {
   position: absolute;
-  transform: trancanvasY(-100%);
+  transform: translateY(-100%);
   background: rgba(250, 200, 90, 0.95);
   color: #2a1d00;
 }
@@ -540,14 +540,26 @@
    * under a mobile browser's URL bar, which covers a `top: 0` band
    * that the visual viewport still counts as visible (Firefox). The tally keeps
    * only its count-and-glyph; clear yields its word. */
+  /* Pinned to the left edge rather than centred: a bar as wide as the
+   * viewport minus its margins, centred on the midpoint, is exactly the
+   * viewport — but only while its content fits. Once the buttons fill
+   * the row, a centred bar has nothing to centre against and the
+   * translate pushes the right-hand buttons (Build, put-away) off the
+   * edge. Anchoring `left` and letting the tally take the slack keeps
+   * every button on screen at any width. */
   #canvas-toolbar {
     top: auto;
     bottom: 12px;
+    left: 12px;
+    transform: none;
     width: calc(var(--canvas-vw) - 24px);
     max-width: none;
     justify-content: space-between;
     gap: 6px;
     padding: 0 6px 0 4px;
+  }
+  #canvas-toolbar > * {
+    flex-shrink: 0;
   }
   #canvas-away {
     top: auto;
@@ -558,9 +570,10 @@
   }
   .canvas-tally {
     min-width: 0;
-    flex: 1;
+    flex: 1 1 0;
     justify-content: flex-start;
     padding-left: 4px;
+    overflow: hidden;
   }
   .canvas-clear span {
     display: none;

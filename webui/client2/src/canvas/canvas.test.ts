@@ -532,12 +532,25 @@ describe("the root's mode class", () => {
   // The root carries its mode as a class, and a widget — the Build button
   // — is `.canvas-build`. The two met once: the root's `canvas-build` took
   // the button's accent background and the whole page went purple.
+  // The page opens in run mode: the app fills the page and the bar is
+  // put away, so the user uses what they were shown before they point
+  // at it. The pill is the one tap into build mode.
+  it('opens in run mode, with the bar put away', () => {
+    const root = document.getElementById('canvas-root')!;
+
+    expect(root.classList.contains('canvas-mode-use')).toBe(true);
+  });
+
   it('is namespaced so no widget class can ever style the root', () => {
     const root = document.getElementById('canvas-root')!;
 
-    expect(root.classList.contains('canvas-mode-build')).toBe(true);
+    expect(root.classList.contains('canvas-mode-build')).toBe(false);
     expect(root.classList.contains('canvas-build')).toBe(false);
-    // And the root paints nothing: the app shows through.
+  });
+
+  it('paints nothing, so the app shows through', () => {
+    const root = document.getElementById('canvas-root')!;
+
     expect(getComputedStyle(root).backgroundColor).toBe('rgba(0, 0, 0, 0)');
   });
 

@@ -300,10 +300,14 @@ right. A box whose `x + w` is the largest is at the right edge.
 #### What the user does
 
 For reference, so you know what a Build has been through: the page opens
-in **Build** mode with a transparent layer over the live app — the app
-stays interactive, so the user can navigate to the screen they mean,
-then draw. Two tools, one rule: *click once to select, click again to
-note, ✕ to remove.*
+in **run** mode — the app alone, filling the page, nothing over it — so
+the user uses what they were shown first. A pill (pencil, plus the
+selection count once there is one) sits where the bar will be; tapping
+it, pressing `R` or `E`, or pressing `Esc` brings the bar up into
+**Build** mode, a transparent layer over the live app — the app stays
+interactive, so the user can navigate to the screen they mean, then
+draw. Two tools, one rule: *click once to select, click again to note,
+✕ to remove.*
 
 - **▭ Region**: drag a box. The elements it will contain are outlined
   live as it is drawn. Click the box to open its note; its `R1 ✕` tag
@@ -316,9 +320,9 @@ In a note box, **Ctrl+Enter** (Cmd+Enter on a Mac) saves the note and
 closes the box; a plain Enter is a newline in the note, and **Esc**
 closes it keeping the text.
 
-A **Use** toggle hides every canvas affordance so the app fills the
-page. The page binds to its session on the server, not to one browser
-tab: a reload re-connects, asks where the session stands, and resolves a
+The `»` at the bar's end puts it away again — every canvas affordance
+goes, so the app fills the page. The page binds to its session on the
+server, not to one browser tab: a reload re-connects, asks where the session stands, and resolves a
 Build that was in flight from that answer — waiting and finding the
 session idle means done. Boxes and notes survive hot reloads and browser
 reloads until a Build completes; when the session goes idle after a

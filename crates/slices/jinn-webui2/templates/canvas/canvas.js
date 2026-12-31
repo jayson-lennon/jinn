@@ -116,7 +116,12 @@
       /* storage unavailable. */
     }
   }
-  var mode = 'build'; // 'build' | 'use' — use is the bar put away
+  // The page opens in run mode: the app fills the page and the user
+  // uses it first. The pill is the one tap into build mode, where the
+  // bar comes up and pointing begins — a canvas that opens with a
+  // toolbar over the app reads as "edit this" before the user has even
+  // seen it.
+  var mode = 'use'; // 'build' | 'use' — use is the bar put away (the app fills the page)
   var tool = 'rect'; // 'rect' | 'pick'
 
   /**
@@ -140,7 +145,7 @@
   /**
    * The bar follows the page's theme. The canvas convention is a
    * `data-jinn-theme` attribute on <html> — light, dark, or system —
-   * and `canvas.css` trancanvass it into `color-scheme` on :root, which
+   * and `canvas.css` translates it into `color-scheme` on :root, which
    * is what every `light-dark()` pair resolves against. The bar does
    * not re-derive that: it copies the document's *computed* scheme, so
    * it lands exactly where the app's own colours did, whatever the
@@ -661,8 +666,12 @@
     render();
   }
 
+  /** Choosing a tool is choosing to point, so it brings the bar up:
+   * the `R` and `E` keys already do, and a tap on a tool button is the
+   * same intent. */
   function setTool(next) {
     tool = next;
+    mode = 'build';
     render();
   }
 
