@@ -114,13 +114,21 @@ function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: (
           {props.stats.cwd}
         </button>
       </div>
-      {/* The slate row is the page's standing link to its slate: present
-          while the slate is served, gone when the session has none. It is
-          the page, not a document, so it opens beside the transcript. */}
-      <Show when={props.stats.slate}>
-        {(href) => (
-          <div class="dash-row">
-            <span class="dash-row-label">Slate</span>
+      {/* The slate row is always here, so the dash's shape does not
+          shift when a slate comes or goes: the link while the session's
+          slate is served, "(none)" while it has none. It is the page, not
+          a document, so it opens beside the transcript. */}
+      <div class="dash-row">
+        <span class="dash-row-label">Slate</span>
+        <Show
+          when={props.stats.slate}
+          fallback={
+            <span class="dash-row-value" data-testid="dash-slate-none">
+              (none)
+            </span>
+          }
+        >
+          {(href) => (
             <a
               class="dash-row-value dash-cwd dash-cwd-button"
               data-testid="dash-slate"
@@ -130,9 +138,9 @@ function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: (
             >
               open ↗
             </a>
-          </div>
-        )}
-      </Show>
+          )}
+        </Show>
+      </div>
     </div>
   );
 }

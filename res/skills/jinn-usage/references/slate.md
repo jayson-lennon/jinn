@@ -52,10 +52,12 @@ to the new artifact at the same URL; another session's slate is untouched.
 A serve is remembered for the session. When that session is next loaded
 — switched to in the terminal, or opened from the web UI — the page is
 served again with no second `slate` call, and the web UI's session dash
-shows a **Slate** link under the directory so the user can open it any
-time. Edit the artifact and save; the page hot-reloads as before.
+shows a **Slate** row under the directory with an **open ↗** link, so the
+user can open it any time; a session with no slate shows the same row
+reading `(none)`. Edit the artifact and save; the page hot-reloads as
+before.
 
-The link disappears when the artifact is deleted (the binding is cleared
+The row reads `(none)` when the artifact is deleted (the binding is cleared
 rather than left dead) or the session is archived. Merely switching away
 from the session keeps it.
 
