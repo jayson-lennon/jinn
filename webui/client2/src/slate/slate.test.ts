@@ -513,3 +513,17 @@ describe('the pill, on the wire spelling the server sends', () => {
     expect(window.__slate!.regionCount()).toBe(0);
   });
 });
+
+describe("the root's mode class", () => {
+  // The root carries its mode as a class, and a widget — the Build button
+  // — is `.slate-build`. The two met once: the root's `slate-build` took
+  // the button's accent background and the whole page went purple.
+  it('is namespaced so no widget class can ever style the root', () => {
+    const root = document.getElementById('slate-root')!;
+
+    expect(root.classList.contains('slate-mode-build')).toBe(true);
+    expect(root.classList.contains('slate-build')).toBe(false);
+    // And the root paints nothing: the app shows through.
+    expect(getComputedStyle(root).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+  });
+});

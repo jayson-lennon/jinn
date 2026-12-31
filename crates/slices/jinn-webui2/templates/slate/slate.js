@@ -178,7 +178,7 @@
   function build() {
     root = document.createElement('div');
     root.id = 'slate-root';
-    root.className = 'slate-' + mode;
+    root.className = 'slate-mode-' + mode;
 
     surface = document.createElement('div');
     surface.id = 'slate-surface';
@@ -403,7 +403,7 @@
   }
 
   function render() {
-    root.className = 'slate-' + mode;
+    root.className = 'slate-mode-' + mode;
     surface.className = tool === 'pick' ? 'slate-picking' : '';
     Array.prototype.forEach.call(
       toolbar.querySelectorAll('.slate-tool-rect, .slate-tool-pick'),

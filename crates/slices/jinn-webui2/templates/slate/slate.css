@@ -301,24 +301,74 @@
   color: var(--slate-bar-fg);
   font-variant-numeric: tabular-nums;
 }
-#slate-root.slate-use #slate-toolbar {
+#slate-root.slate-mode-use #slate-toolbar {
   display: none;
 }
-#slate-root.slate-use #slate-away {
+#slate-root.slate-mode-use #slate-away {
   display: inline-flex;
 }
 /* Use mode hides every slate drawing — picked-element labels live on
  * the root, not the surface, and the picked outlines are classes on the
  * app's own nodes. All of it goes; the app fills the page. */
-#slate-root.slate-use #slate-note,
-#slate-root.slate-use .slate-tag {
+#slate-root.slate-mode-use #slate-note,
+#slate-root.slate-mode-use .slate-tag {
   display: none;
 }
-#slate-root.slate-use .slate-picked {
+#slate-root.slate-mode-use .slate-picked {
   outline: none !important;
 }
 .slate-picked-label {
   pointer-events: auto;
+}
+
+/* --- the busy veil ---------------------------------------------------- */
+
+/* Shown only while a Build is in flight (the root carries .slate-busy).
+ * A tint, a spinner, a word. It never takes the pointer. */
+#slate-veil {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(10, 14, 24, 0.31);
+  pointer-events: none;
+  z-index: 1;
+}
+#slate-root.slate-busy #slate-veil {
+  display: flex;
+}
+/* The bar and the note box stay above the veil. */
+#slate-toolbar,
+#slate-away,
+#slate-note {
+  z-index: 2;
+}
+.slate-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
+  animation: slate-spin 0.9s linear infinite;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35));
+}
+.slate-veil-text {
+  font-size: 13px;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+@keyframes slate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slate-spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 /* The note box's buttons. */
@@ -341,7 +391,7 @@
   display: none;
   cursor: crosshair;
 }
-#slate-root.slate-build #slate-surface {
+#slate-root.slate-mode-build #slate-surface {
   display: block;
   /* Build mode is a drawing surface: the layer takes the pointer so a
    * drag draws a region instead of selecting the app's text, and so a
