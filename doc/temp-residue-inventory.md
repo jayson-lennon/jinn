@@ -5,18 +5,19 @@ before this task fixed them, the source location that produced each
 family, and the fix that removes it. The next leak is compared against
 this table, not rediscovered.
 
-`just test-residue` lists the families the suite owns, and `just test`
-runs it after every suite and fails naming what the run left behind.
 `just lint-temp-guard` refuses the two shapes that produced every
 family here: a `std::mem::forget` of a test temp dir, and a raw
-`tempfile` constructor outside `jinn-testutil`.
+`tempfile` constructor outside `jinn-testutil`. It is the compile-time
+rule, and it is what enforces this table; a post-suite scan of `$TMPDIR`
+was tried and removed — it could not tell one worktree's live run from
+another's residue, so it failed clean runs under concurrency.
 
 ## Families
 
 | Family | Shape in `$TMPDIR` | Produced by | Fix |
 | --- | --- | --- | --- |
 | A — canvas artifacts | `jinn-test-XXXXXX/app.html` (also `one.html`, `two.html`, `a.html`, `b.html`, `x.html`, `data.json`) | Nine test helpers that called `std::mem::forget` on a `jinn_testutil::temp::tempdir()` so the artifact path would outlive the helper: `crates/slices/jinn-canvas/src/lib.rs` (`artifact`, `activation_clears_a_binding_whose_file_is_gone`, `a_second_serve_for_a_session_swaps_its_artifact`, `serving_another_session_leaves_the_first_untouched`, `a_swap_keeps_the_sessions_undrained_clicks`, `CanvasRecordForTest::new`), `crates/slices/jinn-webui2/src/canvas.rs` (`artifact`, `a_sibling_file_under_the_artifacts_directory_is_served`), `crates/slices/jinn-canvas-msg/src/lib.rs` (`marked`) | Each helper returns the dir together with the path, and the test binds both for its own scope; `Drop` removes the dir when the test ends, on panic too. |
-| B — sign-in store | `.tmpXXXXXX/auth.json` — no `jinn-test-` prefix | Tests that built a `CredentialStore` over a raw `tempfile::tempdir()`: `crates/jinn-llm-support/src/transcript_export.rs` (`unsigned_keys`), `crates/jinn-provider-config/src/registry_tests.rs` (`a_sign_in_block_is_unavailable_until_its_account_is_signed_in`, `a_sign_in_block_is_available_once_its_account_is_signed_in`). The bytes in every leaked file match `signed_in_keys()` exactly (`client_id: "c"`, `subject: "s"`, `scopes: ["openid"]`); jinn-auth's own rigs write `oaiapp_1`/`user_1` and never leaked. | The dirs are built through `jinn_testutil::tempdir()`, so they carry the prefix and `just test-residue` sees them. |
+| B — sign-in store | `.tmpXXXXXX/auth.json` — no `jinn-test-` prefix | Tests that built a `CredentialStore` over a raw `tempfile::tempdir()`: `crates/jinn-llm-support/src/transcript_export.rs` (`unsigned_keys`), `crates/jinn-provider-config/src/registry_tests.rs` (`a_sign_in_block_is_unavailable_until_its_account_is_signed_in`, `a_sign_in_block_is_available_once_its_account_is_signed_in`). The bytes in every leaked file match `signed_in_keys()` exactly (`client_id: "c"`, `subject: "s"`, `scopes: ["openid"]`); jinn-auth's own rigs write `oaiapp_1`/`user_1` and never leaked. | The dirs are built through `jinn_testutil::tempdir()`, so they carry the prefix and an owner whose `Drop` removes them. |
 | C — Chromium singleton | `org.chromium.Chromium.XXXXXX/` holding `SingletonCookie` and `SingletonSocket`; `org.chromium.Chromium.chromium_chrome_url_fetcher_.*` | The e2e tier's Playwright Chromium. `webui/client2/e2e/harness.mjs` set `TMPDIR` and `HOME` for the jinn child, but Playwright's own browser inherited the real temp dir, so one singleton directory per browser launch stayed behind. | Playwright's `launchOptions.env` carries a `TMPDIR` under the run's scratch root, so the singleton lands inside the root `teardownJinn` already removes. |
 | D — e2e scratch roots | `jinn-webui2-e2e/<worktree-slug>/run-XXXXXX/` | A spec that ended without its fixture tearing down: a killed run, or `JINN_E2E_KEEP`. | Not a harness leak. `just webui2-e2e-clean` kills a slug's jinn and removes its `run-*` roots. A root whose jinn is **alive** belongs to a running tier in another worktree and is never touched. |
 

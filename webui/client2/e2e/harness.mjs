@@ -51,7 +51,7 @@ export const TMP_BASE = path.join(os.tmpdir(), "jinn-webui2-e2e", WORKTREE_SLUG)
  * `org.chromium.Chromium.*` singleton directory in it on every launch.
  * Pointing the browser's `TMPDIR` here lands that directory under the
  * tier's own tree, where the teardown removes it with everything else.
- * `run-` is the head `just test-residue` and `webui2-e2e-clean` know.
+ * `run-` is the head `webui2-e2e-clean` knows.
  */
 export const BROWSER_TMP = path.join(TMP_BASE, "run-browser-tmp");
 
@@ -67,7 +67,7 @@ export function makeBrowserTmp() {
 /**
  * Removes the browser's temp directory. Best-effort: a browser that is
  * still shutting down may hold a file open, and a directory left behind
- * is reported by `just test-residue`, never silently kept.
+ * is never silently kept.
  */
 export function removeBrowserTmp() {
   fs.rmSync(BROWSER_TMP, { recursive: true, force: true });
