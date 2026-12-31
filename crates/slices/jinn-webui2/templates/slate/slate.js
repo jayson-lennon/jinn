@@ -138,21 +138,32 @@
   // ------------------------------------------------------------- bootstrap
 
   /**
-   * The bar follows the page's theme where it declares one — the canvas
-   * convention is `data-jinn-theme` on <html>: light, dark, or system —
-   * and is dark otherwise, which is what the layer has always been. The
-   * palette's `light-dark()` pairs read it off `color-scheme`.
+   * The bar follows the page's theme. The canvas convention is a
+   * `data-jinn-theme` attribute on <html> — light, dark, or system —
+   * and `canvas.css` translates it into `color-scheme` on :root, which
+   * is what every `light-dark()` pair resolves against. The bar does
+   * not re-derive that: it copies the document's *computed* scheme, so
+   * it lands exactly where the app's own colours did, whatever the
+   * attribute says and whether or not the page carries canvas.css.
+   * A page that declares nothing at all follows the OS, as canvas.css
+   * would have it.
+   *
+   * Re-run when the attribute changes, so a page's own theme toggle
+   * repaints the bar with it.
    */
   function followTheme() {
-    var page = document.documentElement.getAttribute('data-jinn-theme');
-    var scheme = page === 'light' || page === 'dark' || page === 'system' ? page : 'dark';
-    root.style.colorScheme = scheme;
+    var declared = getComputedStyle(document.documentElement).colorScheme;
+    root.style.colorScheme = declared && declared !== 'normal' ? declared : 'light dark';
   }
 
   function boot() {
     if (!session) return;
     build();
     followTheme();
+    new MutationObserver(followTheme).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-jinn-theme'],
+    });
     fitViewport();
     render();
     connect();
@@ -167,9 +178,7 @@
   function fitViewport() {
     var vv = window.visualViewport;
     var w = vv ? vv.width : window.innerWidth;
-    var h = vv ? vv.height : window.innerHeight;
     document.documentElement.style.setProperty('--slate-vw', w + 'px');
-    document.documentElement.style.setProperty('--slate-vh', h + 'px');
   }
   window.addEventListener('resize', fitViewport);
   window.addEventListener('orientationchange', fitViewport);
@@ -403,6 +412,7 @@
   }
 
   function render() {
+    closeOrphanedNote();
     root.className = 'slate-mode-' + mode;
     surface.className = tool === 'pick' ? 'slate-picking' : '';
     Array.prototype.forEach.call(
@@ -548,18 +558,27 @@
       });
       label.classList.add('slate-picked-label');
       label.style.left = r.left + 'px';
-      // Below the bar when the element sits under it: the bar is centred
-      // and floats over the top of the page, and a label that lands in
-      // its band covers the very controls it sits beside.
-      var top = r.top;
-      if (mode === 'build' && toolbar) {
-        var tb = toolbar.getBoundingClientRect();
-        var overlapsX = r.left < tb.right && r.right > tb.left;
-        if (overlapsX && top < tb.bottom + 14) top = tb.bottom + 14;
-      }
-      label.style.top = top + 'px';
+      label.style.top = clearOfBar(r.top, r.top + 22) + 'px';
       root.appendChild(label);
     });
+  }
+
+  /**
+   * A label's top, moved out of the toolbar's band when it would land
+   * in it — below a bar at the top of the page, above one docked at the
+   * bottom. The bar floats over the page and a label in its band covers
+   * the very controls it sits beside. Only the band is cleared: the old
+   * rule pushed every label below the bar's bottom, which on a phone
+   * docked at the bottom was the whole page's worth of labels shoved
+   * under it.
+   */
+  function clearOfBar(top, bottom) {
+    if (mode !== 'build' || !toolbar) return top;
+    var tb = toolbar.getBoundingClientRect();
+    var overlaps = top < tb.bottom + 14 && bottom > tb.top - 14;
+    if (!overlaps) return top;
+    // Nearer the top edge of the band: go above it. Otherwise below.
+    return tb.top + tb.bottom > top + bottom ? tb.top - 22 - 14 : tb.bottom + 14;
   }
 
   /** A separator rule in the bar. */
@@ -774,16 +793,32 @@
    * identity never changes because the layer outlined it. Every
    * outerHTML the state holds and the Build sends is this clean form.
    */
+  /**
+   * An element's markup with every trace of the slate layer removed:
+   * the outline classes, and the labels. This is a pick's identity —
+   * what the stored pick is matched against on the next click and after
+   * a reload — so it must read exactly as the element did before the
+   * layer touched it.
+   *
+   * `classList.remove` on an element that had no class attribute leaves
+   * `class=""` behind, which is a different string from no attribute at
+   * all. A second click on a picked class-less element then failed to
+   * match its own pick and added a second one. The emptied attribute is
+   * removed too.
+   */
   function cleanMarkup(el) {
     var clone = el.cloneNode(true);
+    var slateClasses = ['slate-picked', 'slate-picked-has-note', 'slate-preview'];
     Array.prototype.forEach.call(clone.querySelectorAll('.slate-picked, .slate-picked-label'), function (n) {
       if (n.classList.contains('slate-picked-label')) {
         if (n.parentNode) n.parentNode.removeChild(n);
         return;
       }
-      n.classList.remove('slate-picked', 'slate-picked-has-note', 'slate-preview');
+      n.classList.remove.apply(n.classList, slateClasses);
+      if (!n.getAttribute('class')) n.removeAttribute('class');
     });
-    clone.classList.remove('slate-picked', 'slate-picked-has-note', 'slate-preview');
+    clone.classList.remove.apply(clone.classList, slateClasses);
+    if (!clone.getAttribute('class')) clone.removeAttribute('class');
     return clone.outerHTML;
   }
 
@@ -907,6 +942,19 @@
     }
     noteBox.classList.remove('slate-open');
     render();
+  }
+
+  /**
+   * A note box whose subject is gone closes: the ✕ on a picked element
+   * or a region removes the thing, and its note — typed or not — goes
+   * with it. Without this the box stayed open over a selection that no
+   * longer existed, and anything typed into it went nowhere.
+   */
+  function closeOrphanedNote() {
+    if (openNoteFor && !noteTarget(openNoteFor)) {
+      openNoteFor = null;
+      noteBox.classList.remove('slate-open');
+    }
   }
 
   // -------------------------------------------------- finding the elements

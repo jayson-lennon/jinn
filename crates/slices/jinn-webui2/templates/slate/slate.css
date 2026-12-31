@@ -12,7 +12,8 @@
    * reads the same as the UI that served it whichever theme the page or
    * the OS is on. The page's own theme attribute is honoured through
    * color-scheme when it sets one. */
-  color-scheme: dark;
+  /* Inherits the page's color-scheme — see followTheme() — so the bar's
+   * light-dark() pairs resolve exactly as the app's own colours did. */
   --slate-bar-bg: light-dark(rgba(255, 255, 255, 0.88), rgba(28, 29, 34, 0.9));
   --slate-bar-border: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
   --slate-bar-fg: light-dark(#494b53, #d3d3d9);
@@ -25,17 +26,18 @@
   --slate-on-accent: light-dark(#ffffff, #24262c);
   --slate-ok: light-dark(#1a56db, #8ab4f8);
   --slate-danger: light-dark(#8f1c2a, #f49aa0);
-  /* Anchored to the visual viewport, not the layout one: an app wider
-   * than the screen (a phone scrolling a desktop layout) must not push
-   * the toolbar off-screen. The JS keeps --slate-vw in step on resize
-   * and orientation change; until it runs, 100vw is the fallback. */
+  /* The visible width, as the JS keeps it on resize: an app wider than
+   * the screen (a phone scrolling a desktop layout) must not push the
+   * bar off-screen. 100vw until it runs. */
   --slate-vw: 100vw;
-  --slate-vh: 100vh;
+  /* Pinned to every edge of the visual viewport, so the browser — not
+   * a measured height — owns where the top and bottom are. On Firefox
+   * Android a `top: 0; height: <measured>` root starts *under* the URL
+   * bar and ends short of the real bottom; `inset: 0` tracks the
+   * viewport as the bar shows and hides. */
   position: fixed;
-  left: 0;
-  top: 0;
+  inset: 0;
   width: var(--slate-vw);
-  height: var(--slate-vh);
   z-index: 2147483000;
   pointer-events: none;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -44,9 +46,12 @@
 #slate-root * {
   box-sizing: border-box;
 }
-#slate-root button,
-#slate-root textarea,
-#slate-root input {
+/* The form reset, at zero specificity — the whole selector inside
+ * `:where`, id included: an id outside it still out-ranked every widget
+ * rule below, and the Build button's text took the root's grey instead of
+ * its own on-accent colour. As a default it is what a control falls back
+ * to, never what wins. */
+:where(#slate-root button, #slate-root textarea, #slate-root input) {
   font: inherit;
   color: inherit;
 }
@@ -207,7 +212,7 @@
 }
 .slate-build:disabled {
   background: var(--slate-bar-well);
-  color: var(--slate-bar-faint);
+  color: var(--slate-bar-muted);
   cursor: default;
   font-weight: 500;
 }
@@ -530,8 +535,10 @@
  * the top-right, each control full-width and thumb-sized. Width alone
  * decides the layout — a touchscreen laptop has a coarse pointer and
  * room for a row. */
-@media (max-width: 640px) {
-  /* One row, docked at the bottom where the thumb is. The tally keeps
+@media (max-width: 640px), (max-height: 500px) {
+  /* One row, docked at the bottom where the thumb is — and out from
+   * under a mobile browser's URL bar, which covers a `top: 0` band
+   * that the visual viewport still counts as visible (Firefox). The tally keeps
    * only its count-and-glyph; clear yields its word. */
   #slate-toolbar {
     top: auto;

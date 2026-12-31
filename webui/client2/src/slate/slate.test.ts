@@ -282,6 +282,20 @@ describe('findByMarkup without an id', () => {
     expect(found).toBeNull();
   });
 
+  it('reads a class-less picked element exactly as it was before the layer touched it', () => {
+    // A class-less button, outlined by a pick. Removing the outline class
+    // from an element with no class attribute leaves `class=""`, and that
+    // string is not the stored pick: a second click then added a second
+    // pick of the same element instead of opening its note.
+    const bare = document.createElement('button');
+    document.body.appendChild(bare);
+    bare.classList.add('slate-picked');
+
+    const markup = window.__slate!.cleanMarkup(bare);
+
+    expect(markup).toBe('<button></button>');
+  });
+
   it('re-finds a bare element by its inline style and text together', () => {
     // Given a picked element whose only identity is an inline style and
     // its text, and another element of the same tag earlier.
@@ -525,5 +539,20 @@ describe("the root's mode class", () => {
     expect(root.classList.contains('slate-build')).toBe(false);
     // And the root paints nothing: the app shows through.
     expect(getComputedStyle(root).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+  });
+
+  // The form reset sat at id specificity and out-ranked every widget rule:
+  // the Build button's text was the root's grey on its own accent, in
+  // both themes. jsdom resolves neither var() nor light-dark(), so the
+  // pin is on the rule itself: the reset must be zero-specificity.
+  it('keeps the form reset at zero specificity', () => {
+    const css = readFileSync(
+      join(__dirname, '../../../../crates/slices/jinn-webui2/templates/slate/slate.css'),
+      'utf8'
+    );
+    const reset = css.match(/^[^\n]*\b(button|textarea|input)[^\n]*\{\n\s*font: inherit;/m)?.[0] ?? '';
+
+    expect(reset.startsWith(':where(')).toBe(true);
+    expect(reset).not.toMatch(/^#slate-root\s/);
   });
 });
