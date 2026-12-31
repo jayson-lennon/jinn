@@ -11,7 +11,20 @@
 - Add `Kanti Tiny` TTS to `canvas`.
 - Add camera + audio input support to webui.
 - Show input modalities of models in webui.
-- Add `slate` tool.
+- Add "toolbar" to `canvas` which helps edit a page by drawing regions or selecting elements.
+- Add more libraries to `canvas`:
+  - [Rapier](https://rapier.rs) for 3D rigid-body physics.
+  - [topojson-client](https://github.com/topojson/topojson-client) and the [world-atlas](https://github.com/topojson/world-atlas) country outlines, for offline maps with D3.
+  - [SmilesDrawer](https://github.com/reymond-group/smilesDrawer) for molecules from a SMILES string.
+  - [abcjs](https://www.abcjs.net) for sheet music from ABC notation.
+  - [Rough.js](https://roughjs.com) for hand-drawn diagrams.
+  - [SortableJS](https://sortablejs.github.io/Sortable) for drag-and-drop lists and kanban boards.
+  - [gridstack.js](https://gridstackjs.com) for draggable, resizable dashboard grids.
+  - [lucide](https://lucide.dev) for icons.
+  - [marked](https://marked.js.org) for Markdown to HTML.
+  - three.js addons: `SVGLoader` (SVG outlines to 3D solids) and the post-processing chain (`EffectComposer`, `UnrealBloomPass` and its dependencies).
+- `canvas` pages' native controls (`button`, `input`, `select`, `textarea`, `table`, `details`, `dialog`) now follow the jinn theme by default; `.jinn-card`, `.jinn-badge--ok/--warn/--danger`, and `.jinn-btn--accent` are available as opt-ins.
+
 
 ## 2026-12-24 v1.52.0
 

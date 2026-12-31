@@ -94,12 +94,17 @@ Embedded libraries include:
 - [Mermaid](https://mermaid.js.org)
 - [KaTeX](https://katex.org)
 - [p5.js](https://p5js.org)
-- [three.js](https://threejs.org)
-- [matter.js](https://brm.io/matter-js/)
+- [three.js](https://threejs.org) (with `OrbitControls`, `SVGLoader`, and post-processing addons)
+- [matter.js](https://brm.io/matter-js/) (2D physics)
+- [Rapier](https://rapier.rs) (3D physics)
 - [Vue](https://vuejs.org)
 - [Preact + htm](https://preactjs.com)
 - [highlight.js](https://highlightjs.org)
 - [Kanti AI TTS](https://kantiai.com/)
+- [SortableJS](https://sortablejs.github.io/Sortable) and [gridstack.js](https://gridstackjs.com) (drag-and-drop lists, dashboard grids)
+- [lucide](https://lucide.dev) (icons) and [marked](https://marked.js.org) (Markdown)
+- [topojson-client](https://github.com/topojson/topojson-client) + [world-atlas](https://github.com/topojson/world-atlas) (offline maps)
+- [SmilesDrawer](https://github.com/reymond-group/smilesDrawer) (molecules), [abcjs](https://www.abcjs.net) (sheet music), [Rough.js](https://roughjs.com) (hand-drawn diagrams)
 
 #### Applets
 
