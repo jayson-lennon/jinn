@@ -238,10 +238,14 @@
 
     // Pointer events cover mouse, touch, and pen with one set of
     // handlers, so the region tool draws on a phone as on a desktop.
+    root.addEventListener(
+      'pointerdown',
+      function (ev) {
+        pressBeganOnSurface = ev.target === surface;
+      },
+      true
+    );
     surface.addEventListener('pointerdown', function (ev) {
-      // Remember where this press began: a later click is the surface's
-      // only if the press was on the surface itself.
-      pressWasOnSurface = ev.target === surface;
       onSurfaceDown(ev);
     });
     surface.addEventListener('pointermove', onSurfaceMove);
@@ -255,18 +259,21 @@
       // A click whose press began on a slate node — a tag removed by its
       // own tap, a region — is retargeted here once that node is gone.
       // It is not a pick.
-      if (!pressWasOnSurface) return;
+      if (!pressBeganOnSurface) return;
+      if (isConsumedTapClick(ev)) return;
       onSurfaceClick(ev);
     });
     // A tap inside the surface may synthesize no click (touch-action:
     // none), so touch and pen are read on pointerup as well.
     surface.addEventListener('pointerup', function (ev) {
       if (ev.pointerType === 'mouse') return;
-      tapHandledAt = Date.now();
       // Only a tap that began on the surface itself is the surface's to
       // act on: one that began on a region or a tag belongs to that
-      // node's own handler.
-      if (ev.target !== surface || !pressWasOnSurface) return;
+      // node's own handler. The stamp is written only when the surface
+      // does act, so an ignored pointerup never swallows the next click.
+      if (ev.target !== surface || !pressBeganOnSurface) return;
+      if (isConsumedTapClick(ev)) return;
+      tapHandledAt = Date.now();
       if (tool === 'pick') onSurfaceClick(ev);
       else if (mode === 'build' && tool === 'rect' && !drag) {
         // A tap in rect mode drew nothing; forward it to the app beneath.
@@ -399,6 +406,9 @@
     ['pointerdown', 'pointerup', 'click'].forEach(function (type) {
       tag.addEventListener(type, function (ev) {
         ev.stopPropagation();
+        // The press is recorded where it began, whatever later phases
+        // are retargeted to.
+        consumedTap = { at: Date.now(), x: ev.clientX, y: ev.clientY };
         if (type === 'pointerdown') return;
         if (type === 'click' && Date.now() - tappedAt < 500) return;
         tappedAt = Date.now();
@@ -406,6 +416,17 @@
       });
     });
     return tag;
+  }
+
+  /** Whether a click at this point is the retargeted tail of a tap a
+   * slate tag just consumed. The window is short and the point tight:
+   * a genuine new tap is a new press, which rewrites `consumedTap`. */
+  function isConsumedTapClick(ev) {
+    if (!consumedTap) return false;
+    if (Date.now() - consumedTap.at > 700) return false;
+    var dx = ev.clientX - consumedTap.x;
+    var dy = ev.clientY - consumedTap.y;
+    return dx * dx + dy * dy <= 24 * 24;
   }
 
   function renderPicked() {
@@ -496,7 +517,21 @@
 
   var drag = null; // { x0, y0, el }
   var tapHandledAt = 0; // when a touch pointerup last acted, to swallow its click
-  var pressWasOnSurface = false; // whether the current press began on the surface itself
+  // The last tap a slate tag consumed: when, and where. A tag that removes
+  // itself mid-gesture — a pick's ✕, a region's ✕ — leaves the browser to
+  // retarget the synthesized click to whatever is under the finger. Some
+  // browsers deliver that click with the surface as the target of every
+  // phase, which defeats press bookkeeping; so the surface also refuses
+  // any click that lands where a tag was just tapped, for a moment.
+  var consumedTap = null; // { at, x, y }
+  // Whether the current press began on the surface itself. Written at
+  // the root, in the capture phase, before any slate node can stop
+  // propagation — so a press that begins on a tag or a region records
+  // `false` every time, never a leftover from the press before it. On
+  // touch, removing a node mid-gesture makes the browser retarget the
+  // synthesized click to what is under the finger; this is what keeps
+  // that click from picking the element beneath a removed tag.
+  var pressBeganOnSurface = false;
 
   function onSurfaceDown(ev) {
     if (mode !== 'build' || tool !== 'rect' || ev.button !== 0) return;
@@ -1049,7 +1084,12 @@
     elementsInRect: elementsInRect,
     findByMarkup: findByMarkup,
     buildBlock: buildBlock,
-    cleanMarkup: cleanMarkup
+    cleanMarkup: cleanMarkup,
+    /** Records a consumed tag tap at a point, the way a ✕ does, so a
+     * test can drive the surface's real click handler behind it. */
+    tapConsumedAt: function (x, y) {
+      consumedTap = { at: Date.now(), x: x, y: y };
+    }
   };
 
   if (document.readyState === 'loading') {

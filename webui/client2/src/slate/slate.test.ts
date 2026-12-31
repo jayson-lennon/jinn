@@ -24,6 +24,8 @@ type Slate = {
     elements: { outerHTML: string; note: string }[]
   ) => string;
   cleanMarkup: (el: Element) => string;
+  /** Records a tag tap consumed at a point, the way a ✕ does. */
+  tapConsumedAt: (x: number, y: number) => void;
 };
 
 declare global {
@@ -172,6 +174,62 @@ describe('findByMarkup', () => {
 
     // Then the element is found by its id.
     expect(el?.id).toBe('go');
+  });
+});
+
+describe('a click retargeted behind a removed tag', () => {
+  function twoStackedButtons(): { upper: HTMLElement; lower: HTMLElement } {
+    // Only the fixture's own buttons go; the slate's root and surface
+    // live under body too and must survive between tests.
+    document.querySelectorAll('#upper, #lower').forEach((n) => n.remove());
+    const upper = document.createElement('button');
+    upper.id = 'upper';
+    upper.textContent = 'upper';
+    const lower = document.createElement('button');
+    lower.id = 'lower';
+    lower.textContent = 'lower';
+    document.body.append(upper, lower);
+    return { upper, lower };
+  }
+
+  function clickAt(x: number, y: number): void {
+    // The page opens in the region tool; the pick tool is the one a
+    // click on the surface picks with.
+    (document.querySelector('.slate-tool-pick') as HTMLElement).click();
+    const surface = document.getElementById('slate-surface')!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      surface.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch', pointerId: 7, isPrimary: true, button: 0 }),
+      );
+    }
+    surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+  }
+
+  it('does not pick the element under a ✕ that was just tapped there', () => {
+    // Given two elements, and a tag tap consumed where the upper one sits.
+    twoStackedButtons();
+    window.__slate!.tapConsumedAt(10, 10);
+    document.elementsFromPoint = (() => [document.getElementById('upper')!]) as unknown as Document['elementsFromPoint'];
+
+    // When a click lands at that same point — the retargeted tail of the
+    // tap, delivered as if the surface were the target of every phase.
+    clickAt(12, 12);
+
+    // Then the element beneath is not picked.
+    expect(document.getElementById('upper')!.classList.contains('slate-picked')).toBe(false);
+  });
+
+  it('still picks a genuine tap elsewhere on the surface', () => {
+    // Given a tag tap consumed at one point, and an element elsewhere.
+    twoStackedButtons();
+    window.__slate!.tapConsumedAt(10, 10);
+    document.elementsFromPoint = (() => [document.getElementById('lower')!]) as unknown as Document['elementsFromPoint'];
+
+    // When a fresh tap lands far from the consumed one.
+    clickAt(10, 300);
+
+    // Then that element is picked.
+    expect(document.getElementById('lower')!.classList.contains('slate-picked')).toBe(true);
   });
 });
 
