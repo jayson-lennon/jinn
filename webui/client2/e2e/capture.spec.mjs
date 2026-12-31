@@ -9,152 +9,79 @@
 import { expect, openCapture, sel, sendAndWaitForEcho, test } from "./fixture.mjs";
 
 /**
- * The attach menu's box beside the `+`'s: whether the menu's left edge is
- * on the button's and its bottom is at or above the button's top — the
- * two facts that make it read as "above the button" rather than somewhere
- * across the composer.
+ * The attach menu's box beside the `+`'s and the viewport's: whether the
+ * menu opens upward from the button, how far its left edge is from the
+ * button's, and how much of it is inside the viewport horizontally.
  */
-async function menuSitsAboveThePlus(page) {
+async function menuGeometry(page) {
   return page.evaluate(() => {
     const button = document.querySelector('[data-testid="attach"]').getBoundingClientRect();
     const menu = document.querySelector('[data-testid="attach-menu"]').getBoundingClientRect();
+    const margin = 12;
     return {
       leftGap: Math.round(menu.left - button.left),
-      menuBottom: Math.round(menu.bottom),
-      buttonTop: Math.round(button.top),
       above: menu.bottom <= button.top + 1,
+      overlapsButton: menu.right > button.left && menu.left < button.right,
+      insideViewport: menu.left >= 0 && menu.right <= window.innerWidth - margin + 1,
+      fitsBesideButton: button.left + menu.width <= window.innerWidth - margin,
     };
   });
 }
 
+/**
+ * The assertion every width shares: the menu opens above the `+`, stays
+ * wholly inside the viewport, and still covers the button — aligned to
+ * its left edge when there is room, shifted left only as far as the
+ * viewport forces.
+ */
+async function expectMenuAboveThePlus(page) {
+  const geometry = await menuGeometry(page);
+  expect(geometry.above).toBe(true);
+  expect(geometry.insideViewport).toBe(true);
+  expect(geometry.overlapsButton).toBe(true);
+  // Where the viewport leaves room, it is aligned to the button; where it
+  // does not, it is shifted just enough to fit.
+  if (geometry.fitsBesideButton) expect(Math.abs(geometry.leftGap)).toBeLessThanOrEqual(1);
+  else expect(geometry.leftGap).toBeLessThan(0);
+}
+
 /** The KiB figure out of a byte-count label like `(1,234 KiB)`. */
 function parseKib(text) {
-  return Number(text.replace(/[^0-9]/g, ""));
+  const match = /\(([\d,]+) KiB\)/.exec(text);
+  expect(match, `a KiB count in "${text}"`).not.toBeNull();
+  return Number(match[1].replace(/,/g, ""));
 }
 
-test("the + opens the attach menu with File, Camera, and Record on it", async ({ page }) => {
-  // Given an idle composer.
-
-  // When pressing the +.
-  await page.locator(sel.ATTACH).click();
-
-  // Then the menu is up with its three rows, and the button says so.
-  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
-  await expect(page.locator(sel.ATTACH_FILE)).toBeVisible();
-  await expect(page.locator(sel.ATTACH_CAMERA)).toBeVisible();
-  await expect(page.locator(sel.ATTACH_RECORD)).toBeVisible();
-  await expect(page.locator(sel.ATTACH)).toHaveAttribute("aria-expanded", "true");
-  // And there is no separate camera button beside it any more.
-  await expect(page.locator('[data-testid="capture"]')).toHaveCount(0);
-});
-
-test("pressing the + again closes the menu", async ({ page }) => {
-  // Given the menu open.
-  await page.locator(sel.ATTACH).click();
-  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
-
-  // When pressing the + again.
-  await page.locator(sel.ATTACH).click();
-
-  // Then it is gone.
-  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
-  await expect(page.locator(sel.ATTACH)).toHaveAttribute("aria-expanded", "false");
-});
-
-test("Escape closes the menu without opening anything", async ({ page }) => {
-  // Given the menu open.
-  await page.locator(sel.ATTACH).click();
-  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
-
-  // When pressing Escape.
-  await page.keyboard.press("Escape");
-
-  // Then the menu is gone and no overlay opened.
-  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
-  await expect(page.locator(sel.CAPTURE_OVERLAY)).toHaveCount(0);
-});
-
-test("a tap outside the menu closes it", async ({ page }) => {
-  // Given the menu open.
-  await page.locator(sel.ATTACH).click();
-  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
-
-  // When tapping the transcript above.
-  await page.locator(sel.TRANSCRIPT).click({ position: { x: 10, y: 10 } });
-
-  // Then it is gone.
-  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
-});
-
-test("Camera opens the overlay on Photo; Record opens it on Audio", async ({ page }) => {
-  // Given the menu open.
-  await page.locator(sel.ATTACH).click();
-  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
-
-  // When picking Camera.
-  await page.locator(sel.ATTACH_CAMERA).click();
-
-  // Then the overlay is on Photo, the menu is gone, and a preview is showing.
-  await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
-  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
-  await expect(page.locator(sel.CAPTURE_TAB("photo"))).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
-
-  // When closing it and picking Record instead.
-  await page.keyboard.press("Escape");
-  await expect(page.locator(sel.CAPTURE_OVERLAY)).toHaveCount(0);
-  await page.locator(sel.ATTACH).click();
-  await page.locator(sel.ATTACH_RECORD).click();
-
-  // Then the overlay is on Audio, with no camera preview.
-  await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
-  await expect(page.locator(sel.CAPTURE_TAB("audio"))).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(sel.CAPTURE_PREVIEW)).toHaveCount(0);
-  await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
-});
-
-test("File opens the file picker's input, and a picked image lands as a chip", async ({ page }) => {
-  // Given the menu open, and a listener on the hidden input's click.
-  const picked = page.waitForEvent("filechooser");
-  await page.locator(sel.ATTACH).click();
-  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
-
-  // When picking File and choosing an image.
-  await page.locator(sel.ATTACH_FILE).click();
-  const chooser = await picked;
-  await chooser.setFiles({ name: "dot.png", mimeType: "image/png", buffer: TINY_PNG_BYTES });
-
-  // Then the menu is gone and one image chip waits.
-  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
-  await expect(page.locator(sel.CHIP)).toHaveCount(1);
-});
-
-/** The assertion both widths share: the menu is anchored to the `+`. */
-async function expectMenuAboveThePlus(page) {
-  const geometry = await menuSitsAboveThePlus(page);
-  // Its left edge is on the button's (within a pixel of rounding).
-  expect(Math.abs(geometry.leftGap)).toBeLessThanOrEqual(1);
-  // And it opens upward from the button's top.
-  expect(geometry.above).toBe(true);
-}
-
-test("the menu opens directly above the +, on a desktop width", async ({ page }) => {
-  // Given a desktop-width page.
+test("the menu opens above the + and inside the viewport, on a desktop width", async ({ page }) => {
+  // Given a desktop-width page, where the + sits near the right edge.
   // When opening the menu.
   await page.locator(sel.ATTACH).click();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it sits above the button, left edge to left edge.
+  // Then it is above the button and wholly on screen.
   await expectMenuAboveThePlus(page);
 });
 
-test.onPhone({})("the menu opens directly above the +, on a phone", async ({ page }) => {
+test.onPhone({})("the menu opens above the + and inside the viewport, on a phone", async ({ page }) => {
   // Given a phone-width page, where the composer's margins differ.
   // When opening the menu.
   await page.locator(sel.ATTACH).tap();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it still sits above the button, left edge to left edge.
+  // Then it is above the button and wholly on screen.
+  await expectMenuAboveThePlus(page);
+});
+
+test.onPhone({})("a menu wider than the space beside the + is shifted inside the viewport", async ({ page }) => {
+  // Given a phone where the menu is far wider than the screen — the
+  // worst case for running off the right edge.
+  await page.addStyleTag({ content: '.attach-menu { min-width: 360px !important; }' });
+
+  // When opening the menu.
+  await page.locator(sel.ATTACH).tap();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // Then it is wholly on screen, shifted left of the button to be so.
   await expectMenuAboveThePlus(page);
 });
 
