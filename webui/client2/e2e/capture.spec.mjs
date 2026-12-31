@@ -121,3 +121,79 @@ test("Cancel on the overlay closes it without attaching", async ({ page }) => {
   await expect(page.locator(sel.CAPTURE_OVERLAY)).toHaveCount(0);
   await expect(page.locator(sel.CLIP_CHIP)).toHaveCount(0);
 });
+
+/**
+ * Reads the chip's image into a canvas and counts its distinct colours —
+ * the one fact that tells a photo from a transparent-black grab. A canvas
+ * grab of a `<video>` with no frame yet is one colour; a photo of the
+ * fake device's rolling pattern is many.
+ */
+async function distinctColoursInChip(page) {
+  return page.evaluate(() => {
+    const img = document.querySelector('[data-testid="chip"] img');
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const colours = new Set();
+    for (let at = 0; at < data.length; at += 4 * 97) {
+      colours.add(`${data[at]},${data[at + 1]},${data[at + 2]},${data[at + 3]}`);
+    }
+    return { width: canvas.width, height: canvas.height, colours: colours.size };
+  });
+}
+
+test("a photo taken on the Photo tab is a real picture, not a black frame", async ({ page }) => {
+  // Given the capture overlay open with the camera showing.
+  await page.locator(sel.CAPTURE).click();
+  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+  await expect(page.locator(sel.CAPTURE_TAKE)).toBeEnabled();
+
+  // When taking a photo.
+  await page.locator(sel.CAPTURE_TAKE).click();
+
+  // Then one image chip waits, and it decodes to a picture of many colours.
+  await expect(page.locator(sel.CAPTURE_OVERLAY)).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator(sel.CHIP)).toHaveCount(1);
+  await expect
+    .poll(async () => (await distinctColoursInChip(page)).colours, { timeout: 10_000 })
+    .toBeGreaterThan(1);
+  const taken = await distinctColoursInChip(page);
+  expect(taken.width).toBeGreaterThan(0);
+  expect(taken.height).toBeGreaterThan(0);
+});
+
+test("a sent photo renders on its user entry as a picture with pixels", async ({ page }) => {
+  // Given a photo taken and waiting in the composer.
+  await page.locator(sel.CAPTURE).click();
+  await expect(page.locator(sel.CAPTURE_TAKE)).toBeEnabled();
+  await page.locator(sel.CAPTURE_TAKE).click();
+  await expect(page.locator(sel.CHIP)).toHaveCount(1, { timeout: 10_000 });
+
+  // When sending it with a line of text.
+  await sendAndWaitForEcho(page, "here");
+
+  // Then the entry's image decodes to real dimensions.
+  const entry = page.locator(`${sel.ENTRY("user")}`).last();
+  const rendered = entry.locator(sel.ATTACHMENT);
+  await expect(rendered).toHaveCount(1);
+  await expect
+    .poll(() => rendered.evaluate((img) => img.naturalWidth), { timeout: 10_000 })
+    .toBeGreaterThan(0);
+});
+
+test("with one camera, no switch is offered", async ({ page }) => {
+  // Given the capture overlay open on a device with a single camera — the
+  // fake device the e2e browser registers.
+  await page.locator(sel.CAPTURE).click();
+  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+
+  // Then there is nothing to switch to, and no switch button.
+  await expect(page.locator(sel.CAPTURE_SWITCH)).toHaveCount(0);
+  // And switching to the Video tab changes nothing about that.
+  await page.locator(sel.CAPTURE_TAB("video")).click();
+  await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
+  await expect(page.locator(sel.CAPTURE_SWITCH)).toHaveCount(0);
+});

@@ -181,6 +181,8 @@ export const sel = {
   CAPTURE_RECORD: '[data-testid="capture-record"]',
   CAPTURE_STOP: '[data-testid="capture-stop"]',
   CAPTURE_CLOSE: '[data-testid="capture-close"]',
+  /** The camera switch, offered only when a second camera exists. */
+  CAPTURE_SWITCH: '[data-testid="capture-switch-camera"]',
   CAPTURE_FAILURE: '[data-testid="capture-failure"]',
   CHIP: '[data-testid="chip"]',
   /** A clip chip, and the duration the chip shows when one was measured. */

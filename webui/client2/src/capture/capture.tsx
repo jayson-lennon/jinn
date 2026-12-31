@@ -15,6 +15,7 @@ import {
   capturedMediaType,
   frameThumbnail,
   measureDuration,
+  nextFrame,
   type CaptureFailure,
 } from './capture_recorder';
 import { durationLabel, type CaptureTab } from './capture_media';
@@ -105,10 +106,11 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
   const finishClip = async (clip: { blob: Blob; durationMs: number | null }): Promise<void> => {
     const kind = tab() === 'audio' ? 'audio' : 'video';
     const blob = new Blob([clip.blob], { type: capturedMediaType(tab(), clip.blob) });
-    const thumbnail =
-      kind === 'video' && preview !== undefined && preview.videoWidth > 0
-        ? frameThumbnail(preview)
-        : null;
+    let thumbnail: string | null = null;
+    if (kind === 'video' && preview !== undefined && preview.videoWidth > 0) {
+      await nextFrame(preview);
+      thumbnail = frameThumbnail(preview);
+    }
     const durationMs = clip.durationMs ?? (await measureDuration(blob, kind));
     props.onCapture({ kind, blob, durationMs, thumbnail });
     props.onClose();
@@ -128,8 +130,8 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
 
   const onTakePhoto = async (): Promise<void> => {
     const current = session();
-    if (current === null) return;
-    await current.takePhoto();
+    if (current === null || preview === undefined) return;
+    await current.takePhoto(preview);
     const photo = current.result();
     if (photo !== null && !('durationMs' in photo)) {
       current.clearResult();
@@ -140,6 +142,16 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
 
   const state = (): string => session()?.state() ?? 'idle';
   const recording = (): boolean => state() === 'recording';
+  // Another camera to switch to — false on a desk with one webcam, true
+  // on a phone, where the front one is what the browser opened first.
+  const canSwitch = (): boolean => session()?.canSwitchCamera() ?? false;
+
+  const onSwitchCamera = (): void => {
+    const current = session();
+    if (current === null || recording()) return;
+    setNotice(null);
+    void current.switchCamera(tab());
+  };
 
   return (
     <div
@@ -180,6 +192,20 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
             playsinline
             muted
           />
+        </Show>
+        {/* Offered only when a second camera exists: on a phone the browser
+            opens the front one by default, and this is the way to the back. */}
+        <Show when={tab() !== 'audio' && canSwitch() && !recording()}>
+          <button
+            type="button"
+            class="capture-switch"
+            data-testid="capture-switch-camera"
+            title="Switch camera"
+            aria-label="Switch camera"
+            onClick={onSwitchCamera}
+          >
+            ⇄
+          </button>
         </Show>
         <Show when={tab() === 'audio'}>
           <div class="capture-audio" data-testid="capture-audio">
