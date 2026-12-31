@@ -9,7 +9,7 @@ accept the offer; that choice is theirs.
 
 | File               | Location                                 | Contents                                                                                                                                                                                                                                                                        |
 | ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jinn.toml`        | `~/.config/jinn/jinn.toml`               | User preferences: tools/skills defaults, session lifecycles, projects, MCP servers, handoff compaction, auto-prune, stream rules, web search, Discord, interactive terminal, remote surface, canvas/applets binds, web UI bind, shell paths, session retention, message hooks   |
+| `jinn.toml`        | `~/.config/jinn/jinn.toml`               | User preferences: tools/skills defaults, session lifecycles, projects, MCP servers, handoff compaction, auto-prune, stream rules, web search, Discord, interactive terminal, remote surface, web UI bind (the canvas and the applets ride it), the applets kiosk launcher, shell paths, session retention, message hooks   |
 | `providers.toml`   | `~/.config/jinn/providers.toml`          | Providers, API keys, base URLs, per-model metadata                                                                                                                                                                                                                              |
 | themes             | `~/.config/jinn/themes/*.toml`           | Color themes (picked with `<leader>sh`)                                                                                                                                                                                                                                         |
 | system templates   | `~/.config/jinn/system-templates/*.j2`   | System templates: the shape of the system prompt (`+++` frontmatter + minijinja)                                                                                                                                                                                                |
@@ -33,7 +33,7 @@ one of three schedules:
 | Category                  | What it covers                                                                                                                                                                                                                                                                                                                                                                                                                                          | When the edit takes effect                                                                                                                                                                                                                  |
 | --- | --- | --- |
 | **Re-read at next use**   | `[tools]` timeouts & output caps, `[chat_log]`, `[context_curation.handoff_compaction]`, `[context_curation.continuation]`, `[context_curation.auto_prune]`, `[provider.request_retry]`, `[provider.web_search]`, `[ui.cwd_selector]`, `[ui.minimap]`, every `[watchdog.*]` section, `[term]` settle keys, `[maintenance]`, `[[bot.entry]]` (next picker open or bot creation), `[[session_lifecycle.script]]`, `[[project.entry]]`, `[[profile.entry]]` (next picker open), `[[hooks]]`   | immediately: these items read the config on demand, so the next tool call, compaction, or picker open uses the new value                                                                                                                    |
-| **Deferred update**       | `[canvas]`, `[applets]`, `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml`                                                                                                                                                                                        | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens   |
+| **Deferred update**       | `[remote]` binds; the `[webui]` bind (next launch — it is frozen while running; the canvas and the applets ride it); `[webui] kiosk_command` (at the next kiosk open); `[discord]`; `[dictation]`; `[shell]`; `[mcp.<name>]` entries; `providers.toml` (registry, keys, models, `[[endpoint_defaults]]`); `stream_rules.toml`                                                                                                                                                                                        | when the affected piece next reconnects or rebuilds: sockets rebind, Discord applies when the bot next goes idle, dictation at the next arm, an edited MCP server entry reconnects it, provider settings apply when the next stream opens   |
 | **New session only**      | `[tools].tool_filter`, `[skills].skill_filter`, the session's enabled-MCP set (`auto_enable = true`)                                                                                                                                                                                                                                                                                                                                                    | in sessions created after the edit: existing sessions keep their picker/session configuration, which is the point. A session's pickers (`<leader>st` / `<leader>sk` / `<leader>sM`) are that session's control                              |
 
 A malformed or invalid edit is refused: the previous values stay in
@@ -445,8 +445,10 @@ loopback as its only protection, so jinn accepts loopback binds alone.
 The resolved port is what `jinn remote instances` reports.
 
 **Web UI** (the browser page jinn serves beside the TUI, at the root of
-its own port; usage in `webui.md`). It has **no login** — keep it on
-loopback or behind a VPN or SSH tunnel you secure:
+its own port; usage in `webui.md`). The canvas (`/canvas/<session-id>`)
+and the applets (`/applets/<id>/`) are served from this same listener —
+there is no `[canvas]` or `[applets]` bind. It has **no login** — keep
+it on loopback or behind a VPN or SSH tunnel you secure:
 
 ```toml
 [webui]
@@ -461,6 +463,17 @@ a non-loopback bind is accepted as configured: it makes the page
 reachable from other devices on that interface, and nothing more. It is
 still plain `http`, so the page stays open to everyone who can reach it,
 and notifications stay off — a browser wants `https` for those.
+
+`kiosk_command` (optional) replaces the browser the applets picker's
+`<c-enter>` launches — the whole command, run through your shell, with
+`{url}`, `{profile}`, `{id}`, and `{title}` substituted verbatim. Absent
+or blank, jinn finds a Chromium-family browser itself. It is read at
+each kiosk open, so an edit applies without a restart (`applets.md`).
+
+```toml
+[webui]
+kiosk_command = 'chromium --kiosk --app="{url}" --user-data-dir="{profile}"'
+```
 
 **Watchdogs** (turn health; these cancel a turn that has gone bad):
 
@@ -591,23 +604,6 @@ the only rule that sees output while it's being produced.
 `project` is optional: a path glob picking the sessions a rule applies in.
 Absent means every project. A project-scoped rule can add to a global
 rule; removal stays a global-rule job.
-
-**Canvas and applets binds** (local servers; the bind is taken as
-configured, and securing the interface you point them at is your
-responsibility; the defaults listen on loopback only):
-
-```toml
-[canvas]
-bind = "127.0.0.1:0"   # host:port the canvas server binds; 0 = OS-assigned port
-
-[applets]
-bind = "127.0.0.1:0"   # host:port the saved-applet server binds
-```
-
-The resolved URL/port comes back in the `canvas` tool result / the
-applets picker's footer status line (shown once the server has bound;
-opening the picker wakes it). The shipped default file ships both
-sections active. The feature guide is `canvas.md`.
 
 **Shell executables** (optional; both keys are absolute paths):
 

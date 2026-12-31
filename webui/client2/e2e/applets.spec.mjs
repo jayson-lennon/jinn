@@ -1,16 +1,16 @@
 //! The hamburger menu's Applets item: the modal it opens over the
 //! saved-app catalog, the filter, and the new-tab link each row is while
-//! the applets server is serving.
+//! the web UI is serving.
 //!
 //! The staging writes one applet into the data tree before boot, so the
 //! catalog's first rescan runs on a catalog that already holds it. The
-//! link tests read the server's bind from the status line rather than
-//! hardcoding a port: the applets server binds an OS-assigned port, so
-//! its address is the instance's own.
+//! link tests read the web UI's origin from the status line rather than
+//! hardcoding a port: applets ride the web UI's own listener, which binds
+//! an OS-assigned port, so the address is the instance's own.
 
 import { APPLET_ID, APPLET_TITLE, expect, openApplets, openMenu, sel, test } from "./fixture.mjs";
 
-/** The status line's bind: `serving http://<bind>` → `<bind>`. */
+/** The status line's origin: `serving http://<host:port>` → `<host:port>`. */
 function bindFromStatus(statusText) {
   const match = /^serving http:\/\/(\S+)$/.exec(statusText);
   if (!match) throw new Error(`applets status is not serving: ${statusText}`);
@@ -41,13 +41,13 @@ test.with({ applet: true })(
 );
 
 test.with({ applet: true })(
-  "the status line reads serving with the applets server's bind",
+  "the status line reads serving with the web UI's origin",
   async ({ page }) => {
     // Given the open applets modal.
     await openApplets(page);
 
-    // Then the status line names the serving bind: a loopback address with
-    // a port.
+    // Then the status line names the serving origin: a loopback address
+    // with a port.
     const status = page.locator(sel.APPLET_STATUS);
     await expect(status).toHaveAttribute("data-serving", "true");
     await expect(status).toHaveText(/^serving http:\/\/127\.0\.0\.1:\d+$/);
@@ -55,13 +55,13 @@ test.with({ applet: true })(
 );
 
 test.with({ applet: true })(
-  "each row is a new-tab link to the applet under the serving bind",
+  "each row is a new-tab link to the applet under the serving origin",
   async ({ page }) => {
     // Given the open applets modal.
     await openApplets(page);
 
     // Then the row is an anchor to the applet's URL under the status
-    // line's bind, opening in a new tab.
+    // line's origin, opening in a new tab.
     const bind = bindFromStatus(await page.locator(sel.APPLET_STATUS).innerText());
     const row = page.locator(sel.APPLET_ROW_NAMED(APPLET_ID));
     await expect(row).toHaveAttribute("href", `http://${bind}/applets/${APPLET_ID}/`);

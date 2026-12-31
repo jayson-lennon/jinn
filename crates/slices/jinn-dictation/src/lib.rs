@@ -79,7 +79,7 @@ pub fn activate(
         Ok(settings) => settings,
         Err(report) => {
             // A malformed `[dictation]` section is a launch-blocking
-            // wiring failure, the same severity a malformed `[canvas]`
+            // wiring failure, the same severity a malformed `[remote]`
             // bind carries. The launch-validate pass should have caught
             // it earlier; treat reaching here as a bug and log loudly.
             tracing::error!(

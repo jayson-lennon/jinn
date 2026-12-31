@@ -1,36 +1,33 @@
-//! The axum listener — everything a running applets server does.
+//! The applet routes, mounted on the web UI's router.
 //!
 //! Surfaces, and nothing else:
 //!
-//! - `/` serves the barebones `Index of /` listing: one plain link per
-//!   saved applet, built from a fresh on-disk catalog scan on every
-//!   request, so opening just the raw address lists every applet to
-//!   click. No styling, no script, nothing injected.
-//! - `/applets/<id>/` serves the applet's entry HTML, read fresh from disk on
-//!   every request, **byte for byte** — no reload snippet, no telemetry
+//! - `/applets/` serves the barebones `Index of /applets/` listing: one
+//!   plain link per saved applet, built from a fresh on-disk catalog scan
+//!   on every request, so opening just the raw address lists every applet
+//!   to click. No styling, no script, nothing injected.
+//! - `/applets/<id>/` serves the applet's entry HTML, read fresh from disk
+//!   on every request, **byte for byte** — no reload snippet, no telemetry
 //!   snippet, no injection of any kind.
 //! - `/applets/<id>/<path>` serves sibling files under the same app
 //!   directory, same read-fresh-verbatim rule.
-//! - `/vendor/<path>` serves the embedded vendor set, byte-identical to
-//!   canvas's (the same manifest-defined files, the same headers).
-//! - `/healthz` is the liveness marker.
 //!
-//! There is no `/ws`, no `/metrics`, no watcher, no broadcast: the applets
-//! server is static-only by contract (the index page is static HTML
-//! built per request, not a live surface).
+//! There is no listener of its own: the web UI owns the port, and every
+//! `/vendor/` reference an applet makes resolves on that same origin
+//! through the web UI's vendor route. No `/ws`, no `/metrics`, no watcher,
+//! no broadcast: applets are static-only by contract (the index page is
+//! static HTML built per request, not a live surface).
 //!
 //! Traversal is impossible: the applet id is validated
 //! ([`jinn_applets_msg::is_valid_app_id`]) and the requested sub-path is
 //! resolved against the applet directory and rejected when it escapes the
 //! applets root — a crafted id or path answers 404, never a directory
-//! listing or a redirect (the only listing the server produces is the
-//! deliberate `/` index of validated applets).
+//! listing or a redirect (the only listing the routes produce is the
+//! deliberate `/applets/` index of validated applets).
 //!
-//! The module has no serve orchestration (that is
-//! [`super::server_actor`]) and no catalog logic (that is
-//! [`super::store_actor`] plus [`super::catalog_fs`], which the index
-//! handler reads through); it is the request/response half plus the
-//! [`ServerShared`] the spawned task holds.
+//! The module has no catalog logic (that is [`super::store_actor`] plus
+//! [`super::catalog_fs`], which the index handler reads through); it is
+//! the request/response half plus the [`ServerShared`] the router holds.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -43,49 +40,42 @@ use axum::routing::get;
 use jinn_applets_msg::is_valid_app_id;
 use marked_path::{Absolute, MarkedPathAccess as _, MarkedPathBuf};
 
-use crate::vendor::VENDOR_ASSETS;
-
-/// The health body prefix a live applets server answers with.
-pub const HEALTH_MARKER: &str = "jinn-applets";
-
 /// The URL path prefix every app is served under.
 pub const APPS_ROUTE_PREFIX: &str = "/applets/";
 
-/// State shared across the server's request handlers.
+/// State shared across the routes' request handlers.
 #[derive(Clone)]
 pub struct ServerShared {
-    /// The applets root — every `/applets/<id>` resolves under it. Set once at
-    /// bind time; the server never re-targets.
+    /// The applets root — every `/applets/<id>` resolves under it. Set once
+    /// at activation; the routes never re-target.
     pub apps_root: MarkedPathBuf<Absolute>,
 }
 
 impl ServerShared {
-    /// Builds the shared state for a resolved bind over `apps_root`.
+    /// Builds the shared state over `apps_root`.
     #[must_use]
     pub fn new(apps_root: MarkedPathBuf<Absolute>) -> Self {
         Self { apps_root }
     }
 }
 
-/// Builds the full router for an applets server.
-#[must_use = "the router carries every applets route; building it without serving it is a wiring bug"]
-pub fn router(shared: ServerShared) -> Router {
-    router_arc(Arc::new(shared))
-}
-
-/// The `Arc`-state form of [`router`], for the actor's spawned task.
-pub fn router_arc(shared: Arc<ServerShared>) -> Router {
+/// The applet routes, as a router the web UI nests under its own.
+///
+/// Every path here is absolute (`/applets/…`), so the web UI merges this
+/// router into its own rather than nesting it under a prefix.
+#[must_use = "the router carries every applets route; building it without mounting it is a wiring bug"]
+pub fn router(shared: Arc<ServerShared>) -> Router {
     Router::new()
-        .route("/", get(serve_index))
-        .route("/healthz", get(health_handler))
-        .route("/vendor/{*path}", get(serve_vendor))
-        .fallback(serve_apps_path)
+        .route("/applets/", get(serve_index))
+        .route("/applets/{id}/", get(serve_app_entry))
+        .route("/applets/{id}", get(serve_app_entry))
+        .route("/applets/{id}/{*path}", get(serve_app_file))
         .with_state(shared)
 }
 
-/// `GET /` — the barebones `Index of /` page: one plain link per saved
-/// applet, from a fresh on-disk scan. A browser pointed at the raw
-/// address gets the click-through list without the picker.
+/// `GET /applets/` — the barebones `Index of /applets/` page: one plain
+/// link per saved applet, from a fresh on-disk scan. A browser pointed at
+/// the raw address gets the click-through list without the picker.
 async fn serve_index(State(shared): State<Arc<ServerShared>>) -> Response {
     let catalog = crate::catalog_fs::scan_catalog(&shared.apps_root);
     (
@@ -96,112 +86,76 @@ async fn serve_index(State(shared): State<Arc<ServerShared>>) -> Response {
         .into_response()
 }
 
-/// `GET /healthz` — the applets-specific liveness marker. Any 200 whose
-/// body starts with [`HEALTH_MARKER`] identifies a live applets server.
-async fn health_handler() -> impl IntoResponse {
-    (StatusCode::OK, format!("{HEALTH_MARKER}\n"))
-}
-
-/// `GET /vendor/<path>` — one embedded asset, forwarded with the same
-/// headers canvas's server sends for the same path (the generated table
-/// pins bytes, encoding, and content type together).
-async fn serve_vendor(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
-    let Some(asset) = VENDOR_ASSETS.iter().find(|a| a.path == path) else {
-        return (
-            StatusCode::NOT_FOUND,
-            format!("no vendor asset at /{path}\n"),
-        )
-            .into_response();
-    };
-    (
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                header::HeaderValue::from_static(asset.content_type),
-            ),
-            (
-                header::CONTENT_ENCODING,
-                header::HeaderValue::from_static(asset.encoding),
-            ),
-            // Vendored libraries are plain scripts and fonts, but ES
-            // module imports and font loads from a foreign origin need
-            // the CORS blessing; `*` is safe here because the assets
-            // carry no credentials and the server has no session state
-            // to expose. Same header canvas sends.
-            (
-                header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                header::HeaderValue::from_static("*"),
-            ),
-        ],
-        asset.bytes.to_vec(),
-    )
-        .into_response()
-}
-
-/// The fallback handler: every request that is not `/healthz` or
-/// `/vendor/…` is an applet path. Routes `/applets/<id>/` (and bare `/applets/<id>`)
-/// to the applet's entry HTML, and `/applets/<id>/<sub>` to a sibling file.
-async fn serve_apps_path(State(shared): State<Arc<ServerShared>>, uri: Uri) -> Response {
-    let raw = uri.path();
-    let Some(rest) = raw.strip_prefix(APPS_ROUTE_PREFIX) else {
-        return not_found(raw);
-    };
-    // Split off the applet id, then the sub-path. Both arrive percent-decoded
-    // by the URI parse; the id gate and the traversal check below reject
-    // anything that could reinterpret the boundary.
-    let (id, sub) = match rest.split_once('/') {
-        Some((id, sub)) => (id, sub),
-        None => (rest, ""),
-    };
-    if !is_valid_app_id(id) {
-        return not_found(raw);
+/// `GET /applets/<id>/` — the applet's entry HTML, verbatim.
+async fn serve_app_entry(
+    State(shared): State<Arc<ServerShared>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if !is_valid_app_id(&id) {
+        return not_found(&format!("{APPS_ROUTE_PREFIX}{id}/"));
     }
+    serve_under(
+        &shared,
+        &id,
+        &["index.html".to_owned()],
+        &format!("{APPS_ROUTE_PREFIX}{id}/"),
+    )
+    .await
+}
 
-    // A directory-style request (`/applets/<id>/` or `/applets/<id>`) serves
-    // the entry HTML; anything after the id serves the named sibling.
-    let entry_html = sub.is_empty() || sub == "index.html";
-    let requested = if entry_html {
-        vec!["index.html"]
-    } else {
-        // Reject any segment that could climb: the resolution below is
-        // the authority, but a `..` segment never even reaches it.
-        let segments: Vec<&str> = sub.split('/').collect();
-        if segments.iter().any(|seg| seg.is_empty() || *seg == ".") {
-            // Normalize-friendly spellings collapse to their canonical
-            // form: `a//b` and `a/./b` are `a/b`.
-            let collapsed: Vec<&str> = segments
-                .iter()
-                .copied()
-                .filter(|seg| !seg.is_empty() && *seg != ".")
-                .collect();
-            if collapsed.contains(&"..") {
-                return not_found(raw);
-            }
-            collapsed
-        } else {
-            if segments.contains(&"..") {
-                return not_found(raw);
-            }
-            segments
-        }
-    };
+/// `GET /applets/<id>/<path>` — a sibling file under the applet's
+/// directory, verbatim. `index.html` by name serves the entry.
+async fn serve_app_file(
+    State(shared): State<Arc<ServerShared>>,
+    axum::extract::Path((id, sub)): axum::extract::Path<(String, String)>,
+    uri: Uri,
+) -> Response {
+    let raw = uri.path().to_owned();
+    if !is_valid_app_id(&id) {
+        return not_found(&raw);
+    }
+    // Reject any segment that could climb: the resolution below is
+    // the authority, but a `..` segment never even reaches it.
+    // Normalize-friendly spellings collapse to their canonical form:
+    // `a//b` and `a/./b` are `a/b`.
+    let segments: Vec<String> = sub
+        .split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .map(str::to_owned)
+        .collect();
+    if segments.iter().any(|seg| seg == "..") || sub.contains('\\') {
+        return not_found(&raw);
+    }
+    serve_under(&shared, &id, &segments, &raw).await
+}
 
+/// Resolves `requested` under the applet `id`'s directory and serves
+/// the file's bytes, or a 404 naming `raw` — never a listing, never a
+/// redirect.
+///
+/// An empty `requested` is the entry: the typed path join of nothing
+/// names the directory, which is not a file.
+async fn serve_under(shared: &ServerShared, id: &str, requested: &[String], raw: &str) -> Response {
     // Resolve under the applet directory and prove containment: the typed
     // path system rejects a join that leaves the absolute base, which is
     // the traversal authority.
     let Some(app_dir) = shared.apps_root.join_all([id]).ok() else {
         return not_found(raw);
     };
-    let Some(target) = app_dir.join_all(requested.iter().copied()).ok() else {
+    let Some(target) = app_dir.join_all(requested.iter().map(String::as_str)).ok() else {
         return not_found(raw);
     };
     if !target.starts_with(&app_dir) {
         return not_found(raw);
     }
 
-    match std::fs::read(target.as_path()) {
-        Ok(bytes) => {
+    match tokio::task::spawn_blocking({
+        let target = target.clone();
+        move || std::fs::read(target.as_path())
+    })
+    .await
+    {
+        Ok(Ok(bytes)) => {
             let content_type = content_type_for(target.as_path());
             (
                 StatusCode::OK,
@@ -210,7 +164,7 @@ async fn serve_apps_path(State(shared): State<Arc<ServerShared>>, uri: Uri) -> R
             )
                 .into_response()
         }
-        Err(_) => not_found(raw),
+        _ => not_found(raw),
     }
 }
 
@@ -261,13 +215,13 @@ mod tests {
         reason = "test assertions need expect/unwrap"
     )]
 
-    use super::{ServerShared, serve_apps_path};
+    use super::ServerShared;
     use axum::body::to_bytes;
-    use axum::extract::State;
-    use axum::http::{StatusCode, Uri};
+    use axum::http::StatusCode;
     use axum::response::Response;
     use marked_path::MarkedPathAccess as _;
     use std::sync::Arc;
+    use tower::ServiceExt as _;
 
     /// Seeds an applet directory with an entry page and a sibling, and
     /// builds the shared state over the temp applets root.
@@ -295,11 +249,15 @@ mod tests {
     }
 
     async fn get(shared: &Arc<ServerShared>, path: &str) -> Response {
-        let uri = Uri::builder()
-            .path_and_query(path)
-            .build()
-            .expect("uri builds");
-        serve_apps_path(State(shared.clone()), uri).await
+        super::router(shared.clone())
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(path)
+                    .body(axum::body::Body::empty())
+                    .expect("request builds"),
+            )
+            .await
+            .expect("the router answers")
     }
 
     async fn body(response: Response) -> Vec<u8> {
@@ -388,7 +346,6 @@ mod tests {
     #[case("/applets/real/..%2f..%2fetc%2fpasswd")]
     #[case("/applets/./real")]
     #[case("/applets/.hidden/")]
-    #[case("/applets/")]
     #[case("/not-applets/real")]
     #[tokio::test]
     async fn hostile_paths_are_404_never_served(#[case] path: &str) {
@@ -396,7 +353,7 @@ mod tests {
         let (shared, _apps_root_guard) = shared_with_app("real", "<html></html>", None);
 
         // When requesting a hostile path (traversal, dot segments,
-        // hidden ids, or a non-applets prefix).
+        // a hidden id, or a non-applets prefix).
         let response = get(&shared, path).await;
 
         // Then the answer is 404 — the request cannot escape the applets
@@ -462,22 +419,12 @@ mod tests {
     /// axum's own tower stack — the index route rides the real
     /// dispatch, not a hand call.
     async fn router_get(shared: &Arc<ServerShared>, path: &str) -> Response {
-        use tower::ServiceExt as _;
-
-        super::router_arc(shared.clone())
-            .oneshot(
-                axum::http::Request::builder()
-                    .uri(path)
-                    .body(axum::body::Body::empty())
-                    .expect("request builds"),
-            )
-            .await
-            .expect("the router answers")
+        get(shared, path).await
     }
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn the_root_url_lists_saved_applets_as_links() {
+    async fn the_index_lists_saved_applets_as_links() {
         // Given an applets root with one cataloged, live applet.
         let (shared, dir_guard) = shared_with_app("sales", "<html></html>", None);
         let root = dir_guard.path.join("applets").expect("join");
@@ -495,7 +442,7 @@ mod tests {
         );
 
         // When requesting the raw root address through the full router.
-        let response = router_get(&shared, "/").await;
+        let response = router_get(&shared, "/applets/").await;
 
         // Then the answer is the barebones index: the heading, the
         // applet's title linked to its URL, served as HTML.
@@ -517,7 +464,7 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn the_root_url_lists_only_applets_whose_directory_is_live() {
+    async fn the_index_lists_only_applets_whose_directory_is_live() {
         // Given a catalog file carrying a live applet and a ghost whose
         // directory was deleted.
         let (shared, dir_guard) = shared_with_app("live", "<html></html>", None);
@@ -543,7 +490,7 @@ mod tests {
         );
 
         // When requesting the root.
-        let response = router_get(&shared, "/").await;
+        let response = router_get(&shared, "/applets/").await;
 
         // Then only the live applet is listed — a dead row never
         // renders a dead link.
@@ -554,12 +501,12 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn the_root_url_on_an_empty_root_lists_nothing() {
+    async fn the_index_on_an_empty_root_lists_nothing() {
         // Given an applets root with no catalog and no applets.
         let (shared, _dir) = shared_with_app("unused-never-listed", "<html></html>", None);
 
         // When requesting the root.
-        let response = router_get(&shared, "/").await;
+        let response = router_get(&shared, "/applets/").await;
 
         // Then the heading renders with no links under it.
         assert_eq!(response.status(), StatusCode::OK);
@@ -576,7 +523,7 @@ mod tests {
         let root = dir_guard.path.join("applets").expect("join");
         let typed = marked_path::MarkedPathBuf::<marked_path::Absolute>::new(root.as_path())
             .expect("absolute");
-        let before = router_get(&shared, "/").await;
+        let before = router_get(&shared, "/applets/").await;
         assert!(!page_of(before).await.contains("/applets/second/"));
 
         // When a second applet is saved directly on disk (the catalog
@@ -608,7 +555,7 @@ mod tests {
 
         // Then the next root request lists the new applet — the index
         // scans fresh on every request.
-        let after = router_get(&shared, "/").await;
+        let after = router_get(&shared, "/applets/").await;
         assert!(page_of(after).await.contains("/applets/second/"));
     }
 

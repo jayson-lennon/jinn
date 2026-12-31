@@ -235,7 +235,7 @@ export interface ViewState {
   appletRows: AppletRow[];
   appletFilter: string;
   /** The applets server's serving phase, as the last rows frame carried it. */
-  appletServing: { serving: boolean; bind: string };
+  appletServing: { serving: boolean; origin: string };
   /** The viewed session's prompt templates, name and description — the
    * composer's `#` popup filters these in the browser. */
   promptTemplates: PromptTemplate[];
@@ -347,7 +347,7 @@ const INITIAL_STATE: ViewState = {
   profileResultId: 0,
   appletRows: [],
   appletFilter: '',
-  appletServing: { serving: false, bind: '' },
+  appletServing: { serving: false, origin: '' },
   promptTemplates: [],
   promptCompletion: null,
   promptHighlight: null,

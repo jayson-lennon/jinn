@@ -20,7 +20,7 @@ pub struct DashboardEntry {
     pub description: Option<String>,
     /// The runtime's verdict on this actor, as last announced.
     ///
-    /// Written only by the census fold in the dashboard's canvas actor; no
+    /// Written only by the census fold in the dashboard actor; no
     /// other code path assigns it, and a feature publishing a
     /// `ServiceStatusUpdate` cannot reach it.
     pub lifecycle: ActorLifecycle,
@@ -35,7 +35,7 @@ pub struct DashboardEntry {
     pub note_tone: NoteTone,
 }
 
-/// Owned by the dashboard slice's canvas actor, which is its sole writer;
+/// Owned by the dashboard slice's actor, which is its sole writer;
 /// the renderer resolves a read handle.
 ///
 /// Holds no scroll position: the offset is a pure function of the cursor

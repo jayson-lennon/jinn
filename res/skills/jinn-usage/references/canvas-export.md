@@ -67,8 +67,9 @@ The server gzips the library files and `curl` inflates them, so each
 file you land is the text the browser receives. `canvas.css` comes off
 the same route as plain text. One `canvas` call serves the whole export.
 
-The applets server behind the `<leader>sa` picker serves the same
-`/vendor/` tree with the same headers. Its address works the same way.
+An applet's `/vendor/` references resolve on the web UI's origin, so
+`http://127.0.0.1:<webui-port>/vendor/<path>` serves the same tree with
+the same headers.
 
 **From a jinn source checkout.** The same tree is committed under
 `crates/slices/jinn-canvas/resources/vendor/`. `vendor-manifest.toml`
@@ -552,7 +553,7 @@ Firefox's log stream also carries `error`-level entries with no URL
 and no frame. Those come from the browser or the harness, and an empty
 `file://` page loaded the same way reproduces them. A page may log
 **warnings** — three.js's `Clock` deprecation — that appear identically
-under the applets server.
+when the page is served as an applet.
 
 Check a page with fonts in **Firefox as well as Chromium**: Chromium's
 sanitizer accepts a corrupted font that Firefox rejects (§3). Headless

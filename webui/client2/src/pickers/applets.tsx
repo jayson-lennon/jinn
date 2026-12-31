@@ -17,8 +17,8 @@ export interface AppletsModalProps {
   readonly filter: string;
   /** Whether the applets server is bound and serving. */
   readonly serving: boolean;
-  /** The resolved bind while serving; empty while offline. */
-  readonly bind: string;
+  /** The web UI origin applets serve from; empty while offline. */
+  readonly origin: string;
   readonly onFilter: (value: string) => void;
   readonly onClose: () => void;
   /** True while the rows are still on their way. */
@@ -47,7 +47,7 @@ export function AppletsModal(props: AppletsModalProps): JSX.Element {
         data-testid="applet-status"
         data-serving={props.serving ? 'true' : 'false'}
       >
-        {props.serving ? `serving http://${props.bind}` : '<server offline>'}
+        {props.serving ? `serving ${props.origin}` : '<server offline>'}
       </p>
       <Show
         when={props.rows.length > 0}

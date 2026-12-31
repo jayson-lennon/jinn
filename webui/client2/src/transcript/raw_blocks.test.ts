@@ -5,10 +5,10 @@ import { describe, it, expect } from 'vitest';
 import {
   expandedDiffers,
   splitCanvasMetrics,
-  splitSlateBuild,
+  splitCanvasBuild,
   splitSkillXml,
   stripCanvasMetrics,
-  stripSlateBuild,
+  stripCanvasBuild,
   userOwnWords,
 } from './raw_blocks';
 
@@ -150,9 +150,9 @@ describe('splitSkillXml', () => {
   });
 });
 
-/** The block as a slate page's Build writes it: tag with counts, regions, elements, tag. */
-const SLATE = [
-  '<slate-build regions="2" elements="1">',
+/** The block as a canvas page's Build writes it: tag with counts, regions, elements, tag. */
+const CANVAS = [
+  '<canvas-build regions="2" elements="1">',
   '<region index="1" bbox="10,20,300,140">',
   'make this chart taller',
   '</region>',
@@ -162,14 +162,14 @@ const SLATE = [
   '<element index="1">',
   '&lt;button class="go"&gt;Go&lt;/button&gt;',
   '</element>',
-  '</slate-build>',
+  '</canvas-build>',
 ].join('\n');
 
-describe('splitSlateBuild', () => {
+describe('splitCanvasBuild', () => {
   it('a leading block yields its counts, lines, and an empty rest when it is the whole message', () => {
     // Given a display text that is the block alone, as a Build sends it.
     // When splitting.
-    const split = splitSlateBuild(SLATE);
+    const split = splitCanvasBuild(CANVAS);
 
     // Then the counts come off the opening tag, the lines are the block
     // without its tags, and nothing follows.
@@ -190,10 +190,10 @@ describe('splitSlateBuild', () => {
 
   it('a block followed by the user\'s words leaves them as the rest', () => {
     // Given a display text that leads with the block, then the user's words.
-    const text = `${SLATE}\nand please hurry`;
+    const text = `${CANVAS}\nand please hurry`;
 
     // When splitting.
-    const split = splitSlateBuild(text);
+    const split = splitCanvasBuild(text);
 
     // Then the rest is the user's words with the one following newline removed.
     expect(split?.rest).toBe('and please hurry');
@@ -202,7 +202,7 @@ describe('splitSlateBuild', () => {
   it('a tag typed without its closing tag is not claimed', () => {
     // Given a text that opens the tag and never closes it.
     // When splitting.
-    const split = splitSlateBuild('<slate-build regions="0" elements="0"> cut off');
+    const split = splitCanvasBuild('<canvas-build regions="0" elements="0"> cut off');
 
     // Then the block rule declines.
     expect(split).toBeNull();
@@ -211,7 +211,7 @@ describe('splitSlateBuild', () => {
   it('a tag typed mid-message is not claimed', () => {
     // Given a text that mentions the tag but does not lead with it.
     // When splitting.
-    const split = splitSlateBuild(`look at ${SLATE} please`);
+    const split = splitCanvasBuild(`look at ${CANVAS} please`);
 
     // Then the block rule declines.
     expect(split).toBeNull();
@@ -219,11 +219,11 @@ describe('splitSlateBuild', () => {
 });
 
 describe('userOwnWords', () => {
-  it('a Build leaves no words: the slate block is the whole message', () => {
-    // Given a display text that is a slate block.
+  it('a Build leaves no words: the canvas block is the whole message', () => {
+    // Given a display text that is a canvas block.
     // When reading the user\'s own words.
     // Then nothing is left.
-    expect(userOwnWords(SLATE)).toBe('');
+    expect(userOwnWords(CANVAS)).toBe('');
   });
 
   it('a message after a canvas-metrics block leaves its words', () => {
@@ -241,18 +241,18 @@ describe('userOwnWords', () => {
   });
 });
 
-describe('expandedDiffers with a slate block', () => {
+describe('expandedDiffers with a canvas block', () => {
   it('a difference that is only the block is no difference', () => {
-    // Given a display and expanded that differ only by the slate block.
+    // Given a display and expanded that differ only by the canvas block.
     // When asking whether the expansion differs.
     // Then it does not.
-    expect(expandedDiffers(SLATE, `${SLATE}`)).toBe(false);
+    expect(expandedDiffers(CANVAS, `${CANVAS}`)).toBe(false);
   });
 
-  it('stripSlateBuild leaves a canvas-metrics block alone', () => {
+  it('stripCanvasBuild leaves a canvas-metrics block alone', () => {
     // Given a metrics block.
-    // When stripping a slate block.
+    // When stripping a canvas block.
     // Then the metrics block is untouched.
-    expect(stripSlateBuild(BLOCK)).toBe(BLOCK);
+    expect(stripCanvasBuild(BLOCK)).toBe(BLOCK);
   });
 });

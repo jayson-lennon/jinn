@@ -350,13 +350,13 @@ describe('applyAppletRows', () => {
       type: 'applet_rows',
       filter: '',
       serving: true,
-      bind: '127.0.0.1:0',
+      origin: 'http://127.0.0.1:41234',
       rows: [],
     });
     await settled();
 
     // Then the serving state is the frame's.
-    expect(store.state.appletServing).toEqual({ serving: true, bind: '127.0.0.1:0' });
+    expect(store.state.appletServing).toEqual({ serving: true, origin: 'http://127.0.0.1:41234' });
   });
 
   it('drops a frame that answers a filter the page has typed past', async () => {
@@ -372,13 +372,13 @@ describe('applyAppletRows', () => {
       type: 'applet_rows',
       filter: '',
       serving: true,
-      bind: '127.0.0.1:0',
+      origin: 'http://127.0.0.1:41234',
       rows: [],
     });
     await settled();
 
     // Then the serving state is untouched, at its default.
-    expect(store.state.appletServing).toEqual({ serving: false, bind: '' });
+    expect(store.state.appletServing).toEqual({ serving: false, origin: '' });
   });
 });
 

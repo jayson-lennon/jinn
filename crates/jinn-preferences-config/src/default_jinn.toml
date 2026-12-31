@@ -139,53 +139,6 @@ protocol = "auto"
 skill_filter = { mode = "deny", names = [] }
 
 # ###########################################################################
-# Canvas
-# ###########################################################################
-[canvas]
-# > Where the canvas server binds when the agent serves an artifact with
-# > the `canvas` tool. Host:port as one value. Port 0 (the default) asks
-# > the OS for an ephemeral port, so two running jinn instances never
-# > fight over one port; the resolved URL comes back in the tool result.
-# >
-# > The bind is taken as configured — point it at any interface you
-# > like; securing that endpoint is your responsibility. The default
-# > listens on loopback only, which is safe on a single-user machine.
-bind = "127.0.0.1:0"
-
-# ###########################################################################
-# Applets (saved artifacts)
-# ###########################################################################
-[applets]
-# > Where the saved-applet server binds when you open an applet from the applets
-# > picker (<leader>sa). Host:port as one value. Port 0 (the default) asks
-# > the OS for an ephemeral port, so two running jinn instances never
-# > fight over one port; the resolved port is what the opened URL carries.
-# >
-# > The bind is taken as configured — point it at any interface you
-# > like; securing that endpoint is your responsibility. The default
-# > listens on loopback only, which is safe on a single-user machine.
-bind = "127.0.0.1:0"
-
-# > `<c-enter>` in the applets picker opens the applet in a kiosk window —
-# > full-screen, chromeless. By default jinn finds a Chromium-family
-# > browser (Chrome, Chromium, Edge, Brave) on its own and launches it
-# > with a jinn-owned profile, so the kiosk opens even while your normal
-# > browser is running. Set this key to launch a specific browser
-# > instead: the whole command REPLACES the built-in launcher and runs
-# > through your shell (sh on Linux/macOS, cmd on Windows).
-# >
-# > Four placeholders are substituted verbatim — jinn adds no quoting,
-# > you write the quotes ({profile} and {title} must be quoted by you):
-# >   {url}      the applet URL, carrying the ?kiosk=1 marker
-# >   {profile}  a jinn-owned browser profile directory
-# >   {id}       the applet's directory id
-# >   {title}    the applet's display title
-# >
-# > Chromium example (single-quoted TOML literal string, so nothing is
-# > escaped):
-# kiosk_command = 'chromium --kiosk --app="{url}" --user-data-dir="{profile}"'
-
-# ###########################################################################
 # Browser daemon (agent-driven Chrome)
 # ###########################################################################
 [browser]
@@ -330,6 +283,25 @@ bind = "127.0.0.1:8388"
 # > never shown to a user. A `mailto:` or `https:` URI; the default is the
 # > project's repository, which suits a self-hosted instance.
 push_contact = "https://github.com/jayson-lennon/jinn"
+
+# > `<c-enter>` in the applets picker opens the applet in a kiosk window —
+# > full-screen, chromeless. By default jinn finds a Chromium-family
+# > browser (Chrome, Chromium, Edge, Brave) on its own and launches it
+# > with a jinn-owned profile, so the kiosk opens even while your normal
+# > browser is running. Set this key to launch a specific browser
+# > instead: the whole command REPLACES the built-in launcher and runs
+# > through your shell (sh on Linux/macOS, cmd on Windows).
+# >
+# > Four placeholders are substituted verbatim — jinn adds no quoting,
+# > you write the quotes ({profile} and {title} must be quoted by you):
+# >   {url}      the applet URL, carrying the ?kiosk=1 marker
+# >   {profile}  a jinn-owned browser profile directory
+# >   {id}       the applet's directory id
+# >   {title}    the applet's display title
+# >
+# > Chromium example (single-quoted TOML literal string, so nothing is
+# > escaped):
+# kiosk_command = 'chromium --kiosk --app="{url}" --user-data-dir="{profile}"'
 
 # ###########################################################################
 # Session lifecycle commands

@@ -1,14 +1,16 @@
-//! `canvas` built-in tool — serves one HTML artifact through the canvas
-//! actor and returns the URL the agent relays to the user.
+//! `canvas` built-in tool — serves an HTML artifact as the calling
+//! session's canvas and returns the URL the agent relays to the user.
 //!
 //! Architecture: the tool `ask`s the canvas actor through
-//! [`jinn_canvas_msg::CanvasServerHandle`] (the `restart_mcp` seam
-//! precedent). The actor owns the server exclusively: the first call
-//! establishes the listener and the directory watcher, later calls swap
-//! the served artifact on the live listener at the same URL. The tool
-//! resolves its path against the session's working directory — the same
-//! arithmetic every filesystem tool runs — before handing the absolute
-//! path over.
+//! [`jinn_canvas_msg::CanvasServerHandle`]. The actor records which
+//! artifact belongs to the session and arms the directory watcher; the
+//! web UI serves the page at `/canvas/<session-id>` on its own listener,
+//! with a layer the user annotates — drawn regions with notes, picked
+//! elements — and one **Build** sends everything drawn as a user entry
+//! in this session. The page's `data-metric` clicks ride the session's
+//! next user message back as a `<canvas-metrics>` block. The tool
+//! resolves its path against the session's working directory before
+//! handing the absolute path over.
 
 use futures::FutureExt as _;
 use marked_path::MarkedPathAccess as _;
@@ -24,24 +26,32 @@ use super::BoxedToolFuture;
 pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: "canvas".to_owned(),
-        description: "Serve an HTML artifact file to the user's browser with live reload — \
-            the running jinn hosts it and the result text names the URL to give the user. \
-            The first call starts the server on an OS-assigned port on the interface the \
-            [canvas] bind config names (loopback by default); every later call swaps the \
-            served file on the same URL and connected browsers follow. \
+        description: "Serve an HTML file to the user as this session's canvas — the page \
+            they look at, and the page they point at: draw a region, leave a note, pick an \
+            element, then press Build. A Build arrives in this session as a user message \
+            carrying each region's position and note and each picked element's markup, as \
+            text; rewrite the file from it and save. The page is served on the web UI at \
+            /canvas/<session-id>; the result text names the URL to give the user. The \
+            bundled libraries serve at /vendor/ on that origin, offline. \
             The served file's directory is the root: every file under it, at any depth, \
             serves at its root-relative path beside the page, so a sibling SVG, data JSON, \
             stylesheet, or texture resolves from a relative src/href/fetch. \
-            Do not name files or directories ws, healthz, reload, metrics, or vendor — \
-            those are the server's own routes and a file by that name is unreachable. \
-            After edits you do NOT need to call this again — saving the file (or any \
-            file under its directory) hot-reloads the page within a quarter second."
+            Do not name files or directories ws, healthz, vendor, applets, canvas, or \
+            canvas-static — those are the web UI's own routes. \
+            Clicks on elements marked data-metric post back and reach you as a \
+            canvas-metrics block on the user's next message. \
+            Call this once per page; call it again only to switch to a different file — \
+            saving the file (or any file under its directory) hot-reloads the page within \
+            a quarter second."
             .to_owned(),
         prompt_snippet: None,
         prompt_guidelines: vec![
             "After serving, put the returned URL in your reply so the user can click it."
                 .to_owned(),
-            "Build artifacts from the canvas authoring guide in the jinn-usage skill; their /vendor/ paths are served by this server offline."
+            "Build artifacts from the canvas authoring guide in the jinn-usage skill; their /vendor/ paths are served offline on the web UI's origin."
+                .to_owned(),
+            "A Build is the user's instruction: treat its regions and notes as the change to make, \
+             edit the file, and save — do not call this tool again after edits."
                 .to_owned(),
         ],
         parameters: serde_json::json!({
@@ -49,7 +59,7 @@ pub fn definition() -> ToolDefinition {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path of the HTML artifact to serve (relative or absolute). \
+                    "description": "Path of the HTML file to serve (relative or absolute). \
                         A relative path resolves against the session's working directory."
                 }
             },
@@ -57,6 +67,21 @@ pub fn definition() -> ToolDefinition {
         }),
         server_tool_type: None,
     }
+}
+
+/// Parses the tool call's arguments: the one `path` string.
+fn parse_args(args_str: &str) -> Result<String, String> {
+    if args_str.trim().is_empty() {
+        return Err("missing `path` argument: pass the HTML artifact to serve".to_owned());
+    }
+    let value: serde_json::Value = serde_json::from_str(args_str)
+        .map_err(|e| format!("invalid arguments for the canvas tool: {e}"))?;
+    value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "the canvas tool needs a `path`: the HTML file to serve".to_owned())
 }
 
 /// Executes the `canvas` built-in tool.
@@ -70,6 +95,15 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
             tool_name,
             "the canvas server is not wired (the canvas slice did not activate; \
              this should not happen in a running jinn)",
+        ))
+        .boxed();
+    };
+    let Some(session_id) = ctx.session_id else {
+        return futures::future::ready(failed(
+            tool_call_id,
+            tool_name,
+            "the canvas tool needs a calling session to serve the page for; \
+             none is on the tool context",
         ))
         .boxed();
     };
@@ -88,16 +122,16 @@ pub fn execute(call: ToolCall, ctx: ToolContext) -> BoxedToolFuture {
     async move {
         // The actor answers every command it receives; a transport error
         // here means the round trip never completed, and the sentence
-        // names that (the domain refusals — missing file, bind failure
-        // — arrive as `ok: false` outcomes).
-        match server.serve(absolute).await {
+        // names that (the domain refusals — missing file, no web UI —
+        // arrive as `ok: false` outcomes).
+        match server.serve(session_id, absolute).await {
             Ok(outcome) if outcome.ok => ToolResult {
                 content: format!(
-                    "Serving {} at {}\n\n\
+                    "Serving {} as this session's canvas at {}\n\n\
                      Put the URL in your reply so the user can click it. \
-                     Edits to the file (or its siblings) hot-reload the page automatically — \
-                     do not call this tool again after edits; call it only to switch to a \
-                     different artifact.",
+                     When they press Build, their regions and notes arrive here as a user \
+                     message; edit the file and save — the page reloads on its own, so do not \
+                     call this tool again after edits.",
                     outcome.artifact, outcome.url
                 ),
                 success: true,
@@ -138,42 +172,20 @@ fn failed_shaped(tool_call_id: jinn_core_types::ToolCallId, name: String) -> Too
     }
 }
 
-/// Why canvas arguments could not be resolved.
-///
-/// The message is the tool-result prose, worded to name the fix.
-fn parse_args(args_str: &str) -> Result<String, String> {
-    if args_str.trim().is_empty() {
-        return Err("missing `path` argument: pass the HTML artifact to serve".to_owned());
-    }
-    let value: serde_json::Value =
-        serde_json::from_str(args_str).map_err(|e| format!("invalid arguments: {e}"))?;
-    value
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "`path` argument must be a string naming the HTML artifact".to_owned())
-}
-
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::expect_used,
-        clippy::unwrap_used,
-        clippy::panic,
-        reason = "test assertions"
-    )]
-
-    use super::parse_args;
+    #![allow(clippy::expect_used, reason = "test code")]
+    use super::*;
 
     #[rstest::rstest]
     #[test]
     fn parse_args_reads_the_path_argument() {
-        // Given the tool's argument JSON.
+        // Given a path argument.
         // When parsing.
-        let path = parse_args(r#"{"path": "chart.html"}"#).expect("parses");
+        let path = parse_args(r#"{"path": "app.html"}"#).expect("parses");
 
         // Then the path comes back.
-        assert_eq!(path, "chart.html");
+        assert_eq!(path, "app.html");
     }
 
     #[rstest::rstest]
@@ -181,7 +193,7 @@ mod tests {
     fn parse_args_rejects_a_missing_path_with_the_fix() {
         // Given an arguments object without `path`.
         // When parsing.
-        let error = parse_args(r#"{"file": "chart.html"}"#).expect_err("refused");
+        let error = parse_args(r#"{"file": "app.html"}"#).expect_err("refused");
 
         // Then the message names the argument and the fix.
         assert!(error.contains("`path`"), "{error}");
@@ -219,17 +231,27 @@ mod guidance_tests {
         definition().description
     }
 
-    fn guidelines() -> Vec<String> {
-        definition().prompt_guidelines
+    #[rstest::rstest]
+    fn description_tells_the_agent_a_build_arrives_as_a_user_message() {
+        // Given the tool's definition.
+        // When reading the description.
+        let d = description();
+
+        // Then the agent learns what a Build is and where it lands.
+        assert!(d.contains("Build"), "{d}");
+        assert!(d.contains("user message"), "{d}");
     }
 
     #[rstest::rstest]
-    fn description_no_longer_carries_the_skeleton_rule() {
+    fn description_names_the_web_ui_route_and_the_vendor_paths() {
         // Given the tool's definition.
         // When reading the description.
-        // Then the skeleton rule is not there.
         let d = description();
-        assert!(!d.contains("canvas authoring guide"), "{d}");
+
+        // Then the agent learns where the page lives and that the
+        // libraries resolve there.
+        assert!(d.contains("/canvas/<session-id>"), "{d}");
+        assert!(d.contains("/vendor/"), "{d}");
     }
 
     #[rstest::rstest]
@@ -240,20 +262,36 @@ mod guidance_tests {
 
         // Then the agent learns that siblings serve, and which names not to use.
         assert!(d.contains("directory is the root"), "{d}");
-        for name in ["ws", "healthz", "reload", "metrics", "vendor"] {
+        for name in ["ws", "healthz", "vendor", "applets", "canvas"] {
             assert!(d.contains(name), "missing reserved name {name}: {d}");
         }
     }
 
     #[rstest::rstest]
-    fn guideline_carries_the_skeleton_rule() {
+    fn guideline_tells_the_agent_to_edit_and_save_not_re_serve() {
         // Given the tool's definition.
         // When reading the guidelines.
-        // Then the skeleton rule appears exactly once.
-        let n = guidelines()
+        let guidelines = definition().prompt_guidelines;
+
+        // Then exactly one carries the edit-and-save rule.
+        let n = guidelines
+            .iter()
+            .filter(|g| g.contains("do not call this tool again"))
+            .count();
+        assert_eq!(n, 1, "appears {n} times in {guidelines:?}");
+    }
+
+    #[rstest::rstest]
+    fn guideline_carries_the_authoring_guide() {
+        // Given the tool's definition.
+        // When reading the guidelines.
+        let guidelines = definition().prompt_guidelines;
+
+        // Then exactly one names the skill's authoring guide.
+        let n = guidelines
             .iter()
             .filter(|g| g.contains("canvas authoring guide"))
             .count();
-        assert_eq!(n, 1, "appears {n} times in {:?}", guidelines());
+        assert_eq!(n, 1, "appears {n} times in {guidelines:?}");
     }
 }

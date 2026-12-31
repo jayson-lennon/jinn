@@ -185,36 +185,36 @@ mod tests {
     }
 }
 
-/// Every open slate-page socket, by the session it belongs to.
+/// Every open canvas-page socket, by the session it belongs to.
 ///
-/// The slate page's socket is separate from the web UI's, and so is its
-/// registry: a `Phase` frame for session A must reach A's slate pages and
+/// The canvas page's socket is separate from the web UI's, and so is its
+/// registry: a `Phase` frame for session A must reach A's canvas pages and
 /// no others, which the broadcast registry above cannot say. Each
 /// connection registers under its session; a phase relay addresses one
 /// session's connections alone.
 #[derive(Debug, Clone, Default)]
-pub struct SlateConnectionRegistry {
-    inner: Arc<Mutex<SlateInner>>,
+pub struct CanvasConnectionRegistry {
+    inner: Arc<Mutex<CanvasInner>>,
 }
 
 #[derive(Debug, Default)]
-struct SlateInner {
+struct CanvasInner {
     next_id: u64,
     by_session: std::collections::HashMap<
         jinn_core_types::SessionId,
-        std::collections::HashMap<ConnectionId, UnboundedSender<jinn_slate_msg::SlateFrame>>,
+        std::collections::HashMap<ConnectionId, UnboundedSender<jinn_canvas_msg::CanvasFrame>>,
     >,
 }
 
-impl SlateConnectionRegistry {
+impl CanvasConnectionRegistry {
     /// Adds a connection for `session` and returns its receiver and guard.
     pub fn register_for(
         &self,
         session: jinn_core_types::SessionId,
     ) -> (
         ConnectionId,
-        UnboundedReceiver<jinn_slate_msg::SlateFrame>,
-        SlateConnectionGuard,
+        UnboundedReceiver<jinn_canvas_msg::CanvasFrame>,
+        CanvasConnectionGuard,
     ) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let mut inner = self.inner.lock();
@@ -225,7 +225,7 @@ impl SlateConnectionRegistry {
             .entry(session.clone())
             .or_default()
             .insert(id, tx);
-        let guard = SlateConnectionGuard {
+        let guard = CanvasConnectionGuard {
             registry: self.clone(),
             session,
             id: Some(id),
@@ -233,12 +233,12 @@ impl SlateConnectionRegistry {
         (id, rx, guard)
     }
 
-    /// Sends one frame to every slate page of `session`, dropping any
+    /// Sends one frame to every canvas page of `session`, dropping any
     /// whose receiver has gone.
     pub fn send_to(
         &self,
         session: &jinn_core_types::SessionId,
-        frame: &jinn_slate_msg::SlateFrame,
+        frame: &jinn_canvas_msg::CanvasFrame,
     ) {
         let mut inner = self.inner.lock();
         let Some(connections) = inner.by_session.get_mut(session) else {
@@ -250,7 +250,7 @@ impl SlateConnectionRegistry {
         }
     }
 
-    /// How many slate pages are open for `session`.
+    /// How many canvas pages are open for `session`.
     #[cfg(test)]
     #[must_use]
     pub fn len_for(&self, session: &jinn_core_types::SessionId) -> usize {
@@ -262,16 +262,16 @@ impl SlateConnectionRegistry {
     }
 }
 
-/// A slate connection's lifetime: dropping it unregisters the
+/// A canvas connection's lifetime: dropping it unregisters the
 /// connection under its session.
 #[derive(Debug)]
-pub struct SlateConnectionGuard {
-    registry: SlateConnectionRegistry,
+pub struct CanvasConnectionGuard {
+    registry: CanvasConnectionRegistry,
     session: jinn_core_types::SessionId,
     id: Option<ConnectionId>,
 }
 
-impl Drop for SlateConnectionGuard {
+impl Drop for CanvasConnectionGuard {
     fn drop(&mut self) {
         let Some(id) = self.id.take() else {
             return;

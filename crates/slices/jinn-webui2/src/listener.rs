@@ -41,6 +41,10 @@ pub struct ListenerDeps {
     pub bind: String,
     /// The shared state, outbound handle and version every request reads.
     pub shared: Arc<ServerShared>,
+    /// The routes another slice mounts on this listener, already built
+    /// (the applets' `/applets/` routes). Absolute paths, merged beside
+    /// the web UI's own so both answer on one origin.
+    pub mounted: axum::Router,
     /// The bus the actor is spawned on.
     pub bus: BusService,
 }
@@ -104,7 +108,7 @@ impl BoundAddress {
     /// The origin a URL on this listener is built from: `http://host:port`,
     /// no path. A wildcard bind names every interface, so no single host is
     /// "the" one; the link then points at loopback, which is always this
-    /// machine — a slate's URL must be openable, not described.
+    /// machine — a canvas's URL must be openable, not described.
     #[must_use]
     pub fn base_url(self) -> String {
         let bound = if is_unspecified(self.0.ip()) {
@@ -183,7 +187,7 @@ pub async fn spawn(
     // was built before the bind and could not name it yet.
     deps.shared.health.bound(bound.connection_note());
 
-    let router = crate::server::router(deps.shared.clone());
+    let router = crate::server::router(deps.shared.clone()).merge(deps.mounted.clone());
     let serve_task = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, router).await {
             tracing::warn!("web UI serve task ended: {e}");

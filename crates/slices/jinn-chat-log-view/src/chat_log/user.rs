@@ -85,17 +85,17 @@ fn canvas_metrics_formatter(text: &str, ctx: &RenderContext) -> Option<Formatter
     })
 }
 
-/// Detects the slate-build block a slate page's **Build** sends as the
+/// Detects the canvas-build block a canvas page's **Build** sends as the
 /// whole user entry, and renders it verbatim — tags, bboxes, notes, and
 /// the picked elements' markup — in the theme's metrics foreground, so
 /// the structured request stays quiet beside the user's own words the way
 /// the canvas-metrics block does. Only a leading block claims.
-fn slate_build_formatter(text: &str, ctx: &RenderContext) -> Option<FormatterSplit> {
-    if !text.starts_with(jinn_slate_msg::SLATE_BUILD_OPEN) {
+fn canvas_build_formatter(text: &str, ctx: &RenderContext) -> Option<FormatterSplit> {
+    if !text.starts_with(jinn_canvas_msg::CANVAS_BUILD_OPEN) {
         return None;
     }
-    let close = text.find(jinn_slate_msg::SLATE_BUILD_CLOSE)?;
-    let (block, rest) = text.split_at(close + jinn_slate_msg::SLATE_BUILD_CLOSE.len());
+    let close = text.find(jinn_canvas_msg::CANVAS_BUILD_CLOSE)?;
+    let (block, rest) = text.split_at(close + jinn_canvas_msg::CANVAS_BUILD_CLOSE.len());
     let rest = rest.strip_prefix('\n').unwrap_or(rest);
 
     let style = Style::default().fg(ctx.theme.metrics_fg);
@@ -113,7 +113,7 @@ fn slate_build_formatter(text: &str, ctx: &RenderContext) -> Option<FormatterSpl
 /// Display formatters, tried in order on the user display text. The first
 /// claim wins; to support a new jinn-authored display shape, add a function
 /// here.
-const FORMATTERS: &[UserDisplayFormatter] = &[canvas_metrics_formatter, slate_build_formatter];
+const FORMATTERS: &[UserDisplayFormatter] = &[canvas_metrics_formatter, canvas_build_formatter];
 
 /// Renders plain display text as markdown and recolors its `@path` tokens —
 /// the content lines of a user-style block, without background or padding.
@@ -419,12 +419,12 @@ mod tests {
         assert_eq!(token_span(&lines, "@whatever"), Some(theme.error_text));
     }
 
-    /// The block as a slate page's Build authors it — opening tag with
+    /// The block as a canvas page's Build authors it — opening tag with
     /// its counts, one region with its bbox and note, one element with
     /// its markup, escaped.
-    fn slate_block() -> String {
+    fn canvas_block() -> String {
         concat!(
-            "<slate-build regions=\"1\" elements=\"1\">\n",
+            "<canvas-build regions=\"1\" elements=\"1\">\n",
             "<hint>A region is where the user drew. Notes say what; the bbox says where.</hint>\n",
             "<region index=\"1\" bbox=\"10,20,300,140\">\n",
             "make this chart taller\n",
@@ -432,16 +432,16 @@ mod tests {
             "<element index=\"1\" note=\"rename to Start\">\n",
             "<button type=\"button\" class=\"go\">Go</button>\n",
             "</element>\n",
-            "</slate-build>",
+            "</canvas-build>",
         )
         .to_owned()
     }
 
     #[rstest::rstest]
     #[test]
-    fn slate_block_renders_verbatim_in_metrics_foreground() {
-        // Given a user entry that is a slate-build block.
-        let display = slate_block();
+    fn canvas_block_renders_verbatim_in_metrics_foreground() {
+        // Given a user entry that is a canvas-build block.
+        let display = canvas_block();
 
         // When rendering.
         let theme = ctx().theme;
@@ -457,7 +457,7 @@ mod tests {
                 .flat_map(|l| l.spans.iter())
                 .find(|s| s.content == needle)
         };
-        let opening = span_with("<slate-build regions=\"1\" elements=\"1\">")
+        let opening = span_with("<canvas-build regions=\"1\" elements=\"1\">")
             .expect("opening tag renders verbatim");
         assert_eq!(opening.style.fg, Some(theme.metrics_fg));
         assert_eq!(
@@ -494,9 +494,9 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn a_slate_tag_typed_mid_message_is_not_claimed() {
+    fn a_canvas_tag_typed_mid_message_is_not_claimed() {
         // Given a user entry that mentions the tag but does not lead with it.
-        let display = "look at <slate-build regions=\"0\" elements=\"0\">\n</slate-build> please";
+        let display = "look at <canvas-build regions=\"0\" elements=\"0\">\n</canvas-build> please";
 
         // When rendering.
         let theme = ctx().theme;
@@ -507,7 +507,7 @@ mod tests {
         let claimed = lines
             .iter()
             .flat_map(|l| l.spans.iter())
-            .any(|s| s.content.contains("<slate-build") && s.style.fg == Some(theme.metrics_fg));
+            .any(|s| s.content.contains("<canvas-build") && s.style.fg == Some(theme.metrics_fg));
         assert!(!claimed, "{lines:?}");
     }
 

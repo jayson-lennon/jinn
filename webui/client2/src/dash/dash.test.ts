@@ -33,31 +33,31 @@ function frame(over: Partial<StatsFrame> = {}): StatsFrame {
   };
 }
 
-describe('applySessionStats: the slate row', () => {
-  it('carries a served slate URL into the dash state', async () => {
-    // Given a stats frame carrying a slate URL for the viewed session.
+describe('applySessionStats: the canvas row', () => {
+  it('carries a served canvas URL into the dash state', async () => {
+    // Given a stats frame carrying a canvas URL for the viewed session.
     const store = createStore();
 
     // When the frame is applied.
-    applySessionStats(store, frame({ slate: 'http://127.0.0.1:4000/slate/s1' }));
+    applySessionStats(store, frame({ canvas: 'http://127.0.0.1:4000/canvas/s1' }));
     await Promise.resolve();
 
     // Then the dash state holds that URL, and the row will draw.
-    expect(store.state.dashStats?.slate).toBe('http://127.0.0.1:4000/slate/s1');
+    expect(store.state.dashStats?.canvas).toBe('http://127.0.0.1:4000/canvas/s1');
   });
 
-  it('reads a frame with no slate as no row, not a stale one', async () => {
-    // Given a dash that showed a slate, and a later frame without one —
-    // the slate was cleared or its file vanished.
+  it('reads a frame with no canvas as no row, not a stale one', async () => {
+    // Given a dash that showed a canvas, and a later frame without one —
+    // the canvas was cleared or its file vanished.
     const store = createStore();
-    applySessionStats(store, frame({ slate: 'http://127.0.0.1:4000/slate/s1' }));
+    applySessionStats(store, frame({ canvas: 'http://127.0.0.1:4000/canvas/s1' }));
 
     // When the later frame is applied.
     applySessionStats(store, frame({}));
     await Promise.resolve();
 
     // Then the row is gone: the dash never offers a dead link.
-    expect(store.state.dashStats?.slate).toBeNull();
+    expect(store.state.dashStats?.canvas).toBeNull();
   });
 });
 

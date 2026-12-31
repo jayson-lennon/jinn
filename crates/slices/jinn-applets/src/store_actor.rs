@@ -52,7 +52,7 @@ pub struct AppletsStoreActor {
     bus: BusService,
     /// The server actor's registry path, for the open path's ensure ask.
     server_actor: ActorPath,
-    /// The live config layer: `[applets] kiosk_command` is read at each
+    /// The live config layer: `[webui] kiosk_command` is read at each
     /// kiosk open, so a reloaded section takes effect without a restart.
     config: jinn_config::ConfigLayer,
     /// The jinn-owned kiosk profile directory
@@ -91,7 +91,7 @@ pub struct AppletsStoreActorDeps {
     /// The server actor's registry path, for the open path's ensure ask.
     pub server_actor: ActorPath,
     /// The live config layer; the kiosk open path reads
-    /// `[applets] kiosk_command` from it at open time.
+    /// `[webui] kiosk_command` from it at open time.
     pub config: jinn_config::ConfigLayer,
     /// The jinn-owned kiosk profile directory from
     /// `AppPaths::kiosk_profile_dir()`.
