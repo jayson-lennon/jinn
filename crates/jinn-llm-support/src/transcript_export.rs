@@ -144,6 +144,7 @@ mod tests {
     )]
 
     use jinn_core_types::Attachment;
+    use marked_path::MarkedPathAccess as _;
 
     use super::*;
 
@@ -452,18 +453,26 @@ mod tests {
     }
 
     /// A key set over an empty sign-in store: nobody is signed in.
-    fn unsigned_keys() -> jinn_provider_config::ApiKeys {
-        let dir = tempfile::tempdir().expect("tempdir");
+    ///
+    /// The store's directory comes back with the keys, and the caller
+    /// binds it: the store writes `auth.json` on every save, and a save
+    /// after the directory dropped re-creates it with no owner — the
+    /// leak this fixture once had.
+    fn unsigned_keys() -> (jinn_testutil::JinnTempDir, jinn_provider_config::ApiKeys) {
+        let dir = jinn_testutil::tempdir();
         let store = std::sync::Arc::new(
-            jinn_auth::CredentialStore::open_at(&dir.path().join("auth.json"))
+            jinn_auth::CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
                 .expect("an absolute path"),
         );
-        jinn_provider_config::ApiKeys::new().with_sign_in_store(store)
+        (
+            dir,
+            jinn_provider_config::ApiKeys::new().with_sign_in_store(store),
+        )
     }
 
     /// The same keys, with account `me` signed in to openai.
-    fn signed_in_keys() -> jinn_provider_config::ApiKeys {
-        let keys = unsigned_keys();
+    fn signed_in_keys() -> (jinn_testutil::JinnTempDir, jinn_provider_config::ApiKeys) {
+        let (dir, keys) = unsigned_keys();
         keys.sign_in_store()
             .expect("a store")
             .save(
@@ -482,14 +491,14 @@ mod tests {
                 },
             )
             .expect("save");
-        keys
+        (dir, keys)
     }
 
     #[rstest::rstest]
     fn sign_in_refusal_names_the_account_the_model_and_the_fix() {
         // Given a sign-in model and nobody signed in.
         let registry = registry_with("openai-sub", "gpt-5");
-        let keys = unsigned_keys();
+        let (_dir, keys) = unsigned_keys();
 
         // When asking for the refusal.
         let reason = sign_in_refusal(Some("p/gpt-5"), &registry, &keys).expect("a refusal");
@@ -504,7 +513,7 @@ mod tests {
     fn sign_in_refusal_is_none_once_the_account_is_signed_in() {
         // Given a sign-in model and its account signed in.
         let registry = registry_with("openai-sub", "gpt-5");
-        let keys = signed_in_keys();
+        let (_dir, keys) = signed_in_keys();
 
         // When asking for the refusal.
         let reason = sign_in_refusal(Some("p/gpt-5"), &registry, &keys);
@@ -520,7 +529,7 @@ mod tests {
     fn sign_in_refusal_is_none_for_a_key_backend(#[case] backend: &str) {
         // Given a model on an API-key backend, and nobody signed in.
         let registry = registry_with(backend, "m");
-        let keys = unsigned_keys();
+        let (_dir, keys) = unsigned_keys();
 
         // When asking for the refusal.
         let reason = sign_in_refusal(Some("p/m"), &registry, &keys);
@@ -533,7 +542,7 @@ mod tests {
     fn sign_in_refusal_is_none_with_no_model() {
         // Given no model selected.
         let registry = registry_with("openai-sub", "gpt-5");
-        let keys = unsigned_keys();
+        let (_dir, keys) = unsigned_keys();
 
         // When asking for the refusal.
         let reason = sign_in_refusal(None, &registry, &keys);

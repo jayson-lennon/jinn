@@ -471,11 +471,22 @@ mod tests {
     /// sibling, one nested texture, one sibling html, one empty dir.
     struct Fixture {
         _dir: jinn_testutil::JinnTempDir,
+        /// A sibling directory the fixture owns, for the tests that need
+        /// a path outside the root. Never the root's parent: that is the
+        /// temp dir itself, and a file seeded there has no owner.
+        _outside: jinn_testutil::JinnTempDir,
         root: MarkedPathBuf<Absolute>,
+        outside: MarkedPathBuf<Absolute>,
     }
 
     fn fixture() -> Fixture {
         let dir = jinn_testutil::tempdir();
+        let outside_dir = jinn_testutil::tempdir();
+        let outside = {
+            let canonical = marked_path::CanonicalPath::from_path(outside_dir.path.as_path())
+                .expect("outside canonicalizes");
+            canonical.into_marked()
+        };
         let root = {
             let canonical = marked_path::CanonicalPath::from_path(dir.path.as_path())
                 .expect("root canonicalizes");
@@ -501,7 +512,12 @@ mod tests {
         )
         .expect("seed");
         std::fs::create_dir_all(root.join("empty").expect("join").as_path()).expect("mkdir");
-        Fixture { _dir: dir, root }
+        Fixture {
+            _dir: dir,
+            _outside: outside_dir,
+            root,
+            outside,
+        }
     }
 
     #[rstest::rstest]
@@ -572,14 +588,9 @@ mod tests {
     #[case("/tex%5Ctures")]
     #[case("/a%00b")]
     fn traversal_shapes_are_refused_before_any_join(#[case] raw: &str) {
-        // Given a root with a secret one level above it.
+        // Given a root with a secret outside it.
         let fx = fixture();
-        let secret = fx
-            .root
-            .parent()
-            .expect("root has parent")
-            .join("secret.txt")
-            .expect("join");
+        let secret = fx.outside.join("secret.txt").expect("join");
         std::fs::write(secret.as_path(), "secret").expect("seed secret");
 
         // When resolving the traversal.
@@ -635,12 +646,7 @@ mod tests {
     fn symlink_to_a_file_outside_the_root_escapes() {
         // Given a root holding a symlink whose target is above the root.
         let fx = fixture();
-        let outside = fx
-            .root
-            .parent()
-            .expect("root has parent")
-            .join("outside.txt")
-            .expect("join");
+        let outside = fx.outside.join("outside.txt").expect("join");
         std::fs::write(outside.as_path(), "outside").expect("seed outside");
         std::os::unix::fs::symlink(
             outside.as_path(),
@@ -661,12 +667,7 @@ mod tests {
     fn symlink_to_a_directory_outside_the_root_escapes() {
         // Given a root holding a symlink to a sibling directory.
         let fx = fixture();
-        let outside_dir = fx
-            .root
-            .parent()
-            .expect("root has parent")
-            .join("outside_dir")
-            .expect("join");
+        let outside_dir = fx.outside.join("outside_dir").expect("join");
         std::fs::create_dir_all(outside_dir.as_path()).expect("mkdir outside");
         std::fs::write(
             outside_dir.join("leak.txt").expect("join").as_path(),

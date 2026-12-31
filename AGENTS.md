@@ -15,7 +15,7 @@ The full workspace suite takes minutes. Treat suite executions as expensive:
 1. Run `just test` ONCE. It runs the suite with fail-fast disabled, captures everything to `target/test-output.log`, and prints a passed/failed summary plus failing test names.
 2. Get failure details from the capture with `just test-failures` — instant, no rebuild. Or grep the log manually as needed.
 3. Iterate cheaply while fixing: `just test-one <test_name_filter>` runs only matching tests across the workspace.
-4. Before committing, confirm with one final `just test`.
+4. Before committing, confirm with one final `just test`. The recipe runs `just test-residue` after the suite and fails naming every `jinn-test-*`, `.tmp*`, or dead e2e `run-*` directory the run left in `$TMPDIR` — a leak is a failed run, not a cleanup a week later.
 5. **Booting the real binary for a check requires the user's explicit ask.** A plain Rust test is the default way to verify a change. Driving jinn through an e2e harness (`just webui2-e2e`, `just webui2-e2e-one`) or a hand-rolled script is the exception, and only when working on the web UI or when the user asks for it.
 6. **The web UI client's unit tests run on every cargo compile of `jinn-webui2`.** `build.rs` runs `vitest run` after `tsc` and before the bundle, so a red unit test fails the build the way a type error does. Iterate on them with `just webui2-unit [filter]`; they need no binary and no browser. A web UI rule that a pure function or the store's `apply()` can prove belongs in this tier, never in the e2e tier.
 
@@ -601,6 +601,7 @@ async fn publish_reaches_a_declared_handler() {
 - **Recording buses** — `BusService::new_recording()` returns the service plus a `BusAudit` of everything published through it. This is how you assert that an action emitted a message, and it exercises the same publish path production does. There is no shared test-local sink to hunt for; build whatever the test needs.
 - **Empty registries** — handler tests that don't exercise slices build a bare `Slices::new()` and `KeyRoutes::new()`. Slice tests that do build a registry with the catalog's `register_all_cells` or just the one cell they need.
 - Create domain-specific test builders as needed within each feature's test module.
+- **Scratch directories** — create them only through `jinn_testutil::temp` (`tempdir`, `TestRoot`), bind the owner for as long as the directory is read, and let `Drop` remove it; `just lint-temp-guard` fails on a raw `tempfile` constructor or `std::mem::forget` of a temp dir. A helper that writes a file after it returns returns its directory with the handle. A directory an actor pins past the test is `retained_tempdir`. The catalog of past leaks is `doc/temp-residue-inventory.md`.
 - Use ratatui's `TestBackend` directly for render tests.
 
 ## 5. Documentation
@@ -685,6 +686,8 @@ Skills refer to commands by **role**; the table below resolves each role to this
 | `test-one`      | `just test-one <filter>`  | Run only tests matching a name filter, across the workspace. The cheap fix loop.                                          |
 | `lint`          | `just lint`               | Compile check, clippy, format check, and the test-attribute guard.                                                        |
 | `test-attr`     | `just lint-testattr`      | Fail on a bare test attribute missing its `rstest` companion.                                                             |
+| `test-residue`  | `just test-residue`       | List the scratch directories a suite run left in `$TMPDIR`; non-zero when any exist. Run by `just test` after the suite.  |
+| `lint-temp`     | `just lint-temp-guard`    | Fail on a raw `tempfile` constructor or a `mem::forget` of a temp dir in test code. Every scratch dir is a `jinn_testutil::temp` wrapper. |
 | `format`        | `just fmt-fix`            | Apply formatting fixes.                                                                                                   |
 | `commit`        | `just commit '<message>'` | Commit changes (uses `--dotfiles` so `.agents/` is included).                                                             |
 | `sync-trunk`    | `git merge main`          | Sync latest changes onto your branch — resolve conflicts, re-test, commit.                                                |

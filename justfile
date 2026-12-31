@@ -64,6 +64,72 @@ test:
         awk '/^failures:$/{f=1; next} f && /^    /{gsub(/^    /,""); print "      - " $0; found=1; next} f && NF && !/^    /{f=0} END{if(!found) print "      (no named failures in log; check test-output.log)"}' target/test-output.log | sort -u
         exit 1
     fi
+    # Residue: anything this run left in the temp dir fails the run, after
+    # the suite's own verdict. Runs once, re-runs nothing, and keeps the
+    # suite's exit status when both fail.
+    if ! just test-residue > target/test-residue.log 2>&1; then
+        echo "    Temp-dir residue (details: target/test-residue.log):"
+        grep '^/' target/test-residue.log | sed 's#^#      - #' | head -20
+        exit 1
+    fi
+
+# List what a suite run left in the temp dir. Exits non-zero naming every
+# entry, so `just test` can run it after the suite and fail the run on
+# residue. The three families are the ones jinn's tests and e2e tier own:
+# nothing else in the temp dir is ever listed or touched.
+[doc("List the jinn-test-*, .tmp*, and e2e run-* entries a suite run left in the temp dir.")]
+test-residue:
+   #!/usr/bin/env python3
+   import fnmatch
+   import os
+   import subprocess
+   import sys
+
+   def jinn_alive_under(run_root):
+       """Whether a jinn --db-path inside `run_root` is a live process."""
+       try:
+           out = subprocess.run(
+               ["pgrep", "-af", "--", "--db-path " + run_root + "/"],
+               capture_output=True, text=True, check=False,
+           ).stdout
+       except OSError:
+           return False
+       return any("jinn" in line for line in out.splitlines())
+
+   tmp = os.environ.get("TMPDIR") or "/tmp"
+   hits = []
+   with os.scandir(tmp) as it:
+       for e in it:
+           name = e.name
+           if name.startswith("jinn-test-"):
+               hits.append(e.path)
+           elif fnmatch.fnmatchcase(name, ".tmp??????") and e.is_dir():
+               hits.append(e.path)
+   # An e2e scratch root whose jinn is still running belongs to a live
+   # tier in some worktree, not to a finished run: it is skipped, never
+   # listed, so a suite run in one worktree cannot fail on another's.
+   e2e = os.path.join(tmp, "jinn-webui2-e2e")
+   if os.path.isdir(e2e):
+       for slug in sorted(os.listdir(e2e)):
+           root = os.path.join(e2e, slug)
+           if not os.path.isdir(root):
+               continue
+           for run in sorted(os.listdir(root)):
+               if run.startswith("run-") and not jinn_alive_under(os.path.join(root, run)):
+                   hits.append(os.path.join(root, run))
+
+   for h in hits:
+       print(h)
+   if hits:
+       print(
+           f"\n{len(hits)} temp-dir entr{'y' if len(hits) == 1 else 'ies'} survived the suite.\n"
+           "A test creates a scratch directory only through jinn_testutil::temp and\n"
+           "keeps the binding alive for as long as the directory is read; one an actor\n"
+           "pins past the test is jinn_testutil::retained_tempdir(). See\n"
+           "doc/temp-residue-inventory.md for the families and their fixes.",
+           file=sys.stderr,
+       )
+       sys.exit(1)
 
 # Show failing tests from the last `just test` run WITHOUT re-running anything.
 test-failures:
@@ -195,13 +261,14 @@ fmt:
 fmt-fix:
     cargo fmt
 
-# Run all linters (check + clippy + fmt check + test-attr guard + path-literal guard)
+# Run all linters (check + clippy + fmt check + test-attr guard + path-literal guard + temp-dir guard)
 lint:
     just check
     just clippy
     cargo fmt -- --check
     just lint-testattr
     just lint-path-guard
+    just lint-temp-guard
 
 # Fail on resource-kind path literals in lookup/comparison positions and on backslash-spelled kind paths.
 lint-path-guard:
@@ -272,6 +339,119 @@ lint-path-guard:
        )
        sys.exit(1)
 
+
+
+# Fail on test code that creates a scratch directory outside jinn-testutil, or
+# forgets one it created. Both shapes leaked hundreds of directories into the
+# temp dir before this guard: `std::mem::forget(tempdir())` has no owner, and a
+# raw `tempfile` constructor carries no `jinn-test-` head, so the post-suite
+# residue check (`just test-residue`) cannot see what it leaves behind.
+#
+# Test code is what the scan covers — a `#[cfg(test)]` module or a file under
+# `tests/`. Production code may still call `tempfile::env::temp_dir()` for a
+# cwd fallback and `NamedTempFile` for a scratch file; neither creates a
+# directory a test owns.
+[doc("Fail on a raw tempfile constructor or a forgotten temp dir in test code.")]
+lint-temp-guard:
+   #!/usr/bin/env python3
+   import os
+   import re
+   import sys
+
+   ALLOWLIST = {
+       # `jinn-testutil` is the one place that wraps `tempfile`; its own
+       # tests exercise the wrapper's keep/deny paths directly.
+       "crates/jinn-testutil/src/temp.rs",
+       # `jinn-config` cannot take `jinn-testutil` as a dev-dependency
+       # (jinn-testutil -> jinn-slices -> jinn-config is a cycle), so its
+       # one test builds a prefixed directory the way the wrapper would.
+       # The helper there hard-codes the `jinn-test-` prefix.
+       "crates/jinn-config/src/config_layer.rs",
+   }
+   SKIP_DIRS = {"target", "vendor"}
+
+   # Constructor calls a test must not make: each one creates a directory
+   # outside the wrapper, so it has no prefix and no residue convention.
+   CONSTRUCTORS = (
+       ("tempfile::tempdir(", "tempfile::tempdir()"),
+       ("tempfile::Builder", "tempfile::Builder"),
+       ("tempfile::TempDir::new", "tempfile::TempDir::new"),
+       ("tempfile::env::temp_dir", "tempfile::env::temp_dir()"),
+       ("std::env::temp_dir", "std::env::temp_dir()"),
+   )
+
+   def scan(rel, lines, in_test, offenders):
+       for i, line in enumerate(lines, start=1):
+           stripped = line.strip()
+           if stripped.startswith("//"):
+               continue
+           if "std::mem::forget(" in line:
+               offenders.append((rel, i, "std::mem::forget", stripped))
+           for needle, label in CONSTRUCTORS:
+               if needle in line:
+                   offenders.append((rel, i, label, stripped))
+                   break
+
+   offenders = []
+   for dirpath, dirnames, filenames in os.walk(os.getcwd()):
+       dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+       for fn in filenames:
+           if not fn.endswith(".rs"):
+               continue
+           fpath = os.path.join(dirpath, fn)
+           rel = os.path.normpath(os.path.relpath(fpath, os.getcwd()))
+           if any(rel == a for a in ALLOWLIST):
+               continue
+           with open(fpath, encoding="utf-8") as f:
+               lines = f.readlines()
+           is_test_file = fn.endswith("_tests.rs") or rel.startswith("tests" + os.sep)
+           if is_test_file:
+               scan(rel, lines, True, offenders)
+               continue
+           # Each `#[cfg(test)]` module: scan from its opening line to the
+           # line that closes its brace. Depth counts braces on every line
+           # from the attribute on, so a nested `impl` or `mod` block does
+           # not end the scan early.
+           i = 0
+           n = len(lines)
+           while i < n:
+               if lines[i].strip() != "#[cfg(test)]":
+                   i += 1
+                   continue
+               depth = 0
+               opened = False
+               j = i
+               while j < n:
+                   line = lines[j]
+                   stripped = line.strip()
+                   depth += line.count("{") - line.count("}")
+                   if "{" in line:
+                       opened = True
+                   if not stripped.startswith("//"):
+                       if "std::mem::forget(" in line:
+                           offenders.append((rel, j + 1, "std::mem::forget", stripped))
+                       for needle, label in CONSTRUCTORS:
+                           if needle in line:
+                               offenders.append((rel, j + 1, label, stripped))
+                               break
+                   if opened and depth <= 0:
+                       break
+                   j += 1
+               i = j + 1
+
+   for rel, ln, what, text in offenders:
+       print(f"ERROR: {rel}:{ln}: {what} in test code\n    {text}", file=sys.stderr)
+   if offenders:
+       print(
+           f"\n{len(offenders)} line(s) create or forget a scratch directory outside jinn-testutil.\n"
+           "Create it with jinn_testutil::temp::tempdir() (or a sibling wrapper) and keep\n"
+           "the binding alive for as long as the directory is read; a directory an actor\n"
+           "pins past the test is jinn_testutil::retained_tempdir(), never mem::forget.\n"
+           "A file that genuinely cannot take the dependency goes on the allowlist in the\n"
+           "lint-temp-guard recipe with a stated reason.",
+           file=sys.stderr,
+       )
+       sys.exit(1)
 
 [doc("Fail on bare test attributes missing their rstest companion.")]
 lint-testattr:
