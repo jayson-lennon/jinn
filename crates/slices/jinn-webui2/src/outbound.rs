@@ -3,8 +3,9 @@
 //! One `MsgHandler` per subscribed event, each a one-line delegation to a
 //! handler in `handlers.rs`. Streamed text is not pushed per token, and
 //! facts written as plain state with no event behind them (a title, a queue
-//! depth, the dash's figures) are not pushed per write: both are read on a
-//! flush, which diffs committed state against what pages were last told.
+//! depth) are not pushed per write: both are read on a flush, which diffs
+//! committed state against what pages were last told. The dash is the one
+//! exception: while any page holds it open, every flush pushes it whole.
 //! A flush is **write-driven**: every state write rings the redraw
 //! doorbell, the actor hears it through [`StateWritten`], and the first one
 //! after a flush arms a single [`FlushDue`] 150 ms out — a trailing
@@ -18,6 +19,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicI8;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -46,6 +48,64 @@ pub const OUTBOUND_ACTOR_NAME: &str = "webui2-outbound";
 /// sees a change within one window of the write, and a burst inside a
 /// window is one flush.
 pub const FLUSH_INTERVAL: Duration = Duration::from_millis(150);
+
+/// Whether any page has the session dash open.
+///
+/// One count behind an atomic: every page's open adds one, every close
+/// takes one away, and the flush pushes the dash only while the count is
+/// above zero. A boolean could not answer this — two pages may hold a
+/// dash at once, and one of them closing must not silence the other.
+/// Both edges saturate, so a close with no open behind it stays at zero
+/// and the count never wraps.
+#[derive(Debug, Clone)]
+pub struct DashOpenGate {
+    open: Arc<AtomicI8>,
+}
+
+impl DashOpenGate {
+    /// A gate with no dash open.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            open: Arc::new(AtomicI8::new(0)),
+        }
+    }
+
+    /// A page opened its dash.
+    pub fn open(&self) {
+        self.open
+            .try_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |n| n.checked_add(1),
+            )
+            .ok();
+    }
+
+    /// A page closed its dash. A close with no open behind it leaves the
+    /// gate closed rather than going negative.
+    pub fn close(&self) {
+        self.open
+            .try_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |n| n.checked_sub(1).filter(|n| *n >= 0),
+            )
+            .ok();
+    }
+
+    /// Whether at least one page has a dash open.
+    #[must_use]
+    pub fn is_any_open(&self) -> bool {
+        self.open.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+}
+
+impl Default for DashOpenGate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The actor's self-addressed message that runs one flush.
 ///
@@ -193,15 +253,9 @@ pub struct OutboundHandle {
     /// How many flushes the spawned actor has run. A test seam: "an idle
     /// actor never flushes" has no frame to observe, so the count is it.
     flushes: Arc<std::sync::atomic::AtomicU64>,
-    /// How many pages have a dash open, across every connection. The flush
-    /// pushes the dash's frames only while this is above zero.
-    dash_open: Arc<Mutex<usize>>,
-    /// The statistics each session's pages were last told while a dash was
-    /// open, so the tick pushes a frame only when a displayed value changed.
-    told_dash: Arc<Mutex<HashMap<SessionId, jinn_webui2_msg::SessionStatsBody>>>,
-    /// What each session's dash rows were last told as, so the flush can
-    /// tell a change from a steady state.
-    told_dash_rows: Arc<Mutex<HashMap<SessionId, handlers::DashRows>>>,
+    /// Whether any page has the dash open. The flush pushes the dash's
+    /// frames only while one is.
+    dash_gate: DashOpenGate,
     /// The sessions whose teardown command is running, so every session
     /// row built at any instant carries the right flag. Set by the teardown
     /// started event, cleared by the finished one; in memory only.
@@ -468,9 +522,7 @@ impl OutboundHandle {
             told_status: Arc::new(Mutex::new(HashMap::new())),
             told_titles: Arc::new(Mutex::new(HashMap::new())),
             flushes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            dash_open: Arc::new(Mutex::new(0)),
-            told_dash: Arc::new(Mutex::new(HashMap::new())),
-            told_dash_rows: Arc::new(Mutex::new(HashMap::new())),
+            dash_gate: DashOpenGate::new(),
             tearing_down: Arc::new(Mutex::new(std::collections::HashSet::new())),
             market_view: Arc::new(Mutex::new(None)),
             market_detail_model: Arc::new(Mutex::new(None)),
@@ -630,24 +682,14 @@ impl OutboundHandle {
         &self.deps.services
     }
 
-    /// Records that a page opened a dash. The reply carries the session's
-    /// whole dash and seeds the baselines with it; dropping them here first
-    /// means a dash opened with no session in memory leaves no stale
-    /// baseline behind for the flush to compare against.
-    pub fn dash_opened(&self, session_id: &SessionId) {
-        // Two locks, never held at once: the count, then the baseline.
-        let mut open = self.dash_open.lock();
-        *open += 1;
-        drop(open);
-        self.told_dash.lock().remove(session_id);
-        self.told_dash_rows.lock().remove(session_id);
+    /// A page opened its dash: the flush pushes the dash from here on.
+    pub fn dash_opened(&self) {
+        self.dash_gate.open();
     }
 
-    /// Records that a page closed its dash. Saturating: a close without a
-    /// matching open leaves the count at zero rather than wrapping.
+    /// A page closed its dash: the flush stops pushing once none is open.
     pub fn dash_closed(&self) {
-        let mut open = self.dash_open.lock();
-        *open = open.saturating_sub(1);
+        self.dash_gate.close();
     }
 
     /// The provider slice's cell (the last known model cache).
@@ -878,4 +920,77 @@ pub(crate) fn spawn_with_mailbox(
     };
 
     returned
+}
+
+#[cfg(test)]
+mod dash_open_gate_tests {
+    #![allow(clippy::expect_used, reason = "test assertions need expect")]
+    use super::DashOpenGate;
+
+    #[rstest::rstest]
+    #[test]
+    fn a_new_gate_is_closed() {
+        // Given a gate no page has touched.
+        let gate = DashOpenGate::new();
+
+        // Then no dash is open.
+        assert!(!gate.is_any_open());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_open_opens_the_gate() {
+        // Given a closed gate.
+        let gate = DashOpenGate::new();
+
+        // When a page opens its dash.
+        gate.open();
+
+        // Then a dash is open.
+        assert!(gate.is_any_open());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_close_after_an_open_closes_the_gate() {
+        // Given a gate one page opened.
+        let gate = DashOpenGate::new();
+        gate.open();
+
+        // When that page closes its dash.
+        gate.close();
+
+        // Then no dash is open.
+        assert!(!gate.is_any_open());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn one_page_closing_leaves_the_gate_open_while_another_dash_is() {
+        // Given a gate two pages opened.
+        let gate = DashOpenGate::new();
+        gate.open();
+        gate.open();
+
+        // When one of them closes.
+        gate.close();
+
+        // Then the other's dash still holds the gate open.
+        assert!(gate.is_any_open());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_close_with_no_open_behind_it_stays_closed() {
+        // Given a closed gate.
+        let gate = DashOpenGate::new();
+
+        // When a page closes a dash it never opened.
+        gate.close();
+
+        // Then the gate is closed, not negative: the next open still opens it.
+        assert!(!gate.is_any_open());
+        gate.open();
+        assert!(gate.is_any_open());
+    }
 }

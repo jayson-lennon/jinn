@@ -172,7 +172,7 @@ fn refused_with(message: impl Into<String>) -> Reply {
 /// a displayed value changes. With no session in memory the reply is empty.
 pub(crate) fn dash_open(out: &OutboundHandle) -> Reply {
     let session_id = out.state().read().session.active_session_id().clone();
-    out.dash_opened(&session_id);
+    out.dash_opened();
     let Some(frames) = dash_frames(out, &session_id) else {
         return Reply::none();
     };

@@ -8728,7 +8728,7 @@ fn opening_a_dash_is_answered_with_four_frames_in_the_dashs_draw_order() {
 
 #[rstest::rstest]
 #[test]
-fn the_flush_after_a_dash_opens_pushes_nothing_while_nothing_changed() {
+fn the_flush_after_a_dash_opens_pushes_the_whole_dash_again() {
     // Given a connected page whose dash opened and was answered.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
@@ -8738,12 +8738,13 @@ fn the_flush_after_a_dash_opens_pushes_nothing_while_nothing_changed() {
     // When a flush runs.
     crate::outbound::flush(&h.handle);
 
-    // Then the page receives no dash frame: the reply already carried them.
+    // Then the page receives every dash frame again: an open dash is
+    // pushed on every flush, and nothing is diffed against the reply.
     let frames = drain(&mut inbox);
-    assert!(one_stats(&frames).is_none());
-    assert!(one_pin_rows(&frames).is_none());
-    assert!(one_tasks(&frames).is_none());
-    assert!(one_mcp_rows(&frames).is_none());
+    assert!(one_stats(&frames).is_some());
+    assert!(one_pin_rows(&frames).is_some());
+    assert!(one_tasks(&frames).is_some());
+    assert!(one_mcp_rows(&frames).is_some());
 }
 
 #[rstest::rstest]
@@ -8765,22 +8766,39 @@ fn opening_a_dash_rings_no_redraw_bell() {
 
 #[rstest::rstest]
 #[test]
-fn a_dash_open_reaches_only_the_page_that_opened_it() {
+fn the_dash_open_reply_reaches_only_the_page_that_opened_it() {
     // Given two connected pages, one of which opens a dash.
     let h = harness();
-    let (mut asking, _asking_connection) = dash_page(&h);
+    let (_asking, _asking_connection) = dash_page(&h);
     let (_id, mut other, _other_connection) = h.handle.register();
     let _ = drain(&mut other);
     let reply = actions::dash_open(&h.handle);
     assert_eq!(reply.frames.len(), 4);
 
-    // When the reply is delivered, and a flush runs.
+    // When the reply is built, before any flush runs.
+    // Then the other page received nothing: the reply is the asking
+    // page's alone.
+    assert!(drain(&mut other).is_empty());
+}
+
+#[rstest::rstest]
+#[test]
+fn an_open_dash_is_pushed_to_every_page_on_every_flush() {
+    // Given two connected pages, one of which opened a dash, both drained.
+    let h = harness();
+    let (mut asking, _asking_connection) = dash_page(&h);
+    let (_id, mut other, _other_connection) = h.handle.register();
+    let _ = actions::dash_open(&h.handle);
+    let _ = drain(&mut asking);
+    let _ = drain(&mut other);
+
+    // When a flush runs with nothing about the session changed.
     crate::outbound::flush(&h.handle);
 
-    // Then the other page has received nothing — the reply is the asking
-    // page's, and the flush found the baselines seeded.
-    assert_eq!(drain(&mut other).len(), 0);
-    assert_eq!(drain(&mut asking).len(), 0);
+    // Then both pages receive the statistics: the dash is broadcast, and
+    // an open dash is pushed on every flush, changed or not.
+    assert!(one_stats(&drain(&mut asking)).is_some());
+    assert!(one_stats(&drain(&mut other)).is_some());
 }
 
 #[rstest::rstest]
@@ -8819,7 +8837,7 @@ fn a_chat_sessions_stats_frame_is_not_a_record() {
 
 #[rstest::rstest]
 #[test]
-fn an_open_dash_is_pushed_again_only_when_a_figure_changed() {
+fn an_open_dash_is_pushed_when_no_figure_changed() {
     // Given an open dash that has already received its statistics.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
@@ -8829,8 +8847,8 @@ fn an_open_dash_is_pushed_again_only_when_a_figure_changed() {
     // When a flush runs and nothing about the session changed.
     crate::outbound::flush(&h.handle);
 
-    // Then the page receives nothing.
-    assert_eq!(drain(&mut inbox).len(), 0);
+    // Then the page receives the statistics again regardless.
+    assert!(one_stats(&drain(&mut inbox)).is_some());
 }
 
 #[rstest::rstest]
@@ -9302,7 +9320,7 @@ fn a_dash_lists_the_enabled_mcp_servers_only() {
 
 #[rstest::rstest]
 #[test]
-fn an_unchanged_dash_pushes_no_rows_on_the_next_tick() {
+fn an_unchanged_dash_pushes_its_rows_on_the_next_tick() {
     // Given an open dash that has already received its rows.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
@@ -9312,11 +9330,11 @@ fn an_unchanged_dash_pushes_no_rows_on_the_next_tick() {
     // When a flush runs and no pin, task, or server changed.
     crate::outbound::flush(&h.handle);
 
-    // Then the page receives no dash row frames.
+    // Then the page receives every dash row frame again regardless.
     let frames = drain(&mut inbox);
-    assert!(one_pin_rows(&frames).is_none());
-    assert!(one_tasks(&frames).is_none());
-    assert!(one_mcp_rows(&frames).is_none());
+    assert!(one_pin_rows(&frames).is_some());
+    assert!(one_tasks(&frames).is_some());
+    assert!(one_mcp_rows(&frames).is_some());
 }
 
 #[rstest::rstest]

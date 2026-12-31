@@ -1429,15 +1429,15 @@ struct StatsLabels {
     working: String,
 }
 
-/// Pushes the dash's statistics, but only while a dash is open on some page
-/// and only when a displayed value differs from what pages were last told.
+/// Pushes the dash's statistics on every flush while a dash is open.
 ///
-/// The first read of a session records a baseline and pushes nothing; the
-/// dash's opening reply is what seeded it, with the figures the page already
-/// holds. With no dash open the flush does no work at all, and an unchanged
-/// frame is never sent: an idle connection with a dash open is silent too.
+/// With no dash open the flush does no work at all. With one open, every
+/// flush that runs pushes the card: whether a figure moved is not asked,
+/// because a flush only runs after a write, and a write is the only way a
+/// figure moves. An open dash on an idle session is silent because no
+/// flush is armed, not because a frame was held back.
 pub(crate) fn push_dash(handle: &super::OutboundHandle) {
-    if *handle.dash_open.lock() == 0 {
+    if !handle.dash_gate.is_any_open() {
         return;
     }
     let Some(session_id) = active_session_id(handle) else {
@@ -1446,29 +1446,13 @@ pub(crate) fn push_dash(handle: &super::OutboundHandle) {
     let Some(body) = dash_stats_body(handle, &session_id) else {
         return;
     };
-    let mut told = handle.told_dash.lock();
-    // No baseline means the page has nothing to show yet — an open dash, or
-    // one that just opened: the frame goes out. A known baseline is pushed
-    // past only when a displayed value differs from it.
-    if told
-        .get(&body.session_id)
-        .is_some_and(|known| *known == body)
-    {
-        return;
-    }
-    told.insert(body.session_id.clone(), body.clone());
-    drop(told);
     handle.broadcast(&ServerMsg::SessionStats(Box::new(body)));
 }
 
-/// The dash's rows — pins, tasks, MCP — on the flush, while a dash is open
-/// and only when one of them changed.
-///
-/// The opening reply carries the rows a dash opens with; this is what keeps
-/// them current while it stays open, read on the flush the way the
-/// statistics are, and the diff keeps an idle one silent.
+/// Pushes the dash's rows — pins, tasks, MCP — on every flush while a dash
+/// is open, under the same rule as the statistics.
 pub(crate) fn push_dash_rows(handle: &super::OutboundHandle) {
-    if *handle.dash_open.lock() == 0 {
+    if !handle.dash_gate.is_any_open() {
         return;
     }
     let Some(session_id) = active_session_id(handle) else {
@@ -1477,12 +1461,6 @@ pub(crate) fn push_dash_rows(handle: &super::OutboundHandle) {
     let Some(now) = dash_rows(handle, &session_id) else {
         return;
     };
-    let mut told = handle.told_dash_rows.lock();
-    if told.get(&session_id).is_some_and(|known| *known == now) {
-        return;
-    }
-    told.insert(session_id, now.clone());
-    drop(told);
     for frame in dash_row_frames(&now) {
         handle.broadcast(&frame);
     }
@@ -1503,13 +1481,10 @@ pub(crate) struct DashFrames {
     pub rows: DashRows,
 }
 
-/// The frames an opened dash is answered with, and the baselines they seed.
+/// The frames an opened dash is answered with.
 ///
 /// Reads the session once, so the statistics and the rows describe the same
-/// session even if the active pointer moves while the reply is built. The
-/// flush would push these same frames on its next run, diffed against the
-/// baselines seeded here; seeding them is what keeps that run silent while
-/// nothing displayed has changed.
+/// session even if the active pointer moves while the reply is built.
 ///
 /// `None` when the session is not in memory, and the reply is then empty.
 pub(crate) fn dash_frames(
@@ -1518,14 +1493,6 @@ pub(crate) fn dash_frames(
 ) -> Option<DashFrames> {
     let stats = dash_stats_body(handle, session_id)?;
     let rows = dash_rows(handle, session_id)?;
-    handle
-        .told_dash
-        .lock()
-        .insert(session_id.clone(), stats.clone());
-    handle
-        .told_dash_rows
-        .lock()
-        .insert(session_id.clone(), rows.clone());
     Some(DashFrames { stats, rows })
 }
 
