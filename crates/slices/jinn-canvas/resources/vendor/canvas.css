@@ -1,10 +1,13 @@
 /* canvas.css — jinn's baseline stylesheet for canvas artifacts.
  *
  * Served at /vendor/canvas.css. Link it, don't copy it: the server keeps it
- * current across jinn versions. It carries no component styles and no
- * resets beyond the box model — only the design tokens an artifact needs to
- * look native in light and dark terminals. Everything here is overridable
- * by artifact-local CSS.
+ * current across jinn versions. It carries the design tokens an artifact
+ * needs to look native in light and dark terminals, the box-model reset,
+ * and a thin component layer: the page's native controls (button, input,
+ * select, textarea, table, details, dialog) are styled by default on those
+ * tokens, and a handful of `.jinn-*` utilities cover what a bare element
+ * cannot say (an accent button, a card, a semantic badge, numeric cells).
+ * Everything here is overridable by artifact-local CSS.
  *
  * The two palettes are the web UI's own: sonokai for dark, one-light for
  * light. What this file carries of them is the page's surfaces and its text
@@ -268,4 +271,176 @@ kbd {
  * on :root means a palette swap needs no JS at all. */
 [data-jinn-chart] {
   color: var(--jinn-chart-text);
+}
+
+/* Component layer — native controls on the tokens.
+ *
+ * Bare elements are styled so `<button>` and `<input>` already match the
+ * palette with no class to remember; `.jinn-*` utilities sit on top for
+ * what a bare element cannot say. Every rule uses tokens only, so the
+ * theme switch repaints all of it with no script. Each rule is one class
+ * or one element selector: artifact CSS overrides any of it by name. */
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--jinn-fg);
+  background: var(--jinn-bg-raised);
+  border: 1px solid var(--jinn-border);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+
+button {
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+button:hover {
+  border-color: var(--jinn-fg-muted);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--jinn-accent);
+  outline-offset: 1px;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--jinn-fg-faint);
+  cursor: not-allowed;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  /* Native controls with their own painting: only the accent is ours. */
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--jinn-accent);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.15em;
+}
+
+input[type="range"] {
+  width: 100%;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 4em;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--jinn-border);
+  vertical-align: top;
+}
+
+thead th {
+  color: var(--jinn-fg-muted);
+  font-weight: 600;
+  font-size: 0.93em;
+}
+
+tbody tr:nth-child(even) {
+  background: var(--jinn-bg-raised);
+}
+
+summary {
+  cursor: pointer;
+}
+
+dialog {
+  color: var(--jinn-fg);
+  background: var(--jinn-bg-raised);
+  border: 1px solid var(--jinn-border);
+  border-radius: 8px;
+  padding: calc(var(--jinn-space) * 4);
+}
+
+dialog::backdrop {
+  background: color-mix(in srgb, var(--jinn-bg) 60%, transparent);
+}
+
+/* Utilities. */
+
+.jinn-btn--accent {
+  background: var(--jinn-accent);
+  border-color: var(--jinn-accent);
+  color: var(--jinn-on-accent);
+}
+
+.jinn-btn--accent:hover {
+  border-color: var(--jinn-accent);
+  filter: brightness(1.08);
+}
+
+.jinn-card {
+  background: var(--jinn-bg-raised);
+  border: 1px solid var(--jinn-border);
+  border-radius: 8px;
+  padding: calc(var(--jinn-space) * 3);
+}
+
+.jinn-badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--jinn-bg-raised);
+  border: 1px solid var(--jinn-border);
+  color: var(--jinn-fg);
+}
+
+/* Semantic badges use the semantic tokens, never the categorical chart
+ * palette: ok is blue, danger orange, by design (colour-vision safe). */
+.jinn-badge--ok,
+.jinn-badge--warn,
+.jinn-badge--danger {
+  border-color: transparent;
+  color: var(--jinn-on-accent);
+}
+
+.jinn-badge--ok {
+  background: var(--jinn-ok);
+}
+
+.jinn-badge--warn {
+  background: var(--jinn-warn);
+}
+
+.jinn-badge--danger {
+  background: var(--jinn-danger);
+}
+
+/* Numeric cells: right-align and tabular digits. Put `class="num"` on
+ * each `td`/`th` that holds a number; `.jinn-table` is not needed for
+ * bare tables, which are already styled above. */
+td.num,
+th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }

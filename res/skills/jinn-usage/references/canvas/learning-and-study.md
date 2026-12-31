@@ -105,6 +105,40 @@ tables (two columns: action | keys), or tight lists. 2–3 columns
 depending on density. highlight.js on every code block. One glance test:
 can the user find "how do I rename a branch" in under three seconds?
 
+### Sketchnote / whiteboard explainer (Rough.js)
+
+When the ask is "explain like on a whiteboard" or the user wants a
+hand-drawn study sheet, **Rough.js** draws sketchy rectangles, circles,
+arrows, and freeform paths into an `<svg>` or `<canvas>`. The content
+is still a labeled diagram — boxes with terms, arrows with relation
+labels — only the line is wobbly.
+
+```html
+<script src="/vendor/rough/rough.js"></script>
+<svg id="board" width="640" height="360"></svg>
+<script>
+  const css = getComputedStyle(document.documentElement);
+  const rc = rough.svg(document.getElementById('board'));
+  const fg = css.getPropertyValue('--jinn-fg').trim();
+  const accent = css.getPropertyValue('--jinn-accent').trim();
+  const node = document.getElementById('board');
+  const box = (x, y, w, h, fill) => node.appendChild(
+    rc.rectangle(x, y, w, h, { roughness: 1.5, stroke: fg, fill, fillStyle: 'hachure', hachureGap: 6 }));
+  box(40, 60, 160, 70, accent);   box(440, 60, 160, 70, accent);   box(240, 240, 160, 70, accent);
+  node.appendChild(rc.line(200, 95, 440, 95, { stroke: fg }));
+  node.appendChild(rc.curve([[120, 130], [150, 250], [240, 275]], { stroke: fg }));
+  const label = (x, y, t) => { const el = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    el.setAttribute('x', x); el.setAttribute('y', y); el.setAttribute('fill', fg); el.textContent = t; node.appendChild(el); };
+  label(60, 100, 'mitosis'); label(460, 100, 'meiosis'); label(260, 280, 'both: DNA copied');
+</script>
+```
+
+Colours come from the resolved `--jinn-*` tokens and the page re-renders
+on a theme change, like every canvas. The fill is a hachure pattern,
+so a Rough.js box never hides text behind a solid colour. Keep it to
+explanatory diagrams: a data chart in a sketchy style reads as a joke,
+and the sketchnote look on a dashboard is the wrong register.
+
 ## Principles, briefly (so substitutions stay honest)
 
 - **Dual coding** — visuals + words beat either alone; bespoke diagrams

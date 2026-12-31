@@ -89,8 +89,14 @@ A `gzip` row is compressed on disk; `gunzip -c` gives the text. An
 `identity` row is the file as served; copy it. Every `.js` and `.css`
 is gzip except `canvas.css` and `canvas-telemetry.js`, which are jinn's
 own and sit in the same directory with no manifest row. Fonts and
-license files are identity. The first two bytes settle it: `1f 8b` is
-gzip, `2f 2a` is `/*`.
+license files are identity. The vendored data file
+`worldatlas/countries-110m.json` is gzip too — it is text. The first
+two bytes settle it: `1f 8b` is gzip, `2f 2a` is `/*`, `7b` is `{`.
+
+`rapier/rapier.mjs` is the one asset over 2 MB (4.3 MB raw, 1.7 MB
+gzipped). It is still one JS text file with the WASM inlined as base64;
+nothing about its handling differs from any other gzip row except
+size. Serve it with `curl` as above and move on to §11.
 
 ### 3. Fonts and images are bytes
 
@@ -445,6 +451,17 @@ const clone = THREE.clone;
 Order for a page using `GLTFLoader`: core, main module,
 `BufferGeometryUtils`, `SkeletonUtils`, `GLTFLoader`.
 
+The post-processing addons import each other the same way, so a page
+using bloom bundles in this order: core, main module, `Pass.js`,
+`CopyShader.js`, `LuminosityHighPassShader.js`, `ShaderPass.js`,
+`MaskPass.js`, `EffectComposer.js`, `RenderPass.js`, `UnrealBloomPass.js`.
+Each one's named imports from `three` and from the addons before it
+become `const` bindings at the top of its function, exactly as
+`OrbitControls` above; each returns what the next one imports
+(`ShaderPass.js` returns `{ ShaderPass }`, `CopyShader.js` returns
+`{ CopyShader }`, and so on). `SVGLoader.js` imports only from `three`
+and bundles like `OrbitControls`.
+
 #### 7e. The page's module script
 
 The page's `<script type="module">` becomes a classic `<script>` after
@@ -525,6 +542,13 @@ The same holds for `XMLHttpRequest`, `$.getJSON`, `d3.json`, and any
 other runtime load of a sibling. A sibling loaded through a tag — `<img
 src="pic.png">`, `<script src="data.js">` — is §4, §5, or §3.
 
+A map page fetches the vendored topology,
+`fetch('/vendor/worldatlas/countries-110m.json')`. That is not a
+sibling, but it is a `fetch()`, and the rewrite is the same: the file
+comes off the server with `curl` (§2, a gzip row — `curl` inflates it),
+and its text becomes the `window` constant in place of `DATA` above.
+It is 108 KB of JSON; it goes in the page, not next to it.
+
 ### 9. Where the result goes
 
 The export is written to the session's **current working directory**,
@@ -579,6 +603,48 @@ prose. The request log is the measure.
 
 A page that renders, made no network requests, and logged no errors is
 a finished export.
+
+### 11. Rapier — a WASM-inlined module into one classic script
+
+`/vendor/rapier/rapier.mjs` is an ES module with a namespace export and
+the WebAssembly inlined as base64 — no sibling `.wasm`, no worker, no
+`locateFile`, and (unlike most Emscripten builds) no `import.meta` use,
+so nothing in it is module-only syntax except the final export list.
+Two edits turn it into a classic script; everything else is verbatim.
+
+**Before** — the page's module script:
+
+```html
+  <script type="module">
+    import * as RAPIER from '/vendor/rapier/rapier.mjs';
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    ...
+```
+
+**After** — the library first as a classic script, the page's code after it:
+
+```html
+  <script>
+  var RAPIER = (function(){
+    /* the whole rapier.mjs body, verbatim except its last statement:
+         export{ NC as default, FC as init, ..., GC as version};
+       becomes
+         return{ default: NC, init: FC, ..., version: GC };
+       — every `X as name` pair rewritten to `name: X`; the list has 112
+       entries and sits on the file's last line. */
+  })();
+  </script>
+  <script type="module">
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    ...
+```
+
+Keep the page's own script a module for its top-level `await`: a
+classic script would need an async IIFE for the same effect. The bundle
+is 4.3 MB in the file; that is the price of an inlined engine, and the
+reason the standalone is one file.
 
 ### Appendix — the two headless browsers
 

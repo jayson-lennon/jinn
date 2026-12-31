@@ -3,7 +3,11 @@
 The single-file HTML artifact skeleton. Create a file with this content
 (uncommenting the script tag(s) for the libraries you need), then serve
 it with the `canvas` tool. Every `/vendor/...` path below is served by
-the canvas server itself, so the artifact works offline.
+the canvas server itself, so the artifact works offline. The libraries
+live inside the jinn binary, not on disk: there is nothing to copy and
+no folder to serve — the page only resolves when jinn serves it, so
+verify it against the URL the `canvas` tool returns (see _Testing and
+debugging_ in `canvas.md`).
 
 ```html
 <!doctype html>
@@ -106,6 +110,46 @@ the canvas server itself, so the artifact works offline.
   <!-- 2D rigid-body physics: -->
   <!-- <script src="/vendor/matter/matter.min.js"></script> -->
 
+  <!-- Maps without a tile server: Natural Earth countries as TopoJSON,
+       plus the client that turns it into GeoJSON for d3-geo (in d3.min.js).
+       The data is fetched as a sibling at runtime — it is a .json file:
+       <script src="/vendor/d3/d3.min.js"></script>
+       <script src="/vendor/topojson/topojson-client.min.js"></script>
+       fetch('/vendor/worldatlas/countries-110m.json').then(r => r.json()).then(topo => { ... });
+       -->
+
+  <!-- Molecules from a SMILES string (2D skeletal formula, canvas or SVG): -->
+  <!-- <script src="/vendor/smiles/smiles-drawer.min.js"></script> -->
+
+  <!-- Sheet music from ABC notation (SVG): -->
+  <!-- <script src="/vendor/abcjs/abcjs-basic-min.js"></script> -->
+
+  <!-- Hand-drawn / sketchy SVG and canvas primitives: -->
+  <!-- <script src="/vendor/rough/rough.js"></script> -->
+
+  <!-- Drag-and-drop lists and kanban columns: -->
+  <!-- <script src="/vendor/sortable/Sortable.min.js"></script> -->
+
+  <!-- Draggable, resizable dashboard grid (needs its stylesheet): -->
+  <!-- <link rel="stylesheet" href="/vendor/gridstack/gridstack.min.css"> -->
+  <!-- <script src="/vendor/gridstack/gridstack-all.js"></script> -->
+
+  <!-- Icons: write <i data-lucide="menu"></i>, then call lucide.createIcons().
+       Icons are inline SVG coloured by currentColor, so they follow the
+       page's text colour and the theme with it. -->
+  <!-- <script src="/vendor/lucide/lucide.min.js"></script> -->
+
+  <!-- Markdown to HTML (explainer and study pages): -->
+  <!-- <script src="/vendor/marked/marked.umd.min.js"></script> -->
+
+  <!-- 3D rigid-body physics (Rapier). ES module, namespace export, WASM
+       inlined — no locateFile, no sibling .wasm. Init once with
+       `await RAPIER.init()`, then see 3d.md for the body/collider/step shape. -->
+  <!-- <script type="module">
+    import * as RAPIER from '/vendor/rapier/rapier.mjs';
+    await RAPIER.init();
+  </script> -->
+
   <!-- Offline English text → speech (Kanti Tiny). ES module, not a script
        tag. Design the speech into the page from its requirements — which
        call, when it fires, and the gesture rule — see the Speech section
@@ -130,6 +174,12 @@ the canvas server itself, so the artifact works offline.
          import { OrbitControls } from '/vendor/three/addons/controls/OrbitControls.js';
          window.THREE = THREE; window.OrbitControls = OrbitControls;
        </script>
+       Addons also vendored, import them the same way when a scene needs them:
+         loaders/SVGLoader.js              SVG outlines → extrude into 3D
+         postprocessing/EffectComposer.js  bloom and other passes (3d.md)
+         postprocessing/RenderPass.js, ShaderPass.js, MaskPass.js, Pass.js,
+         postprocessing/UnrealBloomPass.js, shaders/CopyShader.js,
+         shaders/LuminosityHighPassShader.js   (the composer's closure)
        -->
 </head>
 <body>

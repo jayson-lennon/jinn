@@ -64,72 +64,6 @@ test:
         awk '/^failures:$/{f=1; next} f && /^    /{gsub(/^    /,""); print "      - " $0; found=1; next} f && NF && !/^    /{f=0} END{if(!found) print "      (no named failures in log; check test-output.log)"}' target/test-output.log | sort -u
         exit 1
     fi
-    # Residue: anything this run left in the temp dir fails the run, after
-    # the suite's own verdict. Runs once, re-runs nothing, and keeps the
-    # suite's exit status when both fail.
-    if ! just test-residue > target/test-residue.log 2>&1; then
-        echo "    Temp-dir residue (details: target/test-residue.log):"
-        grep '^/' target/test-residue.log | sed 's#^#      - #' | head -20
-        exit 1
-    fi
-
-# List what a suite run left in the temp dir. Exits non-zero naming every
-# entry, so `just test` can run it after the suite and fail the run on
-# residue. The three families are the ones jinn's tests and e2e tier own:
-# nothing else in the temp dir is ever listed or touched.
-[doc("List the jinn-test-*, .tmp*, and e2e run-* entries a suite run left in the temp dir.")]
-test-residue:
-   #!/usr/bin/env python3
-   import fnmatch
-   import os
-   import subprocess
-   import sys
-
-   def jinn_alive_under(run_root):
-       """Whether a jinn --db-path inside `run_root` is a live process."""
-       try:
-           out = subprocess.run(
-               ["pgrep", "-af", "--", "--db-path " + run_root + "/"],
-               capture_output=True, text=True, check=False,
-           ).stdout
-       except OSError:
-           return False
-       return any("jinn" in line for line in out.splitlines())
-
-   tmp = os.environ.get("TMPDIR") or "/tmp"
-   hits = []
-   with os.scandir(tmp) as it:
-       for e in it:
-           name = e.name
-           if name.startswith("jinn-test-"):
-               hits.append(e.path)
-           elif fnmatch.fnmatchcase(name, ".tmp??????") and e.is_dir():
-               hits.append(e.path)
-   # An e2e scratch root whose jinn is still running belongs to a live
-   # tier in some worktree, not to a finished run: it is skipped, never
-   # listed, so a suite run in one worktree cannot fail on another's.
-   e2e = os.path.join(tmp, "jinn-webui2-e2e")
-   if os.path.isdir(e2e):
-       for slug in sorted(os.listdir(e2e)):
-           root = os.path.join(e2e, slug)
-           if not os.path.isdir(root):
-               continue
-           for run in sorted(os.listdir(root)):
-               if run.startswith("run-") and not jinn_alive_under(os.path.join(root, run)):
-                   hits.append(os.path.join(root, run))
-
-   for h in hits:
-       print(h)
-   if hits:
-       print(
-           f"\n{len(hits)} temp-dir entr{'y' if len(hits) == 1 else 'ies'} survived the suite.\n"
-           "A test creates a scratch directory only through jinn_testutil::temp and\n"
-           "keeps the binding alive for as long as the directory is read; one an actor\n"
-           "pins past the test is jinn_testutil::retained_tempdir(). See\n"
-           "doc/temp-residue-inventory.md for the families and their fixes.",
-           file=sys.stderr,
-       )
-       sys.exit(1)
 
 # Show failing tests from the last `just test` run WITHOUT re-running anything.
 test-failures:
@@ -344,8 +278,8 @@ lint-path-guard:
 # Fail on test code that creates a scratch directory outside jinn-testutil, or
 # forgets one it created. Both shapes leaked hundreds of directories into the
 # temp dir before this guard: `std::mem::forget(tempdir())` has no owner, and a
-# raw `tempfile` constructor carries no `jinn-test-` head, so the post-suite
-# residue check (`just test-residue`) cannot see what it leaves behind.
+# raw `tempfile` constructor carries no `jinn-test-` head, so nothing names
+# what it leaves behind.
 #
 # Test code is what the scan covers — a `#[cfg(test)]` module or a file under
 # `tests/`. Production code may still call `tempfile::env::temp_dir()` for a

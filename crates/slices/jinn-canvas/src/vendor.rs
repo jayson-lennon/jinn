@@ -8,9 +8,12 @@
 //! invariants from the test side: hashes, served-path uniqueness, and the
 //! load-bearing layout (KaTeX's `fonts/` sibling directory).
 
-/// Mermaid's dist is committed gzipped (~1.6 MB) and never raw (~5.5 MB);
-/// this is the regression guard on that rule.
-pub const MAX_EMBEDDED_BYTES: usize = 2 * 1024 * 1024;
+/// Library dists are committed gzipped and never raw; this is the
+/// regression guard on that rule. The cap is set by the largest vendored
+/// asset, Rapier's `-compat` build (an inlined WebAssembly payload as
+/// base64, ~1.7 MB gzipped over a ~4.3 MB module), with headroom for a
+/// minor-version bump.
+pub const MAX_EMBEDDED_BYTES: usize = 5 * 1024 * 1024;
 
 use crate::VENDOR_ASSETS;
 
@@ -202,6 +205,10 @@ mod tests {
             "three/addons/geometries/ParametricFunctions.js",
             "three/addons/utils/BufferGeometryUtils.js",
             "three/addons/utils/SkeletonUtils.js",
+            "three/addons/loaders/SVGLoader.js",
+            "three/addons/postprocessing/EffectComposer.js",
+            "three/addons/postprocessing/UnrealBloomPass.js",
+            "three/addons/shaders/LuminosityHighPassShader.js",
         ];
         for path in paths {
             let asset = VENDOR_ASSETS.iter().find(|a| a.path == path);
@@ -254,7 +261,9 @@ mod tests {
         for path in [
             "three/addons/controls/OrbitControls.js",
             "three/addons/loaders/STLLoader.js",
+            "three/addons/loaders/SVGLoader.js",
             "three/addons/geometries/ParametricGeometry.js",
+            "three/addons/postprocessing/Pass.js",
         ] {
             let asset = VENDOR_ASSETS
                 .iter()
@@ -264,6 +273,83 @@ mod tests {
                 decompressed(asset).contains("from 'three'"),
                 "{path} must import the bare `three` specifier"
             );
+        }
+    }
+
+    /// Relative import specifiers (`./Pass.js`, `../shaders/CopyShader.js`)
+    /// named by a module source, with the leading `./`/`../` kept and the
+    /// quotes dropped. Only `from '<spec>'` and `import '<spec>'` forms
+    /// count; a JSDoc `@three_import` line is a comment, not an import.
+    fn relative_imports(src: &str) -> Vec<String> {
+        let mut specs = Vec::new();
+        for line in src.lines() {
+            let line = line.trim_start();
+            if line.starts_with('*') || line.starts_with("//") {
+                continue;
+            }
+            for marker in ["from '", "import '"] {
+                let Some((_, rest)) = line.split_once(marker) else {
+                    continue;
+                };
+                let Some((spec, _)) = rest.split_once('\'') else {
+                    continue;
+                };
+                if spec.starts_with("./") || spec.starts_with("../") {
+                    specs.push(spec.to_owned());
+                }
+            }
+        }
+        specs
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn postprocessing_addons_import_only_vendored_siblings() {
+        // Given every vendored post-processing and shader addon,
+        // decompressed from its committed gzip.
+        // When collecting each one's relative import specifiers.
+        // Then every relative specifier names a file that is itself
+        // vendored — the chain is EffectComposer → {MaskPass, ShaderPass,
+        // CopyShader}, each pass → Pass, UnrealBloomPass → {Pass,
+        // CopyShader, LuminosityHighPassShader} — so a dropped row breaks
+        // the composer's module graph silently, not loudly.
+        let sources: Vec<(String, String)> = VENDOR_ASSETS
+            .iter()
+            .filter(|a| {
+                a.path.starts_with("three/addons/postprocessing/")
+                    || a.path.starts_with("three/addons/shaders/")
+            })
+            .map(|a| (a.path.to_owned(), decompressed(a)))
+            .collect();
+        assert!(
+            sources.len() >= 8,
+            "the post-processing closure must be vendored, found {}",
+            sources.len()
+        );
+        for (path, src) in &sources {
+            let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+            for spec in relative_imports(src) {
+                // Resolve `..` the way a browser would against the
+                // importing file's directory, so `../shaders/X.js` from
+                // `postprocessing/` lands on `shaders/X.js`.
+                let resolved = {
+                    let mut parts: Vec<&str> = dir.split('/').collect();
+                    for segment in spec.split('/') {
+                        match segment {
+                            "." => {}
+                            ".." => {
+                                parts.pop();
+                            }
+                            other => parts.push(other),
+                        }
+                    }
+                    parts.join("/")
+                };
+                assert!(
+                    VENDOR_ASSETS.iter().any(|a| a.path == resolved),
+                    "{path} imports {spec}, which is not vendored (expected {resolved})"
+                );
+            }
         }
     }
 
