@@ -3,7 +3,11 @@
 The single-file HTML artifact skeleton. Create a file with this content
 (uncommenting the script tag(s) for the libraries you need), then serve
 it with the `canvas` tool. Every `/vendor/...` path below is served by
-the canvas server itself, so the artifact works offline.
+the canvas server itself, so the artifact works offline. The libraries
+live inside the jinn binary, not on disk: there is nothing to copy and
+no folder to serve — the page only resolves when jinn serves it, so
+verify it against the URL the `canvas` tool returns (see _Testing and
+debugging_ in `canvas.md`).
 
 ```html
 <!doctype html>

@@ -416,8 +416,18 @@ test framework.
 
 #### Verify headlessly
 
-Serve the artifact (or just open it via the served URL), then load it in
-headless Chromium and **make the page write its own verdict into the DOM**:
+**Serve first, then verify against the served URL.** The vendored
+libraries exist only inside the jinn binary; there is no `/vendor/`
+directory on disk to point a static server at, and a page opened as a
+`file://` URL or through `python3 -m http.server` gets a 404 for every
+`/vendor/...` tag and fails for a reason that has nothing to do with the
+page. Call the `canvas` tool, take the URL it returns, and load **that**
+in headless Chromium — the page resolves its libraries the same way the
+user's tab does, and the check proves the real thing. Never go looking
+for the library files, and never stand up your own server for a page
+that uses them.
+
+Then **make the page write its own verdict into the DOM**:
 
 ```bash
 # <base-url> is the URL the canvas tool returned, e.g. a 127.0.0.1 loopback address
@@ -436,6 +446,15 @@ chromium --headless=new --no-sandbox --disable-gpu-sandbox \
   it — do not build a harness around that; check the page's input/output
   contract instead (see _Speech_ below for the audio case), or hand the
   URL to the user and stop.
+- **`requestAnimationFrame` barely advances under the virtual clock.** A
+  page whose motion is rAF-driven — a physics loop, a p5 sketch, a
+  three.js render loop — looks frozen at its first frame: boxes still at
+  their spawn height, a scene that never rotated. That is the harness,
+  not the page. Two ways to see the settled state: drive the loop by hand
+  in the page (a `?debug=1` block that calls the step function N times,
+  then writes the verdict — the cheaper and usual answer), or run with
+  `--remote-debugging-port=<port>` and read the DOM over that port after a
+  real wait, which lets rAF run on wall-clock time.
 - `--dump-dom` prints the final DOM. **It cannot see JS variables,
   `console.log`, or the canvas bitmap** — only markup.
 

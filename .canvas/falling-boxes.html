@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Falling Boxes</title>
+  <script>
+  (function () {
+    var m = /(?:^|;\s*)jinn-theme=(light|dark|system)\b/.exec(document.cookie);
+    document.documentElement.setAttribute("data-jinn-theme", m ? m[1] : "system");
+  })();
+  </script>
+  <link rel="stylesheet" href="/vendor/canvas.css">
+  <script src="/vendor/matter/matter.min.js"></script>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; color: var(--jinn-fg); background: var(--jinn-bg); }
+    header {
+      display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+      padding: 10px 14px; border-bottom: 1px solid var(--jinn-border);
+      font: 13px/1.4 var(--jinn-font, system-ui, sans-serif);
+    }
+    header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+    header .spacer { flex: 1; }
+    header label { display: inline-flex; align-items: center; gap: 6px; opacity: .9; }
+    header input[type=range] { width: 110px; }
+    header button { padding: 4px 10px; font: inherit; }
+    #stage { position: relative; flex: 1; min-height: 0; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #hint {
+      position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
+      font: 12px/1.4 var(--jinn-font, system-ui, sans-serif);
+      color: var(--jinn-fg); background: var(--jinn-bg);
+      border: 1px solid var(--jinn-border); border-radius: 999px;
+      padding: 3px 12px; opacity: .8;
+      pointer-events: none; white-space: nowrap;
+    }
+    .num { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Falling Boxes</h1>
+    <span class="num">boxes: <span id="count">0</span></span>
+    <span class="spacer"></span>
+    <label>gravity <input id="gravity" type="range" min="0" max="3" step="0.05" value="1" data-metric="gravity-slider"></label>
+    <label>spawn <input id="rate" type="range" min="0" max="20" step="1" value="4" data-metric="rate-slider"></label>
+    <button id="pause" type="button" data-metric="pause-click">Pause</button>
+    <button id="clear" type="button" data-metric="clear-click">Clear</button>
+  </header>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="hint">click to drop a box · space pauses · c clears</div>
+  </div>
+  <script>
+  (function () {
+    const { Engine, Bodies, Composite, Body, Events } = Matter;
+    const canvas = document.getElementById('view');
+    const ctx = canvas.getContext('2d');
+    const stage = document.getElementById('stage');
+    const countEl = document.getElementById('count');
+    const gravityEl = document.getElementById('gravity');
+    const rateEl = document.getElementById('rate');
+    const pauseBtn = document.getElementById('pause');
+
+    const engine = Engine.create({ enableSleeping: true });
+    engine.gravity.y = 1;
+
+    const PALETTE = ['#e5734a', '#4aa3e5', '#7bc86a', '#e5c14a', '#b56ee5', '#4ad0c4', '#e56ea6'];
+    let colors = { bg: '#000', fg: '#fff', floor: '#333' };
+    let statics = [];
+    let W = 0, H = 0, dpr = 1;
+    let paused = false;
+    let spawnAcc = 0;
+
+    function token(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    function readTheme() {
+      const probe = document.createElement('div');
+      probe.style.color = token('--jinn-fg');
+      document.body.appendChild(probe);
+      const fg = getComputedStyle(probe).color;
+      probe.remove();
+      const probe2 = document.createElement('div');
+      probe2.style.color = token('--jinn-bg');
+      document.body.appendChild(probe2);
+      const bg = getComputedStyle(probe2).color;
+      probe2.remove();
+      const probe3 = document.createElement('div');
+      probe3.style.color = token('--jinn-bg-raised');
+      document.body.appendChild(probe3);
+      const raised = getComputedStyle(probe3).color;
+      probe3.remove();
+      colors = { bg: bg || '#000', fg: fg || '#fff', floor: raised || '#333' };
+    }
+
+    // Static walls sized to the viewport: floor, left, right. Rebuilt on resize.
+    function rebuildWalls() {
+      for (const b of statics) Composite.remove(engine.world, b);
+      const t = 200;
+      const floor = Bodies.rectangle(W / 2, H + t / 2 - 18, W + t * 2, t, { isStatic: true, friction: 0.8 });
+      const left  = Bodies.rectangle(-t / 2, H / 2, t, H * 4, { isStatic: true });
+      const right = Bodies.rectangle(W + t / 2, H / 2, t, H * 4, { isStatic: true });
+      statics = [floor, left, right];
+      Composite.add(engine.world, statics);
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = stage.clientWidth;
+      H = stage.clientHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rebuildWalls();
+    }
+
+    function dynamicBodies() {
+      return Composite.allBodies(engine.world).filter(b => !b.isStatic);
+    }
+
+    function spawnBox(x, y, opts) {
+      const size = 18 + Math.random() * 26;
+      const color = PALETTE[(Math.random() * PALETTE.length) | 0];
+      const body = Bodies.rectangle(
+        x, y, size, size * (0.6 + Math.random() * 0.8),
+        {
+          restitution: 0.15 + Math.random() * 0.35,
+          friction: 0.4,
+          frictionAir: 0.0,
+          angle: Math.random() * Math.PI,
+          ...opts,
+        }
+      );
+      body.plugin = { color };
+      Composite.add(engine.world, body);
+      return body;
+    }
+
+    function spawnRandom() {
+      if (W === 0) return;
+      const margin = 40;
+      spawnBox(margin + Math.random() * (W - margin * 2), -40 - Math.random() * 60);
+    }
+
+    function clear() {
+      for (const b of dynamicBodies()) Composite.remove(engine.world, b);
+      spawnAcc = 0;
+    }
+
+    function setPaused(p) {
+      paused = p;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    }
+
+    function drawBody(b) {
+      const v = b.vertices;
+      ctx.beginPath();
+      ctx.moveTo(v[0].x, v[0].y);
+      for (let i = 1; i < v.length; i++) ctx.lineTo(v[i].x, v[i].y);
+      ctx.closePath();
+      ctx.fillStyle = b.plugin && b.plugin.color ? b.plugin.color : colors.fg;
+      ctx.fill();
+      if (b.plugin && b.plugin.color) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    function render() {
+      ctx.fillStyle = colors.bg;
+      ctx.fillRect(0, 0, W, H);
+      // floor
+      ctx.fillStyle = colors.floor;
+      ctx.fillRect(0, H - 18, W, 18);
+      ctx.fillStyle = colors.fg;
+      ctx.globalAlpha = 0.25;
+      ctx.fillRect(0, H - 18, W, 1);
+      ctx.globalAlpha = 1;
+      const bodies = Composite.allBodies(engine.world);
+      for (const b of bodies) {
+        if (b.isStatic) continue;
+        drawBody(b);
+      }
+      countEl.textContent = String(dynamicBodies().length);
+    }
+
+    const FIXED = 1 / 60;           // physics step in seconds
+    const MAX_STEPS = 4;            // cap catch-up after a long frame (tab was hidden)
+
+    function step(dt) {
+      if (!paused) {
+        // Auto-spawn: `rate` boxes per second on average.
+        const rate = Number(rateEl.value);
+        spawnAcc += rate * dt;
+        while (spawnAcc >= 1) { spawnAcc -= 1; spawnRandom(); }
+        engine.gravity.y = Number(gravityEl.value);
+        // Fixed-step the physics so a slow frame can't tunnel boxes through the floor.
+        let remaining = Math.min(dt, FIXED * MAX_STEPS);
+        while (remaining > 0) {
+          const h = Math.min(FIXED, remaining);
+          Engine.update(engine, h * 1000);
+          remaining -= h;
+        }
+      }
+      render();
+    }
+
+    let last = performance.now();
+    function frame(now) {
+      const dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      step(dt);
+      requestAnimationFrame(frame);
+    }
+
+    // Interactions
+    canvas.addEventListener('pointerdown', ev => {
+      const r = canvas.getBoundingClientRect();
+      spawnBox(ev.clientX - r.left, ev.clientY - r.top);
+      if (canvas.track) canvas.track('canvas-click-spawn', { x: Math.round(ev.clientX - r.left), y: Math.round(ev.clientY - r.top) });
+    });
+    pauseBtn.addEventListener('click', () => setPaused(!paused));
+    document.getElementById('clear').addEventListener('click', clear);
+    window.addEventListener('keydown', ev => {
+      if (ev.target && /input|button|select|textarea/i.test(ev.target.tagName)) return;
+      if (ev.code === 'Space') { ev.preventDefault(); setPaused(!paused); }
+      if (ev.key === 'c' || ev.key === 'C') clear();
+    });
+    window.addEventListener('resize', resize);
+
+    // Theme changes: repaint with the new palette.
+    const themeObs = new MutationObserver(() => { readTheme(); render(); });
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-jinn-theme'] });
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readTheme(); render(); });
+
+    // Boot
+    readTheme();
+    resize();
+    for (let i = 0; i < 12; i++) spawnRandom();
+    requestAnimationFrame(frame);
+  })();
+  </script>
+</body>
+</html>
