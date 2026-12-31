@@ -557,60 +557,36 @@ async fn activate_remote(ctx: &mut Ctx<'_>) -> Result<(), ActivateError> {
 /// fail-fast: a port it cannot take stops launch where the cause is visible.
 ///
 /// # Errors
+/// Installs the two HTTP listeners that serve the user — the remote
+/// control surface and the web UI — with the canvas between them.
+///
+/// Order is behavioural in one place: the canvas activates before the web
+/// UI because the web UI's `/canvas/` routes read the registry the canvas
+/// actor writes, and the origin slot the web UI fills on bind is the one
+/// the canvas actor reads on serve. Remote first only because it binds
+/// its own port fail-fast, like the web UI does.
 ///
 /// Returns an error when the `[webui]` section is unreadable or its bind
 /// is taken.
-/// Installs the two HTTP listeners that serve the user — the remote
-/// control surface and the web UI — with the slate between them.
-///
-/// Order is behavioural in one place: the slate activates before the web
-/// UI because the web UI's `/slate/` routes read the registry the slate
-/// actor writes, and the origin slot the web UI fills on bind is the one
-/// the slate actor reads on serve. Remote first only because it binds
-/// its own port fail-fast, like the web UI does.
 async fn activate_listeners(ctx: &mut Ctx<'_>) -> Result<(), ActivateError> {
-    activate_canvas(ctx)?;
     activate_remote(ctx).await?;
-    let slate_origin = activate_slate(ctx);
-    activate_webui2(ctx, &slate_origin).await
+    let canvas_origin = activate_canvas(ctx);
+    activate_webui2(ctx, &canvas_origin).await
 }
 
-/// Installs the canvas slice: its dormant serving actor, and the
-/// tool-facing handle in the kernel's Services slot.
+/// Installs the canvas slice: its actor, the tool's serve handle, and the
+/// registry the web UI's `/canvas/` routes read.
 ///
-/// Dormant means no listener, no watcher, no filesystem work here —
-/// nothing starts until the first `canvas` tool call — so ordering
-/// carries no behavioural weight beyond the actor's spawn announcement
-/// reaching the dashboard (which any position after Block 0 satisfies).
-/// The Tools slice resolves no canvas value; the `canvas` tool reads the
-/// handle at dispatch time, long after this returns.
-fn activate_canvas(ctx: &mut Ctx<'_>) -> Result<(), ActivateError> {
-    let config_snapshot = ctx.services().config.clone();
-    let bus_snapshot = ctx.services().bus.clone();
-    let canvas_slot = ctx.services().canvas_server.clone();
-    jinn_canvas::activate(
-        &mut ctx.host(),
-        &config_snapshot,
-        bus_snapshot,
-        &move |handle| {
-            let _ = canvas_slot.set(handle);
-        },
-    )?;
-    Ok(())
-}
-
-/// Installs the slate slice: its actor, the tool's serve handle, and the
-/// registry the web UI's `/slate/` routes read.
-///
-/// Dormant like canvas — nothing is served until the first `slate` tool
-/// call. The returned slot receives the web UI's origin once that
-/// listener has bound; a serve before then is refused with a sentence
-/// naming the fix, never answered with a URL nothing listens on.
-fn activate_slate(ctx: &mut Ctx<'_>) -> std::sync::Arc<std::sync::OnceLock<String>> {
-    let handle_slot = ctx.services().slate_server.clone();
-    let registry_slot = ctx.services().slate_registry.clone();
+/// Dormant — no watcher, no filesystem work here — nothing is served
+/// until the first `canvas` tool call or a bound session's activation.
+/// The returned slot receives the web UI's origin once that listener has
+/// bound; a serve before then is refused with a sentence naming the fix,
+/// never answered with a URL nothing listens on.
+fn activate_canvas(ctx: &mut Ctx<'_>) -> std::sync::Arc<std::sync::OnceLock<String>> {
+    let handle_slot = ctx.services().canvas_server.clone();
+    let registry_slot = ctx.services().canvas_registry.clone();
     let state_snapshot = ctx.state().clone();
-    jinn_slate::activate(
+    jinn_canvas::activate(
         &mut ctx.host(),
         &state_snapshot,
         &move |handle| {
@@ -624,7 +600,7 @@ fn activate_slate(ctx: &mut Ctx<'_>) -> std::sync::Arc<std::sync::OnceLock<Strin
 
 async fn activate_webui2(
     ctx: &mut Ctx<'_>,
-    slate_origin: &std::sync::OnceLock<String>,
+    canvas_origin: &std::sync::OnceLock<String>,
 ) -> Result<(), ActivateError> {
     let config_snapshot = ctx.services().config.clone();
     let bus_snapshot = ctx.services().bus.clone();
@@ -636,7 +612,7 @@ async fn activate_webui2(
         bus_snapshot,
         state_snapshot,
         &services_snapshot,
-        slate_origin,
+        canvas_origin,
     )
     .await?;
     Ok(())
@@ -794,11 +770,6 @@ pub enum ActivateError {
     /// The discord section was present but malformed.
     #[error(debug)]
     Discord(#[from] jinn_config::ConfigSectionError),
-    /// The `[canvas]` section failed to read or its bind did not parse.
-    /// Fatal: every later `canvas` tool call would refuse with the same
-    /// sentence, so launch stops where the cause is visible. The slice's
-    /// report rides typed — context chain and source tree intact.
-    Canvas(error_stack::Report<jinn_preferences_config::schemas::CanvasBindError>),
     /// The `[remote]` section failed to read, its bind did not parse or
     /// was not loopback, the port was taken, or the registry write
     /// failed. Fatal: an instance nothing can reach defeats the surface
@@ -812,8 +783,8 @@ pub enum ActivateError {
     /// slice's report rides typed.
     WebUi2(error_stack::Report<jinn_webui2::WebUi2ActivationError>),
     /// The `[applets]` section failed to read or its bind was malformed.
-    /// Fatal with the same severity as canvas: every
-    /// later picker open would refuse with the same sentence, so launch
+    /// Fatal: every later picker open would refuse with the same
+    /// sentence, so launch
     /// stops where the cause is visible. The slice's report rides typed.
     Applets(error_stack::Report<jinn_applets::AppletsActivateError>),
     /// The config-watch actor could not spawn (trouper registration
@@ -848,16 +819,6 @@ pub enum ActivateError {
 impl From<error_stack::Report<jinn_session_init::SliceActivateError>> for ActivateError {
     fn from(report: error_stack::Report<jinn_session_init::SliceActivateError>) -> Self {
         Self::SessionInit(report)
-    }
-}
-
-impl From<error_stack::Report<jinn_preferences_config::schemas::CanvasBindError>>
-    for ActivateError
-{
-    fn from(
-        report: error_stack::Report<jinn_preferences_config::schemas::CanvasBindError>,
-    ) -> Self {
-        Self::Canvas(report)
     }
 }
 

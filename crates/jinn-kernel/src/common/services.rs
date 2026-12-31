@@ -114,26 +114,19 @@ pub struct Services {
         Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_mcp_msg::McpCoordinatorHandle>>>,
 
     /// Canvas serving handle, exposed to the tool layer (the `canvas`
-    /// tool) after the canvas slice's activation spawns its actor and
-    /// mints the implementation. Unset until then; the tool's graceful
-    /// error path covers the gap.
+    /// tool) and the session-turn enqueue path (the metrics drain) after
+    /// the canvas slice's activation spawns its actor and mints the
+    /// implementation. Unset until then; the tool's graceful error path
+    /// and the enqueue path's no-block path cover the gap.
     #[debug(skip)]
     pub canvas_server:
         Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_canvas_msg::CanvasServerHandle>>>,
 
-    /// Slate serving handle, exposed to the tool layer (the `slate`
-    /// tool) after the slate slice's activation spawns its actor and
-    /// mints the implementation. Unset until then; the tool's graceful
-    /// error path covers the gap.
+    /// The per-session canvas registry: the canvas actor writes it, the
+    /// web UI reads it to answer `/canvas/<session-id>`. Unset until the
+    /// canvas slice activates.
     #[debug(skip)]
-    pub slate_server:
-        Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_slate_msg::SlateServerHandle>>>,
-
-    /// The per-session slate registry: the slate actor writes it, the
-    /// web UI reads it to answer `/slate/<session-id>`. Unset until the
-    /// slate slice activates.
-    #[debug(skip)]
-    pub slate_registry: Arc<std::sync::OnceLock<std::sync::Arc<jinn_slate_msg::SlateRegistry>>>,
+    pub canvas_registry: Arc<std::sync::OnceLock<std::sync::Arc<jinn_canvas_msg::CanvasRegistry>>>,
 
     /// Interactive-term coordinator handle, exposed to the tool layer
     /// (the `interactive_term` tool) after actor wiring spawns the
@@ -300,8 +293,7 @@ impl Services {
             bridge,
             mcp_coordinator: Arc::new(std::sync::OnceLock::new()),
             canvas_server: Arc::new(std::sync::OnceLock::new()),
-            slate_server: Arc::new(std::sync::OnceLock::new()),
-            slate_registry: Arc::new(std::sync::OnceLock::new()),
+            canvas_registry: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
             remote_port: Arc::new(std::sync::OnceLock::new()),
             decision: Arc::new(std::sync::OnceLock::new()),
@@ -381,8 +373,7 @@ impl Services {
             bridge,
             mcp_coordinator: Arc::new(std::sync::OnceLock::new()),
             canvas_server: Arc::new(std::sync::OnceLock::new()),
-            slate_server: Arc::new(std::sync::OnceLock::new()),
-            slate_registry: Arc::new(std::sync::OnceLock::new()),
+            canvas_registry: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
             remote_port: Arc::new(std::sync::OnceLock::new()),
             decision: Arc::new(std::sync::OnceLock::new()),

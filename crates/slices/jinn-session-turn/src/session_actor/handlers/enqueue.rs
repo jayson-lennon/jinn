@@ -14,6 +14,7 @@
 use jinn_chat_input_msg::{
     ChatEntrySubmitted, EnqueueResumeTurn, EnqueueUserMessage, SubmitSteeringMessage,
 };
+use jinn_core_types::SessionId;
 use jinn_kernel::common::actor_deps::BusPublish;
 use jinn_kernel::protocol::{ChatEntry, ChatEntryKind};
 use jinn_session_history_msg::PushChatEntry;
@@ -182,7 +183,8 @@ impl SessionPersistenceActor {
         // run, so a metric value like `#foo` can never be read as a
         // template token.
         if matches!(entry.kind, ChatEntryKind::User { .. }) {
-            self.prepend_canvas_metrics(&mut entry).await;
+            self.prepend_canvas_metrics(&payload.session_id, &mut entry)
+                .await;
         }
 
         let action = {
@@ -258,22 +260,24 @@ impl SessionPersistenceActor {
         });
     }
 
-    /// Drains the canvas actor's accumulated metric events and prepends
+    /// Drains the canvas events of `session_id`'s pages and prepends
     /// them to `entry`'s display text as a `<canvas-metrics>` block —
     /// the shape the `<system-interrupt>` precedent uses.
     ///
-    /// `display` because it is the only text `push_entry`'s
-    /// re-expansion preserves (it rebuilds `expanded` from `display`);
-    /// the block therefore shows in the transcript as part of the
-    /// user's own message — the approved shape, and the title mint
-    /// skips it (see [`title_source_line`]). A message with no pending
-    /// activity — no handle, a transport error, or an empty drain — is
-    /// left byte-for-byte unchanged; the user's words go out either way.
-    async fn prepend_canvas_metrics(&self, entry: &mut ChatEntry) {
+    /// Only the submitting session's buffer is drained: a click on
+    /// another session's page never rides this message. `display`
+    /// because it is the only text `push_entry`'s re-expansion preserves
+    /// (it rebuilds `expanded` from `display`); the block therefore shows
+    /// in the transcript as part of the user's own message — the approved
+    /// shape, and the title mint skips it (see [`title_source_line`]). A
+    /// message with no pending activity — no handle, a transport error,
+    /// or an empty drain — is left byte-for-byte unchanged; the user's
+    /// words go out either way.
+    async fn prepend_canvas_metrics(&self, session_id: &SessionId, entry: &mut ChatEntry) {
         let Some(handle) = self.services.canvas_server.get().cloned() else {
             return;
         };
-        let outcome = match handle.drain_metrics().await {
+        let outcome = match handle.drain_metrics(session_id.clone()).await {
             Ok(outcome) if !outcome.events.is_empty() => outcome,
             Ok(_) => return,
             Err(error) => {
@@ -619,17 +623,18 @@ mod tests {
     use super::render_canvas_metrics_block;
     use std::sync::Arc;
 
-    /// A `CanvasServerHandle` whose drain always returns the events it
-    /// was seeded with — the stub the enqueue tests install into
-    /// `Services.canvas_server`.
+    /// A `CanvasServerHandle` whose drain returns the events seeded for
+    /// the asking session — the stub the enqueue tests install into
+    /// `Services.canvas_server`. A session with no seed drains empty.
     struct SeededCanvasServer {
-        events: Vec<CanvasMetricEvent>,
+        events_by_session: std::collections::HashMap<SessionId, Vec<CanvasMetricEvent>>,
     }
 
     #[async_trait::async_trait]
     impl jinn_canvas_msg::CanvasServerHandle for SeededCanvasServer {
         async fn serve(
             &self,
+            _session_id: SessionId,
             _path: String,
         ) -> Result<jinn_canvas_msg::CanvasServeOutcome, jinn_canvas_msg::CanvasServeTransportError>
         {
@@ -638,22 +643,31 @@ mod tests {
 
         async fn drain_metrics(
             &self,
+            session_id: SessionId,
         ) -> Result<CanvasMetricsDrainOutcome, jinn_canvas_msg::CanvasServeTransportError> {
             Ok(CanvasMetricsDrainOutcome {
-                events: self.events.clone(),
+                events: self
+                    .events_by_session
+                    .get(&session_id)
+                    .cloned()
+                    .unwrap_or_default(),
             })
         }
     }
 
-    /// Installs `handle` into the actor's `Services.canvas_server` slot.
+    /// Installs a stub into the actor's `Services.canvas_server` slot
+    /// that answers a drain for `session` with `events`.
     fn install_canvas_server(
         actor: &super::super::super::SessionPersistenceActor,
+        session: &SessionId,
         events: Vec<CanvasMetricEvent>,
     ) {
         let _ = actor
             .services
             .canvas_server
-            .set(Arc::new(SeededCanvasServer { events }));
+            .set(Arc::new(SeededCanvasServer {
+                events_by_session: std::collections::HashMap::from([(session.clone(), events)]),
+            }));
     }
 
     /// One canonical drained event.
@@ -738,6 +752,7 @@ mod tests {
         };
         install_canvas_server(
             &actor,
+            &session_id,
             vec![
                 metric_event("quiz.start", "a"),
                 metric_event("quiz.answer", "b"),
@@ -779,7 +794,7 @@ mod tests {
             let _ = guard.active_session_mut();
             guard.session.active_session_id().clone()
         };
-        install_canvas_server(&actor, vec![metric_event("quiz.answer", "b")]);
+        install_canvas_server(&actor, &session_id, vec![metric_event("quiz.answer", "b")]);
 
         // When the session's first-ever message carries the block.
         actor
@@ -828,6 +843,45 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
+    async fn a_message_carries_only_its_own_sessions_clicks() {
+        // Given an idle session, and a canvas server holding one click
+        // for this session and one for another.
+        let (actor, state, audit) = create_actor().await;
+        let session_id = {
+            let mut guard = state.write();
+            let _session = guard.active_session_mut();
+            guard.session.active_session_id().clone()
+        };
+        let _ = actor
+            .services
+            .canvas_server
+            .set(Arc::new(SeededCanvasServer {
+                events_by_session: std::collections::HashMap::from([
+                    (session_id.clone(), vec![metric_event("mine.click", "a")]),
+                    (SessionId::new(), vec![metric_event("theirs.click", "b")]),
+                ]),
+            }));
+
+        // When enqueuing a user message in this session.
+        actor
+            .handle_enqueue_user_message(&EnqueueUserMessage {
+                session_id: session_id.clone(),
+                entry: ChatEntry::user("what did I click"),
+                human_typed: false,
+            })
+            .await;
+        crate::session_actor::helpers::deliver_bridge(&actor, &audit).await;
+
+        // Then the block carries this session's click and not the other's.
+        let guard = state.read();
+        let session = guard.session.get(&session_id).expect("session");
+        let expanded = last_user_expanded(session).expect("user entry");
+        assert!(expanded.contains("mine.click"), "{expanded}");
+        assert!(!expanded.contains("theirs.click"), "{expanded}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
     async fn enqueue_with_a_quiet_canvas_leaves_the_message_untouched() {
         // Given an idle session whose canvas server has drained nothing.
         let (actor, state, audit) = create_actor().await;
@@ -836,7 +890,7 @@ mod tests {
             let _session = guard.active_session_mut();
             guard.session.active_session_id().clone()
         };
-        install_canvas_server(&actor, Vec::new());
+        install_canvas_server(&actor, &session_id, Vec::new());
 
         // When enqueuing a user message.
         actor
@@ -868,7 +922,11 @@ mod tests {
             session.begin_streaming();
             guard.session.active_session_id().clone()
         };
-        install_canvas_server(&actor, vec![metric_event("canvas.scroll", "down")]);
+        install_canvas_server(
+            &actor,
+            &session_id,
+            vec![metric_event("canvas.scroll", "down")],
+        );
 
         // When enqueuing a user message.
         actor

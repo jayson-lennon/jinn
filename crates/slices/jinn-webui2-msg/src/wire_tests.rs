@@ -3090,7 +3090,7 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
         model: "(openrouter)/m [high] <ti>".to_owned(),
         input_modalities: vec!["text".to_owned(), "image".to_owned()],
         tree: Some(tree_stats()),
-        slate: None,
+        canvas: None,
     }));
 
     // When it is serialized and read back.
@@ -3124,7 +3124,7 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
                 "turn_count": 4,
                 "working": "00:00:10",
             },
-            "slate": null,
+            "canvas": null,
         })
     );
     assert_eq!(crate::server::tag_of(&back), "session_stats");
@@ -3148,7 +3148,7 @@ fn server_session_stats_carries_an_absent_tree_as_null() {
         model: "no model selected".to_owned(),
         input_modalities: Vec::new(),
         tree: None,
-        slate: None,
+        canvas: None,
     }));
 
     // When it is serialized.
@@ -3177,7 +3177,7 @@ fn a_decision_records_stats_frame_says_it_is_a_record() {
         model: "(typesafe)/jev-1.14-20261014 <t>".to_owned(),
         input_modalities: Vec::new(),
         tree: None,
-        slate: None,
+        canvas: None,
     }));
 
     // When it is serialized.

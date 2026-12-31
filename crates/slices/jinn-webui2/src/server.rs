@@ -25,7 +25,7 @@ use axum::{
     },
     http::{StatusCode, Uri, header},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use jinn_core_types::{ChatEntry, ChatEntryId, ChatEntryKind, SessionId};
 use jinn_webui2_msg::{ClientMsg, ServerMsg};
@@ -43,9 +43,9 @@ pub struct ServerShared {
     /// The dashboard row's health: told when a page connects, a `hello`
     /// is answered, or a write stalls.
     pub health: crate::health::WebUi2Health,
-    /// The per-session slates the `/slate/` routes serve: written by the
-    /// slate actor, read here.
-    pub slate_registry: jinn_slate_msg::SlateRegistry,
+    /// The per-session canvases the `/canvas/` routes serve: written by the
+    /// canvas actor, read here.
+    pub canvas_registry: jinn_canvas_msg::CanvasRegistry,
 }
 
 /// The page shell, as committed under `templates/`.
@@ -168,14 +168,18 @@ pub fn router(shared: Arc<ServerShared>) -> Router {
             crate::upload::MAX_UPLOAD_BYTES,
         ))
         .route("/health", get(health))
-        // The slate: a session's artifact with the annotation layer, its
+        // The canvas: a session's artifact with the annotation layer, its
         // own narrow socket, and the files under the artifact's directory.
-        .route(crate::slate::SLATE_ROUTE, get(crate::slate::page))
-        .route(crate::slate::SLATE_WS_ROUTE, get(crate::slate::ws))
-        .route(crate::slate::SLATE_FILE_ROUTE, get(crate::slate::file))
+        .route(crate::canvas::CANVAS_ROUTE, get(crate::canvas::page))
+        .route(crate::canvas::CANVAS_WS_ROUTE, get(crate::canvas::ws))
+        .route(crate::canvas::CANVAS_FILE_ROUTE, get(crate::canvas::file))
         .route(
-            crate::slate::SLATE_STATIC_ROUTE,
-            get(crate::slate::slate_static),
+            crate::canvas::CANVAS_METRICS_ROUTE,
+            post(crate::canvas::metrics),
+        )
+        .route(
+            crate::canvas::CANVAS_STATIC_ROUTE,
+            get(crate::canvas::canvas_static),
         )
         .with_state(shared)
 }
@@ -251,7 +255,7 @@ async fn vendor(uri: Uri) -> Response {
     // cached-stale page the bytes it expects. Anything that is not this
     // build's hashed bundle — including a path with no hash to split, like
     // `canvas.css` — falls through to the canvas table by plain path, so
-    // a slate page's `/vendor/…` resolves on this origin. The two tables
+    // a canvas page's `/vendor/…` resolves on this origin. The two tables
     // cannot collide — a hashed path always carries a 64-hex segment — so
     // every request that resolved before still resolves identically.
     let hashed = split_hashed_vendor_path(path).and_then(|(served, sha)| {
@@ -1079,7 +1083,7 @@ pub(crate) mod attachment_route_tests {
                 state,
                 bus,
                 connections: crate::connections::ConnectionRegistry::default(),
-                slate_connections: crate::connections::SlateConnectionRegistry::default(),
+                canvas_connections: crate::connections::CanvasConnectionRegistry::default(),
                 revisions: crate::revision::RevisionTracker::default(),
                 settles: crate::settle::SettleTracker::default(),
                 push: crate::push::notify::PushSender {
@@ -1100,7 +1104,7 @@ pub(crate) mod attachment_route_tests {
             }),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(note_bus),
-            slate_registry: jinn_slate_msg::SlateRegistry::new(),
+            canvas_registry: jinn_canvas_msg::CanvasRegistry::new(),
         });
         (shared, audit)
     }
@@ -1795,7 +1799,7 @@ mod vendor_route_tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
-    /// GETs a vendor path through the handler, as a slate page's asset
+    /// GETs a vendor path through the handler, as a canvas page's asset
     /// reference does.
     async fn plain(path: &str) -> Response {
         let uri: Uri = format!("/vendor/{path}").parse().expect("a valid uri");
@@ -1821,7 +1825,7 @@ mod vendor_route_tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn a_canvas_library_is_served_from_the_canvas_table_with_cors() {
-        // Given a vendored library's plain path, as a slate page references it.
+        // Given a vendored library's plain path, as a canvas page references it.
         let response = plain("chartjs/chart.umd.js").await;
 
         // Then it is served, gzipped as on disk, and CORS-blessed for a

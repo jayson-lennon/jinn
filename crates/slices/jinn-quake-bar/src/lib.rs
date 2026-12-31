@@ -5,17 +5,17 @@
 //! quake bar actor, crossing command, route rows, and overlay renderer.
 //! Activates through the host [`SliceHost`] verbs.
 
-pub mod quake_bar_actor;
 pub mod command;
 pub mod intent;
+pub mod quake_bar_actor;
 pub mod render;
-pub use quake_bar_actor::QuakeBarActor;
 pub use command::SubmitQuakeBarCommand;
 pub use intent::attach_quake_bar_rows;
 pub use intent::register_quake_input_hook;
 pub use jinn_quake_bar_msg::QuakeBarState;
 pub use jinn_quake_bar_msg::quake_bar_slot;
 pub use jinn_quake_bar_msg::quake_scope;
+pub use quake_bar_actor::QuakeBarActor;
 
 use jinn_slices::SliceHost;
 use jinn_slices::SliceScopeId;

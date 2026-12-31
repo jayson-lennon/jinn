@@ -1,11 +1,12 @@
 //! The served tree under the artifact's directory — every sibling file
 //! a canvas page can reference.
 //!
-//! The artifact is served at `/`; its directory is the **root**, and every
-//! regular file under the root serves at its root-relative URL
-//! (`/diagram.svg`, `/textures/wall.png`), byte for byte, with no
-//! injection. A request naming a directory lists that directory's
-//! entries; a request naming nothing under the root is a 404.
+//! The artifact is served at its page route; its directory is the
+//! **root**, and every regular file under the root serves at its
+//! root-relative URL (`/diagram.svg`, `/textures/wall.png` under the
+//! page's `<base>`), byte for byte, with no injection. A request naming a
+//! directory lists that directory's entries; a request naming nothing
+//! under the root is a 404.
 //!
 //! A directory requested without its trailing slash (`/notes`) is a 301
 //! to the slashed form (`/notes/`). The listing's links are relative,
@@ -27,11 +28,11 @@
 //!   same root does not follow symlinked directories either (see
 //!   [`crate::watcher`]), so what is served and what reloads agree.
 //!
-//! [`/ws`, `/healthz`, `/reload`, `/metrics`, and `/vendor/`](RESERVED_FIRST_SEGMENTS)
-//! are the server's own routes. axum never sends a request for one of them
-//! to the fallback (a wrong method there is a 405), but the guard here
-//! refuses them too, so the reservation is one named list rather than a
-//! routing side effect.
+//! The first segments in [`RESERVED_FIRST_SEGMENTS`] are the web UI's own
+//! routes. A canvas page is served under `/canvas/<session>/`, so a
+//! sibling file named `ws` or `vendor` is reachable at
+//! `/canvas/<session>/vendor` — the guard only refuses a path that would
+//! collide at the *listener's* root, which the fallback never sees.
 
 use std::path::Path;
 
@@ -43,7 +44,15 @@ use percent_encoding::percent_decode_str;
 /// The first path segments the server owns: a file or directory in the
 /// root with one of these names is unreachable over HTTP, because the
 /// route answers first.
-pub const RESERVED_FIRST_SEGMENTS: [&str; 5] = ["ws", "healthz", "reload", "metrics", "vendor"];
+pub const RESERVED_FIRST_SEGMENTS: [&str; 7] = [
+    "ws",
+    "healthz",
+    "vendor",
+    "applets",
+    "canvas",
+    "canvas-static",
+    "api",
+];
 
 /// Why a request path does not name a servable entry under the root.
 ///
@@ -584,10 +593,12 @@ mod tests {
     #[case("/ws")]
     #[case("/ws/nested")]
     #[case("/healthz")]
-    #[case("/reload")]
-    #[case("/metrics")]
     #[case("/vendor")]
     #[case("/vendor/anything.js")]
+    #[case("/applets")]
+    #[case("/canvas")]
+    #[case("/canvas-static/slate.js")]
+    #[case("/api")]
     fn reserved_first_segment_is_refused(#[case] raw: &str) {
         // Given a root holding files under every reserved name.
         let fx = fixture();

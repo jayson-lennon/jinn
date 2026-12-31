@@ -10,14 +10,14 @@
 //! composition; commenting that call removes the slice with no other
 //! edits (removability).
 
-pub mod dashboard_actor;
 pub mod contracts;
+pub mod dashboard_actor;
 pub mod key_routes;
 pub mod nav;
 pub mod view;
 
-pub use dashboard_actor::DashboardActor;
 pub use contracts::ServiceStatusUpdate;
+pub use dashboard_actor::DashboardActor;
 pub use jinn_core_types::ActorLifecycle;
 pub use jinn_dashboard_msg::dashboard_slot;
 pub use jinn_dashboard_msg::{DashboardEntry, DashboardState};

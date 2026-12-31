@@ -1,35 +1,35 @@
-/* The slate layer — injected into every slate page before </head>.
+/* The canvas layer — injected into every canvas page before </head>.
  *
  * Two modes. In **build** a transparent layer sits over the live, still-
  * interactive app: the user draws regions, leaves notes, picks elements,
- * and presses Build. In **use** every slate affordance is hidden and the
+ * and presses Build. In **use** every canvas affordance is hidden and the
  * app fills the page. Everything the layer renders lives under one root
- * (#slate-root) so a hot-reload of the app's DOM never touches it, and so
+ * (#canvas-root) so a hot-reload of the app's DOM never touches it, and so
  * the element picker can skip the layer's own nodes. */
 
-#slate-root {
-  /* The bar's palette, in the web UI's light and dark pairs, so a slate
+#canvas-root {
+  /* The bar's palette, in the web UI's light and dark pairs, so a canvas
    * reads the same as the UI that served it whichever theme the page or
    * the OS is on. The page's own theme attribute is honoured through
    * color-scheme when it sets one. */
   /* Inherits the page's color-scheme — see followTheme() — so the bar's
    * light-dark() pairs resolve exactly as the app's own colours did. */
-  --slate-bar-bg: light-dark(rgba(255, 255, 255, 0.88), rgba(28, 29, 34, 0.9));
-  --slate-bar-border: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
-  --slate-bar-fg: light-dark(#494b53, #d3d3d9);
-  --slate-bar-muted: light-dark(#5f6270, #9d9da5);
-  --slate-bar-faint: light-dark(#8a8c95, #6f7079);
-  --slate-bar-sep: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
-  --slate-bar-well: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.06));
-  --slate-bar-on: light-dark(#ffffff, rgba(255, 255, 255, 0.14));
-  --slate-accent: light-dark(#3451dd, #c9acec);
-  --slate-on-accent: light-dark(#ffffff, #24262c);
-  --slate-ok: light-dark(#1a56db, #8ab4f8);
-  --slate-danger: light-dark(#8f1c2a, #f49aa0);
+  --canvas-bar-bg: light-dark(rgba(255, 255, 255, 0.88), rgba(28, 29, 34, 0.9));
+  --canvas-bar-border: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+  --canvas-bar-fg: light-dark(#494b53, #d3d3d9);
+  --canvas-bar-muted: light-dark(#5f6270, #9d9da5);
+  --canvas-bar-faint: light-dark(#8a8c95, #6f7079);
+  --canvas-bar-sep: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
+  --canvas-bar-well: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.06));
+  --canvas-bar-on: light-dark(#ffffff, rgba(255, 255, 255, 0.14));
+  --canvas-accent: light-dark(#3451dd, #c9acec);
+  --canvas-on-accent: light-dark(#ffffff, #24262c);
+  --canvas-ok: light-dark(#1a56db, #8ab4f8);
+  --canvas-danger: light-dark(#8f1c2a, #f49aa0);
   /* The visible width, as the JS keeps it on resize: an app wider than
    * the screen (a phone scrolling a desktop layout) must not push the
    * bar off-screen. 100vw until it runs. */
-  --slate-vw: 100vw;
+  --canvas-vw: 100vw;
   /* Pinned to every edge of the visual viewport, so the browser — not
    * a measured height — owns where the top and bottom are. On Firefox
    * Android a `top: 0; height: <measured>` root starts *under* the URL
@@ -37,13 +37,13 @@
    * viewport as the bar shows and hides. */
   position: fixed;
   inset: 0;
-  width: var(--slate-vw);
+  width: var(--canvas-vw);
   z-index: 2147483000;
   pointer-events: none;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: var(--slate-bar-fg);
+  color: var(--canvas-bar-fg);
 }
-#slate-root * {
+#canvas-root * {
   box-sizing: border-box;
 }
 /* The form reset, at zero specificity — the whole selector inside
@@ -51,7 +51,7 @@
  * rule below, and the Build button's text took the root's grey instead of
  * its own on-accent colour. As a default it is what a control falls back
  * to, never what wins. */
-:where(#slate-root button, #slate-root textarea, #slate-root input) {
+:where(#canvas-root button, #canvas-root textarea, #canvas-root input) {
   font: inherit;
   color: inherit;
 }
@@ -69,36 +69,36 @@
  * fills the page and a pill — pencil plus count — stays where the bar
  * was, so the work is visibly still there and one tap brings it back. */
 
-#slate-toolbar {
+#canvas-toolbar {
   position: absolute;
   top: 10px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: trancanvasX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
   height: 44px;
   padding: 0 6px 0 4px;
   border-radius: 12px;
-  background: var(--slate-bar-bg);
+  background: var(--canvas-bar-bg);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  border: 1px solid var(--slate-bar-border);
+  border: 1px solid var(--canvas-bar-border);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
   pointer-events: auto;
   white-space: nowrap;
-  max-width: calc(var(--slate-vw) - 20px);
+  max-width: calc(var(--canvas-vw) - 20px);
 }
-#slate-root button {
+#canvas-root button {
   cursor: pointer;
 }
-.slate-icons {
+.canvas-icons {
   position: absolute;
   width: 0;
   height: 0;
   overflow: hidden;
 }
-.slate-ic {
+.canvas-ic {
   width: 18px;
   height: 18px;
   display: inline-block;
@@ -107,14 +107,14 @@
 }
 
 /* The tool segment. */
-.slate-seg {
+.canvas-seg {
   display: flex;
   gap: 2px;
   padding: 2px;
   border-radius: 9px;
-  background: var(--slate-bar-well);
+  background: var(--canvas-bar-well);
 }
-.slate-tool {
+.canvas-tool {
   width: 36px;
   height: 32px;
   display: grid;
@@ -122,84 +122,84 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--slate-bar-muted);
+  color: var(--canvas-bar-muted);
   padding: 0;
 }
-.slate-tool .slate-ic {
+.canvas-tool .canvas-ic {
   width: 20px;
   height: 20px;
 }
-.slate-tool:hover {
-  color: var(--slate-bar-fg);
+.canvas-tool:hover {
+  color: var(--canvas-bar-fg);
 }
-.slate-tool.slate-on {
-  background: var(--slate-bar-on);
-  color: var(--slate-bar-fg);
+.canvas-tool.canvas-on {
+  background: var(--canvas-bar-on);
+  color: var(--canvas-bar-fg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
-.slate-sep {
+.canvas-sep {
   width: 1px;
   height: 20px;
-  background: var(--slate-bar-sep);
+  background: var(--canvas-bar-sep);
 }
 
 /* The tally: a figure. Dim when empty. */
-.slate-tally {
+.canvas-tally {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 56px;
   justify-content: center;
-  color: var(--slate-bar-muted);
+  color: var(--canvas-bar-muted);
   font-variant-numeric: tabular-nums;
 }
-.slate-tally .slate-n {
-  color: var(--slate-bar-fg);
+.canvas-tally .canvas-n {
+  color: var(--canvas-bar-fg);
   font-weight: 600;
 }
-.slate-tally .slate-g .slate-ic {
+.canvas-tally .canvas-g .canvas-ic {
   width: 14px;
   height: 14px;
   opacity: 0.85;
 }
-.slate-tally .slate-dot {
-  color: var(--slate-bar-faint);
+.canvas-tally .canvas-dot {
+  color: var(--canvas-bar-faint);
 }
-.slate-tally .slate-none {
-  color: var(--slate-bar-faint);
+.canvas-tally .canvas-none {
+  color: var(--canvas-bar-faint);
 }
 
 /* clear: destructive, rare, dim. Red on hover. */
-.slate-clear {
+.canvas-clear {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--slate-bar-faint);
+  color: var(--canvas-bar-faint);
   font-size: 12px;
   padding: 4px 6px;
 }
-.slate-clear .slate-ic {
+.canvas-clear .canvas-ic {
   width: 14px;
   height: 14px;
 }
-.slate-clear:hover {
-  color: var(--slate-danger);
-  background: color-mix(in srgb, var(--slate-danger) 10%, transparent);
+.canvas-clear:hover {
+  color: var(--canvas-danger);
+  background: color-mix(in srgb, var(--canvas-danger) 10%, transparent);
 }
 
 /* Build: the verb, and the status. */
-.slate-build {
+.canvas-build {
   height: 32px;
   min-width: 84px;
   padding: 0 14px 0 12px;
   border: 0;
   border-radius: 8px;
-  background: var(--slate-accent);
-  color: var(--slate-on-accent);
+  background: var(--canvas-accent);
+  color: var(--canvas-on-accent);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -207,20 +207,20 @@
   gap: 6px;
   transition: background 0.15s, transform 0.05s;
 }
-.slate-build:active:not(:disabled) {
-  transform: translateY(1px);
+.canvas-build:active:not(:disabled) {
+  transform: trancanvasY(1px);
 }
-.slate-build:disabled {
-  background: var(--slate-bar-well);
-  color: var(--slate-bar-muted);
+.canvas-build:disabled {
+  background: var(--canvas-bar-well);
+  color: var(--canvas-bar-muted);
   cursor: default;
   font-weight: 500;
 }
-.slate-build .slate-ic {
+.canvas-build .canvas-ic {
   width: 16px;
   height: 16px;
 }
-.slate-build .slate-n {
+.canvas-build .canvas-n {
   background: rgba(255, 255, 255, 0.22);
   border-radius: 5px;
   padding: 0 6px;
@@ -228,33 +228,33 @@
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-.slate-build:disabled .slate-n {
+.canvas-build:disabled .canvas-n {
   display: none;
 }
-.slate-build.slate-busy {
-  background: color-mix(in srgb, var(--slate-accent) 14%, transparent);
-  color: var(--slate-bar-fg);
+.canvas-build.canvas-busy {
+  background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+  color: var(--canvas-bar-fg);
 }
-.slate-build.slate-done {
-  background: color-mix(in srgb, var(--slate-ok) 18%, transparent);
-  color: var(--slate-bar-fg);
+.canvas-build.canvas-done {
+  background: color-mix(in srgb, var(--canvas-ok) 18%, transparent);
+  color: var(--canvas-bar-fg);
 }
-.slate-build.slate-fail {
-  background: color-mix(in srgb, var(--slate-danger) 14%, transparent);
-  color: var(--slate-bar-fg);
+.canvas-build.canvas-fail {
+  background: color-mix(in srgb, var(--canvas-danger) 14%, transparent);
+  color: var(--canvas-bar-fg);
 }
-.slate-spin {
+.canvas-spin {
   width: 14px;
   height: 14px;
   border-radius: 50%;
   border: 2px solid currentColor;
   border-right-color: transparent;
-  animation: slate-spin 0.8s linear infinite;
+  animation: canvas-spin 0.8s linear infinite;
   flex: none;
 }
 
 /* The control that puts the bar away. */
-.slate-collapse {
+.canvas-collapse {
   width: 28px;
   height: 28px;
   display: grid;
@@ -262,75 +262,75 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--slate-bar-faint);
+  color: var(--canvas-bar-faint);
   padding: 0;
 }
-.slate-collapse:hover {
-  color: var(--slate-bar-fg);
-  background: var(--slate-bar-well);
+.canvas-collapse:hover {
+  color: var(--canvas-bar-fg);
+  background: var(--canvas-bar-well);
 }
 
 /* Use: the bar is gone and the pill is in its place. */
-#slate-away {
+#canvas-away {
   position: absolute;
   top: 10px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: trancanvasX(-50%);
   display: none;
   align-items: center;
   gap: 7px;
   height: 34px;
   padding: 0 10px 0 9px;
   border-radius: 999px;
-  background: var(--slate-bar-bg);
+  background: var(--canvas-bar-bg);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  border: 1px solid var(--slate-bar-border);
+  border: 1px solid var(--canvas-bar-border);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
-  color: var(--slate-bar-muted);
+  color: var(--canvas-bar-muted);
   pointer-events: auto;
 }
-#slate-away:hover {
-  color: var(--slate-bar-fg);
+#canvas-away:hover {
+  color: var(--canvas-bar-fg);
 }
-#slate-away .slate-ic {
+#canvas-away .canvas-ic {
   width: 16px;
   height: 16px;
 }
-#slate-away .slate-n {
-  background: var(--slate-bar-well);
+#canvas-away .canvas-n {
+  background: var(--canvas-bar-well);
   border-radius: 999px;
   padding: 0 7px;
   line-height: 18px;
   font-size: 12px;
-  color: var(--slate-bar-fg);
+  color: var(--canvas-bar-fg);
   font-variant-numeric: tabular-nums;
 }
-#slate-root.slate-mode-use #slate-toolbar {
+#canvas-root.canvas-mode-use #canvas-toolbar {
   display: none;
 }
-#slate-root.slate-mode-use #slate-away {
+#canvas-root.canvas-mode-use #canvas-away {
   display: inline-flex;
 }
-/* Use mode hides every slate drawing — picked-element labels live on
+/* Use mode hides every canvas drawing — picked-element labels live on
  * the root, not the surface, and the picked outlines are classes on the
  * app's own nodes. All of it goes; the app fills the page. */
-#slate-root.slate-mode-use #slate-note,
-#slate-root.slate-mode-use .slate-tag {
+#canvas-root.canvas-mode-use #canvas-note,
+#canvas-root.canvas-mode-use .canvas-tag {
   display: none;
 }
-#slate-root.slate-mode-use .slate-picked {
+#canvas-root.canvas-mode-use .canvas-picked {
   outline: none !important;
 }
-.slate-picked-label {
+.canvas-picked-label {
   pointer-events: auto;
 }
 
 /* --- the busy veil ---------------------------------------------------- */
 
-/* Shown only while a Build is in flight (the root carries .slate-busy).
+/* Shown only while a Build is in flight (the root carries .canvas-busy).
  * A tint, a spinner, a word. It never takes the pointer. */
-#slate-veil {
+#canvas-veil {
   position: absolute;
   inset: 0;
   display: none;
@@ -342,61 +342,61 @@
   pointer-events: none;
   z-index: 1;
 }
-#slate-root.slate-busy #slate-veil {
+#canvas-root.canvas-busy #canvas-veil {
   display: flex;
 }
 /* The bar and the note box stay above the veil. */
-#slate-toolbar,
-#slate-away,
-#slate-note {
+#canvas-toolbar,
+#canvas-away,
+#canvas-note {
   z-index: 2;
 }
-.slate-spinner {
+.canvas-spinner {
   width: 34px;
   height: 34px;
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.25);
   border-top-color: #fff;
-  animation: slate-spin 0.9s linear infinite;
+  animation: canvas-spin 0.9s linear infinite;
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35));
 }
-.slate-veil-text {
+.canvas-veil-text {
   font-size: 13px;
   color: #fff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
-@keyframes slate-spin {
+@keyframes canvas-spin {
   to {
     transform: rotate(360deg);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .slate-spinner {
+  .canvas-spinner {
     animation-duration: 2.4s;
   }
 }
 
 /* The note box's buttons. */
-.slate-btn {
-  border: 1px solid var(--slate-bar-border);
-  background: var(--slate-bar-well);
+.canvas-btn {
+  border: 1px solid var(--canvas-bar-border);
+  background: var(--canvas-bar-well);
   color: inherit;
   padding: 4px 10px;
   border-radius: 7px;
 }
-.slate-btn:hover {
-  background: var(--slate-bar-on);
+.canvas-btn:hover {
+  background: var(--canvas-bar-on);
 }
 
 /* --- build mode: the drawing surface and regions ---------------------- */
 
-#slate-surface {
+#canvas-surface {
   position: absolute;
   inset: 0;
   display: none;
   cursor: crosshair;
 }
-#slate-root.slate-mode-build #slate-surface {
+#canvas-root.canvas-mode-build #canvas-surface {
   display: block;
   /* Build mode is a drawing surface: the layer takes the pointer so a
    * drag draws a region instead of selecting the app's text, and so a
@@ -410,7 +410,7 @@
   -webkit-user-select: none;
   touch-action: none;
 }
-#slate-surface.slate-picking {
+#canvas-surface.canvas-picking {
   cursor: cell;
 }
 
@@ -418,7 +418,7 @@
  * its note, and the ✕ on its tag removes it. In the pick tool the
  * surface above it still sees the click first and picks the element
  * beneath, so an element under a region stays selectable. */
-.slate-region {
+.canvas-region {
   position: absolute;
   border: 1.5px dashed rgba(120, 170, 255, 0.95);
   background: rgba(120, 170, 255, 0.1);
@@ -426,43 +426,43 @@
   pointer-events: auto;
   cursor: pointer;
 }
-.slate-region.slate-fresh {
+.canvas-region.canvas-fresh {
   border-style: solid;
   pointer-events: none;
 }
-.slate-region.has-note {
+.canvas-region.has-note {
   border-color: rgba(90, 200, 120, 0.95);
   background: rgba(90, 200, 120, 0.08);
 }
 
 /* --- the note box: one at a time, opened by a region's note button ----- */
 
-#slate-note {
+#canvas-note {
   position: absolute;
   display: none;
   width: min(340px, 70vw);
-  background: var(--slate-bar-bg);
+  background: var(--canvas-bar-bg);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  border: 1px solid var(--slate-bar-border);
+  border: 1px solid var(--canvas-bar-border);
   border-radius: 10px;
   padding: 8px;
   pointer-events: auto;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
-#slate-note.slate-open {
+#canvas-note.canvas-open {
   display: block;
 }
-#slate-note textarea {
+#canvas-note textarea {
   width: 100%;
   min-height: 84px;
   resize: vertical;
-  background: var(--slate-bar-well);
-  border: 1px solid var(--slate-bar-border);
+  background: var(--canvas-bar-well);
+  border: 1px solid var(--canvas-bar-border);
   border-radius: 7px;
   padding: 6px 8px;
 }
-#slate-note .slate-note-row {
+#canvas-note .canvas-note-row {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
@@ -473,7 +473,7 @@
 
 /* --- the ✕ tag every selected thing carries --------------------------- */
 
-.slate-tag {
+.canvas-tag {
   pointer-events: auto;
   position: absolute;
   top: 4px;
@@ -490,39 +490,39 @@
   user-select: none;
   -webkit-user-select: none;
 }
-.slate-region .slate-tag {
+.canvas-region .canvas-tag {
   /* A region's tag sits just outside its top-left corner so the box
    * stays unobscured; it is a child, so it still rides the region. */
-  transform: translateY(-100%);
+  transform: trancanvasY(-100%);
   border-radius: 4px 4px 0 0;
 }
-.slate-region.has-note .slate-tag {
+.canvas-region.has-note .canvas-tag {
   background: rgba(90, 200, 120, 0.95);
   color: #06240f;
 }
-.slate-tag:hover {
+.canvas-tag:hover {
   filter: brightness(1.08);
 }
 
 /* --- picked elements --------------------------------------------------- */
 
-.slate-picked {
+.canvas-picked {
   outline: 2px solid rgba(250, 200, 90, 0.95) !important;
   outline-offset: 1px;
 }
-.slate-picked-has-note {
+.canvas-picked-has-note {
   outline-color: rgba(90, 200, 120, 0.95) !important;
 }
-.slate-picked-label {
+.canvas-picked-label {
   position: absolute;
-  transform: translateY(-100%);
+  transform: trancanvasY(-100%);
   background: rgba(250, 200, 90, 0.95);
   color: #2a1d00;
 }
 
 /* What a region will contain, outlined live while it is drawn. A
  * lighter mark than a pick's: a preview, not a selection. */
-.slate-preview {
+.canvas-preview {
   outline: 1.5px dashed rgba(120, 170, 255, 0.8) !important;
   outline-offset: 0;
 }
@@ -540,35 +540,35 @@
    * under a mobile browser's URL bar, which covers a `top: 0` band
    * that the visual viewport still counts as visible (Firefox). The tally keeps
    * only its count-and-glyph; clear yields its word. */
-  #slate-toolbar {
+  #canvas-toolbar {
     top: auto;
     bottom: 12px;
-    width: calc(var(--slate-vw) - 24px);
+    width: calc(var(--canvas-vw) - 24px);
     max-width: none;
     justify-content: space-between;
     gap: 6px;
     padding: 0 6px 0 4px;
   }
-  #slate-away {
+  #canvas-away {
     top: auto;
     bottom: 12px;
   }
-  .slate-sep {
+  .canvas-sep {
     display: none;
   }
-  .slate-tally {
+  .canvas-tally {
     min-width: 0;
     flex: 1;
     justify-content: flex-start;
     padding-left: 4px;
   }
-  .slate-clear span {
+  .canvas-clear span {
     display: none;
   }
-  .slate-clear {
+  .canvas-clear {
     padding: 6px;
   }
-  .slate-clear .slate-ic {
+  .canvas-clear .canvas-ic {
     width: 18px;
     height: 18px;
   }
@@ -576,30 +576,30 @@
 /* Any coarse pointer (a phone or a touchscreen): thumb-sized targets,
  * whichever way the row runs. */
 @media (pointer: coarse) {
-  .slate-tool {
+  .canvas-tool {
     width: 42px;
     height: 38px;
   }
-  #slate-toolbar {
+  #canvas-toolbar {
     height: 50px;
   }
-  .slate-build {
+  .canvas-build {
     height: 38px;
   }
-  .slate-collapse {
+  .canvas-collapse {
     width: 36px;
     height: 36px;
   }
-  #slate-away {
+  #canvas-away {
     height: 40px;
   }
-  .slate-clear {
+  .canvas-clear {
     min-height: 36px;
   }
-  .slate-btn {
+  .canvas-btn {
     min-height: 40px;
   }
-  .slate-tag {
+  .canvas-tag {
     font-size: 13px;
     padding: 8px 10px;
   }

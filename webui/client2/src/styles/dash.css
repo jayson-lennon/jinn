@@ -91,7 +91,7 @@
 .dash-cwd-button:focus-visible {
   outline: 1px solid var(--accent);
 }
-/* The slate link is an anchor wearing the directory button's treatment;
+/* The canvas link is an anchor wearing the directory button's treatment;
    an anchor's own text decoration and colour are reset so it reads as
    the same clickable value. */
 a.dash-cwd-button {

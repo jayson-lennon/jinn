@@ -24,7 +24,6 @@ jinn-inference-msg = { workspace = true }
 jinn-turn-coordinator-msg = { workspace = true }
 jinn-tools-msg = { workspace = true }
 jinn-canvas-msg = { workspace = true }
-jinn-slate-msg = { workspace = true }
 jinn-common = { workspace = true }
 jinn-mcp-msg = { workspace = true }
 jinn-picker = { workspace = true }

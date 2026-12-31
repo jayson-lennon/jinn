@@ -55,7 +55,7 @@ struct Harness {
     handle: OutboundHandle,
     audit: jinn_slices::bus::BusAudit,
     state: State,
-    /// The listener-origin slot the dash's slate link is built from; a
+    /// The listener-origin slot the dash's canvas link is built from; a
     /// test fills it to stand in for a bound listener.
     origin: std::sync::Arc<std::sync::OnceLock<String>>,
     /// The asking connection's cancel flag. A harness is one connection,
@@ -223,7 +223,7 @@ fn outbound_deps(
             state: state.clone(),
             bus,
             connections: ConnectionRegistry::default(),
-            slate_connections: crate::connections::SlateConnectionRegistry::default(),
+            canvas_connections: crate::connections::CanvasConnectionRegistry::default(),
             revisions: RevisionTracker::default(),
             settles: crate::settle::SettleTracker::default(),
             config: services.config.clone(),
@@ -8134,7 +8134,7 @@ async fn spawn_listener_and_collect_notes() -> (Vec<jinn_slices::ServiceStatusUp
             outbound: h.handle.clone(),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(fabric.bus()),
-            slate_registry: jinn_slate_msg::SlateRegistry::new(),
+            canvas_registry: jinn_canvas_msg::CanvasRegistry::new(),
         }),
         bus: fabric.bus(),
     };
@@ -8870,59 +8870,62 @@ fn opening_a_dash_is_answered_with_the_statistics_for_the_active_session() {
 
 #[rstest::rstest]
 #[test]
-fn opening_a_dash_is_answered_with_the_slate_link_while_the_session_has_a_slate() {
-    // Given a bound listener and a slate registry holding the active
-    // session's slate.
+fn opening_a_dash_is_answered_with_the_canvas_link_while_the_session_has_a_canvas() {
+    // Given a bound listener and a canvas registry holding the active
+    // session's canvas.
     let h = harness();
     let session = active_id(&h.state);
     let _ = h.origin.set("http://127.0.0.1:4000".to_owned());
-    let registry = jinn_slate_msg::SlateRegistry::new();
+    let registry = jinn_canvas_msg::CanvasRegistry::new();
     let (reload_tx, _keep) = tokio::sync::broadcast::channel(1);
     let artifact =
         jinn_canvas::server::canonical_artifact(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
             .expect("the crate directory resolves");
     registry.insert(
         session.clone(),
-        jinn_slate_msg::SlateRecord {
+        jinn_canvas_msg::CanvasRecord {
             artifact,
             reload_tx,
+            metrics: std::sync::Arc::new(
+                parking_lot::Mutex::new(std::collections::VecDeque::new()),
+            ),
         },
     );
     let _ = h
         .handle
         .services()
-        .slate_registry
+        .canvas_registry
         .set(std::sync::Arc::new(registry));
 
     // When the dash opens.
     let frames = dash_open_frames(&h);
 
-    // Then the statistics frame carries the slate's URL.
+    // Then the statistics frame carries the canvas's URL.
     let body = one_stats(&frames).expect("one session_stats frame");
     assert_eq!(
-        body.slate.as_deref(),
-        Some(format!("http://127.0.0.1:4000/slate/{session}").as_str())
+        body.canvas.as_deref(),
+        Some(format!("http://127.0.0.1:4000/canvas/{session}").as_str())
     );
 }
 
 #[rstest::rstest]
 #[test]
-fn opening_a_dash_is_answered_without_a_slate_link_while_the_session_has_none() {
-    // Given a bound listener and an empty slate registry.
+fn opening_a_dash_is_answered_without_a_canvas_link_while_the_session_has_none() {
+    // Given a bound listener and an empty canvas registry.
     let h = harness();
     let _ = h.origin.set("http://127.0.0.1:4000".to_owned());
     let _ = h
         .handle
         .services()
-        .slate_registry
-        .set(std::sync::Arc::new(jinn_slate_msg::SlateRegistry::new()));
+        .canvas_registry
+        .set(std::sync::Arc::new(jinn_canvas_msg::CanvasRegistry::new()));
 
     // When the dash opens.
     let frames = dash_open_frames(&h);
 
-    // Then the statistics frame carries no slate.
+    // Then the statistics frame carries no canvas.
     let body = one_stats(&frames).expect("one session_stats frame");
-    assert!(body.slate.is_none());
+    assert!(body.canvas.is_none());
 }
 
 #[rstest::rstest]

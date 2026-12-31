@@ -104,7 +104,7 @@ impl BoundAddress {
     /// The origin a URL on this listener is built from: `http://host:port`,
     /// no path. A wildcard bind names every interface, so no single host is
     /// "the" one; the link then points at loopback, which is always this
-    /// machine — a slate's URL must be openable, not described.
+    /// machine — a canvas's URL must be openable, not described.
     #[must_use]
     pub fn base_url(self) -> String {
         let bound = if is_unspecified(self.0.ip()) {

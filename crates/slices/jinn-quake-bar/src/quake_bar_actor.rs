@@ -33,9 +33,8 @@ impl ServiceActor for QuakeBarActor {
     async fn init(_args: &trouper::json::Json) -> Result<Self, error_stack::Report<RegistryError>> {
         async {}.await;
         Err(
-            error_stack::IntoReport::into_report(RegistryError::InvalidSpec).attach(
-                "QuakeBarActor is spawned via init_with; start requires the typed cell",
-            ),
+            error_stack::IntoReport::into_report(RegistryError::InvalidSpec)
+                .attach("QuakeBarActor is spawned via init_with; start requires the typed cell"),
         )
     }
 }

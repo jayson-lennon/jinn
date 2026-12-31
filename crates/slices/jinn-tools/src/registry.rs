@@ -9,7 +9,7 @@ use jinn_core_types::tool_types::{ToolCall, ToolDefinition};
 use super::{
     BoxedToolFuture, bash, bot_tools, canvas, capabilities, decide, get_time, interactive_term,
     load_bot, read_image, restart_mcp, run_lifecycle, save_plan, session_fetch, session_search,
-    skill, slate, spawn_subagent, tell_session,
+    skill, spawn_subagent, tell_session,
 };
 
 /// A built-in tool entry: its definition paired with its execute function,
@@ -116,11 +116,6 @@ fn file_entries(default_timeout_secs: u64) -> Vec<BuiltinToolEntry> {
         (
             canvas::definition(),
             canvas::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
-            false,
-        ),
-        (
-            slate::definition(),
-            slate::execute as fn(ToolCall, ToolContext) -> BoxedToolFuture,
             false,
         ),
         (
@@ -319,7 +314,6 @@ mod tests {
             "run_lifecycle",
             "spawn_subagent",
             "canvas",
-            "slate",
             "interactive_term",
         ] {
             assert!(

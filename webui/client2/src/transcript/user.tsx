@@ -4,7 +4,7 @@ import { For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { EntryEnvelope, WireAttachment } from '../protocol/protocol';
 import { renderMarkdown } from '../markdown/markdown';
-import { expandedDiffers, splitCanvasMetrics, splitSlateBuild, stripCanvasMetrics, stripSlateBuild } from './raw_blocks';
+import { expandedDiffers, splitCanvasMetrics, splitCanvasBuild, stripCanvasMetrics, stripCanvasBuild } from './raw_blocks';
 import { ATTACHMENT_PREFIX, body } from './shared';
 
 export function UserView(props: { envelope: EntryEnvelope; sessionId: string | null }): JSX.Element {
@@ -23,13 +23,13 @@ export function UserView(props: { envelope: EntryEnvelope; sessionId: string | n
   // tags never reach the prose and the message reads as what the user typed.
   const metrics = () => splitCanvasMetrics(display());
   const prose = (): string => metrics()?.rest ?? display();
-  // A slate page's Build sends the `<slate-build>` block as the whole
+  // A canvas page's Build sends the `<canvas-build>` block as the whole
   // message: each drawn region's bbox and note, each picked element's
   // markup. It is jinn-authored structure, shown as a collapsed disclosure
   // the way the metrics block is — the terminal's quiet formatter in the
   // page's own disclosure shape — so the tags never reach the prose.
-  const slate = () => splitSlateBuild(display());
-  const ownProse = (): string => stripSlateBuild(prose());
+  const canvas = () => splitCanvasBuild(display());
+  const ownProse = (): string => stripCanvasBuild(prose());
   // The attachments already rode the socket inside the entry, each with
   // its kind and media type. The bytes come from the attachment route,
   // because an `<img>` needs an address and a data URL built from the
@@ -58,13 +58,13 @@ export function UserView(props: { envelope: EntryEnvelope; sessionId: string | n
           <pre class="entry-text" data-testid="canvas-metrics-body">{metrics()!.lines.join('\n')}</pre>
         </details>
       </Show>
-      <Show when={slate() !== null}>
-        <details class="canvas-metrics slate-build" data-testid="slate-build">
+      <Show when={canvas() !== null}>
+        <details class="canvas-metrics canvas-build" data-testid="canvas-build">
           <summary>
-            slate build · {slate()!.regions} region{slate()!.regions === 1 ? '' : 's'} ·{' '}
-            {slate()!.elements} element{slate()!.elements === 1 ? '' : 's'}
+            canvas build · {canvas()!.regions} region{canvas()!.regions === 1 ? '' : 's'} ·{' '}
+            {canvas()!.elements} element{canvas()!.elements === 1 ? '' : 's'}
           </summary>
-          <pre class="entry-text" data-testid="slate-build-body">{slate()!.lines.join('\n')}</pre>
+          <pre class="entry-text" data-testid="canvas-build-body">{canvas()!.lines.join('\n')}</pre>
         </details>
       </Show>
       {/* A user's own text is rendered as markdown, the same as an
@@ -82,7 +82,7 @@ export function UserView(props: { envelope: EntryEnvelope; sessionId: string | n
       <Show when={expandedDiffers(display(), expanded())}>
         <details>
           <summary>expanded</summary>
-          <pre class="entry-text">{stripSlateBuild(stripCanvasMetrics(expanded()))}</pre>
+          <pre class="entry-text">{stripCanvasBuild(stripCanvasMetrics(expanded()))}</pre>
         </details>
       </Show>
       {/* Rendered as plain elements beside the markdown pipeline, never

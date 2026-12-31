@@ -4,7 +4,7 @@
 // Three shapes reach the page as plain text inside an entry, and the terminal
 // gives each a dedicated formatter rather than showing the tags: the
 // `<canvas-metrics>` block the enqueue path prepends to a user message, the
-// `<slate-build>` block a slate page's Build sends as the whole message, and
+// `<canvas-build>` block a canvas page's Build sends as the whole message, and
 // the `<skill>` XML a loaded skill is pinned as. The page splits them here,
 // with the terminal's own rule — a block claims only when it leads the text
 // and closes — so a user who merely types a tag is never claimed and the two
@@ -57,13 +57,13 @@ export function stripCanvasMetrics(text: string): string {
   return splitCanvasMetrics(text)?.rest ?? text;
 }
 
-/** The opening tag of the slate-build block, as a slate page writes it. */
-const SLATE_BUILD_OPEN = '<slate-build';
-/** The closing tag of the slate-build block. */
-const SLATE_BUILD_CLOSE = '</slate-build>';
+/** The opening tag of the canvas-build block, as a canvas page writes it. */
+const CANVAS_BUILD_OPEN = '<canvas-build';
+/** The closing tag of the canvas-build block. */
+const CANVAS_BUILD_CLOSE = '</canvas-build>';
 
-/** A slate-build block, split off a user entry's display text. */
-export interface SlateBuild {
+/** A canvas-build block, split off a user entry's display text. */
+export interface CanvasBuild {
   /** How many regions the block lists — its opening tag's count. */
   regions: number;
   /** How many picked elements the block lists — its opening tag's count. */
@@ -75,23 +75,23 @@ export interface SlateBuild {
 }
 
 /**
- * The leading slate-build block of `text`, with the text after it.
+ * The leading canvas-build block of `text`, with the text after it.
  *
  * Returns null when `text` does not start with the opening tag or never
  * closes it: the whole text then goes through the ordinary markdown path,
  * exactly as the terminal's formatter declines and falls through.
  */
-export function splitSlateBuild(text: string): SlateBuild | null {
-  if (!text.startsWith(SLATE_BUILD_OPEN)) return null;
-  const close = text.indexOf(SLATE_BUILD_CLOSE);
+export function splitCanvasBuild(text: string): CanvasBuild | null {
+  if (!text.startsWith(CANVAS_BUILD_OPEN)) return null;
+  const close = text.indexOf(CANVAS_BUILD_CLOSE);
   if (close === -1) return null;
-  const openTag = /^<slate-build\b[^>]*>/.exec(text);
+  const openTag = /^<canvas-build\b[^>]*>/.exec(text);
   if (openTag === null) return null;
   const regions = Number(/\bregions="(\d+)"/.exec(openTag[0])?.[1] ?? 0);
   const elements = Number(/\belements="(\d+)"/.exec(openTag[0])?.[1] ?? 0);
   const body = text.slice(openTag[0].length, close);
   const lines = body.split('\n').filter((line) => line !== '');
-  const rest = text.slice(close + SLATE_BUILD_CLOSE.length);
+  const rest = text.slice(close + CANVAS_BUILD_CLOSE.length);
   return {
     regions,
     elements,
@@ -100,18 +100,18 @@ export function splitSlateBuild(text: string): SlateBuild | null {
   };
 }
 
-/** `text` with a leading slate-build block removed; the text itself when it leads with none. */
-export function stripSlateBuild(text: string): string {
-  return splitSlateBuild(text)?.rest ?? text;
+/** `text` with a leading canvas-build block removed; the text itself when it leads with none. */
+export function stripCanvasBuild(text: string): string {
+  return splitCanvasBuild(text)?.rest ?? text;
 }
 
 /**
  * A user entry's own words: its display text with a leading jinn-authored
- * block — canvas-metrics or slate-build — taken off. The slate block is
+ * block — canvas-metrics or canvas-build — taken off. The canvas block is
  * the whole of a Build, so the words are then empty.
  */
 export function userOwnWords(display: string): string {
-  return stripSlateBuild(stripCanvasMetrics(display));
+  return stripCanvasBuild(stripCanvasMetrics(display));
 }
 
 /**
@@ -124,7 +124,7 @@ export function userOwnWords(display: string): string {
  * a real expansion — an `@path` image token, a `#template` body — differs.
  */
 export function expandedDiffers(display: string, expanded: string): boolean {
-  return stripSlateBuild(stripCanvasMetrics(display)) !== stripSlateBuild(stripCanvasMetrics(expanded));
+  return stripCanvasBuild(stripCanvasMetrics(display)) !== stripCanvasBuild(stripCanvasMetrics(expanded));
 }
 
 /** A loaded skill's pinned content, split into its name and body. */

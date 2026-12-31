@@ -1,12 +1,16 @@
 /*
  * canvas-telemetry.js — jinn-authored, injected into every served
- * artifact alongside the reload snippet.
+ * canvas page alongside the layer.
  *
- * Captures interaction events and delivers them to the jinn canvas
- * server, which accumulates them until the next user chat message
- * carries them to the agent. Clicks on elements marked `data-metric`
- * post automatically; anything bespoke goes through
+ * Captures interaction events and delivers them to the jinn web UI,
+ * which buffers them for the page's own session until the next user
+ * chat message carries them to the agent. Clicks on elements marked
+ * `data-metric` post automatically; anything bespoke goes through
  * `window.canvas.track(name, props)`.
+ *
+ * The session rides on the script tag (`data-canvas-session`), so every
+ * post lands in the buffer of the session the page belongs to and no
+ * other. A page served without that attribute posts nothing.
  *
  * Deliberately absent: batching, cookies, identity, dwell time, scroll
  * or visibility milestones. Every post is fire-and-forget — telemetry
@@ -15,7 +19,12 @@
 (function () {
   "use strict";
 
-  var ENDPOINT = "/metrics";
+  var me = document.currentScript;
+  var session = me && me.dataset ? me.dataset.canvasSession : "";
+  if (!session) {
+    return;
+  }
+  var ENDPOINT = "/canvas/" + encodeURIComponent(session) + "/metrics";
 
   // sendBeacon survives tab close and page unload; the fetch fallback
   // needs `keepalive` for the same reason. Wrapped in a Blob so the

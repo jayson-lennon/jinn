@@ -1,30 +1,30 @@
-/* The slate layer — injected into every slate page before </head>.
+/* The canvas layer — injected into every canvas page before </head>.
  *
  * The page it runs in is the user's app, untouched. This script builds
- * one fixed root (#slate-root) above it and does everything there, so a
+ * one fixed root (#canvas-root) above it and does everything there, so a
  * hot-reload of the app's DOM never removes the layer and the element
  * picker can skip the layer's own nodes by ancestry.
  *
  * Modes: **build** overlays a transparent surface the user draws on;
  * **use** hides every affordance. The user toggles; the agent never does.
  *
- * The socket is /slate/<session>/ws — this slate's own, carrying only a
+ * The socket is /canvas/<session>/ws — this canvas's own, carrying only a
  * reload, the owning session's phase, and the answer to a Build. Nothing
  * from any other session can arrive on it.
  *
  * The Build block's shape is fixed and shared with the terminal and web
- * UI formatters: <slate-build regions="N" elements="M"> with one <region
+ * UI formatters: <canvas-build regions="N" elements="M"> with one <region
  * index bbox> per drawn region and one <element index> per picked element,
  * values escaped so the block closes where it says. Text only. */
 (function () {
   'use strict';
 
-  var OPEN = '<slate-build';
-  var CLOSE = '</slate-build>';
+  var OPEN = '<canvas-build';
+  var CLOSE = '</canvas-build>';
 
   // ---------------------------------------------------------------- state
 
-  var session = (document.currentScript && document.currentScript.dataset.slateSession) || '';
+  var session = (document.currentScript && document.currentScript.dataset.canvasSession) || '';
 
   /**
    * The toolbar's icons, as one inline sprite. Lucide (ISC) paths on its
@@ -50,9 +50,9 @@
   /** One icon, as markup: a `<svg>` referencing the sprite. */
   function icon(name, cls) {
     return (
-      '<svg class="slate-ic' +
+      '<svg class="canvas-ic' +
       (cls ? ' ' + cls : '') +
-      '" aria-hidden="true"><use href="#slate-i-' +
+      '" aria-hidden="true"><use href="#canvas-i-' +
       name +
       '"/></svg>'
     );
@@ -61,12 +61,12 @@
   /** The sprite document, mounted once under the layer's root. */
   function mountIcons() {
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'slate-icons');
+    svg.setAttribute('class', 'canvas-icons');
     svg.setAttribute('aria-hidden', 'true');
     var defs = '<defs>';
     Object.keys(ICONS).forEach(function (name) {
       defs +=
-        '<symbol id="slate-i-' +
+        '<symbol id="canvas-i-' +
         name +
         '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         ICONS[name] +
@@ -75,7 +75,7 @@
     svg.innerHTML = defs + '</defs>';
     return svg;
   }
-  var storeKey = 'slate:' + session;
+  var storeKey = 'canvas:' + session;
 
   /** @type {{ regions: Region[], elements: Picked[] }} */
   var state = load() || { regions: [], elements: [] };
@@ -140,7 +140,7 @@
   /**
    * The bar follows the page's theme. The canvas convention is a
    * `data-jinn-theme` attribute on <html> — light, dark, or system —
-   * and `canvas.css` translates it into `color-scheme` on :root, which
+   * and `canvas.css` trancanvass it into `color-scheme` on :root, which
    * is what every `light-dark()` pair resolves against. The bar does
    * not re-derive that: it copies the document's *computed* scheme, so
    * it lands exactly where the app's own colours did, whatever the
@@ -178,7 +178,7 @@
   function fitViewport() {
     var vv = window.visualViewport;
     var w = vv ? vv.width : window.innerWidth;
-    document.documentElement.style.setProperty('--slate-vw', w + 'px');
+    document.documentElement.style.setProperty('--canvas-vw', w + 'px');
   }
   window.addEventListener('resize', fitViewport);
   window.addEventListener('orientationchange', fitViewport);
@@ -186,26 +186,26 @@
 
   function build() {
     root = document.createElement('div');
-    root.id = 'slate-root';
-    root.className = 'slate-mode-' + mode;
+    root.id = 'canvas-root';
+    root.className = 'canvas-mode-' + mode;
 
     surface = document.createElement('div');
-    surface.id = 'slate-surface';
-    surface.className = tool === 'pick' ? 'slate-picking' : '';
+    surface.id = 'canvas-surface';
+    surface.className = tool === 'pick' ? 'canvas-picking' : '';
     root.appendChild(surface);
 
     toolbar = document.createElement('div');
-    toolbar.id = 'slate-toolbar';
+    toolbar.id = 'canvas-toolbar';
 
     // Tools: one segmented control, icon only. The word lives in the
     // tooltip and the accessible name.
     var seg = document.createElement('div');
-    seg.className = 'slate-seg';
+    seg.className = 'canvas-seg';
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Tool');
     var rectBtn = document.createElement('button');
     rectBtn.type = 'button';
-    rectBtn.className = 'slate-tool slate-tool-rect';
+    rectBtn.className = 'canvas-tool canvas-tool-rect';
     rectBtn.innerHTML = icon('region');
     rectBtn.setAttribute('aria-label', 'Region tool');
     rectBtn.title = 'Region — drag a box (R)';
@@ -215,7 +215,7 @@
     seg.appendChild(rectBtn);
     var pickBtn = document.createElement('button');
     pickBtn.type = 'button';
-    pickBtn.className = 'slate-tool slate-tool-pick';
+    pickBtn.className = 'canvas-tool canvas-tool-pick';
     pickBtn.innerHTML = icon('pick');
     pickBtn.setAttribute('aria-label', 'Element tool');
     pickBtn.title = 'Element — click to pick (E)';
@@ -230,15 +230,15 @@
     // The tally: what's selected, each count beside its tool's icon. A
     // dim dash when nothing is. Read-only; never a sentence.
     tallyEl = document.createElement('div');
-    tallyEl.className = 'slate-tally';
-    tallyEl.id = 'slate-tally';
+    tallyEl.className = 'canvas-tally';
+    tallyEl.id = 'canvas-tally';
     toolbar.appendChild(tallyEl);
 
     // clear: destructive and rare, so it sits dim beside the tally, only
     // while there is a selection — never next to the verb.
     clearBtn = document.createElement('button');
     clearBtn.type = 'button';
-    clearBtn.className = 'slate-clear';
+    clearBtn.className = 'canvas-clear';
     clearBtn.innerHTML = icon('eraser') + '<span>clear</span>';
     clearBtn.setAttribute('aria-label', 'Clear every region and element');
     clearBtn.title = 'Remove every region and element';
@@ -254,7 +254,7 @@
     // status lives, so the eye never leaves the verb to read a pill.
     buildBtn = document.createElement('button');
     buildBtn.type = 'button';
-    buildBtn.className = 'slate-build';
+    buildBtn.className = 'canvas-build';
     buildBtn.title = 'Send every region and element to the agent as one message (Enter)';
     buildBtn.addEventListener('click', doBuild);
     toolbar.appendChild(buildBtn);
@@ -266,7 +266,7 @@
     // visibly still there and one tap brings the bar back.
     var collapseBtn = document.createElement('button');
     collapseBtn.type = 'button';
-    collapseBtn.className = 'slate-collapse';
+    collapseBtn.className = 'canvas-collapse';
     collapseBtn.innerHTML = icon('collapse');
     collapseBtn.setAttribute('aria-label', 'Put the bar away and use the app');
     collapseBtn.title = 'Put the bar away — use the app (Esc)';
@@ -278,8 +278,8 @@
 
     pillAway = document.createElement('button');
     pillAway.type = 'button';
-    pillAway.className = 'slate-away';
-    pillAway.id = 'slate-away';
+    pillAway.className = 'canvas-away';
+    pillAway.id = 'canvas-away';
     pillAway.addEventListener('click', function () {
       setMode('build');
     });
@@ -293,18 +293,18 @@
     // being rewritten under them. It never takes the pointer — the app
     // stays clickable if the user insists — and the toolbar stays above it.
     veil = document.createElement('div');
-    veil.id = 'slate-veil';
+    veil.id = 'canvas-veil';
     var spinner = document.createElement('div');
-    spinner.className = 'slate-spinner';
+    spinner.className = 'canvas-spinner';
     veil.appendChild(spinner);
     var veilText = document.createElement('div');
-    veilText.className = 'slate-veil-text';
+    veilText.className = 'canvas-veil-text';
     veilText.textContent = 'building…';
     veil.appendChild(veilText);
     root.appendChild(veil);
 
     noteBox = document.createElement('div');
-    noteBox.id = 'slate-note';
+    noteBox.id = 'canvas-note';
     noteArea = document.createElement('textarea');
     noteArea.placeholder = 'What should change here?';
     // Ctrl+Enter (Cmd+Enter on a Mac) saves the note and closes the box:
@@ -318,9 +318,9 @@
     });
     noteBox.appendChild(noteArea);
     var row = document.createElement('div');
-    row.className = 'slate-note-row';
+    row.className = 'canvas-note-row';
     var closeBtn = document.createElement('button');
-    closeBtn.className = 'slate-btn';
+    closeBtn.className = 'canvas-btn';
     closeBtn.type = 'button';
     closeBtn.textContent = 'Close';
     closeBtn.title = 'Save the note and close (Ctrl+Enter)';
@@ -351,7 +351,7 @@
       // browsers synthesize a click after a touch pointerup, some do
       // not, and a toggle that fires twice cancels itself.
       if (tapHandledAt && Date.now() - tapHandledAt < 500) return;
-      // A click whose press began on a slate node — a tag removed by its
+      // A click whose press began on a canvas node — a tag removed by its
       // own tap, a region — is retargeted here once that node is gone.
       // It is not a pick.
       if (!pressBeganOnSurface) return;
@@ -413,26 +413,26 @@
 
   function render() {
     closeOrphanedNote();
-    root.className = 'slate-mode-' + mode;
-    surface.className = tool === 'pick' ? 'slate-picking' : '';
+    root.className = 'canvas-mode-' + mode;
+    surface.className = tool === 'pick' ? 'canvas-picking' : '';
     Array.prototype.forEach.call(
-      toolbar.querySelectorAll('.slate-tool-rect, .slate-tool-pick'),
+      toolbar.querySelectorAll('.canvas-tool-rect, .canvas-tool-pick'),
       function (b) {
-        var on = b.classList.contains('slate-tool-' + tool);
-        b.classList.toggle('slate-on', on);
+        var on = b.classList.contains('canvas-tool-' + tool);
+        b.classList.toggle('canvas-on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
     );
     renderTally();
     renderBuild();
 
-    Array.prototype.slice.call(surface.querySelectorAll('.slate-region')).forEach(function (n) {
+    Array.prototype.slice.call(surface.querySelectorAll('.canvas-region')).forEach(function (n) {
       surface.removeChild(n);
     });
 
     state.regions.forEach(function (region, i) {
       var el = document.createElement('div');
-      el.className = 'slate-region' + (region.note ? ' has-note' : '');
+      el.className = 'canvas-region' + (region.note ? ' has-note' : '');
       el.dataset.id = region.id;
       el.style.left = region.bbox.x + 'px';
       el.style.top = region.bbox.y + 'px';
@@ -492,7 +492,7 @@
    */
   function closeTag(name, onRemove) {
     var tag = document.createElement('div');
-    tag.className = 'slate-tag';
+    tag.className = 'canvas-tag';
     tag.textContent = name + ' ✕';
     tag.title = 'Remove';
     var tappedAt = 0;
@@ -501,7 +501,7 @@
     // synthesized click to whatever is under the finger — the surface —
     // and the surface would pick that (the removed element's parent).
     // Stop propagation on every phase, and the surface also refuses any
-    // click whose press began on a slate node that was not the surface.
+    // click whose press began on a canvas node that was not the surface.
     ['pointerdown', 'pointerup', 'click'].forEach(function (type) {
       tag.addEventListener(type, function (ev) {
         ev.stopPropagation();
@@ -518,7 +518,7 @@
   }
 
   /** Whether a click at this point is the retargeted tail of a tap a
-   * slate tag just consumed. The window is short and the point tight:
+   * canvas tag just consumed. The window is short and the point tight:
    * a genuine new tap is a new press, which rewrites `consumedTap`. */
   function isConsumedTapClick(ev) {
     if (!consumedTap) return false;
@@ -531,14 +531,14 @@
   function renderPicked() {
     Array.prototype
       .slice.call(
-        document.querySelectorAll('.slate-picked, .slate-picked-label, .slate-picked-has-note')
+        document.querySelectorAll('.canvas-picked, .canvas-picked-label, .canvas-picked-has-note')
       )
       .forEach(function (n) {
-        if (n.classList.contains('slate-picked-label')) {
+        if (n.classList.contains('canvas-picked-label')) {
           if (n.parentNode) n.parentNode.removeChild(n);
           return;
         }
-        n.classList.remove('slate-picked', 'slate-picked-has-note');
+        n.classList.remove('canvas-picked', 'canvas-picked-has-note');
       });
     // Use mode shows the app alone: the picks stay in the state and come
     // back on the next build-mode render, but nothing is drawn now.
@@ -546,8 +546,8 @@
     state.elements.forEach(function (picked, i) {
       var el = findByMarkup(picked.outerHTML);
       if (!el) return;
-      el.classList.add('slate-picked');
-      if (picked.note) el.classList.add('slate-picked-has-note');
+      el.classList.add('canvas-picked');
+      if (picked.note) el.classList.add('canvas-picked-has-note');
       var r = el.getBoundingClientRect();
       var label = closeTag('E' + (i + 1) + (picked.note ? ' ✓' : ''), function () {
         state.elements = state.elements.filter(function (p) {
@@ -556,7 +556,7 @@
         save();
         render();
       });
-      label.classList.add('slate-picked-label');
+      label.classList.add('canvas-picked-label');
       label.style.left = r.left + 'px';
       label.style.top = clearOfBar(r.top, r.top + 22) + 'px';
       root.appendChild(label);
@@ -584,7 +584,7 @@
   /** A separator rule in the bar. */
   function sep() {
     var d = document.createElement('div');
-    d.className = 'slate-sep';
+    d.className = 'canvas-sep';
     return d;
   }
 
@@ -597,17 +597,17 @@
     var r = state.regions.length;
     var e = state.elements.length;
     var html = '';
-    if (r) html += '<span class="slate-n">' + r + '</span>' + icon('region', 'slate-g');
-    if (r && e) html += '<span class="slate-dot">·</span>';
-    if (e) html += '<span class="slate-n">' + e + '</span>' + icon('pick', 'slate-g');
-    tallyEl.innerHTML = html || '<span class="slate-none">—</span>';
+    if (r) html += '<span class="canvas-n">' + r + '</span>' + icon('region', 'canvas-g');
+    if (r && e) html += '<span class="canvas-dot">·</span>';
+    if (e) html += '<span class="canvas-n">' + e + '</span>' + icon('pick', 'canvas-g');
+    tallyEl.innerHTML = html || '<span class="canvas-none">—</span>';
     tallyEl.title = r || e
       ? r + ' region' + (r === 1 ? '' : 's') + ', ' + e + ' element' + (e === 1 ? '' : 's')
       : 'Nothing selected yet';
     clearBtn.style.display = r || e ? '' : 'none';
     var total = r + e;
-    pillAway.innerHTML = icon('pencil') + '<span class="slate-n">' + total + '</span>';
-    pillAway.title = total ? 'Show the slate bar — ' + total + ' selected' : 'Show the slate bar';
+    pillAway.innerHTML = icon('pencil') + '<span class="canvas-n">' + total + '</span>';
+    pillAway.title = total ? 'Show the canvas bar — ' + total + ' selected' : 'Show the canvas bar';
   }
 
   /**
@@ -623,36 +623,36 @@
     var total = r + e;
     var inflight = pill === 'sent' || pill === 'waiting';
     var connected = socket && socket.readyState === 1;
-    buildBtn.className = 'slate-build';
+    buildBtn.className = 'canvas-build';
     if (inflight) {
-      buildBtn.classList.add('slate-busy');
+      buildBtn.classList.add('canvas-busy');
       buildBtn.disabled = true;
       var text = pill === 'sent' ? 'sending…' : connected ? 'building…' : 'reconnecting…';
-      buildBtn.innerHTML = '<span class="slate-spin"></span>' + text;
+      buildBtn.innerHTML = '<span class="canvas-spin"></span>' + text;
       buildBtn.title = 'The Build is with the session; it finishes when the session goes idle';
     } else if (pill === 'done') {
-      buildBtn.classList.add('slate-done');
+      buildBtn.classList.add('canvas-done');
       buildBtn.disabled = true;
       buildBtn.innerHTML = icon('check') + 'done';
       buildBtn.title = 'The agent finished. The selections were sent and cleared.';
     } else if (pill === 'canceled') {
-      buildBtn.classList.add('slate-fail');
+      buildBtn.classList.add('canvas-fail');
       buildBtn.disabled = total === 0;
       buildBtn.innerHTML = icon('x') + 'canceled';
       buildBtn.title = 'The turn was canceled. Your regions are still here — Build again when ready.';
     } else if (pill === 'failed') {
-      buildBtn.classList.add('slate-fail');
+      buildBtn.classList.add('canvas-fail');
       buildBtn.disabled = total === 0;
       buildBtn.innerHTML = icon('x') + 'failed';
       buildBtn.title = pillError || 'The Build did not reach the session. Build again when ready.';
     } else {
       buildBtn.disabled = total === 0;
-      buildBtn.innerHTML = icon('send') + 'Build' + (total ? '<span class="slate-n">' + total + '</span>' : '');
+      buildBtn.innerHTML = icon('send') + 'Build' + (total ? '<span class="canvas-n">' + total + '</span>' : '');
       buildBtn.title = total
         ? 'Send ' + total + ' selection' + (total === 1 ? '' : 's') + ' to the agent as one message (Enter)'
         : 'Draw a region or pick an element first';
     }
-    root.classList.toggle('slate-busy', inflight);
+    root.classList.toggle('canvas-busy', inflight);
   }
 
   function setMode(next) {
@@ -670,7 +670,7 @@
 
   var drag = null; // { x0, y0, el }
   var tapHandledAt = 0; // when a touch pointerup last acted, to swallow its click
-  // The last tap a slate tag consumed: when, and where. A tag that removes
+  // The last tap a canvas tag consumed: when, and where. A tag that removes
   // itself mid-gesture — a pick's ✕, a region's ✕ — leaves the browser to
   // retarget the synthesized click to whatever is under the finger. Some
   // browsers deliver that click with the surface as the target of every
@@ -678,7 +678,7 @@
   // any click that lands where a tag was just tapped, for a moment.
   var consumedTap = null; // { at, x, y }
   // Whether the current press began on the surface itself. Written at
-  // the root, in the capture phase, before any slate node can stop
+  // the root, in the capture phase, before any canvas node can stop
   // propagation — so a press that begins on a tag or a region records
   // `false` every time, never a leftover from the press before it. On
   // touch, removing a node mid-gesture makes the browser retarget the
@@ -691,14 +691,14 @@
     // A click on a region's note button is the button's, not a new drag.
     if (ev.target !== surface) return;
     closeNote();
-    surface.classList.add('slate-dragging');
+    surface.classList.add('canvas-dragging');
     try {
       surface.setPointerCapture(ev.pointerId);
     } catch (_e) {
       /* not captureable. */
     }
     var el = document.createElement('div');
-    el.className = 'slate-region slate-fresh';
+    el.className = 'canvas-region canvas-fresh';
     el.style.left = ev.clientX + 'px';
     el.style.top = ev.clientY + 'px';
     el.style.width = '0px';
@@ -731,13 +731,13 @@
     if (bbox.w < 6 || bbox.h < 6) return;
     elementsInRect(bbox).forEach(function (markup) {
       var el = findByMarkup(markup);
-      if (el) el.classList.add('slate-preview');
+      if (el) el.classList.add('canvas-preview');
     });
   }
 
   function clearPreview() {
-    Array.prototype.slice.call(document.querySelectorAll('.slate-preview')).forEach(function (n) {
-      n.classList.remove('slate-preview');
+    Array.prototype.slice.call(document.querySelectorAll('.canvas-preview')).forEach(function (n) {
+      n.classList.remove('canvas-preview');
     });
   }
 
@@ -747,7 +747,7 @@
     var y = Math.min(drag.y0, ev.clientY);
     var w = Math.abs(ev.clientX - drag.x0);
     var h = Math.abs(ev.clientY - drag.y0);
-    surface.classList.remove('slate-dragging');
+    surface.classList.remove('canvas-dragging');
     if (drag.el.parentNode) surface.removeChild(drag.el);
     clearPreview();
     var wasClick = w < 6 && h < 6;
@@ -789,12 +789,12 @@
   }
 
   /**
-   * An element's markup with the slate's own marks stripped, so a pick's
+   * An element's markup with the canvas's own marks stripped, so a pick's
    * identity never changes because the layer outlined it. Every
    * outerHTML the state holds and the Build sends is this clean form.
    */
   /**
-   * An element's markup with every trace of the slate layer removed:
+   * An element's markup with every trace of the canvas layer removed:
    * the outline classes, and the labels. This is a pick's identity —
    * what the stored pick is matched against on the next click and after
    * a reload — so it must read exactly as the element did before the
@@ -808,23 +808,23 @@
    */
   function cleanMarkup(el) {
     var clone = el.cloneNode(true);
-    var slateClasses = ['slate-picked', 'slate-picked-has-note', 'slate-preview'];
-    Array.prototype.forEach.call(clone.querySelectorAll('.slate-picked, .slate-picked-label'), function (n) {
-      if (n.classList.contains('slate-picked-label')) {
+    var canvasClasses = ['canvas-picked', 'canvas-picked-has-note', 'canvas-preview'];
+    Array.prototype.forEach.call(clone.querySelectorAll('.canvas-picked, .canvas-picked-label'), function (n) {
+      if (n.classList.contains('canvas-picked-label')) {
         if (n.parentNode) n.parentNode.removeChild(n);
         return;
       }
-      n.classList.remove.apply(n.classList, slateClasses);
+      n.classList.remove.apply(n.classList, canvasClasses);
       if (!n.getAttribute('class')) n.removeAttribute('class');
     });
-    clone.classList.remove.apply(clone.classList, slateClasses);
+    clone.classList.remove.apply(clone.classList, canvasClasses);
     if (!clone.getAttribute('class')) clone.removeAttribute('class');
     return clone.outerHTML;
   }
 
   function onSurfaceCancel() {
     if (!drag) return;
-    surface.classList.remove('slate-dragging');
+    surface.classList.remove('canvas-dragging');
     if (drag.el.parentNode) surface.removeChild(drag.el);
     drag = null;
     clearPreview();
@@ -902,10 +902,10 @@
     noteArea.value = thing.note || '';
     noteArea.placeholder =
       target.kind === 'region' ? 'What should change here?' : 'What should change about this element?';
-    noteBox.classList.add('slate-open');
+    noteBox.classList.add('canvas-open');
     var el;
     if (target.kind === 'region') {
-      el = surface.querySelector('.slate-region[data-id="' + target.id + '"]');
+      el = surface.querySelector('.canvas-region[data-id="' + target.id + '"]');
     } else {
       el = findByMarkup(thing.outerHTML);
     }
@@ -940,7 +940,7 @@
       openNoteFor = null;
       save();
     }
-    noteBox.classList.remove('slate-open');
+    noteBox.classList.remove('canvas-open');
     render();
   }
 
@@ -953,14 +953,14 @@
   function closeOrphanedNote() {
     if (openNoteFor && !noteTarget(openNoteFor)) {
       openNoteFor = null;
-      noteBox.classList.remove('slate-open');
+      noteBox.classList.remove('canvas-open');
     }
   }
 
   // -------------------------------------------------- finding the elements
 
-  /** True when `el` is part of the slate layer itself. */
-  function isSlateNode(el) {
+  /** True when `el` is part of the canvas layer itself. */
+  function isCanvasNode(el) {
     return el === root || (root && root.contains(el)) || el === document.documentElement || el === document.body;
   }
 
@@ -986,7 +986,7 @@
     var all = document.body.querySelectorAll('*');
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      if (isSlateNode(el) || el.id === 'slate-root') continue;
+      if (isCanvasNode(el) || el.id === 'canvas-root') continue;
       var r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
       var inside = r.right > x0 && r.left < x1 && r.bottom > y0 && r.top < y1;
@@ -996,7 +996,7 @@
       var cx = (Math.max(x0, r.left) + Math.min(x1, r.right)) / 2;
       var cy = (Math.max(y0, r.top) + Math.min(y1, r.bottom)) / 2;
       var stack = document.elementsFromPoint(cx, cy).filter(function (n) {
-        return !isSlateNode(n);
+        return !isCanvasNode(n);
       });
       var top = stack[0];
       // Hit-tested to itself, or to something inside it: in.
@@ -1023,7 +1023,7 @@
   /** The innermost app element at a viewport point, skipping the layer. */
   function elementAt(x, y) {
     var stack = document.elementsFromPoint(x, y).filter(function (n) {
-      return n instanceof Element && !isSlateNode(n);
+      return n instanceof Element && !isCanvasNode(n);
     });
     return stack[0] || null;
   }
@@ -1059,7 +1059,7 @@
     if (cls !== '') {
       for (var j = 0; j < all.length; j++) {
         var el = all[j];
-        if (isSlateNode(el) || el.tagName !== tag) continue;
+        if (isCanvasNode(el) || el.tagName !== tag) continue;
         if (classListOf(el) === cls) return el;
       }
       return null;
@@ -1069,7 +1069,7 @@
     if (style !== '' && text !== '') {
       for (var k = 0; k < all.length; k++) {
         var cand = all[k];
-        if (isSlateNode(cand) || cand.tagName !== tag) continue;
+        if (isCanvasNode(cand) || cand.tagName !== tag) continue;
         if ((cand.getAttribute('style') || '').trim() !== style) continue;
         if ((cand.textContent || '').trim() !== text) continue;
         return cand;
@@ -1089,13 +1089,13 @@
 
   /**
    * A value as the agent is meant to read it: the real text, with every
-   * whole block tag — `<region`, `</element>`, `</slate-build`, `<hint`,
+   * whole block tag — `<region`, `</element>`, `</canvas-build`, `<hint`,
    * any casing — broken by a zero-width space after the `<`, so nothing a
    * user typed can end the block or read as structure to the model. Every
    * other tag is the page's own and stays readable HTML — not entities.
    * Mirrors the Rust `neutralize_close`.
    */
-  var BLOCK_TAG = /<(\/?)(slate-build|region|element|hint)(?=[\s>]|$)/gi;
+  var BLOCK_TAG = /<(\/?)(canvas-build|region|element|hint)(?=[\s>]|$)/gi;
   function escapeValue(v) {
     return v.replace(BLOCK_TAG, '<\u200B$1$2');
   }
@@ -1103,13 +1103,13 @@
   /**
    * The one reading rule the agent needs, first inside every block so it
    * is in context exactly when the block is. Mirrors the Rust
-   * SLATE_BUILD_HINT; a structured block does not read as a "fix this
+   * CANVAS_BUILD_HINT; a structured block does not read as a "fix this
    * page" ask, so the skill may not have loaded.
    */
   // One literal, not a concatenation: a Rust test pins this string
-  // against jinn_slate_msg::SLATE_BUILD_HINT, and the two builders of one
+  // against jinn_canvas_msg::CANVAS_BUILD_HINT, and the two builders of one
   // block must spell the rule identically.
-  var HINT = 'A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there: create the column, sidebar, or panel at that spot and size it to the box. Do not fold it into the existing layout because that is where content already lives. Notes say what; the bbox says where. See the jinn-usage skill, references/slate.md.';
+  var HINT = 'A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there: create the column, sidebar, or panel at that spot and size it to the box. Do not fold it into the existing layout because that is where content already lives. Notes say what; the bbox says where. See the jinn-usage skill, references/canvas.md.';
 
   /** The block, in the shape the terminal and web UI formatters recognize. */
   function buildBlock(regions, elements) {
@@ -1190,7 +1190,7 @@
 
   function connect() {
     var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    var url = proto + '//' + window.location.host + '/slate/' + session + '/ws';
+    var url = proto + '//' + window.location.host + '/canvas/' + session + '/ws';
     try {
       socket = new WebSocket(url);
     } catch (_e) {
@@ -1311,7 +1311,7 @@
 
   // The two pure DOM helpers, exposed for the unit tests. Harmless in a
   // page: nothing else reads this namespace.
-  window.__slate = {
+  window.__canvas = {
     elementsInRect: elementsInRect,
     findByMarkup: findByMarkup,
     buildBlock: buildBlock,
@@ -1329,7 +1329,7 @@
       return pill;
     },
     regionCount: function () {
-      return surface ? surface.querySelectorAll('.slate-region').length : 0;
+      return surface ? surface.querySelectorAll('.canvas-region').length : 0;
     }
   };
 

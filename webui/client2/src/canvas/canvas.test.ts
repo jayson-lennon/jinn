@@ -1,22 +1,22 @@
 // @vitest-environment jsdom
-// The slate layer's pure DOM helpers, exercised against the real script:
+// The canvas layer's pure DOM helpers, exercised against the real script:
 // which elements a drawn region finds, and the Build block it writes.
 //
 // The script is served to the page as a static file and has no module
 // surface, so the test evaluates it in this jsdom window — a plain
 // function body, as a browser would run the file — and reads the helpers
-// off the `window.__slate` namespace it exposes for exactly this.
+// off the `window.__canvas` namespace it exposes for exactly this.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SCRIPT = readFileSync(
-  join(__dirname, '../../../../crates/slices/jinn-webui2/templates/slate/slate.js'),
+  join(__dirname, '../../../../crates/slices/jinn-webui2/templates/canvas/canvas.js'),
   'utf8'
 );
 
-type Slate = {
+type Canvas = {
   elementsInRect: (bbox: { x: number; y: number; w: number; h: number }) => string[];
   findByMarkup: (markup: string) => Element | null;
   buildBlock: (
@@ -34,7 +34,7 @@ type Slate = {
 
 declare global {
   interface Window {
-    __slate?: Slate;
+    __canvas?: Canvas;
   }
 }
 
@@ -74,7 +74,7 @@ function hitTestLikeABrowser(): Document['elementsFromPoint'] {
 beforeAll(() => {
   // The script boots against the DOM; give it a session id on its script tag.
   const script = document.createElement('script');
-  script.dataset.slateSession = '00000000-0000-0000-0000-000000000000';
+  script.dataset.canvasSession = '00000000-0000-0000-0000-000000000000';
   document.head.appendChild(script);
   Object.defineProperty(document, 'currentScript', { value: script, configurable: true });
   document.elementsFromPoint = hitTestLikeABrowser();
@@ -100,7 +100,7 @@ describe('elementsInRect', () => {
     layout(document.getElementById('legend')!, 340, 60, 200, 300);
     layout(document.getElementById('ftr')!, 0, 440, 800, 40);
     // When a region is drawn over the chart alone.
-    const found = window.__slate!.elementsInRect({ x: 30, y: 70, w: 200, h: 200 });
+    const found = window.__canvas!.elementsInRect({ x: 30, y: 70, w: 200, h: 200 });
 
     // Then exactly the chart comes back — not its wrapping section, not
     // the legend beside it, not the header or footer outside.
@@ -121,7 +121,7 @@ describe('elementsInRect', () => {
     document.elementsFromPoint = hitTestLikeABrowser();
 
     // When a region spans the chart and the legend.
-    const found = window.__slate!.elementsInRect({ x: 10, y: 10, w: 600, h: 320 });
+    const found = window.__canvas!.elementsInRect({ x: 10, y: 10, w: 600, h: 320 });
 
     // Then both come back, and the wrapper does not.
     expect(found).toHaveLength(2);
@@ -130,16 +130,16 @@ describe('elementsInRect', () => {
     expect(found.some((m) => m.includes('id="wrap"'))).toBe(false);
   });
 
-  it("the slate layer's own nodes are never selected", () => {
+  it("the canvas layer's own nodes are never selected", () => {
     // Given the layer the script built at boot, over a page, with one of
     // its region boxes lying over the app's only element.
     document.body.innerHTML = '<div id="app">x</div>';
     layout(document.getElementById('app')!, 0, 0, 800, 600);
-    const layer = document.getElementById('slate-root');
+    const layer = document.getElementById('canvas-root');
     expect(layer).not.toBeNull();
     const probe = document.createElement('div');
-    probe.className = 'slate-region';
-    probe.textContent = 'slate layer box';
+    probe.className = 'canvas-region';
+    probe.textContent = 'canvas layer box';
     layer!.appendChild(probe);
     layout(probe, 0, 0, 800, 600);
     // The layer sits above the app, so it is first in the real stack.
@@ -147,7 +147,7 @@ describe('elementsInRect', () => {
     document.elementsFromPoint = ((x: number, y: number) => [probe, ...inner(x, y)]) as unknown as Document['elementsFromPoint'];
 
     // When a region covers the whole page.
-    const found = window.__slate!.elementsInRect({ x: 0, y: 0, w: 800, h: 600 });
+    const found = window.__canvas!.elementsInRect({ x: 0, y: 0, w: 800, h: 600 });
 
     // Then only the app is found — the layer's nodes are skipped by
     // ancestry, and the app is not dropped for being under them.
@@ -162,7 +162,7 @@ describe('findByMarkup', () => {
     const markup = '<button class="go">Go</button>';
 
     // When re-finding by markup.
-    const el = window.__slate!.findByMarkup(markup);
+    const el = window.__canvas!.findByMarkup(markup);
 
     // Then the button comes back.
     expect(el?.outerHTML).toBe(markup);
@@ -174,7 +174,7 @@ describe('findByMarkup', () => {
     document.body.innerHTML = '<button id="go" class="go primary">Go</button>';
 
     // When re-finding the old markup.
-    const el = window.__slate!.findByMarkup('<button id="go" class="go">Go</button>');
+    const el = window.__canvas!.findByMarkup('<button id="go" class="go">Go</button>');
 
     // Then the element is found by its id.
     expect(el?.id).toBe('go');
@@ -183,7 +183,7 @@ describe('findByMarkup', () => {
 
 describe('a click retargeted behind a removed tag', () => {
   function twoStackedButtons(): { upper: HTMLElement; lower: HTMLElement } {
-    // Only the fixture's own buttons go; the slate's root and surface
+    // Only the fixture's own buttons go; the canvas's root and surface
     // live under body too and must survive between tests.
     document.querySelectorAll('#upper, #lower').forEach((n) => n.remove());
     const upper = document.createElement('button');
@@ -199,8 +199,8 @@ describe('a click retargeted behind a removed tag', () => {
   function clickAt(x: number, y: number): void {
     // The page opens in the region tool; the pick tool is the one a
     // click on the surface picks with.
-    (document.querySelector('.slate-tool-pick') as HTMLElement).click();
-    const surface = document.getElementById('slate-surface')!;
+    (document.querySelector('.canvas-tool-pick') as HTMLElement).click();
+    const surface = document.getElementById('canvas-surface')!;
     for (const type of ['pointerdown', 'pointerup']) {
       surface.dispatchEvent(
         new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch', pointerId: 7, isPrimary: true, button: 0 }),
@@ -212,7 +212,7 @@ describe('a click retargeted behind a removed tag', () => {
   it('does not pick the element under a ✕ that was just tapped there', () => {
     // Given two elements, and a tag tap consumed where the upper one sits.
     twoStackedButtons();
-    window.__slate!.tapConsumedAt(10, 10);
+    window.__canvas!.tapConsumedAt(10, 10);
     document.elementsFromPoint = (() => [document.getElementById('upper')!]) as unknown as Document['elementsFromPoint'];
 
     // When a click lands at that same point — the retargeted tail of the
@@ -220,20 +220,20 @@ describe('a click retargeted behind a removed tag', () => {
     clickAt(12, 12);
 
     // Then the element beneath is not picked.
-    expect(document.getElementById('upper')!.classList.contains('slate-picked')).toBe(false);
+    expect(document.getElementById('upper')!.classList.contains('canvas-picked')).toBe(false);
   });
 
   it('still picks a genuine tap elsewhere on the surface', () => {
     // Given a tag tap consumed at one point, and an element elsewhere.
     twoStackedButtons();
-    window.__slate!.tapConsumedAt(10, 10);
+    window.__canvas!.tapConsumedAt(10, 10);
     document.elementsFromPoint = (() => [document.getElementById('lower')!]) as unknown as Document['elementsFromPoint'];
 
     // When a fresh tap lands far from the consumed one.
     clickAt(10, 300);
 
     // Then that element is picked.
-    expect(document.getElementById('lower')!.classList.contains('slate-picked')).toBe(true);
+    expect(document.getElementById('lower')!.classList.contains('canvas-picked')).toBe(true);
   });
 });
 
@@ -247,10 +247,10 @@ describe('findByMarkup without an id', () => {
     inner.textContent = 'pick me';
     outer.appendChild(inner);
     document.body.appendChild(outer);
-    const stored = window.__slate!.cleanMarkup(inner);
+    const stored = window.__canvas!.cleanMarkup(inner);
 
     // When re-finding by the stored markup.
-    const found = window.__slate!.findByMarkup(stored);
+    const found = window.__canvas!.findByMarkup(stored);
 
     // Then it is the inner one, not the first span in the document.
     expect(found).toBe(inner);
@@ -267,7 +267,7 @@ describe('findByMarkup without an id', () => {
     bare.id = 'bare-probe';
     bare.textContent = 'was here';
     document.body.appendChild(bare);
-    const stored = window.__slate!.cleanMarkup(bare);
+    const stored = window.__canvas!.cleanMarkup(bare);
     // The app re-renders it: the id is gone and the text changed, so the
     // exact markup no longer matches anything.
     bare.removeAttribute('id');
@@ -275,7 +275,7 @@ describe('findByMarkup without an id', () => {
     const storedWithoutId = stored.replace(' id="bare-probe"', '');
 
     // When re-finding by the stored markup, with no exact match left.
-    const found = window.__slate!.findByMarkup(storedWithoutId);
+    const found = window.__canvas!.findByMarkup(storedWithoutId);
 
     // Then nothing is found: a tag alone is not an identity, and the
     // outline must not jump to the earlier element.
@@ -289,9 +289,9 @@ describe('findByMarkup without an id', () => {
     // pick of the same element instead of opening its note.
     const bare = document.createElement('button');
     document.body.appendChild(bare);
-    bare.classList.add('slate-picked');
+    bare.classList.add('canvas-picked');
 
-    const markup = window.__slate!.cleanMarkup(bare);
+    const markup = window.__canvas!.cleanMarkup(bare);
 
     expect(markup).toBe('<button></button>');
   });
@@ -306,10 +306,10 @@ describe('findByMarkup without an id', () => {
     styled.setAttribute('style', 'color: red');
     styled.textContent = 'styled';
     document.body.appendChild(styled);
-    const stored = window.__slate!.cleanMarkup(styled);
+    const stored = window.__canvas!.cleanMarkup(styled);
 
     // When re-finding by the stored markup.
-    const found = window.__slate!.findByMarkup(stored);
+    const found = window.__canvas!.findByMarkup(stored);
 
     // Then it is the styled one.
     expect(found).toBe(styled);
@@ -320,14 +320,14 @@ describe('cleanMarkup', () => {
   it("strips the layer's own picked class, so outlining an element never changes its identity", () => {
     // Given an element the layer has outlined.
     const el = document.createElement('button');
-    el.className = 'go slate-picked';
+    el.className = 'go canvas-picked';
     el.textContent = 'Go';
     document.body.appendChild(el);
 
     // When reading its clean markup.
-    const markup = window.__slate!.cleanMarkup(el);
+    const markup = window.__canvas!.cleanMarkup(el);
 
-    // Then the slate's class is gone and nothing else changed.
+    // Then the canvas's class is gone and nothing else changed.
     expect(markup).toBe('<button class="go">Go</button>');
   });
 
@@ -335,11 +335,11 @@ describe('cleanMarkup', () => {
     // Given an element with one of the layer's labels inside it.
     const el = document.createElement('div');
     el.className = 'card';
-    el.innerHTML = '<span>hi</span><div class="slate-picked-label">E1 ✕</div>';
+    el.innerHTML = '<span>hi</span><div class="canvas-picked-label">E1 ✕</div>';
     document.body.appendChild(el);
 
     // When reading its clean markup.
-    const markup = window.__slate!.cleanMarkup(el);
+    const markup = window.__canvas!.cleanMarkup(el);
 
     // Then the label is not in it, and the app's own child stays.
     expect(markup).toBe('<div class="card"><span>hi</span></div>');
@@ -355,11 +355,11 @@ describe('findByMarkup against a clean pick', () => {
     el.className = 'go-unique';
     el.textContent = 'Go';
     document.body.appendChild(el);
-    const stored = window.__slate!.cleanMarkup(el);
-    el.classList.add('slate-picked');
+    const stored = window.__canvas!.cleanMarkup(el);
+    el.classList.add('canvas-picked');
 
     // When re-finding it by the stored markup.
-    const found = window.__slate!.findByMarkup(stored);
+    const found = window.__canvas!.findByMarkup(stored);
 
     // Then it is the same element, not a miss.
     expect(found).toBe(el);
@@ -374,18 +374,18 @@ describe('buildBlock', () => {
     const elements = [{ outerHTML: '<b>x</b>', note: '' }];
 
     // When building the block.
-    const block = window.__slate!.buildBlock(regions, elements);
+    const block = window.__canvas!.buildBlock(regions, elements);
 
     // Then it opens with the counts and the hint, carries the bbox, keeps
     // the element as real HTML, and every block tag appears exactly once:
     // the note's typed `</region>` is broken so it reads as text.
-    expect(block.startsWith('<slate-build regions="1" elements="1">\n<hint>')).toBe(true);
+    expect(block.startsWith('<canvas-build regions="1" elements="1">\n<hint>')).toBe(true);
     expect(block).toContain('<region index="1" bbox="10,20,300,140">');
     expect(block).toContain('<\u200B/region> taller');
     expect(block).toContain('<b>x</b>');
     expect(block.match(/<\/region>/g)).toHaveLength(1);
-    expect(block.match(/<\/slate-build>/g)).toHaveLength(1);
-    expect(block.endsWith('</slate-build>')).toBe(true);
+    expect(block.match(/<\/canvas-build>/g)).toHaveLength(1);
+    expect(block.endsWith('</canvas-build>')).toBe(true);
   });
 
   it("leaves ordinary HTML and near-miss tag names alone, breaking only whole block tags", () => {
@@ -396,7 +396,7 @@ describe('buildBlock', () => {
     ];
 
     // When building the block.
-    const block = window.__slate!.buildBlock([], elements);
+    const block = window.__canvas!.buildBlock([], elements);
 
     // Then the page's markup is untouched — the agent reads real HTML,
     // near-miss names and all — and the note's typed block tag is broken.
@@ -406,28 +406,28 @@ describe('buildBlock', () => {
 
   it("carries the reading rule first, so the agent sees it with the block", () => {
     // Given any build.
-    const block = window.__slate!.buildBlock([], [{ outerHTML: '<b>x</b>', note: '' }]);
+    const block = window.__canvas!.buildBlock([], [{ outerHTML: '<b>x</b>', note: '' }]);
 
     // Then the first line after the opening tag opens the hint, its body
     // names the placement rule and the guide, and it closes before the
     // first region — the same shape as a region or an element.
     const lines = block.split('\n');
-    expect(lines[1]).toBe('<hint>A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there: create the column, sidebar, or panel at that spot and size it to the box. Do not fold it into the existing layout because that is where content already lives. Notes say what; the bbox says where. See the jinn-usage skill, references/slate.md.');
+    expect(lines[1]).toBe('<hint>A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there: create the column, sidebar, or panel at that spot and size it to the box. Do not fold it into the existing layout because that is where content already lives. Notes say what; the bbox says where. See the jinn-usage skill, references/canvas.md.');
     expect(lines[2]).toBe('</hint>');
   });
 
   it("a note that types the block's closing tag cannot end the block", () => {
     // Given a region whose note contains the block's own closing tag.
-    const regions = [{ bbox: { x: 0, y: 0, w: 10, h: 10 }, note: 'keep </slate-build> going' }];
+    const regions = [{ bbox: { x: 0, y: 0, w: 10, h: 10 }, note: 'keep </canvas-build> going' }];
 
     // When building the block.
-    const block = window.__slate!.buildBlock(regions, []);
+    const block = window.__canvas!.buildBlock(regions, []);
 
     // Then the typed tag is broken so it does not match, and the block's
     // real closing tag is the last thing in it.
-    expect(block.indexOf('</slate-build>')).toBe(block.length - '</slate-build>'.length);
-    expect(block.endsWith('</slate-build>')).toBe(true);
-    expect(block).not.toContain('keep </slate-build>');
+    expect(block.indexOf('</canvas-build>')).toBe(block.length - '</canvas-build>'.length);
+    expect(block.endsWith('</canvas-build>')).toBe(true);
+    expect(block).not.toContain('keep </canvas-build>');
   });
 
   it("carries an element's note on its tag, escaped, and no attribute when there is none", () => {
@@ -438,7 +438,7 @@ describe('buildBlock', () => {
     ];
 
     // When building the block.
-    const block = window.__slate!.buildBlock([], elements);
+    const block = window.__canvas!.buildBlock([], elements);
 
     // Then the first tag carries the note with the quote escaped, and
     // the second carries no note attribute at all.
@@ -469,74 +469,74 @@ describe('the pill, on the wire spelling the server sends', () => {
   /** Boots a fresh layer with one region already stored, the way a page restores one, and clicks Build. */
   function buildOneRegion(): void {
     (window as unknown as { WebSocket: unknown }).WebSocket = OpenSocket;
-    document.getElementById('slate-root')?.remove();
+    document.getElementById('canvas-root')?.remove();
     window.localStorage.setItem(
-      `slate:${SESSION}`,
+      `canvas:${SESSION}`,
       JSON.stringify({
         regions: [{ id: 'r1', bbox: { x: 0, y: 0, w: 100, h: 100 }, note: 'move this' }],
         elements: [],
       })
     );
-    window.localStorage.removeItem(`slate:${SESSION}:flight`);
+    window.localStorage.removeItem(`canvas:${SESSION}:flight`);
     const script = document.createElement('script');
-    script.dataset.slateSession = SESSION;
+    script.dataset.canvasSession = SESSION;
     document.head.appendChild(script);
     Object.defineProperty(document, 'currentScript', { value: script, configurable: true });
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     new Function(SCRIPT)();
-    (document.querySelector('#slate-toolbar .slate-build') as HTMLElement).click();
+    (document.querySelector('#canvas-toolbar .canvas-build') as HTMLElement).click();
   }
 
   it('reaches done and clears the regions when the phase lands on Idle after a Build', () => {
     // Given a Build sent: the pill is `sent` until the server takes it.
     buildOneRegion();
-    expect(window.__slate!.pillState()).toBe('sent');
-    window.__slate!.onFrame({ type: 'build_accepted' });
-    window.__slate!.onFrame({ type: 'phase', phase: 'Streaming', queue_len: 0 });
+    expect(window.__canvas!.pillState()).toBe('sent');
+    window.__canvas!.onFrame({ type: 'build_accepted' });
+    window.__canvas!.onFrame({ type: 'phase', phase: 'Streaming', queue_len: 0 });
 
     // When the session lands on Idle, spelled as the server spells it.
-    window.__slate!.onFrame({ type: 'phase', phase: 'Idle', queue_len: 0 });
+    window.__canvas!.onFrame({ type: 'phase', phase: 'Idle', queue_len: 0 });
 
     // Then the pill reads done, and the region the Build carried is gone.
-    expect(window.__slate!.pillState()).toBe('done');
-    expect(window.__slate!.regionCount()).toBe(0);
+    expect(window.__canvas!.pillState()).toBe('done');
+    expect(window.__canvas!.regionCount()).toBe(0);
   });
 
   it('resolves a waiting flight restored by a refresh from the Idle that answers the connect', () => {
     // Given a Build in flight, saved by a page that reloaded mid-turn.
     buildOneRegion();
-    window.__slate!.onFrame({ type: 'build_accepted' });
-    window.__slate!.onFrame({ type: 'phase', phase: 'Working', queue_len: 0 });
-    const flight = JSON.parse(window.localStorage.getItem(`slate:${SESSION}:flight`) ?? 'null');
+    window.__canvas!.onFrame({ type: 'build_accepted' });
+    window.__canvas!.onFrame({ type: 'phase', phase: 'Working', queue_len: 0 });
+    const flight = JSON.parse(window.localStorage.getItem(`canvas:${SESSION}:flight`) ?? 'null');
 
     // When the new page restores it and the server's answer to the connect is Idle.
     (window as unknown as { WebSocket: unknown }).WebSocket = OpenSocket;
-    document.getElementById('slate-root')?.remove();
+    document.getElementById('canvas-root')?.remove();
     const script = document.createElement('script');
-    script.dataset.slateSession = SESSION;
+    script.dataset.canvasSession = SESSION;
     document.head.appendChild(script);
     Object.defineProperty(document, 'currentScript', { value: script, configurable: true });
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     new Function(SCRIPT)();
-    expect(window.__slate!.pillState()).toBe('waiting');
-    window.__slate!.onFrame({ type: 'phase', phase: 'Idle', queue_len: 0 });
+    expect(window.__canvas!.pillState()).toBe('waiting');
+    window.__canvas!.onFrame({ type: 'phase', phase: 'Idle', queue_len: 0 });
 
     // Then the flight is done and the region cleared — the refresh lost nothing.
     expect(flight.pill).toBe('waiting');
-    expect(window.__slate!.pillState()).toBe('done');
-    expect(window.__slate!.regionCount()).toBe(0);
+    expect(window.__canvas!.pillState()).toBe('done');
+    expect(window.__canvas!.regionCount()).toBe(0);
   });
 });
 
 describe("the root's mode class", () => {
   // The root carries its mode as a class, and a widget — the Build button
-  // — is `.slate-build`. The two met once: the root's `slate-build` took
+  // — is `.canvas-build`. The two met once: the root's `canvas-build` took
   // the button's accent background and the whole page went purple.
   it('is namespaced so no widget class can ever style the root', () => {
-    const root = document.getElementById('slate-root')!;
+    const root = document.getElementById('canvas-root')!;
 
-    expect(root.classList.contains('slate-mode-build')).toBe(true);
-    expect(root.classList.contains('slate-build')).toBe(false);
+    expect(root.classList.contains('canvas-mode-build')).toBe(true);
+    expect(root.classList.contains('canvas-build')).toBe(false);
     // And the root paints nothing: the app shows through.
     expect(getComputedStyle(root).backgroundColor).toBe('rgba(0, 0, 0, 0)');
   });
@@ -547,12 +547,12 @@ describe("the root's mode class", () => {
   // pin is on the rule itself: the reset must be zero-specificity.
   it('keeps the form reset at zero specificity', () => {
     const css = readFileSync(
-      join(__dirname, '../../../../crates/slices/jinn-webui2/templates/slate/slate.css'),
+      join(__dirname, '../../../../crates/slices/jinn-webui2/templates/canvas/canvas.css'),
       'utf8'
     );
     const reset = css.match(/^[^\n]*\b(button|textarea|input)[^\n]*\{\n\s*font: inherit;/m)?.[0] ?? '';
 
     expect(reset.startsWith(':where(')).toBe(true);
-    expect(reset).not.toMatch(/^#slate-root\s/);
+    expect(reset).not.toMatch(/^#canvas-root\s/);
   });
 });

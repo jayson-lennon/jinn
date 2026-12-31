@@ -64,9 +64,8 @@ impl ServiceActor for DashboardActor {
     async fn init(_args: &trouper::json::Json) -> Result<Self, error_stack::Report<RegistryError>> {
         // Never called: the spawn helper injects the cell via `init_with`.
         Err(
-            error_stack::IntoReport::into_report(RegistryError::InvalidSpec).attach(
-                "DashboardActor is spawned via init_with; start requires the typed cell",
-            ),
+            error_stack::IntoReport::into_report(RegistryError::InvalidSpec)
+                .attach("DashboardActor is spawned via init_with; start requires the typed cell"),
         )
     }
 }
