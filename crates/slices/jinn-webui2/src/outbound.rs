@@ -141,6 +141,10 @@ pub struct OutboundActorDeps {
     pub session_picker_cell: jinn_slices::TypedCell<jinn_session_store_msg::SessionPickerState>,
     /// The live configuration layer, for the `[mcp.<name>]` catalog.
     pub config: jinn_config::ConfigLayer,
+    /// This listener's origin (`http://host:port`), filled by `activate`
+    /// once the listener has bound. The dash's slate link is built from
+    /// it; `None` until then, and the dash then shows no slate row.
+    pub origin: std::sync::Arc<std::sync::OnceLock<String>>,
 }
 
 /// Which modal a remembered filter belongs to.
@@ -620,6 +624,23 @@ impl OutboundHandle {
     #[must_use]
     pub fn state(&self) -> &State {
         &self.deps.state
+    }
+
+    /// This listener's origin, once bound — the base every slate URL is
+    /// built from.
+    #[must_use]
+    pub fn origin(&self) -> Option<String> {
+        self.deps.origin.get().cloned()
+    }
+
+    /// The per-session slate registry, once the slate slice has activated.
+    #[must_use]
+    pub fn slate_registry(&self) -> Option<jinn_slate_msg::SlateRegistry> {
+        self.deps
+            .services
+            .slate_registry
+            .get()
+            .map(|registry| (**registry).clone())
     }
 
     /// The provider registry and API keys the model picker reads.

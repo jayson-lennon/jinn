@@ -345,6 +345,10 @@ export interface SessionStats {
   working: string;
   model: string;
   tree: TreeStats | null;
+  /** The session's slate page, as an absolute URL, while that page is
+   *  served; `null` when the session has no slate, and the dash shows no
+   *  row. Absent from an older server's frame, which reads the same. */
+  slate?: string | null;
 }
 
 /** A directory-path verdict from the server, resolved the way the terminal

@@ -213,6 +213,12 @@ impl SlateRegistry {
     pub fn insert(&self, session_id: SessionId, record: SlateRecord) {
         self.entries.write().insert(session_id, record);
     }
+
+    /// Forgets the slate of `session_id`, if it has one. The slate actor
+    /// calls this when the session leaves the live map.
+    pub fn remove(&self, session_id: &SessionId) {
+        self.entries.write().remove(session_id);
+    }
 }
 
 // ---------------------------------------------------------------------------

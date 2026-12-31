@@ -1,7 +1,8 @@
 // The session dash: a card under the status bar's context figure.
 //
 // It lists the session's statistics, the enabled MCP servers, the pinned
-// entries, and the task list. Every row is the server's own: the figures are
+// entries, and the task list. Under the directory sits the session's slate
+// link while its slate is served. Every row is the server's own: the figures are
 // pre-formatted by the same function the terminal status bar calls, the pin
 // labels by the one the terminal sidebar calls, so this component renders
 // strings and computes nothing. The one gesture it owns is its own dismiss;
@@ -113,6 +114,25 @@ function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: (
           {props.stats.cwd}
         </button>
       </div>
+      {/* The slate row is the page's standing link to its slate: present
+          while the slate is served, gone when the session has none. It is
+          the page, not a document, so it opens beside the transcript. */}
+      <Show when={props.stats.slate}>
+        {(href) => (
+          <div class="dash-row">
+            <span class="dash-row-label">Slate</span>
+            <a
+              class="dash-row-value dash-cwd dash-cwd-button"
+              data-testid="dash-slate"
+              href={href()}
+              target="_blank"
+              rel="noopener"
+            >
+              open slate ↗
+            </a>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

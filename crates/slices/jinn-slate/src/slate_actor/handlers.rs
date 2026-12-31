@@ -1,13 +1,23 @@
-//! The slate actor's one handler: the serve ask.
+//! The slate actor's three handlers: the serve ask, a session becoming
+//! active, and a session leaving the live map.
 //!
 //! Every serve runs the same sequence — validate the file, read the web
 //! UI's origin, arm the watcher, install the record, answer — whether it
-//! is a session's first slate or a swap of its current one. The watcher
-//! is armed before the record is installed so a browser that loads the
-//! page before the watch exists cannot miss the first edit.
+//! is a session's first slate, a swap of its current one, or a bound
+//! slate brought back on activation. The watcher is armed before the
+//! record is installed so a browser that loads the page before the watch
+//! exists cannot miss the first edit.
+//!
+//! A tool serve additionally binds the artifact to the session durably
+//! (through the store), so activation can bring it back; an activation
+//! does not re-bind, only re-serves. A bound file that has vanished
+//! since clears the binding rather than leaving a route that 404s.
 
 use std::path::Path;
 
+use jinn_kernel::protocol::system::ActiveSessionChanged;
+use jinn_session_msg::SessionRemoved;
+use jinn_session_store_msg::SetSessionSlate;
 use jinn_slate_msg::{SLATE_ROUTE_PREFIX, SlateCommand, SlateRecord, SlateServeOutcome};
 use marked_path::MarkedPathAccess as _;
 use trouper::context::MsgCtx;
@@ -15,14 +25,68 @@ use trouper::context::MsgCtx;
 use crate::errors::SlateServeError;
 use crate::slate_actor::SlateActor;
 
-/// Handles a serve ask: validate, arm, install, answer.
+/// Handles a serve ask: validate, arm, install, bind, answer.
 pub(crate) fn handle_serve(actor: &mut SlateActor, msg: &SlateCommand, ctx: &mut MsgCtx<'_>) {
     match serve(actor, msg) {
         Ok((url, artifact)) => {
+            // The binding outlives the registry entry: it is what lets a
+            // later activation bring this slate back without the tool.
+            // The store owns the session map, so it is asked, not written.
+            ctx.publish(SetSessionSlate {
+                session_id: msg.session_id.clone(),
+                artifact: Some(artifact.to_string()),
+            });
             ctx.reply(SlateServeOutcome::served(url, artifact.as_path()));
         }
         Err(sentence) => ctx.reply(SlateServeOutcome::refused(sentence)),
     }
+}
+
+/// Handles a session becoming active: bring its bound slate back.
+pub(crate) fn handle_activated(
+    actor: &mut SlateActor,
+    msg: &ActiveSessionChanged,
+    ctx: &mut MsgCtx<'_>,
+) {
+    let Some(path) = actor.bound_artifact(&msg.session_id) else {
+        return;
+    };
+    // Already serving this exact file: nothing to do, and re-arming the
+    // watcher would only drop a live one.
+    if actor
+        .registry()
+        .get(&msg.session_id)
+        .is_some_and(|record| record.artifact.to_string() == path)
+    {
+        return;
+    }
+    if !Path::new(&path).is_file() {
+        // The bound file is gone. Clear the binding so the dash stops
+        // offering a page that cannot load; nothing is served.
+        ctx.publish(SetSessionSlate {
+            session_id: msg.session_id.clone(),
+            artifact: None,
+        });
+        return;
+    }
+    let ask = SlateCommand {
+        session_id: msg.session_id.clone(),
+        path: path.clone(),
+    };
+    let Err(sentence) = serve(actor, &ask) else {
+        return;
+    };
+    // A refusal here is not the user's to answer (no tool call is
+    // waiting); it is logged, and the binding stays for a later attempt.
+    tracing::warn!(
+        session_id = %msg.session_id,
+        "a bound slate could not be re-served on activation: {sentence}"
+    );
+}
+
+/// Handles a session leaving the live map: forget its slate.
+pub(crate) fn handle_removed(actor: &mut SlateActor, msg: &SessionRemoved) {
+    actor.uninstall(&msg.session_id);
 }
 
 /// The validated artifact: canonical, absolute, classic-spelled.

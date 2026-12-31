@@ -1161,6 +1161,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slate) The slate pill's done is the session's phase settling to idle. BECAUSE: the agent makes many edits before it is finished, so a reload is not completion.
 - (slate) Drawn regions and notes survive reloads until Build clears them. BECAUSE: a hot-reload mid-Build must not erase the user's work.
 - (slate) The canvas serves and behaves exactly as before; slate only reuses its vendor table, root-serving, and canonicalization. BECAUSE: slate is a separate feature that shares the libraries rather than copying them.
+- (slate) A serve binds the artifact to the session in its blob map, written through the store actor. BECAUSE: the store owns the session map, so the slate actor asks rather than writes.
+- (slate) A session becoming active re-serves its bound slate with no tool call. BECAUSE: the user should not have to ask again for a page they already have.
+- (slate) A binding whose file has vanished is cleared on activation. BECAUSE: a dash link to a page that cannot load is worse than no link.
+- (slate) A session leaving the live map drops its slate; losing active status never does. BECAUSE: a loaded-but-background session must keep its page.
+- (slate) The dash shows a Slate link while the viewed session has a served slate, and none otherwise. BECAUSE: the user wants to reopen the page any time, and a dead link is worse than no row.
 - (applets) A saved applet reports no clicks. BECAUSE: the applets server injects no tracker and has no route to receive a report.
 - (chat) First user message after canvas activity carries canvas-metrics XML block prepended by session-turn enqueue path, which drains and clears buffer.
 - (chat) User entries in chat-log view render via ordered display-formatter registry before markdown, matching display text.

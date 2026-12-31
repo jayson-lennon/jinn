@@ -47,6 +47,18 @@ is about changing it, serve that page as a slate.
 A second `slate` call for the same session re-targets that session's page
 to the new artifact at the same URL; another session's slate is untouched.
 
+## The slate comes back on its own
+
+A serve is remembered for the session. When that session is next loaded
+— switched to in the terminal, or opened from the web UI — the page is
+served again with no second `slate` call, and the web UI's session dash
+shows a **Slate** link under the directory so the user can open it any
+time. Edit the artifact and save; the page hot-reloads as before.
+
+The link disappears when the artifact is deleted (the binding is cleared
+rather than left dead) or the session is archived. Merely switching away
+from the session keeps it.
+
 ## What a Build sends
 
 A Build is a user message whose whole text is one block:

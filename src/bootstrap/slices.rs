@@ -609,8 +609,10 @@ fn activate_canvas(ctx: &mut Ctx<'_>) -> Result<(), ActivateError> {
 fn activate_slate(ctx: &mut Ctx<'_>) -> std::sync::Arc<std::sync::OnceLock<String>> {
     let handle_slot = ctx.services().slate_server.clone();
     let registry_slot = ctx.services().slate_registry.clone();
+    let state_snapshot = ctx.state().clone();
     jinn_slate::activate(
         &mut ctx.host(),
+        &state_snapshot,
         &move |handle| {
             let _ = handle_slot.set(handle);
         },

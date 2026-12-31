@@ -36,13 +36,18 @@ use crate::slate_actor::SlateActorDeps;
 /// composition.
 ///
 /// Activation itself does no serving: the actor spawns with an empty
-/// registry and nothing watched until the first `slate` tool call asks
-/// it to serve an artifact. `set_handle` receives the tool-facing
+/// registry and nothing watched until a `slate` tool call asks it to
+/// serve an artifact, or a session with a durable binding becomes
+/// active. `set_handle` receives the tool-facing
 /// [`jinn_slate_msg::SlateServerHandle`]; `set_registry` receives the
 /// [`SlateRegistry`] the web UI reads. The web UI's origin arrives
 /// later, through the returned `OnceLock`, once its listener has bound.
+///
+/// `state` is read, never written: a session's binding lives in its
+/// blob map, which the store actor owns.
 pub fn activate(
     host: &mut SliceHost<'_, jinn_slices::RenderFacts>,
+    state: &jinn_kernel::common::state::State,
     set_handle: &dyn Fn(Arc<dyn jinn_slate_msg::SlateServerHandle>),
     set_registry: &dyn Fn(SlateRegistry),
 ) -> Arc<std::sync::OnceLock<String>> {
@@ -54,6 +59,7 @@ pub fn activate(
         &SlateActorDeps {
             registry: registry.clone(),
             webui_base: Arc::clone(&webui_base),
+            state: state.clone(),
         },
     );
     set_handle(slate_actor::slate_server_handle(system, path));
@@ -66,17 +72,26 @@ mod tests {
     #![allow(clippy::expect_used, reason = "test assertions need expect")]
 
     use std::sync::Arc;
+    use std::time::Duration;
 
     use jinn_core_types::SessionId;
+    use jinn_kernel::common::state::State;
+    use jinn_kernel::protocol::system::ActiveSessionChanged;
+    use jinn_session_msg::SessionRemoved;
+    use jinn_session_state::ChatSessionState;
+    use jinn_session_store_msg::{SESSION_SLATE_BLOB_KEY, SetSessionSlate};
     use jinn_slate_msg::{SlateRegistry, SlateServerHandle};
+    use jinn_testutil::bus_harness::Recorder;
     use marked_path::MarkedPathAccess as _;
 
     /// A spawned actor with its handle and registry, the web UI origin
     /// already filled the way composition fills it after the listener
-    /// binds.
+    /// binds, and the shared state the actor reads bindings from.
     struct Spawned {
         handle: Arc<dyn SlateServerHandle>,
         registry: SlateRegistry,
+        harness: jinn_testutil::bus_harness::TestHarness,
+        state: State,
     }
 
     async fn spawn(webui_base: Option<&str>) -> Spawned {
@@ -87,17 +102,40 @@ mod tests {
         if let Some(origin) = webui_base {
             let _ = base.set(origin.to_owned());
         }
+        let state = State::new(jinn_kernel::AppState::default());
         let path = super::SlateActor::spawn(
             &system,
             &super::SlateActorDeps {
                 registry: registry.clone(),
                 webui_base: Arc::clone(&base),
+                state: state.clone(),
             },
         );
         Spawned {
             handle: super::slate_actor::slate_server_handle(system, path),
             registry,
+            harness,
+            state,
         }
+    }
+
+    /// Puts a live session in the map, optionally already bound to an
+    /// artifact, the way the store leaves it after a `SetSessionSlate`.
+    fn live_session(state: &State, bound_to: Option<&str>) -> SessionId {
+        let session_id = SessionId::new();
+        let mut live = ChatSessionState::new();
+        live.set_session_id(session_id.clone());
+        live.mark_interacted();
+        if let Some(artifact) = bound_to {
+            live.blobs_mut().insert(
+                SESSION_SLATE_BLOB_KEY.to_owned(),
+                serde_json::json!({ "artifact": artifact }),
+            );
+        }
+        state.with_session(|view| {
+            view.session.map().insert(live.clone());
+        });
+        session_id
     }
 
     /// An artifact on disk in a fresh temp directory.
@@ -112,7 +150,135 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn serve_records_the_artifact_under_the_calling_session() {
+    async fn serve_publishes_the_durable_binding_for_the_session() {
+        // Given a spawned actor and a recorder for the binding command.
+        let spawned = spawn(Some("http://127.0.0.1:4000")).await;
+        let recorder: Recorder<SetSessionSlate> = spawned.harness.spawn_recorder().await;
+        let session = SessionId::new();
+        let artifact = artifact();
+
+        // When serving the artifact for that session.
+        spawned
+            .handle
+            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .await
+            .expect("the actor answers");
+
+        // Then the store is asked to bind that artifact to that session.
+        let seen =
+            jinn_testutil::bus_harness::await_recorded(&recorder, 1, Duration::from_secs(2)).await;
+        let ask = seen
+            .into_iter()
+            .find(|m| m.session_id == session)
+            .expect("the serve must publish a binding for its session");
+        assert_eq!(
+            ask.artifact.as_deref(),
+            Some(artifact.to_string_lossy().as_ref())
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn activation_reserves_a_bound_artifact_that_still_exists() {
+        // Given a session bound to an artifact on disk, and nothing served.
+        let spawned = spawn(Some("http://127.0.0.1:4000")).await;
+        let artifact = artifact();
+        let session = live_session(&spawned.state, Some(&artifact.to_string_lossy()));
+        assert!(spawned.registry.is_empty());
+
+        // When that session becomes active.
+        spawned
+            .harness
+            .publish(ActiveSessionChanged {
+                session_id: session.clone(),
+            })
+            .await;
+
+        // Then the page is served again with no tool call.
+        let served = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            spawned.registry.contains(&session)
+        })
+        .await;
+        assert!(
+            served,
+            "an activated session with a binding must get its slate back"
+        );
+        assert_eq!(
+            spawned.registry.get(&session).expect("served").artifact,
+            artifact
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn activation_clears_a_binding_whose_file_is_gone() {
+        // Given a session bound to an artifact that no longer exists.
+        let spawned = spawn(Some("http://127.0.0.1:4000")).await;
+        let recorder: Recorder<SetSessionSlate> = spawned.harness.spawn_recorder().await;
+        // The path is absolute and well-formed; it simply is not on disk.
+        let missing = {
+            let dir = jinn_testutil::temp::tempdir();
+            let path = dir.path.join("gone.html").expect("join");
+            std::mem::forget(dir);
+            path.to_string_lossy().into_owned()
+        };
+        let session = live_session(&spawned.state, Some(&missing));
+
+        // When that session becomes active.
+        spawned
+            .harness
+            .publish(ActiveSessionChanged {
+                session_id: session.clone(),
+            })
+            .await;
+
+        // Then nothing is served for it, and the binding is cleared.
+        let cleared =
+            jinn_testutil::bus_harness::await_recorded(&recorder, 1, Duration::from_secs(2)).await;
+        assert!(
+            cleared
+                .iter()
+                .any(|m| m.session_id == session && m.artifact.is_none()),
+            "a vanished artifact must clear the binding"
+        );
+        assert!(!spawned.registry.contains(&session));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn removal_drops_the_slate_of_the_removed_session() {
+        // Given a session with a served slate.
+        let spawned = spawn(Some("http://127.0.0.1:4000")).await;
+        let session = SessionId::new();
+        let artifact = artifact();
+        spawned
+            .handle
+            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .await
+            .expect("the actor answers");
+        assert!(spawned.registry.contains(&session));
+
+        // When the session leaves the live map.
+        spawned
+            .harness
+            .publish(SessionRemoved {
+                session_id: session.clone(),
+                removed_parent: None,
+                was_active: false,
+            })
+            .await;
+
+        // Then its slate is gone from the registry.
+        let gone = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            !spawned.registry.contains(&session)
+        })
+        .await;
+        assert!(gone, "a removed session must take its slate with it");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_first_serve_records_the_artifact_under_the_calling_session() {
         // Given a spawned actor with the web UI bound.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
         let session = SessionId::new();

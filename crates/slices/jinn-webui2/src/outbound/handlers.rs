@@ -1405,9 +1405,24 @@ pub(crate) fn dash_stats_body(
         cost: stats.cost_label(),
         working: stats.working_label(),
     };
+    // The slate row is the registry's, not the session's: the record is
+    // what the slate actor serves *now*, and a binding whose file is gone
+    // is cleared from the registry rather than left as a dead link.
+    let slate = handle
+        .slate_registry()
+        .and_then(|registry| registry.get(session_id))
+        .zip(handle.origin())
+        .map(|(_record, origin)| {
+            format!(
+                "{origin}{}/{}",
+                jinn_slate_msg::SLATE_ROUTE_PREFIX,
+                session_id
+            )
+        });
     Some(SessionStatsBody {
         session_id: session_id.clone(),
         is_record: session.is_read_only(),
+        slate,
         cwd: stats.cwd_display,
         cache_hit_percent: stats.cache_hit_percent,
         tokens_sent: labels.sent,

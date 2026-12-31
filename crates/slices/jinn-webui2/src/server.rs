@@ -1020,6 +1020,7 @@ pub(crate) mod attachment_route_tests {
                     contact: "mailto:test@example.com".to_owned(),
                 },
                 config: services.config.clone(),
+                origin: std::sync::Arc::default(),
                 services,
                 provider_cell,
                 work_time_cell,

@@ -33,6 +33,34 @@ function frame(over: Partial<StatsFrame> = {}): StatsFrame {
   };
 }
 
+describe('applySessionStats: the slate row', () => {
+  it('carries a served slate URL into the dash state', async () => {
+    // Given a stats frame carrying a slate URL for the viewed session.
+    const store = createStore();
+
+    // When the frame is applied.
+    applySessionStats(store, frame({ slate: 'http://127.0.0.1:4000/slate/s1' }));
+    await Promise.resolve();
+
+    // Then the dash state holds that URL, and the row will draw.
+    expect(store.state.dashStats?.slate).toBe('http://127.0.0.1:4000/slate/s1');
+  });
+
+  it('reads a frame with no slate as no row, not a stale one', async () => {
+    // Given a dash that showed a slate, and a later frame without one —
+    // the slate was cleared or its file vanished.
+    const store = createStore();
+    applySessionStats(store, frame({ slate: 'http://127.0.0.1:4000/slate/s1' }));
+
+    // When the later frame is applied.
+    applySessionStats(store, frame({}));
+    await Promise.resolve();
+
+    // Then the row is gone: the dash never offers a dead link.
+    expect(store.state.dashStats?.slate).toBeNull();
+  });
+});
+
 describe('applySessionStats', () => {
   it('carries a decision record flag into the store', async () => {
     // Given a page with no statistics yet.

@@ -149,6 +149,9 @@ pub async fn activate(
     // subscription, in one file under the data dir. Each instance signs as
     // itself — nothing is registered with any push service.
     let push = crate::push::notify::PushSender::open(services, config);
+    // Filled below, once the listener binds; the dash's slate link is
+    // built from it.
+    let origin: std::sync::Arc<std::sync::OnceLock<String>> = std::sync::Arc::default();
 
     let outbound = outbound::spawn(
         host.system(),
@@ -170,6 +173,7 @@ pub async fn activate(
             market_cell,
             session_picker_cell,
             config: services.config.clone(),
+            origin: std::sync::Arc::clone(&origin),
         },
     );
 
@@ -201,6 +205,7 @@ pub async fn activate(
     // bound, so a slate serve can never answer with an origin nothing
     // listens on.
     let _ = slate_origin.set(bound.base_url());
+    let _ = origin.set(bound.base_url());
 
     tracing::info!(url = %bound.connection_note(), "web UI listening");
     Ok(())

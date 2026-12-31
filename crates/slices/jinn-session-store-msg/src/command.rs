@@ -121,6 +121,29 @@ pub struct SetSessionLibrary {
 
 impl jinn_slices::BusMessage for SetSessionLibrary {}
 
+/// The key under which a session's slate binding lives in the session's
+/// blob map: a JSON object `{ "artifact": "<canonical path>" }`.
+pub const SESSION_SLATE_BLOB_KEY: &str = "slate";
+
+/// Set or clear a session's slate binding — which HTML artifact the `slate`
+/// tool last served for it.
+///
+/// The binding is durable, in the session's own blob map, so the slate actor
+/// can serve the page again when the session is next loaded without a second
+/// tool call. `artifact: None` clears it. The store actor is the session
+/// map's only writer, so the slate actor asks it through this command rather
+/// than writing the map itself.
+#[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
+#[schema(description = "Set or clear a session's slate artifact binding.")]
+pub struct SetSessionSlate {
+    /// The session whose binding changes.
+    pub session_id: SessionId,
+    /// The artifact's canonical path to bind, or `None` to clear the binding.
+    pub artifact: Option<String>,
+}
+
+impl jinn_slices::BusMessage for SetSessionSlate {}
+
 /// Load the library entries into the library cell.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
 #[schema(description = "Load library entries from the session store.")]

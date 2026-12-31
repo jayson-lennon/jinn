@@ -3037,6 +3037,7 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
         working: "01:02:03".to_owned(),
         model: "(openrouter)/m [high] <t>".to_owned(),
         tree: Some(tree_stats()),
+        slate: None,
     }));
 
     // When it is serialized and read back.
@@ -3060,6 +3061,7 @@ fn server_session_stats_round_trips_with_its_fields_flattened() {
             "turn_count": 3,
             "working": "01:02:03",
             "model": "(openrouter)/m [high] <t>",
+            "slate": null,
             "tree": {
                 "session_count": 2,
                 "cache_hit_percent": 96,
@@ -3091,6 +3093,7 @@ fn server_session_stats_carries_an_absent_tree_as_null() {
         working: "00:00:00".to_owned(),
         model: "no model selected".to_owned(),
         tree: None,
+        slate: None,
     }));
 
     // When it is serialized.
@@ -3118,6 +3121,7 @@ fn a_decision_records_stats_frame_says_it_is_a_record() {
         working: "00:00:00".to_owned(),
         model: "(typesafe)/jev-1.14-20261014 <t>".to_owned(),
         tree: None,
+        slate: None,
     }));
 
     // When it is serialized.
