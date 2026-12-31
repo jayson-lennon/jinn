@@ -38,7 +38,7 @@ is about changing it, serve that page as a slate.
    user's page within a quarter second, exactly as the canvas does — the
    user watches each edit land. Do **not** call the tool again after
    edits; the running slate picks changes up by itself.
-5. **Finish the turn.** The page's status pill reads *done* when this
+5. **Finish the turn.** The page's **Build** button reads *done* when this
    session returns to idle — when you stop, not when the file changes. So
    make every edit the Build asked for before you end the turn. The user's
    drawn boxes clear on *done*; on *canceled* or *failed* they stay, so
@@ -135,7 +135,7 @@ right. A box whose `x + w` is the largest is at the right edge.
 - **The Build is the user's words.** Treat a `<slate-build>` message as a
   request from the user with a precise address, and answer it with edits,
   not with a description of what you would change.
-- **Finish before you stop.** The pill follows the session's phase. A
+- **Finish before you stop.** The Build button follows the session's phase. A
   turn that ends mid-edit reports *done* for work that is not finished.
 - **The vendor set is the canvas's.** Every library the canvas serves —
   Chart.js, Mermaid, KaTeX, three.js, p5, Vega, Kanti — serves to a slate
@@ -171,11 +171,19 @@ reload re-connects, asks where the session stands, and resolves a Build
 that was in flight from that answer — waiting and finding the session
 idle means done. Boxes and notes survive hot reloads and browser reloads until a Build
 completes; when the session goes idle after a Build, every region and
-element clears, in either mode. While a Build is in flight the page
-carries a light tint and a spinner, so the user is not tempted to use an
-app that is being rewritten under them. On a phone the toolbar is a
-vertical stack pinned to the top-right. The user can type into the note box with the OS's
-own dictation; jinn adds no voice capture.
+element clears, whether the bar is up or away. While a Build is in flight
+the page carries a tint and a spinner, and the Build button itself reads
+*sending…* then *building…*, so the user is not tempted to use an app that
+is being rewritten under them.
+
+The bar is one row: the two tools (icons, the active one filled), a tally
+of what is selected, a dim *clear*, the **Build** button carrying its
+count, and `»` at the end, which puts the bar away so the app fills the
+page — a pill with the selection count stays in its place and brings the
+bar back. `Esc` toggles it; `R` and `E` pick a tool; `Enter` Builds. On a
+phone the bar docks at the bottom as one row with thumb-sized targets.
+The user can type into the note box with the OS's own dictation; jinn adds
+no voice capture.
 
 ## See also
 

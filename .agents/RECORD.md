@@ -1158,7 +1158,10 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slate) The slate script is injected into the served response and never written to the artifact. BECAUSE: any regular HTML page becomes a slate without the agent authoring one.
 - (slate) A Build is a normal user entry in the owning session, sent as a structured `<slate-build>` block of text. BECAUSE: the rewrite is a real turn with tools, and text works on any model.
 - (slate) A Build on a busy session queues; it is never refused. BECAUSE: the sessions doing the most work are the ones a Build would otherwise fail on.
-- (slate) The slate pill's done is the session's phase settling to idle. BECAUSE: the agent makes many edits before it is finished, so a reload is not completion.
+- (slate) The Build button's done is the session's phase settling to idle. BECAUSE: the agent makes many edits before it is finished, so a reload is not completion.
+- (slate) The Build's status lives on the Build button; there is no separate status pill. BECAUSE: a counter and a status in one slot taught the eye to skip both.
+- (slate) Putting the bar away is use mode: a pill with the count stays, and nothing else. BECAUSE: use mode is the app, so it has no chrome of its own.
+- (slate) A slate page with no viewport meta gets one injected; a page that declares its own keeps it. BECAUSE: a phone lays a 980px page out zoomed, and the bar needs the real width.
 - (slate) Drawn regions and notes survive reloads until Build clears them. BECAUSE: a hot-reload mid-Build must not erase the user's work.
 - (slate) The canvas serves and behaves exactly as before; slate only reuses its vendor table, root-serving, and canonicalization. BECAUSE: slate is a separate feature that shares the libraries rather than copying them.
 - (slate) A serve binds the artifact to the session in its blob map, written through the store actor. BECAUSE: the store owns the session map, so the slate actor asks rather than writes.

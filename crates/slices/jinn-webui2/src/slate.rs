@@ -54,12 +54,39 @@ pub const SLATE_STATIC_ROUTE: &str = "/slate-static/{name}";
 /// resolve under the session's directory route, the stylesheet, and the
 /// script. The session id rides on the script tag as a data attribute so
 /// the page never has to parse its own URL to learn it.
-fn injection(session_id: &str) -> String {
+fn injection(session_id: &str, html: &[u8]) -> String {
+    let viewport = if has_viewport_meta(html) {
+        ""
+    } else {
+        // A phone lays a page out at a virtual 980px unless it says
+        // otherwise, and zooms out to fit — which makes the bar a tiny
+        // strip in the middle of the screen. The layer's controls need
+        // the real viewport; a page that sets its own meta keeps it.
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+    };
     format!(
-        "<base href=\"/slate/{session_id}/\">\n\
+        "{viewport}<base href=\"/slate/{session_id}/\">\n\
          <link rel=\"stylesheet\" href=\"/slate-static/slate.css\">\n\
          <script defer src=\"/slate-static/slate.js\" data-slate-session=\"{session_id}\"></script>"
     )
+}
+
+/// Whether the page declares its own viewport: a `<meta>` whose `name`
+/// is `viewport`, in either attribute order and either quote style, in
+/// the head or anywhere before the layer's own injection.
+fn has_viewport_meta(html: &[u8]) -> bool {
+    let body = String::from_utf8_lossy(html);
+    let head = body.split("</head>").next().unwrap_or(&body);
+    let lower = head.to_ascii_lowercase();
+    lower
+        .match_indices("<meta")
+        .filter_map(|(i, _)| lower.get(i..)?.split_once('>'))
+        .any(|(tag, _)| {
+            tag.split_whitespace().any(|a| {
+                a.strip_prefix("name=")
+                    .is_some_and(|v| v.trim_matches(['"', '\'']).eq_ignore_ascii_case("viewport"))
+            })
+        })
 }
 
 /// Answers one of the slate layer's two static files by name.
@@ -125,7 +152,7 @@ pub(crate) async fn page(
         }
     };
 
-    let html = jinn_canvas::server::inject_reload_snippet(&bytes, &injection(&session_id));
+    let html = jinn_canvas::server::inject_reload_snippet(&bytes, &injection(&session_id, &bytes));
     ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
 }
 
@@ -550,6 +577,48 @@ mod tests {
         // session that only lacked its activation.
         assert_eq!(response.status(), StatusCode::OK);
         assert!(shared.slate_registry.get(&session).is_some());
+    }
+
+    #[rstest::rstest]
+    #[case(
+        "<html><head><title>t</title></head><body>x</body></html>",
+        true,
+        "a page with no viewport meta gets one, so a phone lays it out at the real width"
+    )]
+    #[case(
+        "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body>x</body></html>",
+        false,
+        "a page that declares its viewport keeps it"
+    )]
+    #[case(
+        "<html><head><META content=\"width=1024\" NAME=viewport></head><body>x</body></html>",
+        false,
+        "attribute order, quote style, and case do not hide a declared viewport"
+    )]
+    #[tokio::test]
+    async fn page_injects_a_viewport_meta_only_when_the_page_lacks_one(
+        #[case] html: &str,
+        #[case] expects_injection: bool,
+        #[case] because: &str,
+    ) {
+        // Given a session served an artifact with that head.
+        let shared = shared();
+        let session = jinn_core_types::SessionId::new();
+        with_slate(&shared, &session, artifact("app.html", html));
+
+        // When loading the page.
+        let served = body_text(get(&shared, &format!("/slate/{session}")).await).await;
+
+        // Then the page carries exactly one more viewport meta than it
+        // declared — the layer's, when the page had none — and never a
+        // duplicate of its own.
+        let before = html.matches("iewport").count();
+        let after = served.matches("iewport").count();
+        assert_eq!(
+            after,
+            before + usize::from(expects_injection),
+            "{because}: {served}"
+        );
     }
 
     #[rstest::rstest]

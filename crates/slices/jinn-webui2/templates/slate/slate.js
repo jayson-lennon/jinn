@@ -25,6 +25,56 @@
   // ---------------------------------------------------------------- state
 
   var session = (document.currentScript && document.currentScript.dataset.slateSession) || '';
+
+  /**
+   * The toolbar's icons, as one inline sprite. Lucide (ISC) paths on its
+   * 24-grid — 2px stroke, round caps, `currentColor` — so they inherit
+   * the bar's colour and the theme. `region` and `pick` are drawn in the
+   * same grammar; Lucide has no dashed-box-to-draw or pointer-with-ring.
+   * A `<use>` in the bar references a symbol by id; nothing is fetched.
+   */
+  var ICONS = {
+    region:
+      '<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3"/>',
+    pick: '<path d="M4.5 20.5 3 3l17.5 1.5-7 4.5z"/><circle cx="17.5" cy="17.5" r="3"/>',
+    send: '<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>',
+    eraser:
+      '<path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"/><path d="m5.082 11.09 8.828 8.828"/>',
+    pencil:
+      '<path d="M13 21h8"/><path d="m15 5 4 4"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+    collapse: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  };
+
+  /** One icon, as markup: a `<svg>` referencing the sprite. */
+  function icon(name, cls) {
+    return (
+      '<svg class="slate-ic' +
+      (cls ? ' ' + cls : '') +
+      '" aria-hidden="true"><use href="#slate-i-' +
+      name +
+      '"/></svg>'
+    );
+  }
+
+  /** The sprite document, mounted once under the layer's root. */
+  function mountIcons() {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'slate-icons');
+    svg.setAttribute('aria-hidden', 'true');
+    var defs = '<defs>';
+    Object.keys(ICONS).forEach(function (name) {
+      defs +=
+        '<symbol id="slate-i-' +
+        name +
+        '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        ICONS[name] +
+        '</symbol>';
+    });
+    svg.innerHTML = defs + '</defs>';
+    return svg;
+  }
   var storeKey = 'slate:' + session;
 
   /** @type {{ regions: Region[], elements: Picked[] }} */
@@ -66,7 +116,7 @@
       /* storage unavailable. */
     }
   }
-  var mode = 'build';
+  var mode = 'build'; // 'build' | 'use' — use is the bar put away
   var tool = 'rect'; // 'rect' | 'pick'
 
   /**
@@ -79,16 +129,30 @@
    * @typedef {{ id: string, outerHTML: string, note: string }} Picked
    */
 
-  var root, toolbar, surface, noteBox, noteArea, pillEl, pillLong, pillShort, buildBtn, veil;
+  var root, toolbar, surface, noteBox, noteArea, buildBtn, clearBtn, tallyEl, pillAway, veil;
+  var pillError = ''; // the sentence a refused Build carries, shown on the button
   var openNoteFor = null; // { kind: 'region' | 'element', id } whose note box is open
   var socket = null;
   var reconnectDelay = 500;
 
   // ------------------------------------------------------------- bootstrap
 
+  /**
+   * The bar follows the page's theme where it declares one — the canvas
+   * convention is `data-jinn-theme` on <html>: light, dark, or system —
+   * and is dark otherwise, which is what the layer has always been. The
+   * palette's `light-dark()` pairs read it off `color-scheme`.
+   */
+  function followTheme() {
+    var page = document.documentElement.getAttribute('data-jinn-theme');
+    var scheme = page === 'light' || page === 'dark' || page === 'system' ? page : 'dark';
+    root.style.colorScheme = scheme;
+  }
+
   function boot() {
     if (!session) return;
     build();
+    followTheme();
     fitViewport();
     render();
     connect();
@@ -124,64 +188,49 @@
     toolbar = document.createElement('div');
     toolbar.id = 'slate-toolbar';
 
-    var modeBtn = document.createElement('button');
-    modeBtn.className = 'slate-btn slate-mode';
-    modeBtn.type = 'button';
-    modeBtn.textContent = 'Use';
-    modeBtn.title = 'Hide the slate and use the app';
-    modeBtn.addEventListener('click', function () {
-      setMode(mode === 'build' ? 'use' : 'build');
-    });
-    toolbar.appendChild(modeBtn);
-
+    // Tools: one segmented control, icon only. The word lives in the
+    // tooltip and the accessible name.
+    var seg = document.createElement('div');
+    seg.className = 'slate-seg';
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'Tool');
     var rectBtn = document.createElement('button');
-    rectBtn.className = 'slate-btn slate-tool-rect';
     rectBtn.type = 'button';
-    rectBtn.textContent = '▭ Region';
+    rectBtn.className = 'slate-tool slate-tool-rect';
+    rectBtn.innerHTML = icon('region');
     rectBtn.setAttribute('aria-label', 'Region tool');
-    rectBtn.title = 'Draw a region';
+    rectBtn.title = 'Region — drag a box (R)';
     rectBtn.addEventListener('click', function () {
       setTool('rect');
     });
-    toolbar.appendChild(rectBtn);
-
+    seg.appendChild(rectBtn);
     var pickBtn = document.createElement('button');
-    pickBtn.className = 'slate-btn slate-tool-pick';
     pickBtn.type = 'button';
-    pickBtn.textContent = '⌖ Element';
+    pickBtn.className = 'slate-tool slate-tool-pick';
+    pickBtn.innerHTML = icon('pick');
     pickBtn.setAttribute('aria-label', 'Element tool');
-    pickBtn.title = 'Pick an element';
+    pickBtn.title = 'Element — click to pick (E)';
     pickBtn.addEventListener('click', function () {
       setTool('pick');
     });
-    toolbar.appendChild(pickBtn);
+    seg.appendChild(pickBtn);
+    toolbar.appendChild(seg);
 
-    buildBtn = document.createElement('button');
-    buildBtn.className = 'slate-btn slate-build';
-    buildBtn.type = 'button';
-    buildBtn.textContent = 'Build';
-    buildBtn.title = 'Send every region and element to the agent as one message';
-    buildBtn.addEventListener('click', doBuild);
-    toolbar.appendChild(buildBtn);
+    toolbar.appendChild(sep());
 
-    pillEl = document.createElement('span');
-    pillEl.id = 'slate-pill';
-    pillEl.dataset.state = pill;
-    // Two texts: the long one for a wide toolbar, a short one a phone's
-    // single row has room for. CSS picks by viewport; the title carries
-    // the long one so nothing is lost on a phone.
-    pillLong = document.createElement('span');
-    pillLong.className = 'slate-pill-long';
-    pillShort = document.createElement('span');
-    pillShort.className = 'slate-pill-short';
-    pillEl.appendChild(pillLong);
-    pillEl.appendChild(pillShort);
-    toolbar.appendChild(pillEl);
+    // The tally: what's selected, each count beside its tool's icon. A
+    // dim dash when nothing is. Read-only; never a sentence.
+    tallyEl = document.createElement('div');
+    tallyEl.className = 'slate-tally';
+    tallyEl.id = 'slate-tally';
+    toolbar.appendChild(tallyEl);
 
-    var clearBtn = document.createElement('button');
-    clearBtn.className = 'slate-btn slate-clear';
+    // clear: destructive and rare, so it sits dim beside the tally, only
+    // while there is a selection — never next to the verb.
+    clearBtn = document.createElement('button');
     clearBtn.type = 'button';
-    clearBtn.textContent = 'Clear';
+    clearBtn.className = 'slate-clear';
+    clearBtn.innerHTML = icon('eraser') + '<span>clear</span>';
     clearBtn.setAttribute('aria-label', 'Clear every region and element');
     clearBtn.title = 'Remove every region and element';
     clearBtn.addEventListener('click', function () {
@@ -191,6 +240,43 @@
     });
     toolbar.appendChild(clearBtn);
 
+    // Build: the one primary button. Its label carries the count — you
+    // press what you've selected — and it is also where the Build's
+    // status lives, so the eye never leaves the verb to read a pill.
+    buildBtn = document.createElement('button');
+    buildBtn.type = 'button';
+    buildBtn.className = 'slate-build';
+    buildBtn.title = 'Send every region and element to the agent as one message (Enter)';
+    buildBtn.addEventListener('click', doBuild);
+    toolbar.appendChild(buildBtn);
+
+    toolbar.appendChild(sep());
+
+    // Collapsing the bar is "use mode": the app fills the page and a
+    // pill — pencil plus count — stays where the bar was, so the work is
+    // visibly still there and one tap brings the bar back.
+    var collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'slate-collapse';
+    collapseBtn.innerHTML = icon('collapse');
+    collapseBtn.setAttribute('aria-label', 'Put the bar away and use the app');
+    collapseBtn.title = 'Put the bar away — use the app (Esc)';
+    collapseBtn.addEventListener('click', function () {
+      setMode('use');
+    });
+    toolbar.appendChild(collapseBtn);
+    root.appendChild(toolbar);
+
+    pillAway = document.createElement('button');
+    pillAway.type = 'button';
+    pillAway.className = 'slate-away';
+    pillAway.id = 'slate-away';
+    pillAway.addEventListener('click', function () {
+      setMode('build');
+    });
+    root.appendChild(pillAway);
+
+    root.appendChild(mountIcons());
     root.appendChild(toolbar);
 
     // The veil: a light tint and a spinner over the whole page while a
@@ -322,10 +408,13 @@
     Array.prototype.forEach.call(
       toolbar.querySelectorAll('.slate-tool-rect, .slate-tool-pick'),
       function (b) {
-        b.classList.toggle('slate-on', b.classList.contains('slate-tool-' + tool));
+        var on = b.classList.contains('slate-tool-' + tool);
+        b.classList.toggle('slate-on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
     );
-    toolbar.querySelector('.slate-mode').textContent = mode === 'build' ? 'Use' : 'Build';
+    renderTally();
+    renderBuild();
 
     Array.prototype.slice.call(surface.querySelectorAll('.slate-region')).forEach(function (n) {
       surface.removeChild(n);
@@ -381,7 +470,7 @@
     });
 
     renderPicked();
-    renderPill();
+    renderBuild();
     var empty = state.regions.length === 0 && state.elements.length === 0;
     buildBtn.disabled = empty || pill === 'sent' || pill === 'waiting';
   }
@@ -459,47 +548,92 @@
       });
       label.classList.add('slate-picked-label');
       label.style.left = r.left + 'px';
-      label.style.top = r.top + 'px';
+      // Below the bar when the element sits under it: the bar is centred
+      // and floats over the top of the page, and a label that lands in
+      // its band covers the very controls it sits beside.
+      var top = r.top;
+      if (mode === 'build' && toolbar) {
+        var tb = toolbar.getBoundingClientRect();
+        var overlapsX = r.left < tb.right && r.right > tb.left;
+        if (overlapsX && top < tb.bottom + 14) top = tb.bottom + 14;
+      }
+      label.style.top = top + 'px';
       root.appendChild(label);
     });
   }
 
-  function renderPill() {
-    pillEl.dataset.state = pill;
-    var empty = state.regions.length === 0 && state.elements.length === 0;
+  /** A separator rule in the bar. */
+  function sep() {
+    var d = document.createElement('div');
+    d.className = 'slate-sep';
+    return d;
+  }
+
+  /**
+   * The tally reads what is selected: each count beside its tool's
+   * icon, a dim dash when nothing is. It is a figure, not a sentence —
+   * the bar has one verb and this is not it.
+   */
+  function renderTally() {
+    var r = state.regions.length;
+    var e = state.elements.length;
+    var html = '';
+    if (r) html += '<span class="slate-n">' + r + '</span>' + icon('region', 'slate-g');
+    if (r && e) html += '<span class="slate-dot">·</span>';
+    if (e) html += '<span class="slate-n">' + e + '</span>' + icon('pick', 'slate-g');
+    tallyEl.innerHTML = html || '<span class="slate-none">—</span>';
+    tallyEl.title = r || e
+      ? r + ' region' + (r === 1 ? '' : 's') + ', ' + e + ' element' + (e === 1 ? '' : 's')
+      : 'Nothing selected yet';
+    clearBtn.style.display = r || e ? '' : 'none';
+    var total = r + e;
+    pillAway.innerHTML = icon('pencil') + '<span class="slate-n">' + total + '</span>';
+    pillAway.title = total ? 'Show the slate bar — ' + total + ' selected' : 'Show the slate bar';
+  }
+
+  /**
+   * The Build button's face. At rest it is the verb with its count —
+   * disabled when there is nothing to send. In flight it is the status:
+   * sending, then building, with a spinner; then done or failed for a
+   * moment before it returns to the verb. The pill as a separate widget
+   * is gone: the state is read where the eye already is.
+   */
+  function renderBuild() {
+    var r = state.regions.length;
+    var e = state.elements.length;
+    var total = r + e;
     var inflight = pill === 'sent' || pill === 'waiting';
     var connected = socket && socket.readyState === 1;
-    var longText = inflight
-      ? connected
-        ? pill === 'sent'
-          ? 'sent…'
-          : 'waiting…'
-        : 'waiting… (reconnecting)'
-      : pill === 'idle'
-        ? empty
-          ? 'nothing to build'
-          : state.regions.length + ' region(s), ' + state.elements.length + ' element(s)'
-        : pill === 'done'
-          ? 'done'
-          : pill === 'canceled'
-            ? 'canceled'
-            : 'failed';
-    var shortText = inflight
-      ? connected
-        ? pill === 'sent'
-          ? 'sent…'
-          : 'waiting…'
-        : 'reconnecting…'
-      : pill === 'idle'
-        ? empty
-          ? 'empty'
-          : state.regions.length + 'R · ' + state.elements.length + 'E'
-        : longText;
-    pillLong.textContent = longText;
-    pillShort.textContent = shortText;
-    pillEl.title = longText;
+    buildBtn.className = 'slate-build';
+    if (inflight) {
+      buildBtn.classList.add('slate-busy');
+      buildBtn.disabled = true;
+      var text = pill === 'sent' ? 'sending…' : connected ? 'building…' : 'reconnecting…';
+      buildBtn.innerHTML = '<span class="slate-spin"></span>' + text;
+      buildBtn.title = 'The Build is with the session; it finishes when the session goes idle';
+    } else if (pill === 'done') {
+      buildBtn.classList.add('slate-done');
+      buildBtn.disabled = true;
+      buildBtn.innerHTML = icon('check') + 'done';
+      buildBtn.title = 'The agent finished. The selections were sent and cleared.';
+    } else if (pill === 'canceled') {
+      buildBtn.classList.add('slate-fail');
+      buildBtn.disabled = total === 0;
+      buildBtn.innerHTML = icon('x') + 'canceled';
+      buildBtn.title = 'The turn was canceled. Your regions are still here — Build again when ready.';
+    } else if (pill === 'failed') {
+      buildBtn.classList.add('slate-fail');
+      buildBtn.disabled = total === 0;
+      buildBtn.innerHTML = icon('x') + 'failed';
+      buildBtn.title = pillError || 'The Build did not reach the session. Build again when ready.';
+    } else {
+      buildBtn.disabled = total === 0;
+      buildBtn.innerHTML = icon('send') + 'Build' + (total ? '<span class="slate-n">' + total + '</span>' : '');
+      buildBtn.title = total
+        ? 'Send ' + total + ' selection' + (total === 1 ? '' : 's') + ' to the agent as one message (Enter)'
+        : 'Draw a region or pick an element first';
+    }
     root.classList.toggle('slate-busy', inflight);
-    root.classList.toggle('slate-offline', inflight && !connected);
   }
 
   function setMode(next) {
@@ -682,10 +816,37 @@
     ev.stopPropagation();
   }
 
+  /**
+   * Keys, outside the note box: `R` and `E` pick a tool, `Enter` Builds,
+   * `Esc` first closes a note or cancels a drag and otherwise puts the
+   * bar away — or brings it back. Nothing here fires while the user is
+   * typing into the app.
+   */
   function onKey(ev) {
+    var t = ev.target;
+    var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
     if (ev.key === 'Escape') {
-      closeNote();
-      onSurfaceCancel();
+      ev.preventDefault();
+      if (openNoteFor) {
+        closeNote();
+        return;
+      }
+      if (drag) {
+        onSurfaceCancel();
+        return;
+      }
+      setMode(mode === 'build' ? 'use' : 'build');
+      return;
+    }
+    if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.key === 'r' || ev.key === 'R') {
+      setMode('build');
+      setTool('rect');
+    } else if (ev.key === 'e' || ev.key === 'E') {
+      setMode('build');
+      setTool('pick');
+    } else if (ev.key === 'Enter' && mode === 'build') {
+      doBuild();
     }
   }
 
@@ -957,8 +1118,8 @@
 
     var text = buildBlock(regions, elements);
     if (!socket || socket.readyState !== 1) {
+      pillError = 'not connected to jinn — the Build was not sent';
       setPill('failed');
-      pillEl.title = 'not connected to jinn — the Build was not sent';
       return;
     }
     socket.send(JSON.stringify({ type: 'build', text: text }));
@@ -970,7 +1131,7 @@
   function setPill(next) {
     pill = next;
     saveFlight();
-    renderPill();
+    renderBuild();
     buildBtn.disabled =
       (state.regions.length === 0 && state.elements.length === 0) ||
         pill === 'sent' ||
@@ -1018,7 +1179,7 @@
       // On a page unload this also fires, and must not touch what is
       // persisted — the next page restores the flight from storage.
       socket = null;
-      if (pill === 'sent' || pill === 'waiting') renderPill();
+      if (pill === 'sent' || pill === 'waiting') renderBuild();
       setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 8000);
     };
@@ -1048,12 +1209,12 @@
         }
         return;
       case 'build_refused':
+        pillError = frame.error || '';
         setPill('failed');
-        pillEl.title = frame.error || '';
         return;
       case 'error':
+        pillError = frame.error || '';
         if (pill === 'sent') setPill('failed');
-        pillEl.title = frame.error || '';
         return;
       default:
     }

@@ -8,6 +8,23 @@
  * the element picker can skip the layer's own nodes. */
 
 #slate-root {
+  /* The bar's palette, in the web UI's light and dark pairs, so a slate
+   * reads the same as the UI that served it whichever theme the page or
+   * the OS is on. The page's own theme attribute is honoured through
+   * color-scheme when it sets one. */
+  color-scheme: dark;
+  --slate-bar-bg: light-dark(rgba(255, 255, 255, 0.88), rgba(28, 29, 34, 0.9));
+  --slate-bar-border: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+  --slate-bar-fg: light-dark(#494b53, #d3d3d9);
+  --slate-bar-muted: light-dark(#5f6270, #9d9da5);
+  --slate-bar-faint: light-dark(#8a8c95, #6f7079);
+  --slate-bar-sep: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
+  --slate-bar-well: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.06));
+  --slate-bar-on: light-dark(#ffffff, rgba(255, 255, 255, 0.14));
+  --slate-accent: light-dark(#3451dd, #c9acec);
+  --slate-on-accent: light-dark(#ffffff, #24262c);
+  --slate-ok: light-dark(#1a56db, #8ab4f8);
+  --slate-danger: light-dark(#8f1c2a, #f49aa0);
   /* Anchored to the visual viewport, not the layout one: an app wider
    * than the screen (a phone scrolling a desktop layout) must not push
    * the toolbar off-screen. The JS keeps --slate-vw in step on resize
@@ -22,7 +39,7 @@
   z-index: 2147483000;
   pointer-events: none;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: #e6e6e6;
+  color: var(--slate-bar-fg);
 }
 #slate-root * {
   box-sizing: border-box;
@@ -34,30 +51,261 @@
   color: inherit;
 }
 
-/* --- the toolbar: mode toggle, tool, Build, pill ---------------------- */
+/* --- the bar ------------------------------------------------------------
+ *
+ * One bar, one verb. Left to right: the tool segment (icon only, the
+ * active tool filled), a rule, the tally (what is selected, a figure
+ * not a sentence), `clear` (dim, only while there is a selection), and
+ * the Build button — the only filled control, its label carrying the
+ * count, and the place where the Build's status lives. At the end, the
+ * control that puts the bar away.
+ *
+ * "Use" is the bar put away, not a mode with its own chrome: the app
+ * fills the page and a pill — pencil plus count — stays where the bar
+ * was, so the work is visibly still there and one tap brings it back. */
 
 #slate-toolbar {
   position: absolute;
   top: 10px;
-  right: 10px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
   align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 6px 0 4px;
+  border-radius: 12px;
+  background: var(--slate-bar-bg);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--slate-bar-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  white-space: nowrap;
   max-width: calc(var(--slate-vw) - 20px);
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: rgba(20, 20, 24, 0.92);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+#slate-root button {
+  cursor: pointer;
+}
+.slate-icons {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.slate-ic {
+  width: 18px;
+  height: 18px;
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+}
+
+/* The tool segment. */
+.slate-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--slate-bar-well);
+}
+.slate-tool {
+  width: 36px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--slate-bar-muted);
+  padding: 0;
+}
+.slate-tool .slate-ic {
+  width: 20px;
+  height: 20px;
+}
+.slate-tool:hover {
+  color: var(--slate-bar-fg);
+}
+.slate-tool.slate-on {
+  background: var(--slate-bar-on);
+  color: var(--slate-bar-fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.slate-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--slate-bar-sep);
+}
+
+/* The tally: a figure. Dim when empty. */
+.slate-tally {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 56px;
+  justify-content: center;
+  color: var(--slate-bar-muted);
+  font-variant-numeric: tabular-nums;
+}
+.slate-tally .slate-n {
+  color: var(--slate-bar-fg);
+  font-weight: 600;
+}
+.slate-tally .slate-g .slate-ic {
+  width: 14px;
+  height: 14px;
+  opacity: 0.85;
+}
+.slate-tally .slate-dot {
+  color: var(--slate-bar-faint);
+}
+.slate-tally .slate-none {
+  color: var(--slate-bar-faint);
+}
+
+/* clear: destructive, rare, dim. Red on hover. */
+.slate-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate-bar-faint);
+  font-size: 12px;
+  padding: 4px 6px;
+}
+.slate-clear .slate-ic {
+  width: 14px;
+  height: 14px;
+}
+.slate-clear:hover {
+  color: var(--slate-danger);
+  background: color-mix(in srgb, var(--slate-danger) 10%, transparent);
+}
+
+/* Build: the verb, and the status. */
+.slate-build {
+  height: 32px;
+  min-width: 84px;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--slate-accent);
+  color: var(--slate-on-accent);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.15s, transform 0.05s;
+}
+.slate-build:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.slate-build:disabled {
+  background: var(--slate-bar-well);
+  color: var(--slate-bar-faint);
+  cursor: default;
+  font-weight: 500;
+}
+.slate-build .slate-ic {
+  width: 16px;
+  height: 16px;
+}
+.slate-build .slate-n {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.slate-build:disabled .slate-n {
+  display: none;
+}
+.slate-build.slate-busy {
+  background: color-mix(in srgb, var(--slate-accent) 14%, transparent);
+  color: var(--slate-bar-fg);
+}
+.slate-build.slate-done {
+  background: color-mix(in srgb, var(--slate-ok) 18%, transparent);
+  color: var(--slate-bar-fg);
+}
+.slate-build.slate-fail {
+  background: color-mix(in srgb, var(--slate-danger) 14%, transparent);
+  color: var(--slate-bar-fg);
+}
+.slate-spin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: slate-spin 0.8s linear infinite;
+  flex: none;
+}
+
+/* The control that puts the bar away. */
+.slate-collapse {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--slate-bar-faint);
+  padding: 0;
+}
+.slate-collapse:hover {
+  color: var(--slate-bar-fg);
+  background: var(--slate-bar-well);
+}
+
+/* Use: the bar is gone and the pill is in its place. */
+#slate-away {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px 0 9px;
+  border-radius: 999px;
+  background: var(--slate-bar-bg);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--slate-bar-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+  color: var(--slate-bar-muted);
   pointer-events: auto;
 }
-#slate-root.slate-use #slate-toolbar {
-  /* In use, only the toggle stays, so the user can come back. */
-  background: rgba(20, 20, 24, 0.5);
+#slate-away:hover {
+  color: var(--slate-bar-fg);
 }
-#slate-root.slate-use #slate-toolbar > :not(.slate-mode) {
+#slate-away .slate-ic {
+  width: 16px;
+  height: 16px;
+}
+#slate-away .slate-n {
+  background: var(--slate-bar-well);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 18px;
+  font-size: 12px;
+  color: var(--slate-bar-fg);
+  font-variant-numeric: tabular-nums;
+}
+#slate-root.slate-use #slate-toolbar {
   display: none;
+}
+#slate-root.slate-use #slate-away {
+  display: inline-flex;
 }
 /* Use mode hides every slate drawing — picked-element labels live on
  * the root, not the surface, and the picked outlines are classes on the
@@ -72,112 +320,17 @@
 .slate-picked-label {
   pointer-events: auto;
 }
+
+/* The note box's buttons. */
 .slate-btn {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--slate-bar-border);
+  background: var(--slate-bar-well);
   color: inherit;
   padding: 4px 10px;
   border-radius: 7px;
-  cursor: pointer;
 }
 .slate-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
-.slate-btn[aria-pressed="true"],
-.slate-btn.slate-on {
-  background: rgba(120, 170, 255, 0.28);
-  border-color: rgba(120, 170, 255, 0.6);
-}
-.slate-btn.slate-build {
-  background: #2f6fed;
-  border-color: #2f6fed;
-  color: #fff;
-  font-weight: 600;
-}
-.slate-btn.slate-build:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.slate-btn.slate-build:hover:not(:disabled) {
-  background: #3d7cf5;
-}
-
-/* --- the busy veil ---------------------------------------------------- */
-
-/* Shown only while a Build is in flight (the root carries .slate-busy).
- * A light tint, a spinner, a word. It never takes the pointer. */
-#slate-veil {
-  position: absolute;
-  inset: 0;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 10px;
-  background: rgba(10, 14, 24, 0.31);
-  pointer-events: none;
-  z-index: 1;
-}
-#slate-root.slate-busy #slate-veil {
-  display: flex;
-}
-/* The toolbar and the note box stay above the veil. */
-#slate-toolbar,
-#slate-note {
-  z-index: 2;
-}
-.slate-spinner {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.25);
-  border-top-color: #fff;
-  animation: slate-spin 0.9s linear infinite;
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35));
-}
-.slate-veil-text {
-  font-size: 13px;
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
-}
-@keyframes slate-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .slate-spinner {
-    animation-duration: 2.4s;
-  }
-}
-
-/* --- the pill --------------------------------------------------------- */
-
-#slate-pill {
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  white-space: nowrap;
-}
-#slate-pill .slate-pill-short {
-  display: none;
-}
-#slate-pill[data-state="sent"] {
-  background: rgba(120, 170, 255, 0.2);
-}
-#slate-pill[data-state="waiting"] {
-  background: rgba(250, 200, 90, 0.22);
-}
-#slate-pill[data-state="done"] {
-  background: rgba(90, 200, 120, 0.25);
-  border-color: rgba(90, 200, 120, 0.6);
-}
-#slate-pill[data-state="failed"],
-#slate-pill[data-state="canceled"] {
-  background: rgba(240, 100, 100, 0.25);
-  border-color: rgba(240, 100, 100, 0.6);
+  background: var(--slate-bar-on);
 }
 
 /* --- build mode: the drawing surface and regions ---------------------- */
@@ -233,8 +386,10 @@
   position: absolute;
   display: none;
   width: min(340px, 70vw);
-  background: rgba(20, 20, 24, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--slate-bar-bg);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--slate-bar-border);
   border-radius: 10px;
   padding: 8px;
   pointer-events: auto;
@@ -247,8 +402,8 @@
   width: 100%;
   min-height: 84px;
   resize: vertical;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--slate-bar-well);
+  border: 1px solid var(--slate-bar-border);
   border-radius: 7px;
   padding: 6px 8px;
 }
@@ -326,39 +481,64 @@
  * decides the layout — a touchscreen laptop has a coarse pointer and
  * room for a row. */
 @media (max-width: 640px) {
+  /* One row, docked at the bottom where the thumb is. The tally keeps
+   * only its count-and-glyph; clear yields its word. */
   #slate-toolbar {
-    flex-direction: column;
-    align-items: stretch;
+    top: auto;
+    bottom: 12px;
+    width: calc(var(--slate-vw) - 24px);
+    max-width: none;
+    justify-content: space-between;
     gap: 6px;
-    padding: 6px;
-    top: 6px;
-    right: 6px;
-    left: auto;
-    max-width: calc(var(--slate-vw) - 12px);
-    width: max-content;
-    min-width: 124px;
+    padding: 0 6px 0 4px;
   }
-  .slate-btn {
-    padding: 9px 12px;
-    font-size: 14px;
-    text-align: left;
+  #slate-away {
+    top: auto;
+    bottom: 12px;
   }
-  #slate-pill {
-    font-size: 11px;
-    padding: 4px 8px;
-    text-align: center;
-  }
-  /* The pill shows its short form on a phone so the stack stays narrow. */
-  #slate-pill .slate-pill-long {
+  .slate-sep {
     display: none;
   }
-  #slate-pill .slate-pill-short {
-    display: inline;
+  .slate-tally {
+    min-width: 0;
+    flex: 1;
+    justify-content: flex-start;
+    padding-left: 4px;
+  }
+  .slate-clear span {
+    display: none;
+  }
+  .slate-clear {
+    padding: 6px;
+  }
+  .slate-clear .slate-ic {
+    width: 18px;
+    height: 18px;
   }
 }
 /* Any coarse pointer (a phone or a touchscreen): thumb-sized targets,
  * whichever way the row runs. */
 @media (pointer: coarse) {
+  .slate-tool {
+    width: 42px;
+    height: 38px;
+  }
+  #slate-toolbar {
+    height: 50px;
+  }
+  .slate-build {
+    height: 38px;
+  }
+  .slate-collapse {
+    width: 36px;
+    height: 36px;
+  }
+  #slate-away {
+    height: 40px;
+  }
+  .slate-clear {
+    min-height: 36px;
+  }
   .slate-btn {
     min-height: 40px;
   }
