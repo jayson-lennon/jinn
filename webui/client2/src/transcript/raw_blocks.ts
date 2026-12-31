@@ -1,9 +1,10 @@
 // The jinn-authored tag blocks a transcript entry can carry, split off its
 // text before the page renders it.
 //
-// Two shapes reach the page as plain text inside an entry, and the terminal
+// Three shapes reach the page as plain text inside an entry, and the terminal
 // gives each a dedicated formatter rather than showing the tags: the
-// `<canvas-metrics>` block the enqueue path prepends to a user message, and
+// `<canvas-metrics>` block the enqueue path prepends to a user message, the
+// `<slate-build>` block a slate page's Build sends as the whole message, and
 // the `<skill>` XML a loaded skill is pinned as. The page splits them here,
 // with the terminal's own rule — a block claims only when it leads the text
 // and closes — so a user who merely types a tag is never claimed and the two
@@ -56,6 +57,63 @@ export function stripCanvasMetrics(text: string): string {
   return splitCanvasMetrics(text)?.rest ?? text;
 }
 
+/** The opening tag of the slate-build block, as a slate page writes it. */
+const SLATE_BUILD_OPEN = '<slate-build';
+/** The closing tag of the slate-build block. */
+const SLATE_BUILD_CLOSE = '</slate-build>';
+
+/** A slate-build block, split off a user entry's display text. */
+export interface SlateBuild {
+  /** How many regions the block lists — its opening tag's count. */
+  regions: number;
+  /** How many picked elements the block lists — its opening tag's count. */
+  elements: number;
+  /** The block's own lines, without the tags, verbatim. */
+  lines: string[];
+  /** The text after the block, with the one newline that followed it removed. */
+  rest: string;
+}
+
+/**
+ * The leading slate-build block of `text`, with the text after it.
+ *
+ * Returns null when `text` does not start with the opening tag or never
+ * closes it: the whole text then goes through the ordinary markdown path,
+ * exactly as the terminal's formatter declines and falls through.
+ */
+export function splitSlateBuild(text: string): SlateBuild | null {
+  if (!text.startsWith(SLATE_BUILD_OPEN)) return null;
+  const close = text.indexOf(SLATE_BUILD_CLOSE);
+  if (close === -1) return null;
+  const openTag = /^<slate-build\b[^>]*>/.exec(text);
+  if (openTag === null) return null;
+  const regions = Number(/\bregions="(\d+)"/.exec(openTag[0])?.[1] ?? 0);
+  const elements = Number(/\belements="(\d+)"/.exec(openTag[0])?.[1] ?? 0);
+  const body = text.slice(openTag[0].length, close);
+  const lines = body.split('\n').filter((line) => line !== '');
+  const rest = text.slice(close + SLATE_BUILD_CLOSE.length);
+  return {
+    regions,
+    elements,
+    lines,
+    rest: rest.startsWith('\n') ? rest.slice(1) : rest,
+  };
+}
+
+/** `text` with a leading slate-build block removed; the text itself when it leads with none. */
+export function stripSlateBuild(text: string): string {
+  return splitSlateBuild(text)?.rest ?? text;
+}
+
+/**
+ * A user entry's own words: its display text with a leading jinn-authored
+ * block — canvas-metrics or slate-build — taken off. The slate block is
+ * the whole of a Build, so the words are then empty.
+ */
+export function userOwnWords(display: string): string {
+  return stripSlateBuild(stripCanvasMetrics(display));
+}
+
 /**
  * Whether a user entry's expanded text differs from its display text beyond a
  * leading canvas-metrics block.
@@ -66,7 +124,7 @@ export function stripCanvasMetrics(text: string): string {
  * a real expansion — an `@path` image token, a `#template` body — differs.
  */
 export function expandedDiffers(display: string, expanded: string): boolean {
-  return stripCanvasMetrics(display) !== stripCanvasMetrics(expanded);
+  return stripSlateBuild(stripCanvasMetrics(display)) !== stripSlateBuild(stripCanvasMetrics(expanded));
 }
 
 /** A loaded skill's pinned content, split into its name and body. */

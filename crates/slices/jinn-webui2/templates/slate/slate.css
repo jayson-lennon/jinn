@@ -1,0 +1,209 @@
+/* The slate layer — injected into every slate page before </head>.
+ *
+ * Two modes. In **build** a transparent layer sits over the live, still-
+ * interactive app: the user draws regions, leaves notes, picks elements,
+ * and presses Build. In **use** every slate affordance is hidden and the
+ * app fills the page. Everything the layer renders lives under one root
+ * (#slate-root) so a hot-reload of the app's DOM never touches it, and so
+ * the element picker can skip the layer's own nodes. */
+
+#slate-root {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #e6e6e6;
+}
+#slate-root * {
+  box-sizing: border-box;
+}
+#slate-root button,
+#slate-root textarea,
+#slate-root input {
+  font: inherit;
+  color: inherit;
+}
+
+/* --- the toolbar: mode toggle, tool, Build, pill ---------------------- */
+
+#slate-toolbar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(20, 20, 24, 0.92);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+}
+#slate-root.slate-use #slate-toolbar {
+  /* In use, only the toggle stays, so the user can come back. */
+  background: rgba(20, 20, 24, 0.5);
+}
+#slate-root.slate-use #slate-toolbar > :not(.slate-mode) {
+  display: none;
+}
+.slate-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.slate-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.slate-btn[aria-pressed="true"],
+.slate-btn.slate-on {
+  background: rgba(120, 170, 255, 0.28);
+  border-color: rgba(120, 170, 255, 0.6);
+}
+.slate-btn.slate-build {
+  background: #2f6fed;
+  border-color: #2f6fed;
+  color: #fff;
+  font-weight: 600;
+}
+.slate-btn.slate-build:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.slate-btn.slate-build:hover:not(:disabled) {
+  background: #3d7cf5;
+}
+
+/* --- the pill --------------------------------------------------------- */
+
+#slate-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  white-space: nowrap;
+}
+#slate-pill[data-state="sent"] {
+  background: rgba(120, 170, 255, 0.2);
+}
+#slate-pill[data-state="waiting"] {
+  background: rgba(250, 200, 90, 0.22);
+}
+#slate-pill[data-state="done"] {
+  background: rgba(90, 200, 120, 0.25);
+  border-color: rgba(90, 200, 120, 0.6);
+}
+#slate-pill[data-state="failed"],
+#slate-pill[data-state="canceled"] {
+  background: rgba(240, 100, 100, 0.25);
+  border-color: rgba(240, 100, 100, 0.6);
+}
+
+/* --- build mode: the drawing surface and regions ---------------------- */
+
+#slate-surface {
+  position: absolute;
+  inset: 0;
+  display: none;
+  cursor: crosshair;
+}
+#slate-root.slate-build #slate-surface {
+  display: block;
+}
+/* While a drag is in progress the surface takes every pointer event so
+ * the app beneath cannot also react to the gesture. */
+#slate-surface.slate-dragging {
+  pointer-events: auto;
+}
+/* The pick tool takes clicks so it can choose an element instead of
+ * letting the app handle the click. */
+#slate-surface.slate-picking {
+  pointer-events: auto;
+  cursor: cell;
+}
+
+.slate-region {
+  position: absolute;
+  border: 1.5px dashed rgba(120, 170, 255, 0.95);
+  background: rgba(120, 170, 255, 0.1);
+  border-radius: 4px;
+  pointer-events: auto;
+}
+.slate-region.slate-fresh {
+  border-style: solid;
+}
+.slate-region-note {
+  position: absolute;
+  top: -14px;
+  left: -1px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  background: #2f6fed;
+  border: 2px solid #fff;
+  color: #fff;
+  cursor: pointer;
+}
+.slate-region-note.has-note {
+  background: #1f9d55;
+}
+.slate-region-note:hover {
+  transform: scale(1.08);
+}
+
+/* --- the note box: one at a time, opened by a region's note button ----- */
+
+#slate-note {
+  position: absolute;
+  display: none;
+  width: min(340px, 70vw);
+  background: rgba(20, 20, 24, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  padding: 8px;
+  pointer-events: auto;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+#slate-note.slate-open {
+  display: block;
+}
+#slate-note textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+#slate-note .slate-note-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* --- picked elements --------------------------------------------------- */
+
+.slate-picked {
+  outline: 2px solid rgba(250, 200, 90, 0.95) !important;
+  outline-offset: 1px;
+  cursor: cell;
+}
+.slate-picked-label {
+  position: absolute;
+  transform: translateY(-100%);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px 4px 0 0;
+  background: rgba(250, 200, 90, 0.95);
+  color: #222;
+  pointer-events: none;
+}

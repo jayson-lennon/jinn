@@ -85,10 +85,35 @@ fn canvas_metrics_formatter(text: &str, ctx: &RenderContext) -> Option<Formatter
     })
 }
 
+/// Detects the slate-build block a slate page's **Build** sends as the
+/// whole user entry, and renders it verbatim — tags, bboxes, notes, and
+/// the picked elements' markup — in the theme's metrics foreground, so
+/// the structured request stays quiet beside the user's own words the way
+/// the canvas-metrics block does. Only a leading block claims.
+fn slate_build_formatter(text: &str, ctx: &RenderContext) -> Option<FormatterSplit> {
+    if !text.starts_with(jinn_slate_msg::SLATE_BUILD_OPEN) {
+        return None;
+    }
+    let close = text.find(jinn_slate_msg::SLATE_BUILD_CLOSE)?;
+    let (block, rest) = text.split_at(close + jinn_slate_msg::SLATE_BUILD_CLOSE.len());
+    let rest = rest.strip_prefix('\n').unwrap_or(rest);
+
+    let style = Style::default().fg(ctx.theme.metrics_fg);
+    let lines = block
+        .lines()
+        .map(|line| Line::from(Span::styled(line.to_owned(), style)))
+        .collect();
+
+    Some(FormatterSplit {
+        lines,
+        rest: rest.to_owned(),
+    })
+}
+
 /// Display formatters, tried in order on the user display text. The first
 /// claim wins; to support a new jinn-authored display shape, add a function
 /// here.
-const FORMATTERS: &[UserDisplayFormatter] = &[canvas_metrics_formatter];
+const FORMATTERS: &[UserDisplayFormatter] = &[canvas_metrics_formatter, slate_build_formatter];
 
 /// Renders plain display text as markdown and recolors its `@path` tokens —
 /// the content lines of a user-style block, without background or padding.
@@ -392,6 +417,87 @@ mod tests {
         // Then the attached token is green and the degraded token is red.
         assert_eq!(token_span(&lines, "@real.png"), Some(theme.success));
         assert_eq!(token_span(&lines, "@whatever"), Some(theme.error_text));
+    }
+
+    /// The block as a slate page's Build authors it — opening tag with
+    /// its counts, one region with its bbox and note, one element with
+    /// its markup, escaped.
+    fn slate_block() -> String {
+        concat!(
+            "<slate-build regions=\"1\" elements=\"1\">\n",
+            "<region index=\"1\" bbox=\"10,20,300,140\">\n",
+            "make this chart taller\n",
+            "</region>\n",
+            "<element index=\"1\">\n",
+            "&lt;button class=\"go\"&gt;Go&lt;/button&gt;\n",
+            "</element>\n",
+            "</slate-build>",
+        )
+        .to_owned()
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn slate_block_renders_verbatim_in_metrics_foreground() {
+        // Given a user entry that is a slate-build block.
+        let display = slate_block();
+
+        // When rendering.
+        let theme = ctx().theme;
+        let lines = to_lines(&display, &AttachmentOutcome::default(), &ctx());
+
+        // Then every block line renders as its exact stored text in the
+        // metrics foreground — the tags, the bbox, the note, and the
+        // escaped markup all intact, none markdown-processed.
+        let span_with = |needle: &str| {
+            lines
+                .iter()
+                .flat_map(|l| l.spans.iter())
+                .find(|s| s.content == needle)
+        };
+        let opening = span_with("<slate-build regions=\"1\" elements=\"1\">")
+            .expect("opening tag renders verbatim");
+        assert_eq!(opening.style.fg, Some(theme.metrics_fg));
+        assert_eq!(
+            span_with("<region index=\"1\" bbox=\"10,20,300,140\">")
+                .expect("region line renders verbatim")
+                .style
+                .fg,
+            Some(theme.metrics_fg)
+        );
+        assert_eq!(
+            span_with("make this chart taller")
+                .expect("the note renders verbatim")
+                .style
+                .fg,
+            Some(theme.metrics_fg)
+        );
+        assert_eq!(
+            span_with("&lt;button class=\"go\"&gt;Go&lt;/button&gt;")
+                .expect("the element markup renders escaped, verbatim")
+                .style
+                .fg,
+            Some(theme.metrics_fg)
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_slate_tag_typed_mid_message_is_not_claimed() {
+        // Given a user entry that mentions the tag but does not lead with it.
+        let display = "look at <slate-build regions=\"0\" elements=\"0\">\n</slate-build> please";
+
+        // When rendering.
+        let theme = ctx().theme;
+        let lines = to_lines(display, &AttachmentOutcome::default(), &ctx());
+
+        // Then no line is the tag verbatim in the metrics foreground —
+        // the message went through markdown as the user's own words.
+        let claimed = lines
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .any(|s| s.content.contains("<slate-build") && s.style.fg == Some(theme.metrics_fg));
+        assert!(!claimed, "{lines:?}");
     }
 
     /// The block as enqueue authors it — tags, header line, the numbered

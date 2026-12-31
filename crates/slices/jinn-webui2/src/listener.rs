@@ -11,7 +11,7 @@
 //! listener's dashboard row, so the user can read there how to reach the
 //! page.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use error_stack::ResultExt as _;
@@ -99,6 +99,20 @@ impl BoundAddress {
     #[must_use]
     pub fn connection_note(self) -> String {
         connection_note(self.0)
+    }
+
+    /// The origin a URL on this listener is built from: `http://host:port`,
+    /// no path. A wildcard bind names every interface, so no single host is
+    /// "the" one; the link then points at loopback, which is always this
+    /// machine — a slate's URL must be openable, not described.
+    #[must_use]
+    pub fn base_url(self) -> String {
+        let bound = if is_unspecified(self.0.ip()) {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.0.port())
+        } else {
+            self.0
+        };
+        page_url(bound)
     }
 }
 

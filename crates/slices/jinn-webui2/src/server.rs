@@ -42,6 +42,9 @@ pub struct ServerShared {
     /// The dashboard row's health: told when a page connects, a `hello`
     /// is answered, or a write stalls.
     pub health: crate::health::WebUi2Health,
+    /// The per-session slates the `/slate/` routes serve: written by the
+    /// slate actor, read here.
+    pub slate_registry: jinn_slate_msg::SlateRegistry,
 }
 
 /// The page shell, as committed under `templates/`.
@@ -158,6 +161,15 @@ pub fn router(shared: Arc<ServerShared>) -> Router {
         .route("/attachment/{session}/{entry}/{ordinal}", get(attachment))
         .route("/tool-output/{session}/{entry}", get(tool_output))
         .route("/health", get(health))
+        // The slate: a session's artifact with the annotation layer, its
+        // own narrow socket, and the files under the artifact's directory.
+        .route(crate::slate::SLATE_ROUTE, get(crate::slate::page))
+        .route(crate::slate::SLATE_WS_ROUTE, get(crate::slate::ws))
+        .route(crate::slate::SLATE_FILE_ROUTE, get(crate::slate::file))
+        .route(
+            crate::slate::SLATE_STATIC_ROUTE,
+            get(crate::slate::slate_static),
+        )
         .with_state(shared)
 }
 
@@ -236,7 +248,12 @@ async fn vendor(uri: Uri) -> Response {
         .iter()
         .find(|asset| asset.path == served && asset.sha256 == sha)
     else {
-        return StatusCode::NOT_FOUND.into_response();
+        // Not this build's bundle: try the canvas's vendored libraries by
+        // their plain path, so a slate page's `/vendor/chartjs/…` resolves
+        // on this origin. The two tables cannot collide — a hashed path
+        // always carries a 64-hex segment — so every request that resolved
+        // before still resolves identically.
+        return canvas_vendor(uri.path());
     };
     // Only the built bundle is gzipped. An icon is its own bytes, and a
     // spurious `gzip` header would make the browser try to inflate a PNG.
@@ -253,6 +270,37 @@ async fn vendor(uri: Uri) -> Response {
             header::CONTENT_ENCODING,
             header::HeaderValue::from_static("gzip"),
         );
+    }
+    response
+}
+
+/// A vendored library, as the canvas server serves it: looked up by its
+/// plain `/vendor/`-relative path in the canvas table, forwarded with that
+/// row's own encoding and content type. The bytes are already gzipped on
+/// disk for library dists; the compressed form is forwarded verbatim.
+fn canvas_vendor(path: &str) -> Response {
+    let plain = path.trim_start_matches("/vendor/");
+    let Some(asset) = jinn_canvas::VENDOR_ASSETS
+        .iter()
+        .find(|asset| asset.path == plain)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, asset.content_type),
+            (header::CONTENT_ENCODING, asset.encoding),
+            // ES module imports and font loads from a foreign origin need
+            // the CORS blessing; `*` is safe because the assets carry no
+            // credentials and the route exposes no session state.
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
+    )
+        .into_response();
+    {
+        use axum::body::Body as AxBody;
+        *response.body_mut() = AxBody::from(asset.bytes.to_vec());
     }
     response
 }
@@ -895,7 +943,7 @@ async fn write_loop<S>(
 }
 
 #[cfg(test)]
-mod attachment_route_tests {
+pub(crate) mod attachment_route_tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
@@ -903,8 +951,14 @@ mod attachment_route_tests {
 
     /// A shared server over a harness-shaped handle: a fresh state on a
     /// recording bus, nothing spawned.
-    pub(super) fn shared() -> Arc<ServerShared> {
-        let (bus, _audit) = jinn_slices::bus::BusService::new_recording();
+    pub(crate) fn shared() -> Arc<ServerShared> {
+        shared_with_audit().0
+    }
+
+    /// The same shared server, with the recording bus's audit so a test
+    /// can assert on what a route published.
+    pub(crate) fn shared_with_audit() -> (Arc<ServerShared>, jinn_slices::bus::BusAudit) {
+        let (bus, audit) = jinn_slices::bus::BusService::new_recording();
         let note_bus = bus.clone();
         let slices = jinn_slices::Slices::new();
         jinn_cell_catalog::register_all_cells(&slices);
@@ -953,11 +1007,12 @@ mod attachment_route_tests {
                 endpoint_defaults: vec![],
             })
             .build();
-        Arc::new(ServerShared {
+        let shared = Arc::new(ServerShared {
             outbound: OutboundHandle::new(crate::outbound::OutboundActorDeps {
                 state,
                 bus,
                 connections: crate::connections::ConnectionRegistry::default(),
+                slate_connections: crate::connections::SlateConnectionRegistry::default(),
                 revisions: crate::revision::RevisionTracker::default(),
                 settles: crate::settle::SettleTracker::default(),
                 push: crate::push::notify::PushSender {
@@ -977,7 +1032,9 @@ mod attachment_route_tests {
             }),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(note_bus),
-        })
+            slate_registry: jinn_slate_msg::SlateRegistry::new(),
+        });
+        (shared, audit)
     }
 
     /// A user entry carrying one PNG, pushed onto the active session.

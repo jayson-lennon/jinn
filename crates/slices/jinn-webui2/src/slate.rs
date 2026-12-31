@@ -1,0 +1,633 @@
+//! The slate routes: a session's artifact served at `/slate/<session-id>`
+//! with the slate layer injected, the page's own socket, and the files
+//! under the artifact's directory.
+//!
+//! The web UI listener serves three slate routes beside its own:
+//!
+//! - `GET /slate/{session}` — the artifact, read fresh on every request,
+//!   with a `<base>`, the slate stylesheet, and the slate script injected
+//!   before `</head>`. The `<base>` points at the session's directory
+//!   route, so the page's relative siblings resolve under it, and its
+//!   `/vendor/` libraries resolve on this origin through the vendor
+//!   route's canvas fall-through. The file on disk is never touched.
+//! - `GET /slate/{session}/ws` — the page's socket. It is **not** the web
+//!   UI's `/ws`: it carries only [`SlateFrame`]s — a reload for this
+//!   artifact, the owning session's phase, the answer to a Build — and
+//!   reads only [`SlateClientFrame`]s. Nothing from any transcript rides
+//!   here, so a slate never receives another session's facts.
+//! - `GET /slate/{session}/{*path}` — a file under the artifact's
+//!   directory, resolved through the canvas server's own traversal guard.
+//!
+//! A session with no slate answers 404 with the sentence that names the
+//! fix. A session not in memory is loaded, not activated: opening a slate
+//! must never switch the session the user is viewing.
+
+use std::sync::Arc;
+
+use axum::extract::Path as AxPath;
+use axum::extract::State as AxumState;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{StatusCode, Uri, header};
+use axum::response::{Html, IntoResponse, Response};
+use futures::{SinkExt as _, StreamExt as _};
+use jinn_kernel::common::actor_deps::BusPublish as _;
+use jinn_slate_msg::{SlateClientFrame, SlateFrame};
+use marked_path::MarkedPathAccess as _;
+
+use crate::server::ServerShared;
+
+/// The slate layer's script, injected into every slate page.
+const SLATE_JS: &str = include_str!("../templates/slate/slate.js");
+/// The slate layer's stylesheet, injected into every slate page.
+const SLATE_CSS: &str = include_str!("../templates/slate/slate.css");
+
+/// The route every slate page is served under.
+pub const SLATE_ROUTE: &str = "/slate/{session}";
+/// The page's own socket, under the page's route.
+pub const SLATE_WS_ROUTE: &str = "/slate/{session}/ws";
+/// A file under the artifact's directory, under the page's route.
+pub const SLATE_FILE_ROUTE: &str = "/slate/{session}/{*path}";
+/// The slate layer's own two static files, at a fixed path.
+pub const SLATE_STATIC_ROUTE: &str = "/slate-static/{name}";
+
+/// What is injected before `</head>`: the `<base>` so relative URLs
+/// resolve under the session's directory route, the stylesheet, and the
+/// script. The session id rides on the script tag as a data attribute so
+/// the page never has to parse its own URL to learn it.
+fn injection(session_id: &str) -> String {
+    format!(
+        "<base href=\"/slate/{session_id}/\">\n\
+         <link rel=\"stylesheet\" href=\"/slate-static/slate.css\">\n\
+         <script defer src=\"/slate-static/slate.js\" data-slate-session=\"{session_id}\"></script>"
+    )
+}
+
+/// Answers one of the slate layer's two static files by name.
+pub(crate) async fn slate_static(
+    AxumState(_shared): AxumState<Arc<ServerShared>>,
+    uri: Uri,
+) -> Response {
+    let name = uri.path().trim_start_matches("/slate-static/");
+    match name {
+        "slate.js" => (
+            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+            SLATE_JS,
+        )
+            .into_response(),
+        "slate.css" => (
+            [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+            SLATE_CSS,
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `GET /slate/{session}` — the artifact with the slate layer injected.
+///
+/// Read fresh on every request so an edit lands on the next load without
+/// a re-serve. A session with no slate is a 404 naming the fix; a session
+/// not in memory is loaded, not activated.
+pub(crate) async fn page(
+    AxumState(shared): AxumState<Arc<ServerShared>>,
+    AxPath(session_id): AxPath<String>,
+) -> Response {
+    let session = match parse_session(&session_id) {
+        Ok(session) => session,
+        Err(response) => return *response,
+    };
+    load_if_absent(&shared, &session).await;
+
+    let Some(record) = shared.slate_registry.get(&session) else {
+        return (
+            StatusCode::NOT_FOUND,
+            "this session has no slate; ask the agent to serve one with the slate tool\n",
+        )
+            .into_response();
+    };
+
+    let path = record.artifact.to_path_buf();
+    let bytes = match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(e)) => {
+            return (
+                StatusCode::NOT_FOUND,
+                format!("slate artifact unreadable: {e}\n"),
+            )
+                .into_response();
+        }
+        Err(join) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("slate artifact read failed: {join}\n"),
+            )
+                .into_response();
+        }
+    };
+
+    let html = jinn_canvas::server::inject_reload_snippet(&bytes, &injection(&session_id));
+    ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
+}
+
+/// `GET /slate/{session}/ws` — the page's socket.
+pub(crate) async fn ws(
+    ws: WebSocketUpgrade,
+    AxumState(shared): AxumState<Arc<ServerShared>>,
+    AxPath(session_id): AxPath<String>,
+) -> Response {
+    let session = match parse_session(&session_id) {
+        Ok(session) => session,
+        Err(response) => return *response,
+    };
+    let Some(record) = shared.slate_registry.get(&session) else {
+        return (StatusCode::NOT_FOUND, "this session has no slate\n").into_response();
+    };
+    ws.on_upgrade(move |socket| ws_loop(socket, shared, session, record.reload_tx))
+}
+
+/// One slate connection's life: relay reloads and the owning session's
+/// phase to the page; read only Builds.
+///
+/// The page's pushes wait on a channel the outbound actor writes, the
+/// same way the web UI's own connections do, so a stalled browser fills a
+/// queue instead of blocking the dispatch that produced the frame.
+async fn ws_loop(
+    socket: WebSocket,
+    shared: Arc<ServerShared>,
+    session: jinn_core_types::SessionId,
+    reload_tx: tokio::sync::broadcast::Sender<()>,
+) {
+    let (mut sink, mut stream) = socket.split();
+    let (_id, mut pushed, _guard) = shared
+        .outbound
+        .slate_connections()
+        .register_for(session.clone());
+    let mut reloads = reload_tx.subscribe();
+
+    // The current phase goes out at once so the pill never waits for a
+    // change to learn where the session stands.
+    let phase = {
+        let guard = shared.outbound.state().read();
+        guard
+            .session
+            .get(&session)
+            .map(|s| (s.phase(), s.queue_len()))
+    };
+    if let Some((phase, queue_len)) = phase
+        && sink
+            .send(text_of(&SlateFrame::Phase { phase, queue_len }))
+            .await
+            .is_err()
+    {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            reload = reloads.recv() => {
+                if reload.is_err() {
+                    break;
+                }
+                if sink.send(text_of(&SlateFrame::Reload)).await.is_err() {
+                    break;
+                }
+            }
+            Some(frame) = pushed.recv() => {
+                if sink.send(text_of(&frame)).await.is_err() {
+                    break;
+                }
+            }
+            inbound = stream.next() => {
+                let Some(Ok(Message::Text(text))) = inbound else {
+                    break;
+                };
+                let reply = match serde_json::from_str::<SlateClientFrame>(&text) {
+                    Ok(SlateClientFrame::Build { text }) => {
+                        crate::actions::slate_build(&shared.outbound, &session, text).await
+                    }
+                    Err(e) => SlateFrame::Error {
+                        error: format!("this socket accepts only a build frame: {e}"),
+                    },
+                };
+                if sink.send(text_of(&reply)).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The error frame's own text, which always encodes: a static tag and
+/// one string.
+const ERROR_FRAME_PREFIX: &str = "{\"type\":\"error\",\"error\":";
+
+/// A frame as the wire's text.
+fn text_of(frame: &SlateFrame) -> Message {
+    let text = serde_json::to_string(frame).unwrap_or_else(|e| {
+        format!(
+            "{ERROR_FRAME_PREFIX}{}",
+            serde_json::json!(format!("frame failed to encode: {e}"))
+        )
+    });
+    Message::Text(text.into())
+}
+
+/// `GET /slate/{session}/{*path}` — a file under the artifact's
+/// directory, through the canvas server's traversal guard.
+pub(crate) async fn file(
+    AxumState(shared): AxumState<Arc<ServerShared>>,
+    AxPath((session_id, path)): AxPath<(String, String)>,
+) -> Response {
+    let session = match parse_session(&session_id) {
+        Ok(session) => session,
+        Err(response) => return *response,
+    };
+    let Some(record) = shared.slate_registry.get(&session) else {
+        return (StatusCode::NOT_FOUND, "this session has no slate\n").into_response();
+    };
+    let Some(root) = record.artifact.parent() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // `path` is the part under the artifact's directory, as the route
+    // captured it; the guard wants it spelled from `/`.
+    jinn_canvas::root_files::serve_from_root(root.to_owned(), format!("/{path}")).await
+}
+
+/// The session id every slate route parses, or the 400 naming it.
+///
+/// Boxed: a `Response` is large enough that returning it by value from
+/// every route's parse would make each `Result` carry the whole thing.
+fn parse_session(session_id: &str) -> Result<jinn_core_types::SessionId, Box<Response>> {
+    jinn_core_types::SessionId::try_from_string(session_id).ok_or_else(|| {
+        Box::new(
+            (
+                StatusCode::BAD_REQUEST,
+                "malformed session id in /slate/<session-id>\n",
+            )
+                .into_response(),
+        )
+    })
+}
+
+/// Loads a session that is not in memory — without activating it.
+///
+/// The store actor reads it from disk and unarchives it; the active
+/// session is untouched, so opening a slate never switches what the web
+/// UI is viewing.
+async fn load_if_absent(shared: &ServerShared, session: &jinn_core_types::SessionId) {
+    let in_memory = shared
+        .outbound
+        .state()
+        .read()
+        .session
+        .get(session)
+        .is_some();
+    if !in_memory {
+        shared
+            .outbound
+            .publish(jinn_session_store_msg::SessionLoadRequested {
+                session_id: session.clone(),
+                content_width: None,
+            })
+            .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        reason = "test assertions need expect"
+    )]
+
+    use std::sync::Arc;
+
+    use axum::body::to_bytes;
+    use axum::http::header;
+    use tower::ServiceExt as _;
+
+    use super::*;
+    use crate::server::ServerShared;
+
+    /// A shared server, as the attachment route tests build one.
+    fn shared() -> Arc<ServerShared> {
+        crate::server::attachment_route_tests::shared()
+    }
+
+    async fn get(shared: &Arc<ServerShared>, path: &str) -> Response {
+        crate::server::router(shared.clone())
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(path)
+                    .body(axum::body::Body::empty())
+                    .expect("request builds"),
+            )
+            .await
+            .expect("the router answers")
+    }
+
+    async fn body_text(response: Response) -> String {
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body reads");
+        String::from_utf8(bytes.to_vec()).expect("utf8")
+    }
+
+    /// An artifact on disk, as a marked path, in its own directory.
+    fn artifact(name: &str, html: &str) -> marked_path::MarkedPathBuf<marked_path::Absolute> {
+        let dir = jinn_testutil::temp::tempdir();
+        let path = dir.path.join(name).expect("join");
+        std::fs::write(path.as_path(), html).expect("seed artifact");
+        std::mem::forget(dir);
+        marked_path::CanonicalPath::from_path(path.as_path())
+            .expect("canonicalizes")
+            .into_marked()
+    }
+
+    /// A shared server with its audit, for the tests that assert on
+    /// what a route published.
+    fn shared_audited() -> (Arc<ServerShared>, jinn_slices::bus::BusAudit) {
+        crate::server::attachment_route_tests::shared_with_audit()
+    }
+
+    /// `shared` with `session` served `artifact`, as the slate actor would.
+    fn with_slate(
+        shared: &Arc<ServerShared>,
+        session: &jinn_core_types::SessionId,
+        artifact: marked_path::MarkedPathBuf<marked_path::Absolute>,
+    ) {
+        let (reload_tx, _rx) = tokio::sync::broadcast::channel(4);
+        shared.slate_registry.insert(
+            session.clone(),
+            jinn_slate_msg::SlateRecord {
+                artifact,
+                reload_tx,
+            },
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn page_serves_the_artifact_with_the_layer_injected_and_the_file_untouched() {
+        // Given a session served an artifact on disk.
+        let shared = shared();
+        let session = jinn_core_types::SessionId::new();
+        let path = artifact(
+            "app.html",
+            "<html><head><title>t</title></head><body>x</body></html>",
+        );
+        with_slate(&shared, &session, path.clone());
+
+        // When loading the page.
+        let response = get(&shared, &format!("/slate/{session}")).await;
+
+        // Then the response is the file plus the injection, and nothing else.
+        assert_eq!(response.status(), StatusCode::OK);
+        let served = body_text(response).await;
+        assert!(
+            served.starts_with("<html><head><title>t</title>"),
+            "{served}"
+        );
+        assert!(served.contains("data-slate-session=\""), "{served}");
+        assert!(served.ends_with("</body></html>"), "{served}");
+        // And the file on disk never carries the layer.
+        let on_disk = std::fs::read_to_string(path.as_path()).expect("read");
+        assert!(!on_disk.contains("slate"), "{on_disk}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn page_answers_404_naming_the_fix_for_a_session_without_a_slate() {
+        // Given a session with no slate.
+        let shared = shared();
+        let session = jinn_core_types::SessionId::new();
+
+        // When loading its page.
+        let response = get(&shared, &format!("/slate/{session}")).await;
+
+        // Then 404, naming the slate tool.
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = body_text(response).await;
+        assert!(body.contains("slate tool"), "{body}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn page_answers_400_for_a_malformed_session_id() {
+        // Given a shared server.
+        let shared = shared();
+
+        // When loading a page under a non-uuid session.
+        let response = get(&shared, "/slate/not-a-uuid").await;
+
+        // Then 400.
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_sibling_file_under_the_artifacts_directory_is_served() {
+        // Given a served artifact with a sibling data file beside it.
+        let shared = shared();
+        let session = jinn_core_types::SessionId::new();
+        let dir = jinn_testutil::temp::tempdir();
+        let app = dir.path.join("app.html").expect("join");
+        std::fs::write(app.as_path(), "<html></html>").expect("seed app");
+        let data = dir.path.join("data.json").expect("join");
+        std::fs::write(data.as_path(), "{\"a\":1}").expect("seed data");
+        std::mem::forget(dir);
+        let path = marked_path::CanonicalPath::from_path(app.as_path())
+            .expect("canonicalizes")
+            .into_marked();
+        with_slate(&shared, &session, path);
+
+        // When the page asks for its sibling.
+        let response = get(&shared, &format!("/slate/{session}/data.json")).await;
+
+        // Then it is served, with its content type.
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(body_text(response).await, "{\"a\":1}");
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_sibling_path_escaping_the_directory_is_refused() {
+        // Given a served artifact in one directory and a secret in another.
+        let shared = shared();
+        let session = jinn_core_types::SessionId::new();
+        let path = artifact("app.html", "<html></html>");
+        with_slate(&shared, &session, path);
+
+        // When the page asks for a traversal.
+        let response = get(&shared, &format!("/slate/{session}/../etc/passwd")).await;
+
+        // Then the guard refuses it.
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_layer_scripts_are_served_at_their_fixed_path() {
+        // Given a shared server.
+        let shared = shared();
+
+        // When asking for each static file.
+        let js = get(&shared, "/slate-static/slate.js").await;
+        let css = get(&shared, "/slate-static/slate.css").await;
+
+        // Then each is served with its type.
+        assert_eq!(js.status(), StatusCode::OK);
+        assert!(
+            body_text(js).await.contains("slate-build"),
+            "the script names the block"
+        );
+        assert_eq!(css.status(), StatusCode::OK);
+        assert_eq!(
+            css.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/css; charset=utf-8")
+        );
+        // And an unknown name is a 404.
+        assert_eq!(
+            get(&shared, "/slate-static/nope.js").await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_canvas_library_is_served_at_vendor_on_this_origin() {
+        // Given a shared server.
+        let shared = shared();
+
+        // When asking for a vendored library by its plain canvas path.
+        let response = get(&shared, "/vendor/chartjs/chart.umd.js").await;
+
+        // Then it is served, gzipped, with the CORS blessing.
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn an_unknown_vendor_path_is_still_a_404() {
+        // Given a shared server.
+        let shared = shared();
+
+        // When asking for a vendor path in neither table.
+        let response = get(&shared, "/vendor/nope/missing.js").await;
+
+        // Then 404.
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn slate_build_publishes_a_human_typed_user_entry_on_the_named_session() {
+        // Given a session the web UI is not viewing, with a slate.
+        let (shared, audit) = shared_audited();
+        let session = jinn_core_types::SessionId::new();
+        with_slate(&shared, &session, artifact("app.html", "<html></html>"));
+
+        // When a Build lands for that session.
+        let frame = crate::actions::slate_build(
+            &shared.outbound,
+            &session,
+            "<slate-build regions=\"0\" elements=\"0\">\n</slate-build>".to_owned(),
+        )
+        .await;
+
+        // Then it is accepted, and one enqueue for that session was
+        // published — the dispatcher routes it by that session's phase.
+        assert_eq!(frame, SlateFrame::BuildAccepted);
+        let names = audit.names();
+        let enqueues = names
+            .iter()
+            .filter(|n| n.contains("EnqueueUserMessage"))
+            .count();
+        assert_eq!(enqueues, 1, "{names:?}");
+        assert!(
+            names.iter().any(|n| n.contains("MarkSessionInteracted")),
+            "{names:?}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn slate_build_refuses_empty_text_without_publishing() {
+        // Given a session with a slate.
+        let shared = shared();
+        let session = jinn_core_types::SessionId::new();
+        with_slate(&shared, &session, artifact("app.html", "<html></html>"));
+
+        // When a Build with no text lands.
+        let frame = crate::actions::slate_build(&shared.outbound, &session, "   ".to_owned()).await;
+
+        // Then it is refused, and no entry exists.
+        assert!(matches!(frame, SlateFrame::BuildRefused { .. }));
+        let guard = shared.outbound.state().read();
+        assert!(guard.session.get(&session).is_none());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_phase_relay_reaches_only_that_sessions_slate_pages() {
+        // Given slate pages open for sessions A and B.
+        let shared = shared();
+        let a = jinn_core_types::SessionId::new();
+        let b = jinn_core_types::SessionId::new();
+        let (_ia, mut rx_a, _ga) = shared.outbound.slate_connections().register_for(a.clone());
+        let (_ib, mut rx_b, _gb) = shared.outbound.slate_connections().register_for(b.clone());
+
+        // When a phase for A is relayed.
+        shared.outbound.slate_connections().send_to(
+            &a,
+            &SlateFrame::Phase {
+                phase: jinn_slices::PhaseView::Idle,
+                queue_len: 0,
+            },
+        );
+
+        // Then A's page receives it and B's does not.
+        assert!(rx_a.try_recv().is_ok());
+        assert!(rx_b.try_recv().is_err());
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_closed_slate_page_leaves_its_session_slot() {
+        // Given a slate page for A.
+        let shared = shared();
+        let a = jinn_core_types::SessionId::new();
+        let (_id, _rx, guard) = shared.outbound.slate_connections().register_for(a.clone());
+        assert_eq!(shared.outbound.slate_connections().len_for(&a), 1);
+
+        // When the page closes.
+        drop(guard);
+
+        // Then nothing is registered for A.
+        assert_eq!(shared.outbound.slate_connections().len_for(&a), 0);
+    }
+}

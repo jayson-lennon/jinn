@@ -1154,6 +1154,13 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) Page root's theme attribute selects light, dark, or system, with system following the OS setting. BECAUSE: the user wants canvas pages and web UI to share a look in both themes.
 - (canvas) The theme toggle is an agent-pasted artifact snippet, not a canvas server injection. BECAUSE: the agent must read and change the control when pages need more than the default.
 - (canvas) A browser host-scoped theme cookie ensures one choice covers all canvas pages and applets. BECAUSE: Canvas/applet servers bind different ports, so storage keys are per-port but cookies are not.
+- (slate) The `slate` tool serves an artifact on the web UI bind at `/slate/<session-id>` and returns that URL. BECAUSE: the web UI socket already knows the session, so no second listener or cross-origin hop is needed.
+- (slate) The slate script is injected into the served response and never written to the artifact. BECAUSE: any regular HTML page becomes a slate without the agent authoring one.
+- (slate) A Build is a normal user entry in the owning session, sent as a structured `<slate-build>` block of text. BECAUSE: the rewrite is a real turn with tools, and text works on any model.
+- (slate) A Build on a busy session queues; it is never refused. BECAUSE: the sessions doing the most work are the ones a Build would otherwise fail on.
+- (slate) The slate pill's done is the session's phase settling to idle. BECAUSE: the agent makes many edits before it is finished, so a reload is not completion.
+- (slate) Drawn regions and notes survive reloads until Build clears them. BECAUSE: a hot-reload mid-Build must not erase the user's work.
+- (slate) The canvas serves and behaves exactly as before; slate only reuses its vendor table, root-serving, and canonicalization. BECAUSE: slate is a separate feature that shares the libraries rather than copying them.
 - (applets) A saved applet reports no clicks. BECAUSE: the applets server injects no tracker and has no route to receive a report.
 - (chat) First user message after canvas activity carries canvas-metrics XML block prepended by session-turn enqueue path, which drains and clears buffer.
 - (chat) User entries in chat-log view render via ordered display-formatter registry before markdown, matching display text.

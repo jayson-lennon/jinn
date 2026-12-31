@@ -106,6 +106,9 @@ pub struct OutboundActorDeps {
     pub bus: BusService,
     /// The open WebSocket connections.
     pub connections: ConnectionRegistry,
+    /// The open slate-page sockets, by session: a phase relay for one
+    /// session reaches its slate pages and no others.
+    pub slate_connections: crate::connections::SlateConnectionRegistry,
     /// The per-session history revisions.
     pub revisions: RevisionTracker,
     /// When each session last landed on Idle — stamped on every session row.
@@ -517,6 +520,12 @@ impl OutboundHandle {
     /// Sends one frame to every open connection.
     pub fn broadcast(&self, msg: &ServerMsg) {
         self.deps.connections.broadcast(msg);
+    }
+
+    /// The slate pages' connections, by session.
+    #[must_use]
+    pub fn slate_connections(&self) -> &crate::connections::SlateConnectionRegistry {
+        &self.deps.slate_connections
     }
 
     /// Whether no page is connected — the flush tick then has no reader.

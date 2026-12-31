@@ -215,6 +215,7 @@ fn outbound_deps(
             state: state.clone(),
             bus,
             connections: ConnectionRegistry::default(),
+            slate_connections: crate::connections::SlateConnectionRegistry::default(),
             revisions: RevisionTracker::default(),
             settles: crate::settle::SettleTracker::default(),
             config: services.config.clone(),
@@ -7997,6 +7998,7 @@ async fn spawn_listener_and_collect_notes() -> (Vec<jinn_slices::ServiceStatusUp
             outbound: h.handle.clone(),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(fabric.bus()),
+            slate_registry: jinn_slate_msg::SlateRegistry::new(),
         }),
         bus: fabric.bus(),
     };

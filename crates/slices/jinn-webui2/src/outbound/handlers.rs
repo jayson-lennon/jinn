@@ -280,6 +280,15 @@ pub(crate) fn phase_changed(
         msg.new_phase,
         queue_len,
     ));
+    // The slate pages of this session alone: their pill reads the phase,
+    // and a slate for another session must never see it.
+    handle.deps.slate_connections.send_to(
+        &msg.session_id,
+        &jinn_slate_msg::SlateFrame::Phase {
+            phase: msg.new_phase,
+            queue_len,
+        },
+    );
     handle.broadcast(&crate::frames::sessions(
         &handle.deps.state,
         handle.settles(),

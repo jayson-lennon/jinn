@@ -1,0 +1,692 @@
+/* The slate layer — injected into every slate page before </head>.
+ *
+ * The page it runs in is the user's app, untouched. This script builds
+ * one fixed root (#slate-root) above it and does everything there, so a
+ * hot-reload of the app's DOM never removes the layer and the element
+ * picker can skip the layer's own nodes by ancestry.
+ *
+ * Modes: **build** overlays a transparent surface the user draws on;
+ * **use** hides every affordance. The user toggles; the agent never does.
+ *
+ * The socket is /slate/<session>/ws — this slate's own, carrying only a
+ * reload, the owning session's phase, and the answer to a Build. Nothing
+ * from any other session can arrive on it.
+ *
+ * The Build block's shape is fixed and shared with the terminal and web
+ * UI formatters: <slate-build regions="N" elements="M"> with one <region
+ * index bbox> per drawn region and one <element index> per picked element,
+ * values escaped so the block closes where it says. Text only. */
+(function () {
+  'use strict';
+
+  var OPEN = '<slate-build';
+  var CLOSE = '</slate-build>';
+
+  // ---------------------------------------------------------------- state
+
+  var session = (document.currentScript && document.currentScript.dataset.slateSession) || '';
+  var storeKey = 'slate:' + session;
+
+  /** @type {{ regions: Region[], elements: Picked[] }} */
+  var state = load() || { regions: [], elements: [] };
+
+  /**
+   * 'idle' | 'sent' | 'waiting' | 'done' | 'failed' | 'canceled'. An
+   * in-flight Build ('sent'/'waiting') is persisted with the regions, so
+   * a hot-reload mid-Build — which is every Build — does not forget that
+   * one is running; otherwise the pill would reset and never reach done.
+   */
+  var pill = 'idle';
+  var sawCancelling = false;
+  var sawWorking = false;
+  (function restoreFlight() {
+    try {
+      var flight = JSON.parse(window.localStorage.getItem(storeKey + ':flight') || 'null');
+      if (flight && (flight.pill === 'sent' || flight.pill === 'waiting')) {
+        pill = flight.pill;
+        sawWorking = !!flight.sawWorking;
+        sawCancelling = !!flight.sawCancelling;
+      }
+    } catch (_e) {
+      /* no flight. */
+    }
+  })();
+
+  function saveFlight() {
+    try {
+      if (pill === 'sent' || pill === 'waiting') {
+        window.localStorage.setItem(
+          storeKey + ':flight',
+          JSON.stringify({ pill: pill, sawWorking: sawWorking, sawCancelling: sawCancelling })
+        );
+      } else {
+        window.localStorage.removeItem(storeKey + ':flight');
+      }
+    } catch (_e) {
+      /* storage unavailable. */
+    }
+  }
+  var mode = 'build';
+  var tool = 'rect'; // 'rect' | 'pick'
+
+  /**
+   * A drawn region. bbox is in viewport CSS pixels at draw time.
+   * @typedef {{ id: string, bbox: {x:number,y:number,w:number,h:number}, note: string }} Region
+   */
+  /**
+   * A picked element, re-findable by markup after a hot-reload.
+   * @typedef {{ id: string, outerHTML: string }} Picked
+   */
+
+  var root, toolbar, surface, noteBox, noteArea, pillEl, buildBtn;
+  var openNoteFor = null; // region id whose note box is open
+  var socket = null;
+  var reconnectDelay = 500;
+
+  // ------------------------------------------------------------- bootstrap
+
+  function boot() {
+    if (!session) return;
+    build();
+    render();
+    connect();
+  }
+
+  function build() {
+    root = document.createElement('div');
+    root.id = 'slate-root';
+    root.className = 'slate-' + mode;
+
+    surface = document.createElement('div');
+    surface.id = 'slate-surface';
+    surface.className = tool === 'pick' ? 'slate-picking' : '';
+    root.appendChild(surface);
+
+    toolbar = document.createElement('div');
+    toolbar.id = 'slate-toolbar';
+
+    var modeBtn = document.createElement('button');
+    modeBtn.className = 'slate-btn slate-mode';
+    modeBtn.type = 'button';
+    modeBtn.textContent = 'Use';
+    modeBtn.title = 'Hide the slate and use the app';
+    modeBtn.addEventListener('click', function () {
+      setMode(mode === 'build' ? 'use' : 'build');
+    });
+    toolbar.appendChild(modeBtn);
+
+    var rectBtn = document.createElement('button');
+    rectBtn.className = 'slate-btn slate-tool-rect';
+    rectBtn.type = 'button';
+    rectBtn.textContent = '▭ Region';
+    rectBtn.title = 'Draw a region';
+    rectBtn.addEventListener('click', function () {
+      setTool('rect');
+    });
+    toolbar.appendChild(rectBtn);
+
+    var pickBtn = document.createElement('button');
+    pickBtn.className = 'slate-btn slate-tool-pick';
+    pickBtn.type = 'button';
+    pickBtn.textContent = '⌖ Element';
+    pickBtn.title = 'Pick an element';
+    pickBtn.addEventListener('click', function () {
+      setTool('pick');
+    });
+    toolbar.appendChild(pickBtn);
+
+    buildBtn = document.createElement('button');
+    buildBtn.className = 'slate-btn slate-build';
+    buildBtn.type = 'button';
+    buildBtn.textContent = 'Build';
+    buildBtn.title = 'Send every region and element to the agent as one message';
+    buildBtn.addEventListener('click', doBuild);
+    toolbar.appendChild(buildBtn);
+
+    pillEl = document.createElement('span');
+    pillEl.id = 'slate-pill';
+    pillEl.dataset.state = pill;
+    pillEl.textContent = 'nothing to build';
+    toolbar.appendChild(pillEl);
+
+    var clearBtn = document.createElement('button');
+    clearBtn.className = 'slate-btn slate-clear';
+    clearBtn.type = 'button';
+    clearBtn.textContent = 'Clear';
+    clearBtn.title = 'Remove every region and element';
+    clearBtn.addEventListener('click', function () {
+      state = { regions: [], elements: [] };
+      save();
+      render();
+    });
+    toolbar.appendChild(clearBtn);
+
+    root.appendChild(toolbar);
+
+    noteBox = document.createElement('div');
+    noteBox.id = 'slate-note';
+    noteArea = document.createElement('textarea');
+    noteArea.placeholder = 'What should change here?';
+    noteBox.appendChild(noteArea);
+    var row = document.createElement('div');
+    row.className = 'slate-note-row';
+    var closeBtn = document.createElement('button');
+    closeBtn.className = 'slate-btn';
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', closeNote);
+    row.appendChild(closeBtn);
+    noteBox.appendChild(row);
+    root.appendChild(noteBox);
+
+    document.documentElement.appendChild(root);
+
+    surface.addEventListener('mousedown', onSurfaceDown);
+    surface.addEventListener('mousemove', onSurfaceMove);
+    surface.addEventListener('mouseup', onSurfaceUp);
+    surface.addEventListener('click', onSurfaceClick);
+    document.addEventListener('keydown', onKey);
+  }
+
+  // ----------------------------------------------------------- persistence
+
+  function load() {
+    try {
+      var raw = window.localStorage.getItem(storeKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function save() {
+    try {
+      window.localStorage.setItem(storeKey, JSON.stringify(state));
+    } catch (_e) {
+      /* storage full or disabled: the layer still works for this page. */
+    }
+  }
+
+  function clearStore() {
+    try {
+      window.localStorage.removeItem(storeKey);
+    } catch (_e) {
+      /* nothing to do. */
+    }
+  }
+
+  // ---------------------------------------------------------------- render
+
+  function uid() {
+    return Math.random().toString(36).slice(2, 10);
+  }
+
+  function render() {
+    root.className = 'slate-' + mode;
+    surface.className = tool === 'pick' ? 'slate-picking' : '';
+    Array.prototype.forEach.call(
+      toolbar.querySelectorAll('.slate-tool-rect, .slate-tool-pick'),
+      function (b) {
+        b.classList.toggle('slate-on', b.classList.contains('slate-tool-' + tool));
+      }
+    );
+    toolbar.querySelector('.slate-mode').textContent = mode === 'build' ? 'Use' : 'Build';
+
+    Array.prototype.slice.call(surface.querySelectorAll('.slate-region')).forEach(function (n) {
+      surface.removeChild(n);
+    });
+
+    state.regions.forEach(function (region) {
+      var el = document.createElement('div');
+      el.className = 'slate-region';
+      el.dataset.id = region.id;
+      el.style.left = region.bbox.x + 'px';
+      el.style.top = region.bbox.y + 'px';
+      el.style.width = region.bbox.w + 'px';
+      el.style.height = region.bbox.h + 'px';
+      var note = document.createElement('button');
+      note.className = 'slate-region-note' + (region.note ? ' has-note' : '');
+      note.type = 'button';
+      note.textContent = region.note ? '✓' : '+';
+      note.title = region.note ? 'Edit note' : 'Add a note';
+      note.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        openNote(region);
+      });
+      el.appendChild(note);
+      surface.appendChild(el);
+    });
+
+    renderPicked();
+    renderPill();
+    var empty = state.regions.length === 0 && state.elements.length === 0;
+    buildBtn.disabled = empty || pill === 'sent' || pill === 'waiting';
+  }
+
+  function renderPicked() {
+    Array.prototype.slice.call(document.querySelectorAll('.slate-picked, .slate-picked-label')).forEach(
+      function (n) {
+        if (n.classList.contains('slate-picked')) n.classList.remove('slate-picked');
+        else if (n.parentNode) n.parentNode.removeChild(n);
+      }
+    );
+    state.elements.forEach(function (picked, i) {
+      var el = findByMarkup(picked.outerHTML);
+      if (!el) return;
+      el.classList.add('slate-picked');
+      var r = el.getBoundingClientRect();
+      var label = document.createElement('div');
+      label.className = 'slate-picked-label';
+      label.textContent = 'E' + (i + 1) + ' ✕';
+      label.style.left = r.left + 'px';
+      label.style.top = r.top + 'px';
+      label.addEventListener('click', function () {
+        state.elements = state.elements.filter(function (p) {
+          return p.id !== picked.id;
+        });
+        save();
+        render();
+      });
+      root.appendChild(label);
+    });
+  }
+
+  function renderPill() {
+    pillEl.dataset.state = pill;
+    var empty = state.regions.length === 0 && state.elements.length === 0;
+    pillEl.textContent =
+      pill === 'idle'
+        ? empty
+          ? 'nothing to build'
+          : state.regions.length + ' region(s), ' + state.elements.length + ' element(s)'
+        : pill === 'sent'
+          ? 'sent…'
+          : pill === 'waiting'
+            ? 'waiting…'
+            : pill === 'done'
+              ? 'done'
+              : pill === 'canceled'
+                ? 'canceled'
+                : 'failed';
+  }
+
+  function setMode(next) {
+    mode = next;
+    closeNote();
+    render();
+  }
+
+  function setTool(next) {
+    tool = next;
+    render();
+  }
+
+  // ------------------------------------------------------------- the tools
+
+  var drag = null; // { x0, y0, el }
+
+  function onSurfaceDown(ev) {
+    if (mode !== 'build' || tool !== 'rect' || ev.button !== 0) return;
+    closeNote();
+    surface.classList.add('slate-dragging');
+    var el = document.createElement('div');
+    el.className = 'slate-region slate-fresh';
+    el.style.left = ev.clientX + 'px';
+    el.style.top = ev.clientY + 'px';
+    el.style.width = '0px';
+    el.style.height = '0px';
+    surface.appendChild(el);
+    drag = { x0: ev.clientX, y0: ev.clientY, el: el };
+    ev.preventDefault();
+  }
+
+  function onSurfaceMove(ev) {
+    if (!drag) return;
+    var x = Math.min(drag.x0, ev.clientX);
+    var y = Math.min(drag.y0, ev.clientY);
+    drag.el.style.left = x + 'px';
+    drag.el.style.top = y + 'px';
+    drag.el.style.width = Math.abs(ev.clientX - drag.x0) + 'px';
+    drag.el.style.height = Math.abs(ev.clientY - drag.y0) + 'px';
+  }
+
+  function onSurfaceUp(ev) {
+    if (!drag) return;
+    var x = Math.min(drag.x0, ev.clientX);
+    var y = Math.min(drag.y0, ev.clientY);
+    var w = Math.abs(ev.clientX - drag.x0);
+    var h = Math.abs(ev.clientY - drag.y0);
+    surface.classList.remove('slate-dragging');
+    if (drag.el.parentNode) surface.removeChild(drag.el);
+    drag = null;
+    if (w < 6 || h < 6) return; // a click, not a drag
+    state.regions.push({
+      id: uid(),
+      bbox: { x: x, y: y, w: w, h: h },
+      note: ''
+    });
+    save();
+    render();
+  }
+
+  function onSurfaceClick(ev) {
+    if (mode !== 'build' || tool !== 'pick') return;
+    var el = elementAt(ev.clientX, ev.clientY);
+    if (!el) return;
+    var markup = el.outerHTML;
+    var already = state.elements.some(function (p) {
+      return p.outerHTML === markup;
+    });
+    if (!already) {
+      state.elements.push({ id: uid(), outerHTML: markup });
+      save();
+    }
+    render();
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
+  function onKey(ev) {
+    if (ev.key === 'Escape') {
+      closeNote();
+      surface.classList.remove('slate-dragging');
+    }
+  }
+
+  // ------------------------------------------------------------- the note
+
+  function openNote(region) {
+    openNoteFor = region.id;
+    noteArea.value = region.note || '';
+    noteBox.classList.add('slate-open');
+    var el = surface.querySelector('.slate-region[data-id="' + region.id + '"]');
+    if (el) {
+      var r = el.getBoundingClientRect();
+      noteBox.style.left = Math.min(r.left, window.innerWidth - 360) + 'px';
+      noteBox.style.top = Math.max(8, r.bottom + 6) + 'px';
+    }
+    noteArea.focus();
+  }
+
+  function closeNote() {
+    if (openNoteFor) {
+      var region = state.regions.find(function (r) {
+        return r.id === openNoteFor;
+      });
+      if (region) region.note = noteArea.value.trim();
+      openNoteFor = null;
+      save();
+    }
+    noteBox.classList.remove('slate-open');
+    render();
+  }
+
+  // -------------------------------------------------- finding the elements
+
+  /** True when `el` is part of the slate layer itself. */
+  function isSlateNode(el) {
+    return el === root || (root && root.contains(el)) || el === document.documentElement || el === document.body;
+  }
+
+  /**
+   * Every element of the app the user's region points at, as outerHTML
+   * strings — innermost-first, and with an ancestor that merely wraps a
+   * kept child dropped, so a chart inside a section inside main yields
+   * the chart, not three nested outlines.
+   *
+   * The rule: an element is *in* the region when the region covers a
+   * visible point of it that hit-tests to that element or a descendant,
+   * AND no kept descendant of it is itself in. Walk from the smallest box
+   * up: each hit is kept unless a kept element already lies inside it.
+   * A full-page wrapper merely containing the region never wins, because
+   * its innermost descendant at the sampled point is kept first.
+   */
+  function elementsInRect(bbox) {
+    var x0 = bbox.x,
+      y0 = bbox.y,
+      x1 = bbox.x + bbox.w,
+      y1 = bbox.y + bbox.h;
+    var hits = [];
+    var all = document.body.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (isSlateNode(el) || el.id === 'slate-root') continue;
+      var r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      var inside = r.right > x0 && r.left < x1 && r.bottom > y0 && r.top < y1;
+      if (!inside) continue;
+      // The region's centre of overlap with the element: the point the
+      // user most plausibly meant by "this".
+      var cx = (Math.max(x0, r.left) + Math.min(x1, r.right)) / 2;
+      var cy = (Math.max(y0, r.top) + Math.min(y1, r.bottom)) / 2;
+      var stack = document.elementsFromPoint(cx, cy).filter(function (n) {
+        return !isSlateNode(n);
+      });
+      var top = stack[0];
+      // Hit-tested to itself, or to something inside it: in.
+      if (!top || !(top === el || el.contains(top))) continue;
+      hits.push({ el: el, area: r.width * r.height });
+    }
+    // Smallest first; an element is dropped as soon as a kept element is
+    // inside it. What remains is the innermost covering layer.
+    hits.sort(function (a, b) {
+      return a.area - b.area;
+    });
+    var kept = [];
+    hits.forEach(function (h) {
+      var wrapsKept = kept.some(function (k) {
+        return h.el.contains(k) && h.el !== k;
+      });
+      if (!wrapsKept) kept.push(h.el);
+    });
+    return kept.map(function (el) {
+      return el.outerHTML;
+    });
+  }
+
+  /** The innermost app element at a viewport point, skipping the layer. */
+  function elementAt(x, y) {
+    var stack = document.elementsFromPoint(x, y).filter(function (n) {
+      return n instanceof Element && !isSlateNode(n);
+    });
+    return stack[0] || null;
+  }
+
+  /**
+   * Re-find a picked element after a hot-reload by its markup. Exact
+   * outerHTML first; then a tag/id/class match so a small attribute
+   * change between saves does not lose the pick.
+   */
+  function findByMarkup(markup) {
+    var all = document.body.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].outerHTML === markup) return all[i];
+    }
+    // Fall back: same tag and id (if any), else same tag and classes.
+    var probe = document.createElement('tbody');
+    probe.innerHTML = markup;
+    var want = probe.firstElementChild;
+    if (!want) return null;
+    if (want.id) {
+      var byId = document.getElementById(want.id);
+      if (byId) return byId;
+    }
+    var tag = want.tagName;
+    var cls = want.className && typeof want.className === 'string' ? want.className.trim() : '';
+    for (var j = 0; j < all.length; j++) {
+      var el = all[j];
+      if (isSlateNode(el) || el.tagName !== tag) continue;
+      if (cls && (typeof el.className !== 'string' || el.className.trim() !== cls)) continue;
+      return el;
+    }
+    return null;
+  }
+
+  // --------------------------------------------------------------- the build
+
+  function escapeValue(v) {
+    return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /** The block, in the shape the terminal and web UI formatters recognize. */
+  function buildBlock(regions, elements) {
+    var out =
+      OPEN + ' regions="' + regions.length + '" elements="' + elements.length + '">\n';
+    regions.forEach(function (r, i) {
+      var b = r.bbox;
+      out +=
+        '<region index="' +
+        (i + 1) +
+        '" bbox="' +
+        [b.x, b.y, b.w, b.h].map(function (n) {
+          return Math.round(n);
+        }).join(',') +
+        '">\n' +
+        escapeValue(r.note) +
+        '\n</region>\n';
+    });
+    elements.forEach(function (p, i) {
+      out += '<element index="' + (i + 1) + '">\n' + escapeValue(p.outerHTML) + '\n</element>\n';
+    });
+    return out + CLOSE;
+  }
+
+  function doBuild() {
+    if (pill === 'sent' || pill === 'waiting') return;
+    var regions = state.regions.slice();
+    // Elements explicitly picked plus every element inside each region:
+    // the agent gets both what the user pointed at and what lies under it.
+    var markups = {};
+    state.elements.forEach(function (p) {
+      markups[p.outerHTML] = true;
+    });
+    regions.forEach(function (r) {
+      elementsInRect(r.bbox).forEach(function (m) {
+        markups[m] = true;
+      });
+    });
+    var elements = Object.keys(markups).map(function (m) {
+      return { outerHTML: m };
+    });
+    if (regions.length === 0 && elements.length === 0) return;
+
+    var text = buildBlock(regions, elements);
+    if (!socket || socket.readyState !== 1) {
+      setPill('failed');
+      return;
+    }
+    socket.send(JSON.stringify({ type: 'build', text: text }));
+    sawWorking = false;
+    sawCancelling = false;
+    setPill('sent');
+  }
+
+  function setPill(next) {
+    pill = next;
+    saveFlight();
+    renderPill();
+    buildBtn.disabled =
+      (state.regions.length === 0 && state.elements.length === 0) ||
+        pill === 'sent' ||
+        pill === 'waiting';
+  }
+
+  // --------------------------------------------------------------- the socket
+
+  function connect() {
+    var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var url = proto + '//' + window.location.host + '/slate/' + session + '/ws';
+    try {
+      socket = new WebSocket(url);
+    } catch (_e) {
+      setTimeout(connect, reconnectDelay);
+      return;
+    }
+    socket.onopen = function () {
+      reconnectDelay = 500;
+    };
+    socket.onmessage = function (ev) {
+      var frame;
+      try {
+        frame = JSON.parse(ev.data);
+      } catch (_e) {
+        return;
+      }
+      onFrame(frame);
+    };
+    socket.onclose = function () {
+      socket = null;
+      if (pill === 'sent' || pill === 'waiting') setPill('failed');
+      setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 8000);
+    };
+  }
+
+  function onFrame(frame) {
+    if (!frame || typeof frame.type !== 'string') return;
+    switch (frame.type) {
+      case 'reload':
+        // A settled change under the artifact's directory: reload. The
+        // regions come back from storage once the page is up again.
+        window.location.reload();
+        return;
+      case 'phase':
+        onPhase(frame.phase, frame.queue_len);
+        return;
+      case 'build_accepted':
+        // The entry is in the session; the dispatcher runs it now or
+        // behind the running turn. Waiting begins.
+        if (pill === 'sent') setPill('waiting');
+        return;
+      case 'build_refused':
+        setPill('failed');
+        pillEl.title = frame.error || '';
+        return;
+      case 'error':
+        if (pill === 'sent') setPill('failed');
+        pillEl.title = frame.error || '';
+        return;
+      default:
+    }
+  }
+
+  /**
+   * The pill reads the owning session's phase. `done` is the session
+   * settling to idle *after* a Build was sent and seen working — never
+   * a file write, never another session's idle.
+   */
+  function onPhase(phase, queueLen) {
+    if (pill !== 'sent' && pill !== 'waiting') return;
+    if (phase === 'cancelling') sawCancelling = true;
+    if (phase === 'streaming' || phase === 'working' || queueLen > 0) sawWorking = true;
+    saveFlight();
+    if (phase !== 'idle') {
+      if (pill === 'sent') setPill('waiting');
+      return;
+    }
+    // idle
+    if (!sawWorking) {
+      // The entry may still be queued behind nothing: idle before any
+      // work is the moment just before dispatch, not after it.
+      return;
+    }
+    if (sawCancelling) {
+      setPill('canceled');
+      return;
+    }
+    setPill('done');
+    state = { regions: [], elements: [] };
+    clearStore();
+    render();
+  }
+
+  // The two pure DOM helpers, exposed for the unit tests. Harmless in a
+  // page: nothing else reads this namespace.
+  window.__slate = { elementsInRect: elementsInRect, findByMarkup: findByMarkup, buildBlock: buildBlock };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

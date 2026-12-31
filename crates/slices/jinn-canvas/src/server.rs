@@ -260,7 +260,7 @@ pub fn shared_for(artifact: &MarkedPathBuf<Absolute>) -> ServerShared {
 /// Propagates the [`marked_path::PathError`] — `Io` when the path does not
 /// exist or cannot be read, `NotAbsolute` if the resolved path somehow
 /// carries no absolute form.
-pub(crate) fn canonical_artifact(
+pub fn canonical_artifact(
     path: &std::path::Path,
 ) -> Result<MarkedPathBuf<Absolute>, marked_path::PathError> {
     marked_path::CanonicalPath::from_path(path).map(marked_path::CanonicalPath::into_marked)

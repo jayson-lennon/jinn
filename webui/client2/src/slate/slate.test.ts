@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+// The slate layer's pure DOM helpers, exercised against the real script:
+// which elements a drawn region finds, and the Build block it writes.
+//
+// The script is served to the page as a static file and has no module
+// surface, so the test evaluates it in this jsdom window — a plain
+// function body, as a browser would run the file — and reads the helpers
+// off the `window.__slate` namespace it exposes for exactly this.
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const SCRIPT = readFileSync(
+  join(__dirname, '../../../../crates/slices/jinn-webui2/templates/slate/slate.js'),
+  'utf8'
+);
+
+type Slate = {
+  elementsInRect: (bbox: { x: number; y: number; w: number; h: number }) => string[];
+  findByMarkup: (markup: string) => Element | null;
+  buildBlock: (
+    regions: { bbox: { x: number; y: number; w: number; h: number }; note: string }[],
+    elements: { outerHTML: string }[]
+  ) => string;
+};
+
+declare global {
+  interface Window {
+    __slate?: Slate;
+  }
+}
+
+/** Lays a fixed page out with real boxes, so getBoundingClientRect means something. */
+function layout(el: Element, x: number, y: number, w: number, h: number): void {
+  const r = Object.assign(document.createElement('div').getBoundingClientRect(), {
+    x,
+    y,
+    left: x,
+    top: y,
+    right: x + w,
+    bottom: y + h,
+    width: w,
+    height: h,
+    toJSON: () => ({}),
+  });
+  Object.defineProperty(el, 'getBoundingClientRect', { value: () => r, configurable: true });
+}
+
+/**
+ * A browser-accurate `elementsFromPoint`: every element whose box holds the
+ * point, innermost (deepest in the tree) first. jsdom lays nothing out, so
+ * the boxes are the ones `layout` pinned.
+ */
+function hitTestLikeABrowser(): Document['elementsFromPoint'] {
+  return ((x: number, y: number) => {
+    const all = Array.from(document.body.querySelectorAll('*'));
+    const hits = all.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    });
+    // Deepest first: an element sorts before its ancestors.
+    return hits.sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0));
+  }) as unknown as Document['elementsFromPoint'];
+}
+
+beforeAll(() => {
+  // The script boots against the DOM; give it a session id on its script tag.
+  const script = document.createElement('script');
+  script.dataset.slateSession = '00000000-0000-0000-0000-000000000000';
+  document.head.appendChild(script);
+  Object.defineProperty(document, 'currentScript', { value: script, configurable: true });
+  document.elementsFromPoint = hitTestLikeABrowser();
+  // Run in the jsdom global realm, as the browser would the file.
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  new Function(SCRIPT)();
+});
+
+describe('elementsInRect', () => {
+  it('finds exactly the elements lying inside the region, innermost-first, skipping the layer', () => {
+    // Given a page with a header, a section wrapping a chart and a legend,
+    // and a footer outside the region.
+    document.body.innerHTML = `
+      <header id="hdr">title</header>
+      <section id="wrap">
+        <div id="chart" class="chart"></div>
+        <div id="legend"></div>
+      </section>
+      <footer id="ftr">bye</footer>`;
+    layout(document.getElementById('hdr')!, 0, 0, 800, 40);
+    layout(document.getElementById('wrap')!, 0, 40, 800, 400);
+    layout(document.getElementById('chart')!, 20, 60, 300, 300);
+    layout(document.getElementById('legend')!, 340, 60, 200, 300);
+    layout(document.getElementById('ftr')!, 0, 440, 800, 40);
+    // When a region is drawn over the chart alone.
+    const found = window.__slate!.elementsInRect({ x: 30, y: 70, w: 200, h: 200 });
+
+    // Then exactly the chart comes back — not its wrapping section, not
+    // the legend beside it, not the header or footer outside.
+    expect(found).toHaveLength(1);
+    expect(found[0]).toBe('<div id="chart" class="chart"></div>');
+  });
+
+  it('a region across several elements finds each of them, not their common parent', () => {
+    // Given the same page.
+    document.body.innerHTML = `
+      <section id="wrap">
+        <div id="chart" class="chart"></div>
+        <div id="legend"></div>
+      </section>`;
+    layout(document.getElementById('wrap')!, 0, 0, 800, 400);
+    layout(document.getElementById('chart')!, 20, 20, 300, 300);
+    layout(document.getElementById('legend')!, 340, 20, 200, 300);
+    document.elementsFromPoint = hitTestLikeABrowser();
+
+    // When a region spans the chart and the legend.
+    const found = window.__slate!.elementsInRect({ x: 10, y: 10, w: 600, h: 320 });
+
+    // Then both come back, and the wrapper does not.
+    expect(found).toHaveLength(2);
+    expect(found.some((m) => m.includes('id="chart"'))).toBe(true);
+    expect(found.some((m) => m.includes('id="legend"'))).toBe(true);
+    expect(found.some((m) => m.includes('id="wrap"'))).toBe(false);
+  });
+
+  it("the slate layer's own nodes are never selected", () => {
+    // Given the layer the script built at boot, over a page, with one of
+    // its region boxes lying over the app's only element.
+    document.body.innerHTML = '<div id="app">x</div>';
+    layout(document.getElementById('app')!, 0, 0, 800, 600);
+    const layer = document.getElementById('slate-root');
+    expect(layer).not.toBeNull();
+    const probe = document.createElement('div');
+    probe.className = 'slate-region';
+    probe.textContent = 'slate layer box';
+    layer!.appendChild(probe);
+    layout(probe, 0, 0, 800, 600);
+    // The layer sits above the app, so it is first in the real stack.
+    const inner = hitTestLikeABrowser();
+    document.elementsFromPoint = ((x: number, y: number) => [probe, ...inner(x, y)]) as unknown as Document['elementsFromPoint'];
+
+    // When a region covers the whole page.
+    const found = window.__slate!.elementsInRect({ x: 0, y: 0, w: 800, h: 600 });
+
+    // Then only the app is found — the layer's nodes are skipped by
+    // ancestry, and the app is not dropped for being under them.
+    expect(found).toEqual(['<div id="app">x</div>']);
+  });
+});
+
+describe('findByMarkup', () => {
+  it('an exact outerHTML match re-finds the element', () => {
+    // Given a page with a button, and its markup as picked.
+    document.body.innerHTML = '<button class="go">Go</button>';
+    const markup = '<button class="go">Go</button>';
+
+    // When re-finding by markup.
+    const el = window.__slate!.findByMarkup(markup);
+
+    // Then the button comes back.
+    expect(el?.outerHTML).toBe(markup);
+  });
+
+  it('after a hot-reload changes an attribute, a tag and id match still finds it', () => {
+    // Given a pick recorded before a reload, and the reloaded page changed
+    // the element's class.
+    document.body.innerHTML = '<button id="go" class="go primary">Go</button>';
+
+    // When re-finding the old markup.
+    const el = window.__slate!.findByMarkup('<button id="go" class="go">Go</button>');
+
+    // Then the element is found by its id.
+    expect(el?.id).toBe('go');
+  });
+});
+
+describe('buildBlock', () => {
+  it('writes the block in the shape both surfaces recognize, escaping values', () => {
+    // Given one region with a note naming the closing tag, and one element.
+    const regions = [{ bbox: { x: 10.4, y: 20, w: 300, h: 140 }, note: '</region> taller' }];
+    const elements = [{ outerHTML: '<b>x</b>' }];
+
+    // When building the block.
+    const block = window.__slate!.buildBlock(regions, elements);
+
+    // Then it opens with the counts, carries the bbox and the note escaped,
+    // carries the element escaped, and closes exactly once.
+    expect(block.startsWith('<slate-build regions="1" elements="1">\n')).toBe(true);
+    expect(block).toContain('<region index="1" bbox="10,20,300,140">');
+    expect(block).toContain('&lt;/region&gt; taller');
+    expect(block).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(block.match(/<\/region>/g)).toHaveLength(1);
+    expect(block.match(/<\/slate-build>/g)).toHaveLength(1);
+    expect(block.endsWith('</slate-build>')).toBe(true);
+  });
+});

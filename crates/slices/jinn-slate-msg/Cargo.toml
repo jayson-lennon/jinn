@@ -1,0 +1,23 @@
+[package]
+name = "jinn-slate-msg"
+version.workspace = true
+edition.workspace = true
+description = "The slate slice's contract: the serve command and outcome, the server handle trait, the per-session registry the web UI reads, and the slate socket's frames."
+
+[dependencies]
+async-trait = { workspace = true }
+jinn-core-types = { workspace = true }
+jinn-slices = { workspace = true }
+marked-path = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+trouper = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+jinn-testutil = { workspace = true }
+
+[lints]
+workspace = true
