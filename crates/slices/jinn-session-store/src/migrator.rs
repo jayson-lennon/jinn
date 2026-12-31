@@ -160,6 +160,7 @@ mod tests {
         (32, "convert_database_to_incremental_auto_vacuum"),
         (33, "index_session_history_entry_id"),
         (34, "remark_all_sessions_fts_dirty"),
+        (35, "add_entry_blobs_duration_ms"),
     ];
 
     /// Reads every `(version, name)` row from the `_migrations` table.

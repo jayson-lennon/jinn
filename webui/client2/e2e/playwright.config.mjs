@@ -6,6 +6,10 @@
 //! ends, so nothing is shared between tests and the order the tests run
 //! in carries no meaning. The recipes shuffle that order and print the
 //! seed, so an order dependence fails with the seed that reproduces it.
+//!
+//! Chromium starts with a fake camera and microphone that answer at once,
+//! so a spec that opens the capture overlay reaches its `getUserMedia`
+//! call instead of hanging on a permission prompt no one can click.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,5 +29,11 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
     ...devices["Desktop Chrome"],
     trace: "retain-on-failure",
+    launchOptions: {
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+      ],
+    },
   },
 });

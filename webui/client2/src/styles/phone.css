@@ -71,6 +71,8 @@
      floor the composer's other controls use. */
   .prompt-popup { left: 12px; right: 12px; }
   .prompt-row { min-height: 40px; }
+  /* The attach menu keeps the touch floor on its rows. */
+  .attach-menu-row { min-height: 44px; }
   .composer-actions { flex: none; }
   .composer-actions button, .attach { min-height: 40px; padding-left: 10px; padding-right: 10px; }
   /* The jump buttons keep the phone's 40px touch floor, square. */

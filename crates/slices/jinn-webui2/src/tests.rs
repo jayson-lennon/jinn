@@ -38,7 +38,7 @@ use jinn_session_store_msg::{
 };
 use jinn_slices::bus::BusService;
 use jinn_webui2_msg::{
-    ClientMsg, CwdVerdict, EntryEnvelope, ServerMsg, SessionMetaBody, SessionsBody,
+    ClientMsg, ClipRefBody, CwdVerdict, EntryEnvelope, ServerMsg, SessionMetaBody, SessionsBody,
     TranscriptTailBody,
 };
 
@@ -418,6 +418,7 @@ async fn send_publishes_mark_interacted_before_enqueue() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -441,6 +442,7 @@ async fn send_enqueues_the_text_as_a_user_entry() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -464,6 +466,7 @@ async fn send_enqueues_on_the_active_session() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -500,6 +503,7 @@ async fn send_while_busy_is_refused_with_an_error() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -527,6 +531,7 @@ async fn send_while_busy_publishes_nothing() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -550,6 +555,7 @@ async fn send_of_blank_text_is_refused() {
         ClientMsg::Send {
             text: "   ".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -581,6 +587,7 @@ async fn queue_while_busy_still_enqueues() {
         ClientMsg::Queue {
             text: "next".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -5115,6 +5122,7 @@ async fn send_with_an_image_enqueues_a_user_entry_carrying_it() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
     )
     .await;
@@ -5135,6 +5143,7 @@ async fn send_with_an_image_and_no_text_is_accepted() {
         ClientMsg::Send {
             text: String::new(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
     )
     .await;
@@ -5154,6 +5163,7 @@ async fn send_of_a_non_image_is_refused_naming_its_position() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("notes.txt", "aGVsbG8=")],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -5182,6 +5192,7 @@ async fn a_refused_image_send_publishes_nothing() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("notes.txt", "aGVsbG8=")],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -5189,6 +5200,86 @@ async fn a_refused_image_send_publishes_nothing() {
     .await;
 
     // Then nothing reached the bus.
+    assert_eq!(h.audit.names().len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn send_with_an_uploaded_clip_enqueues_a_user_entry_carrying_the_clip() {
+    // Given an idle session and a clip the upload route staged.
+    let h = harness();
+    let id = h.handle.uploads().stage(crate::upload::StagedClip {
+        attachment: jinn_core_types::attachment::Attachment::video(
+            "video/webm".to_owned(),
+            vec![9, 9, 9],
+            Some(12_000),
+        ),
+    });
+
+    // When the page sends a message naming the clip by id, with no text.
+    say(
+        &h,
+        ClientMsg::Send {
+            text: String::new(),
+            images: Vec::new(),
+            clips: vec![ClipRefBody {
+                id,
+                name: "take.webm".to_owned(),
+            }],
+        },
+    )
+    .await;
+
+    // Then the enqueued entry is a user entry carrying that video clip —
+    // kind, bytes, and duration — and the staging is empty.
+    let enqueued = h.audit.of_type::<EnqueueUserMessage>();
+    assert_eq!(enqueued.len(), 1);
+    let jinn_core_types::ChatEntryKind::User { attachments, .. } = &enqueued[0].entry.kind else {
+        panic!("expected a user entry");
+    };
+    assert_eq!(attachments.len(), 1);
+    assert!(attachments[0].is_video());
+    assert_eq!(attachments[0].data(), &[9, 9, 9]);
+    assert_eq!(attachments[0].duration_ms(), Some(12_000));
+    assert!(
+        h.handle
+            .uploads()
+            .take_all(&["anything".to_owned()])
+            .is_none()
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn send_naming_a_clip_the_server_does_not_hold_is_refused_by_its_name() {
+    // Given an idle session and nothing staged.
+    let h = harness();
+
+    // When the page sends a message naming a clip id nothing staged.
+    let reply = dispatch(
+        ClientMsg::Send {
+            text: "watch".to_owned(),
+            images: Vec::new(),
+            clips: vec![ClipRefBody {
+                id: "no-such-id".to_owned(),
+                name: "gone.webm".to_owned(),
+            }],
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the refusal names the clip, and nothing reached the bus.
+    let [ServerMsg::Error(error)] = reply.frames.as_slice() else {
+        panic!("expected one error frame, got {reply:?}");
+    };
+    assert!(error.message.contains("gone.webm"), "{}", error.message);
+    assert!(
+        error.message.contains("upload it again"),
+        "{}",
+        error.message
+    );
     assert_eq!(h.audit.names().len(), 0);
 }
 
@@ -5209,6 +5300,7 @@ async fn send_with_an_oversize_image_is_refused_naming_its_size() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("big.bin", &oversize)],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -5245,6 +5337,7 @@ async fn queue_with_an_image_still_enqueues() {
         ClientMsg::Queue {
             text: "after".to_owned(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
     )
     .await;
@@ -5269,6 +5362,7 @@ async fn send_with_an_image_while_busy_is_refused_before_ingestion() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -8281,6 +8375,7 @@ async fn a_sent_hash_token_from_the_web_expands() {
         ClientMsg::Send {
             text: "#task".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;

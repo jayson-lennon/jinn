@@ -40,7 +40,7 @@ export type EntryKind =
  *  like the rest of this file, so a variant changed on the server is a
  *  change here. */
 export type EntryKindMap = {
-  user: { User: { display: string; expanded: string } };
+  user: { User: { display: string; expanded: string; attachments?: WireAttachment[] } };
   system: { System: string };
   error: { Error: string };
   assistant: { Assistant: string };
@@ -152,6 +152,34 @@ export type Theme = 'light' | 'dark' | 'system';
 export interface ImageUpload {
   name: string;
   data_base64: string;
+}
+
+/** A clip as the wire names it on a send: by the id the upload route
+ *  answered with, never by its bytes. */
+export interface ClipRef {
+  id: string;
+  name: string;
+}
+
+/** One pending composer clip, before it is sent: the upload's id, the name
+ *  the chip shows, its kind and media type, its playing time when the page
+ *  measured one, and — for a video — a thumbnail the chip shows. The bytes
+ *  are not here: they went over the upload route and wait on the server. */
+export interface ClipUpload {
+  id: string;
+  name: string;
+  kind: 'video' | 'audio';
+  media_type: string;
+  duration_ms: number | null;
+  /** A small JPEG/PNG data URL of the clip's first frame, or `null`. */
+  thumbnail: string | null;
+}
+
+/** One attachment on an entry, as the wire carries it: its kind and media
+ *  type, and no bytes — the page fetches those from the attachment route. */
+export interface WireAttachment {
+  kind: 'image' | 'video' | 'audio';
+  media_type: string;
 }
 
 /** One lifecycle the new-session form can list. */
@@ -433,8 +461,8 @@ export type DeltaField = 'text' | 'thinking' | 'args' | 'output';
 /** Browser -> server. Exactly one object per user gesture or connect. */
 export type ClientMsg =
   | { type: 'hello'; last_entry_id: string | null; revision: number | null }
-  | { type: 'send'; text: string; images: ImageUpload[] }
-  | { type: 'queue'; text: string; images: ImageUpload[] }
+  | { type: 'send'; text: string; images: ImageUpload[]; clips: ClipRef[] }
+  | { type: 'queue'; text: string; images: ImageUpload[]; clips: ClipRef[] }
   | { type: 'cancel' }
   | { type: 'activate_session'; session_id: string }
   | { type: 'switch_model'; provider_id: string }

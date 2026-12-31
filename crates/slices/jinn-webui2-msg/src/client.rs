@@ -6,7 +6,9 @@
 
 use jinn_core_types::{ChatEntryId, SessionId};
 
-use crate::payload::{DetailViewBody, ImageUploadBody, MarketViewBody, PushSubscriptionBody};
+use crate::payload::{
+    ClipRefBody, DetailViewBody, ImageUploadBody, MarketViewBody, PushSubscriptionBody,
+};
 use serde::{Deserialize, Serialize};
 
 /// A message from the browser.
@@ -58,6 +60,9 @@ pub enum ClientMsg {
         /// The pending images, in chip order. A send may carry images and
         /// no text.
         images: Vec<ImageUploadBody>,
+        /// The clips already uploaded, in chip order, each by the id the
+        /// upload route answered with. The bytes never ride the socket.
+        clips: Vec<ClipRefBody>,
     },
     /// Queue a message behind the running turn.
     Queue {
@@ -65,6 +70,8 @@ pub enum ClientMsg {
         text: String,
         /// The pending images, in chip order.
         images: Vec<ImageUploadBody>,
+        /// The clips already uploaded, by id.
+        clips: Vec<ClipRefBody>,
     },
     /// Cancel the running turn.
     Cancel,

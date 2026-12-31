@@ -115,15 +115,15 @@ export function probePort() {
  *
  * @param {boolean} textOnly
  *   write the sample model's capability marker as text-only, so an image
- *   send is blocked by the vision gate instead of going through.
+ *   or a clip is blocked by the modality gate instead of going through.
  */
 function providersTomlFor(textOnly) {
-  // The attachments spec sends images; the sample model is not in the
-  // models.dev reference data, so the vision gate needs the explicit
-  // capability marker on the model's own row (the lever the gate's error
-  // entry names). A
-  // text-only row is the gate's blocked path: the error it names.
-  const modalities = textOnly ? '["text"]' : '["text", "image"]';
+  // The attachments and capture specs send images and clips; the sample
+  // model is not in the models.dev reference data, so the gate needs the
+  // explicit capability marker on the model's own row (the lever the
+  // gate's error entry names). A text-only row is the gate's blocked path:
+  // the error it names.
+  const modalities = textOnly ? '["text"]' : '["text", "image", "video", "audio"]';
   return `version = 1
 
 default_provider = "sample"
@@ -133,10 +133,10 @@ backend = "sample"
 requires_key = false
 models = ["sample"]
 
-# The attachments spec sends images; the sample model is not in the
-# models.dev reference data, so the vision gate needs the explicit
-# capability marker on the model's own row (the lever the gate's error
-# entry names).
+# The attachments and capture specs send images and clips; the sample
+# model is not in the models.dev reference data, so the modality gate
+# needs the explicit capability marker on the model's own row (the lever
+# the gate's error entry names).
 [[providers.sample.model_info]]
 id = "sample"
 input_modalities = ${modalities}

@@ -191,7 +191,7 @@ fn message_to_json_values(msg: &LlmMessage) -> Vec<serde_json::Value> {
             content,
             attachments,
         } => {
-            // Build a content array of image_url blocks followed by text.
+            // Build a content array of attachment blocks followed by text.
             let mut parts: Vec<serde_json::Value> =
                 attachments.iter().map(attachment_to_openai_block).collect();
             if !content.is_empty() {
@@ -275,15 +275,49 @@ fn tool_call_to_json(tc: &jinn_core_types::tool_types::ToolCall) -> serde_json::
     })
 }
 
-/// Renders an [`Attachment`] as an OpenAI image content part:
-/// `{ type: "image_url", image_url: { url: "data:..." } }`.
+/// Renders an [`Attachment`] as its OpenAI-compatible content part, by
+/// kind: an image is `image_url`, a video clip is `video_url` (the
+/// OpenRouter chat-completions dialect), and an audio clip is
+/// `input_audio { data, format }` with bare base64 and the format its
+/// media type names.
 fn attachment_to_openai_block(attachment: &Attachment) -> serde_json::Value {
-    serde_json::json!({
-        "type": "image_url",
-        "image_url": {
-            "url": attachment.data_url(),
-        }
-    })
+    match attachment {
+        Attachment::Image { .. } => serde_json::json!({
+            "type": "image_url",
+            "image_url": {
+                "url": attachment.data_url(),
+            }
+        }),
+        Attachment::Video { .. } => serde_json::json!({
+            "type": "video_url",
+            "video_url": {
+                "url": attachment.data_url(),
+            }
+        }),
+        Attachment::Audio { media_type, .. } => serde_json::json!({
+            "type": "input_audio",
+            "input_audio": {
+                "data": attachment.base64(),
+                "format": audio_format(media_type),
+            }
+        }),
+    }
+}
+
+/// The `input_audio.format` a media type names: the subtype itself —
+/// `audio/wav` → `wav`, `audio/mpeg` → `mp3`, `audio/mp4` → `m4a` — so a
+/// provider that accepts the broader set is told the right name. A type
+/// with no subtype, or none of the known spellings, is named by whatever
+/// follows the slash; the dispatch gate, not this string, is what keeps
+/// a clip from a model that cannot take it.
+fn audio_format(media_type: &str) -> String {
+    let subtype = media_type.split_once('/').map_or(media_type, |(_, s)| s);
+    match subtype {
+        "mpeg" => "mp3".to_owned(),
+        "x-wav" | "wave" => "wav".to_owned(),
+        "mp4" => "m4a".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 /// Convert a [`ToolDefinition`] to OpenAI-format JSON.
@@ -1122,6 +1156,83 @@ mod tests {
         );
         assert_eq!(content[1]["type"], "text");
         assert_eq!(content[1]["text"], "describe this");
+    }
+
+    #[rstest::rstest]
+    fn user_with_a_video_clip_emits_a_video_url_block() {
+        // Given a User message with one video clip and text.
+        let msg = LlmMessage::User {
+            content: "watch this".into(),
+            attachments: vec![Attachment::video(
+                "video/webm".to_owned(),
+                vec![1, 2, 3],
+                Some(1_000),
+            )],
+        };
+
+        // When converting to OpenAI JSON.
+        let json = message_to_json_values(&msg).remove(0);
+
+        // Then the clip is a video_url block whose url is a data URL for
+        // its media type, followed by the text.
+        let content = json["content"].as_array().expect("array");
+        assert_eq!(content[0]["type"], "video_url");
+        assert_eq!(
+            content[0]["video_url"]["url"],
+            "data:video/webm;base64,AQID"
+        );
+        assert_eq!(content[1]["type"], "text");
+        assert_eq!(content[1]["text"], "watch this");
+    }
+
+    #[rstest::rstest]
+    #[case("audio/wav", "wav")]
+    #[case("audio/mpeg", "mp3")]
+    #[case("audio/webm", "webm")]
+    #[case("audio/mp4", "m4a")]
+    fn user_with_an_audio_clip_emits_an_input_audio_block(
+        #[case] media_type: &str,
+        #[case] format: &str,
+    ) {
+        // Given a User message with one audio clip in that container and text.
+        let msg = LlmMessage::User {
+            content: "listen".into(),
+            attachments: vec![Attachment::audio(
+                media_type.to_owned(),
+                vec![1, 2, 3],
+                Some(1_000),
+            )],
+        };
+
+        // When converting to OpenAI JSON.
+        let json = message_to_json_values(&msg).remove(0);
+
+        // Then the clip is an input_audio block with bare base64 and the
+        // format its media type names.
+        let content = json["content"].as_array().expect("array");
+        assert_eq!(content[0]["type"], "input_audio");
+        assert_eq!(content[0]["input_audio"]["data"], "AQID");
+        assert_eq!(content[0]["input_audio"]["format"], format);
+        assert_eq!(content[1]["type"], "text");
+    }
+
+    #[rstest::rstest]
+    fn an_image_attachment_still_emits_an_image_url_block() {
+        // Given a User message with one image and text.
+        let msg = LlmMessage::User {
+            content: "describe this".into(),
+            attachments: vec![Attachment::image("image/png".to_owned(), vec![1, 2, 3])],
+        };
+
+        // When converting to OpenAI JSON.
+        let json = message_to_json_values(&msg).remove(0);
+
+        // Then it is an image_url block, unchanged, and nothing else.
+        let content = json["content"].as_array().expect("array");
+        assert_eq!(content[0]["type"], "image_url");
+        assert_eq!(content[0]["image_url"]["url"], "data:image/png;base64,AQID");
+        assert!(content[0].get("video_url").is_none());
+        assert!(content[0].get("input_audio").is_none());
     }
 
     #[rstest::rstest]

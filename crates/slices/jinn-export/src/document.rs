@@ -20,7 +20,7 @@
 //!   citations as [`ExportCitation`] values and leaves the body empty.
 
 use jiff::Timestamp;
-use jinn_core_types::attachment::Attachment;
+use jinn_core_types::attachment::{Attachment, AttachmentKind};
 use jinn_core_types::chat_entry::ChatEntry;
 use jinn_core_types::chat_entry::ChatEntryKind;
 use jinn_core_types::model_selection::ModelSelection;
@@ -61,26 +61,50 @@ impl ExportToolStatus {
     }
 }
 
-/// An image carried by a user entry, still as raw bytes.
+/// An attachment carried by a user entry or a tool result, still as raw
+/// bytes: an image, a video clip, or an audio clip.
 ///
-/// Renderers that can inline bytes (HTML, via a data URI) encode here;
-/// renderers that cannot (markdown) fall back to a note.
+/// Renderers that can inline bytes (HTML, via a data URI) encode here — an
+/// image as an `<img>`, a clip as a playable control; renderers that cannot
+/// (markdown) fall back to a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExportImage {
-    /// The image MIME type, e.g. `"image/png"`.
+pub struct ExportMedia {
+    /// Which kind of media the bytes are.
+    pub kind: AttachmentKind,
+    /// The MIME type, e.g. `"image/png"`, `"video/webm"`, `"audio/webm"`.
     pub media_type: String,
-    /// The raw decoded image bytes.
+    /// The raw bytes.
     pub data: Vec<u8>,
 }
 
-impl ExportImage {
-    /// The image as a `data:` URI, suitable for an `src` attribute.
+impl ExportMedia {
+    /// The media as a `data:` URI, suitable for an `src` attribute.
     #[must_use]
     pub fn data_url(&self) -> String {
         use base64::Engine as _;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&self.data);
         format!("data:{};base64,{encoded}", self.media_type)
     }
+
+    /// The word a text renderer names the media by: `image`, `video`, or
+    /// `audio`.
+    #[must_use]
+    pub fn kind_name(&self) -> &'static str {
+        self.kind.as_str()
+    }
+}
+
+/// Projects every attachment of an entry onto the export's media list, in
+/// order and whatever its kind.
+fn export_media(attachments: &[Attachment]) -> Vec<ExportMedia> {
+    attachments
+        .iter()
+        .map(|a| ExportMedia {
+            kind: a.kind(),
+            media_type: a.media_type().to_owned(),
+            data: a.data().to_vec(),
+        })
+        .collect()
 }
 
 /// One web-search source cited by an assistant turn.
@@ -145,7 +169,7 @@ pub struct ExportEntry {
     /// once here so every renderer inherits the same grouping.
     pub is_disclosure: bool,
     /// Images attached to a user entry, in order.
-    pub images: Vec<ExportImage>,
+    pub media: Vec<ExportMedia>,
     /// The sources a Sources entry cites, in order. Empty for every other kind.
     pub citations: Vec<ExportCitation>,
     /// A tool result's outcome, when this entry is one.
@@ -232,24 +256,15 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
 
     // Neither kind reaches this match with text to carry: Sources returned
     // above, and a transient entry is UI-only. The arm keeps the match total.
-    let (body, summary, is_disclosure, images, tool_status) = match &entry.kind {
+    let (body, summary, is_disclosure, media, tool_status) = match &entry.kind {
         ChatEntryKind::Annotation { .. } | ChatEntryKind::Transient(_) => return None,
         ChatEntryKind::User {
             display,
             attachments,
             ..
         } => {
-            let images = attachments
-                .iter()
-                .filter(|a| a.is_image())
-                .map(|a| match a {
-                    Attachment::Image { media_type, data } => ExportImage {
-                        media_type: media_type.clone(),
-                        data: data.as_slice().to_vec(),
-                    },
-                })
-                .collect();
-            (display.clone(), None, false, images, None)
+            let media = export_media(attachments);
+            (display.clone(), None, false, media, None)
         }
         ChatEntryKind::ToolCall {
             name, arguments, ..
@@ -267,17 +282,8 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
             let status = ExportToolStatus::from(status);
             let lines = line_count(&body);
             let summary = format!("{name} · {} · {lines} lines", status.as_str());
-            let images = attachments
-                .iter()
-                .filter(|a| a.is_image())
-                .map(|a| match a {
-                    Attachment::Image { media_type, data } => ExportImage {
-                        media_type: media_type.clone(),
-                        data: data.as_slice().to_vec(),
-                    },
-                })
-                .collect();
-            (body, Some(summary), true, images, Some(status))
+            let media = export_media(attachments);
+            (body, Some(summary), true, media, Some(status))
         }
         ChatEntryKind::Thinking(_) => {
             let body = entry.yank_text();
@@ -304,7 +310,7 @@ pub fn project_entry(entry: &ChatEntry) -> Option<ExportEntry> {
         body,
         summary,
         is_disclosure,
-        images,
+        media,
         citations: Vec::new(),
         tool_status,
         token_count: entry.token_count,
@@ -327,7 +333,7 @@ fn project_sources(
         body: String::new(),
         summary: None,
         is_disclosure: false,
-        images: Vec::new(),
+        media: Vec::new(),
         citations: citations
             .iter()
             .map(|c| ExportCitation {
@@ -510,15 +516,44 @@ mod tests {
         let projected = project_entry(&entry).expect("user entries are exported");
 
         // Then the image rides along as bytes with its media type.
-        assert_eq!(projected.images.len(), 1);
+        assert_eq!(projected.media.len(), 1);
+        assert_eq!(projected.media.first().map(|i| i.data.clone()), Some(bytes));
         assert_eq!(
-            projected.images.first().map(|i| i.data.clone()),
-            Some(bytes)
-        );
-        assert_eq!(
-            projected.images.first().map(|i| i.media_type.clone()),
+            projected.media.first().map(|i| i.media_type.clone()),
             Some("image/png".to_owned())
         );
+        assert_eq!(
+            projected.media.first().map(|i| i.kind),
+            Some(AttachmentKind::Image)
+        );
+    }
+
+    #[rstest::rstest]
+    #[case(Attachment::video("video/webm".to_owned(), vec![1, 1], Some(12_000)), AttachmentKind::Video, "video/webm", vec![1, 1])]
+    #[case(Attachment::audio("audio/ogg".to_owned(), vec![2, 2], Some(90_000)), AttachmentKind::Audio, "audio/ogg", vec![2, 2])]
+    fn a_clip_rides_along_as_its_own_kind(
+        #[case] clip: Attachment,
+        #[case] kind: AttachmentKind,
+        #[case] media_type: &str,
+        #[case] clip_bytes: Vec<u8>,
+    ) {
+        // Given a user entry with one clip attached and no image.
+        let entry = entry(ChatEntryKind::User {
+            display: "listen".to_owned(),
+            expanded: "listen".to_owned(),
+            attachments: vec![clip],
+            outcome: jinn_core_types::chat_entry::AttachmentOutcome::default(),
+        });
+
+        // When projecting it.
+        let projected = project_entry(&entry).expect("user entries are exported");
+
+        // Then the clip rides along as bytes, its kind, and its media type.
+        let only = projected.media.first().expect("one medium");
+        assert_eq!(projected.media.len(), 1);
+        assert_eq!(only.kind, kind);
+        assert_eq!(only.media_type, media_type);
+        assert_eq!(only.data, clip_bytes);
     }
 
     #[rstest::rstest]

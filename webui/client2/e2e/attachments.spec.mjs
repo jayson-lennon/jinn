@@ -152,3 +152,72 @@ test("a sent image with text shows its user entry exactly once", async ({
   await expect(page.locator(sel.ENTRY("user"))).toHaveCount(1);
   await expect(page.locator(`${sel.ENTRY("user")} ${sel.ATTACHMENT}`)).toHaveCount(1);
 });
+
+/** A minimal WebM (EBML) header: enough for the server's sniffer to name
+ *  it `video/webm`, and small enough to cross at once. */
+const TINY_WEBM = {
+  name: "take.webm",
+  mimeType: "video/webm",
+  bytes: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x00, 0x01, 0x00, 0x00]),
+};
+
+/** A minimal WAV (RIFF/WAVE) header, for the audio picker path. */
+const TINY_WAV = {
+  name: "note.wav",
+  mimeType: "audio/wav",
+  bytes: Buffer.concat([
+    Buffer.from("RIFF"),
+    Buffer.from([0x24, 0x00, 0x00, 0x00]),
+    Buffer.from("WAVEfmt "),
+  ]),
+};
+
+test("picking a video through the + uploads it and shows a clip chip", async ({ page }) => {
+  // Given an idle composer.
+
+  // When picking a video file.
+  await page.locator(sel.ATTACH_INPUT).setInputFiles({
+    name: TINY_WEBM.name,
+    mimeType: TINY_WEBM.mimeType,
+    buffer: TINY_WEBM.bytes,
+  });
+
+  // Then one clip chip names it, as a video, and no image chip appears.
+  const chip = page.locator(sel.CLIP_CHIP).filter({ hasText: TINY_WEBM.name });
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toHaveAttribute("data-clip-kind", "video");
+  await expect(page.locator(sel.CHIP)).toHaveCount(0);
+});
+
+test("picking an audio file through the + shows an audio clip chip", async ({ page }) => {
+  // Given an idle composer.
+
+  // When picking a WAV file.
+  await page.locator(sel.ATTACH_INPUT).setInputFiles({
+    name: TINY_WAV.name,
+    mimeType: TINY_WAV.mimeType,
+    buffer: TINY_WAV.bytes,
+  });
+
+  // Then one clip chip names it, as audio.
+  const chip = page.locator(sel.CLIP_CHIP).filter({ hasText: TINY_WAV.name });
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toHaveAttribute("data-clip-kind", "audio");
+});
+
+test("a sent audio clip picked through the + renders an audio player", async ({ page }) => {
+  // Given a WAV picked through the + and waiting in the composer.
+  await page.locator(sel.ATTACH_INPUT).setInputFiles({
+    name: TINY_WAV.name,
+    mimeType: TINY_WAV.mimeType,
+    buffer: TINY_WAV.bytes,
+  });
+  await expect(page.locator(sel.CLIP_CHIP)).toHaveCount(1);
+
+  // When sending it with a line of text.
+  await sendImageAndWait(page, "listen");
+
+  // Then the user entry shows an audio player.
+  const entry = page.locator(`${sel.ENTRY("user")}`).last();
+  await expect(entry.locator(sel.ATTACHMENT_AUDIO)).toHaveCount(1);
+});

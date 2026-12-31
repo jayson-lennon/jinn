@@ -170,7 +170,8 @@ fn assistant_items(
     items
 }
 
-/// A user turn: plain text, or text plus `input_image` parts.
+/// A user turn: plain text, or text plus `input_image` / `input_video` /
+/// `input_audio` parts.
 fn user_message(content: &str, attachments: &[Attachment]) -> serde_json::Value {
     if attachments.is_empty() {
         return serde_json::json!({
@@ -180,22 +181,46 @@ fn user_message(content: &str, attachments: &[Attachment]) -> serde_json::Value 
         });
     }
     // The text part is omitted when empty, so a tool result's synthesized
-    // user message carries images alone.
+    // user message carries its attachments alone.
     let mut parts = Vec::new();
     if !content.is_empty() {
         parts.push(serde_json::json!({ "type": "input_text", "text": content }));
     }
-    parts.extend(attachments.iter().map(|attachment| {
-        serde_json::json!({
+    parts.extend(attachments.iter().map(|attachment| match attachment {
+        Attachment::Image { .. } => serde_json::json!({
             "type": "input_image",
             "image_url": attachment.data_url(),
-        })
+        }),
+        Attachment::Video { .. } => serde_json::json!({
+            "type": "input_video",
+            "video_url": attachment.data_url(),
+        }),
+        Attachment::Audio { media_type, .. } => serde_json::json!({
+            "type": "input_audio",
+            "input_audio": {
+                "data": attachment.base64(),
+                "format": audio_format(media_type),
+            }
+        }),
     }));
     serde_json::json!({
         "type": "message",
         "role": "user",
         "content": parts,
     })
+}
+
+/// The `input_audio.format` a media type names: the subtype itself, with
+/// the two spellings OpenAI documents (`wav`, `mp3`) mapped from their
+/// media-type spellings and every other container named as it is.
+fn audio_format(media_type: &str) -> String {
+    let subtype = media_type.split_once('/').map_or(media_type, |(_, s)| s);
+    match subtype {
+        "mpeg" => "mp3".to_owned(),
+        "x-wav" | "wave" => "wav".to_owned(),
+        "mp4" => "m4a".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 /// A function tool definition in the Responses shape.
@@ -459,6 +484,61 @@ mod tests {
                 .as_str()
                 .expect("a url")
                 .starts_with("data:image/png;base64,")
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_video_clip_is_sent_as_an_input_video_part() {
+        // Given a user message with a video clip.
+        let messages = vec![LlmMessage::User {
+            content: "watch".to_owned(),
+            attachments: vec![Attachment::video(
+                "video/webm".to_owned(),
+                vec![1, 2, 3],
+                Some(1_000),
+            )],
+        }];
+
+        // When building the request.
+        let body = build(&messages);
+
+        // Then the clip travels as `input_video` with its data URL.
+        let parts = body["input"][0]["content"].as_array().expect("parts");
+        assert_eq!(parts[0], json!({"type":"input_text","text":"watch"}));
+        assert_eq!(
+            parts[1],
+            json!({"type":"input_video","video_url":"data:video/webm;base64,AQID"})
+        );
+    }
+
+    #[rstest::rstest]
+    #[case("audio/wav", "wav")]
+    #[case("audio/mpeg", "mp3")]
+    #[case("audio/webm", "webm")]
+    fn an_audio_clip_is_sent_as_an_input_audio_part(
+        #[case] media_type: &str,
+        #[case] format: &str,
+    ) {
+        // Given a user message with an audio clip in that container.
+        let messages = vec![LlmMessage::User {
+            content: "listen".to_owned(),
+            attachments: vec![Attachment::audio(
+                media_type.to_owned(),
+                vec![1, 2, 3],
+                Some(1_000),
+            )],
+        }];
+
+        // When building the request.
+        let body = build(&messages);
+
+        // Then the clip travels as `input_audio` with bare base64 and the
+        // format its media type names.
+        let parts = body["input"][0]["content"].as_array().expect("parts");
+        assert_eq!(
+            parts[1],
+            json!({"type":"input_audio","input_audio":{"data":"AQID","format":format}})
         );
     }
 

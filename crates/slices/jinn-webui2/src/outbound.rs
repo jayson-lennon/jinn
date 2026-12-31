@@ -218,6 +218,10 @@ pub struct OutboundHandle {
     /// The detail page's sort, so an endpoints push answers in the sort
     /// the page last asked.
     market_detail_view: Arc<Mutex<DetailViewBody>>,
+    /// The clips the page has uploaded and not yet sent, by id. The upload
+    /// route stages them; the send that names one takes it. Not keyed by
+    /// session: a clip is keyed by an id only its own send knows.
+    uploads: crate::upload::UploadStaging,
 }
 
 impl OutboundHandle {
@@ -471,7 +475,14 @@ impl OutboundHandle {
             market_view: Arc::new(Mutex::new(None)),
             market_detail_model: Arc::new(Mutex::new(None)),
             market_detail_view: Arc::new(Mutex::new(DetailViewBody::default())),
+            uploads: crate::upload::UploadStaging::default(),
         }
+    }
+
+    /// The staging the upload route fills and a send drains.
+    #[must_use]
+    pub fn uploads(&self) -> &crate::upload::UploadStaging {
+        &self.uploads
     }
 
     /// Records that the entries of a window reached a page as they stand.

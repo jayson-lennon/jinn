@@ -41,9 +41,11 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use crate::document::ExportCitation;
 use crate::document::ExportDocument;
 use crate::document::ExportEntry;
+use crate::document::ExportMedia;
 use crate::document::ExportToolStatus;
 use crate::document::is_safe_link;
 use crate::format::ExportFormat;
+use jinn_core_types::attachment::AttachmentKind;
 
 /// Escapes text for interpolation into HTML character data or an attribute
 /// value.
@@ -465,7 +467,12 @@ fn state_glyph(entry: &ExportEntry) -> &'static str {
     }
 }
 
-/// Renders one entry as inline prose plus any inlined images.
+/// Renders one entry as inline prose plus any inlined media.
+///
+/// An image is an `<img>`; a clip is a playable control with its bytes as
+/// the source, so the page plays offline exactly as it shows an image
+/// offline. Each element names its kind in `data-media` so a reader of the
+/// file can tell the three apart.
 fn render_prose(entry: &ExportEntry, anchor: &str) -> String {
     let mut out = format!(
         "<div class=\"entry entry-{}\" id=\"{anchor}\">",
@@ -475,13 +482,29 @@ fn render_prose(entry: &ExportEntry, anchor: &str) -> String {
     out.push_str(&escape_html(prose_label(entry.class)));
     out.push_str("</div>");
     out.push_str(&render_markdown(&entry.body, anchor));
-    for image in &entry.images {
-        out.push_str("\n<img src=\"");
-        out.push_str(&escape_html(&image.data_url()));
-        out.push_str("\" alt=\"attached image\" />");
+    for media in &entry.media {
+        out.push('\n');
+        out.push_str(&render_media(media));
     }
     out.push_str("</div>");
     out
+}
+
+/// One attachment as the HTML element that plays or shows it, its bytes
+/// inlined as a data URL.
+fn render_media(media: &ExportMedia) -> String {
+    let src = escape_html(&media.data_url());
+    match media.kind {
+        AttachmentKind::Image => {
+            format!("<img src=\"{src}\" alt=\"attached image\" data-media=\"image\" />")
+        }
+        AttachmentKind::Video => {
+            format!("<video controls src=\"{src}\" data-media=\"video\"></video>")
+        }
+        AttachmentKind::Audio => {
+            format!("<audio controls src=\"{src}\" data-media=\"audio\"></audio>")
+        }
+    }
 }
 
 /// The text a reader clicks for a citation: its title, or its address when the
@@ -837,7 +860,7 @@ mod tests {
     )]
     use super::*;
     use crate::document::ExportCitation;
-    use crate::document::ExportImage;
+    use crate::document::ExportMedia;
     use jiff::Timestamp;
 
     fn doc_with(entries: Vec<ExportEntry>) -> ExportDocument {
@@ -863,7 +886,7 @@ mod tests {
             body: body.to_owned(),
             summary: None,
             is_disclosure: false,
-            images: Vec::new(),
+            media: Vec::new(),
             citations: Vec::new(),
             tool_status: None,
             line_count: None,
@@ -949,7 +972,8 @@ mod tests {
     fn output_loads_no_external_resource() {
         // Given a document with an inlined image and a linked source.
         let mut image_entry = entry_of("user", "look");
-        image_entry.images = vec![ExportImage {
+        image_entry.media = vec![ExportMedia {
+            kind: AttachmentKind::Image,
             media_type: "image/png".to_owned(),
             data: vec![1, 2, 3],
         }];
@@ -973,6 +997,58 @@ mod tests {
         assert!(!html.contains("<link"));
         assert!(!html.contains("@import"));
         assert!(!html.contains("url("));
+    }
+
+    #[rstest::rstest]
+    #[case(AttachmentKind::Video, "video/webm", "<video controls", "</video>")]
+    #[case(AttachmentKind::Audio, "audio/webm", "<audio controls", "</audio>")]
+    fn a_clip_is_inlined_as_a_playable_control(
+        #[case] kind: AttachmentKind,
+        #[case] media_type: &str,
+        #[case] open: &str,
+        #[case] close: &str,
+    ) {
+        // Given a user entry carrying one clip.
+        let mut clip_entry = entry_of("user", "listen");
+        clip_entry.media = vec![ExportMedia {
+            kind,
+            media_type: media_type.to_owned(),
+            data: vec![1, 2, 3],
+        }];
+        let doc = doc_with(vec![clip_entry]);
+
+        // When rendering it to HTML.
+        let html = render_html(&doc);
+
+        // Then the clip is a playable control whose source is its own bytes,
+        // inlined as a data URL for its media type.
+        assert!(html.contains(open), "no player in: {html}");
+        assert!(html.contains(close));
+        let src = attribute_values(&html, "src")
+            .into_iter()
+            .find(|(_, value)| value.starts_with(&format!("data:{media_type};base64,")))
+            .expect("a data URL for the clip's media type");
+        assert_eq!(src.1, format!("data:{media_type};base64,AQID"));
+    }
+
+    #[rstest::rstest]
+    fn an_image_still_renders_as_an_img() {
+        // Given a user entry carrying one image.
+        let mut image_entry = entry_of("user", "look");
+        image_entry.media = vec![ExportMedia {
+            kind: AttachmentKind::Image,
+            media_type: "image/png".to_owned(),
+            data: vec![1, 2, 3],
+        }];
+        let doc = doc_with(vec![image_entry]);
+
+        // When rendering it to HTML.
+        let html = render_html(&doc);
+
+        // Then it is an `<img>` with a data URL, and no player.
+        assert!(html.contains("<img src=\"data:image/png;base64,AQID\""));
+        assert!(!html.contains("<video"));
+        assert!(!html.contains("<audio"));
     }
 
     #[rstest::rstest]

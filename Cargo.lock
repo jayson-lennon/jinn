@@ -6467,6 +6467,7 @@ dependencies = [
  "tracing",
  "trouper",
  "unicode-segmentation",
+ "uuid",
  "wherror",
 ]
 

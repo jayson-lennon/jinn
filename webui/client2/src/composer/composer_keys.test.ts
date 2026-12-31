@@ -13,13 +13,22 @@ import {
   TAP_SLOP_PX,
   type DraftKey,
 } from './composer_keys';
-import type { ImageUpload } from '../protocol/protocol';
+import type { ClipUpload, ImageUpload } from '../protocol/protocol';
 
 /** A keystroke with no modifier held. */
 const key = (name: string): DraftKey => ({ key: name, ctrl: false, shift: false });
 
 /** One pending image, as the composer holds it. */
 const image: ImageUpload = { name: 'a.png', data_base64: 'AAAA' };
+
+const clip: ClipUpload = {
+  id: 'upload-1',
+  name: 'take.webm',
+  kind: 'video',
+  media_type: 'video/webm',
+  duration_ms: 12_000,
+  thumbnail: null,
+};
 
 describe('composerKeyAction', () => {
   it.each([
@@ -146,6 +155,15 @@ describe('hasSendContent', () => {
     // Then it does.
     expect(has).toBe(true);
   });
+
+  it('a clip alone has something to send', () => {
+    // Given an empty draft and one pending clip.
+    // When asking whether a send has content.
+    const has = hasSendContent('', [], [clip]);
+
+    // Then it does.
+    expect(has).toBe(true);
+  });
 });
 
 describe('decideSend', () => {
@@ -167,7 +185,7 @@ describe('decideSend', () => {
     const message = decideSend('hello', [], 'Idle');
 
     // Then it is a send carrying the text.
-    expect(message).toEqual({ type: 'send', text: 'hello', images: [] });
+    expect(message).toEqual({ type: 'send', text: 'hello', images: [], clips: [] });
   });
 
   it.each(['Streaming', 'Working', 'Cancelling'] as const)(
@@ -178,7 +196,7 @@ describe('decideSend', () => {
       const message = decideSend('hello', [], phase);
 
       // Then it is a queue, not a send.
-      expect(message).toEqual({ type: 'queue', text: 'hello', images: [] });
+      expect(message).toEqual({ type: 'queue', text: 'hello', images: [], clips: [] });
     },
   );
 
@@ -188,7 +206,21 @@ describe('decideSend', () => {
     const message = decideSend('', [image], 'Idle');
 
     // Then it is a send carrying the image.
-    expect(message).toEqual({ type: 'send', text: '', images: [image] });
+    expect(message).toEqual({ type: 'send', text: '', images: [image], clips: [] });
+  });
+
+  it('a clip with no text is a send carrying the clip by id and name only', () => {
+    // Given an empty draft and one pending clip.
+    // When deciding the message.
+    const message = decideSend('', [], 'Idle', [clip]);
+
+    // Then it is a send whose clip is its id and name — no bytes, no thumbnail.
+    expect(message).toEqual({
+      type: 'send',
+      text: '',
+      images: [],
+      clips: [{ id: 'upload-1', name: 'take.webm' }],
+    });
   });
 
   it('the message carries a copy of the images, not the composer array', () => {

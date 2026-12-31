@@ -9,6 +9,7 @@
 - Model listings now update after 7 days.
 - Model input modalities are now reported correctly.
 - Add `Kanti Tiny` TTS to `canvas`.
+- Add camera + audio input support to webui.
 
 ## 2026-12-24 v1.52.0
 

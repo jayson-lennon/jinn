@@ -110,8 +110,13 @@ fn render_entry(entry: &ExportEntry, out: &mut String) {
         out.push_str(&entry.body);
         out.push_str("\n\n");
     }
-    for image in &entry.images {
-        let _ = writeln!(out, "_(attached image: {} bytes)_\n", image.data.len());
+    for media in &entry.media {
+        let _ = writeln!(
+            out,
+            "_(attached {}: {} bytes)_\n",
+            media.kind_name(),
+            media.data.len()
+        );
     }
 }
 
@@ -188,7 +193,7 @@ mod tests {
             body: body.to_owned(),
             summary: None,
             is_disclosure: false,
-            images: Vec::new(),
+            media: Vec::new(),
             citations: Vec::new(),
             tool_status: None,
             line_count: None,

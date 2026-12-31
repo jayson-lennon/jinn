@@ -1111,7 +1111,8 @@ fn load_context_in_transaction(
     let blob_rows: Vec<EntryBlobRow> = {
         let mut stmt = tx.prepare(
             "SELECT entry_blobs.entry_id AS entry_id, entry_blobs.ordinal AS ordinal, \
-             entry_blobs.media_type AS media_type, entry_blobs.data AS data \
+             entry_blobs.media_type AS media_type, entry_blobs.data AS data, \
+             entry_blobs.duration_ms AS duration_ms \
              FROM entry_blobs \
              INNER JOIN session_history ON entry_blobs.entry_id = session_history.entry_id \
              WHERE session_history.session_id = ? \
@@ -1123,6 +1124,7 @@ fn load_context_in_transaction(
                 ordinal: row.get("ordinal")?,
                 media_type: row.get("media_type")?,
                 data: row.get("data")?,
+                duration_ms: row.get("duration_ms")?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
@@ -2155,14 +2157,17 @@ fn persist_attachment_blobs(
 ) -> rusqlite::Result<()> {
     for (ordinal, attachment) in entry.attachments.iter().enumerate() {
         conn.execute(
-            "INSERT INTO entry_blobs (entry_id, ordinal, media_type, data) \
-             VALUES (?, ?, ?, ?) \
+            "INSERT INTO entry_blobs (entry_id, ordinal, media_type, data, duration_ms) \
+             VALUES (?, ?, ?, ?, ?) \
              ON CONFLICT(entry_id, ordinal) DO NOTHING",
             rusqlite::params![
                 entry.entry_id,
                 i64::try_from(ordinal).unwrap_or(i64::MAX),
                 attachment.media_type(),
                 attachment.data(),
+                attachment
+                    .duration_ms()
+                    .and_then(|ms| i64::try_from(ms).ok()),
             ],
         )?;
     }
@@ -2695,6 +2700,8 @@ struct EntryBlobRow {
     ordinal: i64,
     media_type: String,
     data: Vec<u8>,
+    /// A clip's playing time; `None` for an image or a reasoning item.
+    duration_ms: Option<i64>,
 }
 
 /// Groups blob rows into per-entry bundles keyed by entry id, routing each
@@ -2716,9 +2723,18 @@ fn group_blobs_by_entry(mut rows: Vec<EntryBlobRow>) -> HashMap<String, EntryBlo
                 ),
             }
         } else {
+            // A blob row carries only a media type, so the type's prefix
+            // decides the attachment's kind: an `image/…` row is an image,
+            // a `video/…` row a video clip, an `audio/…` row an audio clip.
+            // Every row routed to `image` before clips existed, which read a
+            // stored clip back as an image with a clip's media type.
             bundle
                 .attachments
-                .push(Attachment::image(row.media_type, row.data));
+                .push(Attachment::from_stored_with_duration(
+                    row.media_type,
+                    row.data,
+                    row.duration_ms.and_then(|ms| u64::try_from(ms).ok()),
+                ));
         }
     }
     map

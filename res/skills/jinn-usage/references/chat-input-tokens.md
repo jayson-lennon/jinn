@@ -23,57 +23,107 @@ when a name exists in both, the most-local file wins.
 
 ## `@path`: file attachments
 
-`@` + a path attaches an **image** to the message. The popup lists matching
-files (directories with trailing slashes) as you type.
+`@` + a path attaches an **image, video, or audio file** to the message.
+The popup lists matching files (directories with trailing slashes) as you
+type.
 
 - Paths resolve against the session cwd (`~`-style home paths work). The file
-  must exist and be a readable image.
+  must exist and be a readable image, or a video or audio file whose
+  container jinn recognizes (WebM, MP4/M4A, Ogg, WAV, FLAC, MP3).
 - **Attached images render green. Failed resolutions render red** (the file
   is missing or unreadable as an image), and the token stays literal text.
-  The message still sends.
-- The active model must support image input. On a text-only or unknown
-  model, jinn blocks the attachment with an error entry.
-- Images are the entire multimodal surface, and the flow is one-way: from
-  your message to the model.
+  The message still sends. A clip over its cap is an error naming the
+  file, its size, and the cap, and the message does not send.
+- The active model must support the kind: image input for an image, video
+  input for a video, audio input for a recording. On a model without it,
+  jinn blocks the attachment with an error entry naming the model and the
+  fix.
+- The flow is one-way: from your message to the model.
 - **Display**: in graphics-capable terminals (kitty, ghostty, ...) the
   image also renders in the chat log below the message; `read_image`
   results render in place of their text summary. Without graphics
   support, images stay one-line text placeholders. Opt into block-glyph
   rendering on any terminal with `[graphics] protocol = "halfblocks"`
-  in jinn.toml — it applies live and needs no detection.
+  in jinn.toml — it applies live and needs no detection. A video or audio
+  attachment shows one placeholder line — `(video) 0:12 · 4.1 MB` /
+  `(audio) 1:30 · 1.2 MB` — in the message's colour; the terminal does not
+  play clips.
 
-## The web UI's composer: image attachments
+## The web UI's composer: images and clips
 
-The web UI's composer takes images three ways, all ingested when you send:
+The web UI attaches images and clips three ways. Each lands as a chip
+above the draft and goes with the message when it sends.
 
-- **Paste** a screenshot (or any image) from the clipboard — anywhere on
-  the page.
-- **The `+` button** beside the composer opens the file picker (the
-  photo library on phones). Several at once works.
-- **A URL in the text**: any `https://…` link ending in
-  `.png .jpg .jpeg .gif .webp` is fetched and attached at send. The
-  link stays visible in the message. Other links stay text.
+- **Paste** an image, a video, or an audio file anywhere on the page.
+- **The `+`** opens a menu above the composer, flush with the screen's
+  right edge. Three rows:
+  - **File** opens the file picker. It takes images, video, and audio,
+    several at once.
+  - **Camera** opens the capture overlay on Photo.
+  - **Record** opens the capture overlay on Audio.
+  `Esc` or a tap elsewhere closes the menu.
+- **A URL in the text**: an `https://` link ending in
+  `.png .jpg .jpeg .gif .webp` attaches at send. The link stays in the
+  message.
 
-Pending images show as removable chips above the composer. A 5 MB
-per-image cap applies; oversize, non-image, or failed-URL sends are
-refused with a message naming the offender. Images render inline on the
-sent message in the transcript, and the same vision gate applies: the
-attachment needs a model with the `i` glyph. jinn reads that off the
-provider's own listing — OpenRouter publishes what each model accepts, and
-`<c-r>` in the model picker refreshes it — so a newly released vision model
-works once it appears in the picker. Only a model no listing describes (a
-local server, say) needs marking by hand, via
-`[[providers.model_info]]` `input_modalities` in providers.toml; the web UI
-honors that marker even before the first model refresh.
+### The capture overlay
 
-The `#` token works in the web composer too: a `#` at a word boundary opens
-the same popup above the draft, `Tab` inserts the bare `#name`, and a tap
-picks on a phone. The `@path` and `/command` tokens are the TUI's: the web
-composer sends that text verbatim and attaches an image through the `+`
-beside the draft. `Ctrl+Enter` and `Shift+Enter` send
-when idle and queue while a turn runs (`Enter` inserts a newline — the
-reverse of the TUI's `<enter>` / `<s-enter>`). The popup and composer keys:
-`webui.md` → [Keys and buttons](webui.md#keys-and-buttons).
+Full screen, three tabs.
+
+- **Photo** — the camera, and *Take photo*.
+- **Video** — the camera, and *Record* / *Stop*.
+- **Audio** — a recording indicator, and *Record* / *Stop*.
+
+The camera opens on the back one where the phone has it. `⇄` over the
+preview switches cameras; the choice holds across tabs. The switch shows
+when the phone has a second camera.
+
+While Video or Audio records, the elapsed time and the bytes so far sit
+under the frame — `00:12 (1,234 KiB)` — above a bar that fills toward the
+cap. At the cap the recording stops. A photo or a finished recording
+lands as a chip: a video's chip carries a thumbnail, an audio chip its
+playing time. `Esc`, a tap on the scrim, or *Cancel* closes the overlay
+and attaches nothing.
+
+### Caps
+
+| | Cap |
+| --- | --- |
+| Image | 5 MB |
+| Video | 50 MB |
+| Audio | 20 MB |
+
+The browser checks at stop, the server again at upload. A clip over its
+cap is refused in a sentence naming its size and the cap. A clip's bytes
+cross over HTTP when you attach it; the send names it by id.
+`doc/media-limits.md` lists the caps beside each provider's own.
+
+### Sending
+
+The model needs the input for the attachment's kind: image input for an
+image, video input for a video, audio input for a recording. The
+status bar shows the model's input modalities as glyphs after its name —
+`<tiva>` takes all four, `<t>` text alone. On a model without the kind,
+the send lands as an error entry naming the model and the session goes
+back to idle. An image or a clip with no text sends.
+
+A sent image renders on its message. A sent clip renders as a player —
+`<video controls>` or `<audio controls>`.
+
+Where the modalities come from: the provider's listing. OpenRouter
+publishes what each model takes, so a new multimodal model works once it
+is in the picker. A model no listing describes — a local server — takes
+`input_modalities` under `[[providers.<name>.model_info]]` in
+`providers.toml`, and the web UI honours it before the first refresh.
+`models-and-providers.md` has the table.
+
+The `#` token works in the web composer: a `#` at a word boundary opens
+the popup above the draft, `Tab` inserts the bare `#name`, and a tap
+picks on a phone. The `@path` and `/command` tokens are the TUI's; the web
+composer sends that text verbatim and attaches through the `+`.
+`Ctrl+Enter` and `Shift+Enter` send when idle and queue while a turn runs;
+`Enter` inserts a newline. The keys: `webui.md` →
+[Keys and buttons](webui.md#keys-and-buttons).
 
 ## `/command`: command popup
 

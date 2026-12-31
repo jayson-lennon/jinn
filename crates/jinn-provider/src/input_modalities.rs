@@ -73,7 +73,7 @@ impl Modality {
 
     /// The wire spelling, verbatim from OpenRouter's
     /// `architecture.input_modalities` and from `providers.toml`.
-    const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Modality::Text => "text",
             Modality::Image => "image",

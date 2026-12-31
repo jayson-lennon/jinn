@@ -1,0 +1,116 @@
+/* ---- the capture overlay: photo, video, audio ---- */
+/* Over the lightbox (85): a camera preview is the whole screen, and a
+   picture left open beneath it is not what the user is looking at. The
+   scrim is dark in both themes, so the ink painted straight on it is the
+   light one. */
+.capture {
+  position: fixed;
+  inset: 0;
+  z-index: 86;
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.capture-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(960px, 100vw);
+  max-height: 100vh;
+  padding: 12px;
+}
+.capture-tabs { display: flex; gap: 6px; }
+.capture-tab {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--on-scrim);
+  font: inherit;
+  cursor: pointer;
+}
+.capture-tab.active { border-color: var(--accent); color: var(--on-scrim); }
+.capture-preview {
+  width: 100%;
+  max-height: calc(100vh - 200px);
+  background: #000;
+  border-radius: var(--radius);
+  display: block;
+}
+/* Over the preview's top-right corner, where a camera app puts it. */
+.capture-switch {
+  position: absolute;
+  top: 56px;
+  right: 24px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--on-scrim);
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--on-scrim);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.capture-audio {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  color: var(--on-scrim);
+}
+.capture-recording-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: capture-pulse 1s ease-in-out infinite;
+}
+@keyframes capture-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+/* The status line at the bottom of the frame: timer, then bytes. */
+.capture-status {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--on-scrim);
+  font-variant-numeric: tabular-nums;
+}
+.capture-elapsed { font-size: 22px; }
+.capture-bytes { font-size: 15px; color: var(--on-scrim); opacity: 0.8; }
+/* The bar: a track with a fill whose width is the bytes as a share of
+   the cap. The fill turns to the danger colour near the end so the stop
+   is not a surprise. */
+.capture-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+.capture-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+.capture-bar[data-near-cap="true"] .capture-bar-fill { background: var(--danger); }
+.capture-notice { color: var(--on-scrim); margin: 0; text-align: center; }
+.capture-controls { display: flex; justify-content: space-between; gap: 12px; }
+.capture-secondary,
+.capture-primary {
+  padding: 10px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--on-scrim);
+  background: transparent;
+  color: var(--on-scrim);
+  font: inherit;
+  cursor: pointer;
+}
+.capture-primary { background: var(--accent); border-color: var(--accent); color: var(--on-fill); }
+.capture-primary:disabled,
+.capture-secondary:disabled { opacity: 0.5; cursor: default; }

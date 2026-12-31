@@ -31,6 +31,14 @@ pub struct ModelsDevData {
     /// Derived from the models.dev `modalities.input` array containing
     /// `"image"`. Used to gate multimodal sends before they reach the provider.
     pub image_support: HashMap<String, bool>,
+    /// Model ID → the `modalities.input` spellings models.dev lists for it,
+    /// verbatim (`"text"`, `"image"`, `"video"`, `"audio"`, …).
+    ///
+    /// The per-kind form of `image_support`: the dispatch gate asks it
+    /// whether a model takes a video or audio clip the same way it asks
+    /// `image_support` about an image. A model absent here is unknown for
+    /// every kind, and the gate blocks rather than guesses.
+    pub input_support: HashMap<String, Vec<String>>,
 }
 
 impl ModelsDevData {
@@ -82,6 +90,17 @@ impl ModelsDevData {
     #[must_use]
     pub fn supports_images(&self, model_id: &str) -> Option<bool> {
         self.image_support.get(model_id).copied()
+    }
+
+    /// Looks up whether a model accepts a given input modality, by the
+    /// spelling models.dev uses for it (`"image"`, `"video"`, `"audio"`).
+    ///
+    /// Returns `None` if the model is not in the reference data. A model
+    /// that is present but does not list the modality answers `Some(false)`.
+    #[must_use]
+    pub fn supports_input(&self, model_id: &str, modality: &str) -> Option<bool> {
+        let inputs = self.input_support.get(model_id)?;
+        Some(inputs.iter().any(|m| m == modality))
     }
 
     /// Enrich a single model with models.dev reference data:
@@ -136,6 +155,7 @@ impl ModelsDevData {
 
         let mut context_lengths = HashMap::new();
         let mut image_support = HashMap::new();
+        let mut input_support = HashMap::new();
 
         for (_provider_name, provider_data) in &providers {
             let Some(models) = provider_data.get("models").and_then(|m| m.as_object()) else {
@@ -154,19 +174,28 @@ impl ModelsDevData {
                     context_lengths.entry(model_id.clone()).or_insert(ctx);
                 }
 
-                // Extract image support from modalities.input.
-                let has_image = model_data
+                // Extract the input modalities, verbatim, and derive image
+                // support from them. An absent or malformed array is an
+                // empty list: the model is present, and takes nothing.
+                let inputs: Vec<String> = model_data
                     .get("modalities")
                     .and_then(|m| m.get("input"))
                     .and_then(serde_json::Value::as_array)
-                    .is_some_and(|inputs| inputs.iter().any(|v| v.as_str() == Some("image")));
+                    .map_or_else(Vec::new, |list| {
+                        list.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    });
+                let has_image = inputs.iter().any(|m| m == "image");
                 image_support.entry(model_id.clone()).or_insert(has_image);
+                input_support.entry(model_id.clone()).or_insert(inputs);
             }
         }
 
         Ok(Self {
             context_lengths,
             image_support,
+            input_support,
         })
     }
 }
@@ -414,5 +443,41 @@ mod tests {
         // When looking up a model not in the reference data.
         // Then None is returned (unknown model treated as "allow" by the gate).
         assert_eq!(data.supports_images("my-custom-llama"), None);
+    }
+
+    #[rstest::rstest]
+    fn supports_input_answers_per_modality_from_the_listed_modalities() {
+        // Given a models.dev file whose one model lists text, image, and audio.
+        let dir = jinn_testutil::tempdir();
+        let user_path = write_json(&dir.path, "models.dev.json", minimal_models_dev_json());
+
+        // When loading it.
+        let data = ModelsDevData::load(&user_path);
+
+        // Then gpt-4o takes text and image and not audio, gpt-3.5-turbo
+        // takes text alone, and an unknown model is unknown for every kind.
+        assert_eq!(data.supports_input("gpt-4o", "text"), Some(true));
+        assert_eq!(data.supports_input("gpt-4o", "image"), Some(true));
+        assert_eq!(data.supports_input("gpt-4o", "audio"), Some(false));
+        assert_eq!(data.supports_input("gpt-3.5-turbo", "image"), Some(false));
+        assert_eq!(data.supports_input("my-custom-llama", "video"), None);
+    }
+
+    #[rstest::rstest]
+    fn a_model_with_no_modalities_block_takes_nothing() {
+        // Given a models.dev file with one model that lists no modalities.
+        let dir = jinn_testutil::tempdir();
+        let user_path = write_json(
+            &dir.path,
+            "models.dev.json",
+            r#"{ "p": { "models": { "m": { "name": "M" } } } }"#,
+        );
+
+        // When loading it.
+        let data = ModelsDevData::load(&user_path);
+
+        // Then the model is present and answers false for every kind.
+        assert_eq!(data.supports_input("m", "image"), Some(false));
+        assert_eq!(data.supports_input("m", "audio"), Some(false));
     }
 }

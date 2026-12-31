@@ -2,7 +2,7 @@
 
 import { For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
-import type { EntryEnvelope } from '../protocol/protocol';
+import type { EntryEnvelope, WireAttachment } from '../protocol/protocol';
 import { renderMarkdown } from '../markdown/markdown';
 import { expandedDiffers, splitCanvasMetrics, stripCanvasMetrics } from './raw_blocks';
 import { ATTACHMENT_PREFIX, body } from './shared';
@@ -23,13 +23,21 @@ export function UserView(props: { envelope: EntryEnvelope; sessionId: string | n
   // tags never reach the prose and the message reads as what the user typed.
   const metrics = () => splitCanvasMetrics(display());
   const prose = (): string => metrics()?.rest ?? display();
-  // The attachments already rode the socket inside the entry. The page
-  // reads only how many there are; the bytes come from the attachment
-  // route, because an `<img>` needs an address and a data URL built from
-  // the socket's array would double the cost of every image.
-  const attachments = (): unknown[] => {
+  // The attachments already rode the socket inside the entry, each with
+  // its kind and media type. The bytes come from the attachment route,
+  // because an `<img>` needs an address and a data URL built from the
+  // socket's array would double the cost of every image — and a clip's
+  // bytes never ride the socket at all. An item without a recognized kind
+  // is an image, which is what every attachment was before there were
+  // clips.
+  const attachments = (): WireAttachment[] => {
     const list = data()?.attachments;
-    return Array.isArray(list) ? list : [];
+    if (!Array.isArray(list)) return [];
+    return list.map((item) =>
+      typeof item === 'object' && item !== null && 'kind' in item
+        ? (item as WireAttachment)
+        : { kind: 'image', media_type: '' },
+    );
   };
   return (
     <div class="entry-body">
@@ -67,14 +75,40 @@ export function UserView(props: { envelope: EntryEnvelope; sessionId: string | n
       <Show when={attachments().length > 0}>
         <div class="entry-attachments" data-testid="entry-attachments">
           <For each={attachments()}>
-            {(_attachment, index) => (
-              <img
-                class="attachment"
-                data-testid="attachment"
-                src={`${ATTACHMENT_PREFIX}${props.sessionId ?? ''}/${props.envelope.entry.id}/${index()}`}
-                alt="attached image"
-                loading="lazy"
-              />
+            {(attachment, index) => (
+              <Show
+                when={attachment.kind === 'video'}
+                fallback={
+                  <Show
+                    when={attachment.kind === 'audio'}
+                    fallback={
+                      <img
+                        class="attachment"
+                        data-testid="attachment"
+                        src={`${ATTACHMENT_PREFIX}${props.sessionId ?? ''}/${props.envelope.entry.id}/${index()}`}
+                        alt="attached image"
+                        loading="lazy"
+                      />
+                    }
+                  >
+                    <audio
+                      class="attachment attachment-audio"
+                      data-testid="attachment-audio"
+                      controls
+                      preload="metadata"
+                      src={`${ATTACHMENT_PREFIX}${props.sessionId ?? ''}/${props.envelope.entry.id}/${index()}`}
+                    />
+                  </Show>
+                }
+              >
+                <video
+                  class="attachment attachment-video"
+                  data-testid="attachment-video"
+                  controls
+                  preload="metadata"
+                  src={`${ATTACHMENT_PREFIX}${props.sessionId ?? ''}/${props.envelope.entry.id}/${index()}`}
+                />
+              </Show>
             )}
           </For>
         </div>

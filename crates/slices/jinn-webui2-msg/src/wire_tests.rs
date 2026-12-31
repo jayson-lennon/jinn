@@ -340,6 +340,7 @@ fn client_send_round_trips() {
     let msg = ClientMsg::Send {
         text: "hello".to_owned(),
         images: Vec::new(),
+        clips: vec![],
     };
 
     // When it round-trips.
@@ -356,6 +357,7 @@ fn client_queue_round_trips() {
     let msg = ClientMsg::Queue {
         text: "later".to_owned(),
         images: Vec::new(),
+        clips: vec![],
     };
 
     // When it round-trips.
@@ -1711,6 +1713,7 @@ fn client_variant_carries_its_snake_case_tag() {
             ClientMsg::Send {
                 text: String::new(),
                 images: Vec::new(),
+                clips: vec![],
             },
             "send",
         ),
@@ -1718,6 +1721,7 @@ fn client_variant_carries_its_snake_case_tag() {
             ClientMsg::Queue {
                 text: String::new(),
                 images: Vec::new(),
+                clips: vec![],
             },
             "queue",
         ),
@@ -2193,6 +2197,7 @@ fn client_send_carries_its_images() {
             name: "pasted image".to_owned(),
             data_base64: "aGVsbG8=".to_owned(),
         }],
+        clips: vec![],
     };
 
     // When it round-trips.
@@ -2212,6 +2217,7 @@ fn client_queue_carries_its_images() {
             name: "photo.png".to_owned(),
             data_base64: "aGVsbG8=".to_owned(),
         }],
+        clips: vec![],
     };
 
     // When it round-trips.
@@ -2778,6 +2784,41 @@ fn a_user_entries_attachment_carries_its_kind_on_the_wire() {
     assert_eq!(attachment["kind"], "image");
     assert_eq!(attachment["media_type"], "image/jpeg");
     assert_eq!(attachment.as_object().map(serde_json::Map::len), Some(2));
+}
+
+#[rstest]
+#[test]
+fn a_clip_attachment_crosses_the_wire_as_its_kind_and_type_and_no_bytes() {
+    // Given a user entry carrying one video clip and one audio clip.
+    let entry = ChatEntry::user_with_attachments(
+        "watch and listen",
+        vec![
+            jinn_core_types::attachment::Attachment::video(
+                "video/webm".to_owned(),
+                vec![1; 1024],
+                Some(12_000),
+            ),
+            jinn_core_types::attachment::Attachment::audio(
+                "audio/webm".to_owned(),
+                vec![2; 512],
+                Some(90_000),
+            ),
+        ],
+    );
+
+    // When it is projected for the wire.
+    let attachments = wire_entry(&entry)["kind"]["User"]["attachments"].clone();
+
+    // Then each clip is listed by its kind and media type, and neither
+    // carries a byte of itself — the page fetches a clip from the route.
+    let clips = attachments.as_array().expect("an array");
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[0]["kind"], "video");
+    assert_eq!(clips[0]["media_type"], "video/webm");
+    assert_eq!(clips[0].as_object().map(serde_json::Map::len), Some(2));
+    assert_eq!(clips[1]["kind"], "audio");
+    assert_eq!(clips[1]["media_type"], "audio/webm");
+    assert_eq!(clips[1].as_object().map(serde_json::Map::len), Some(2));
 }
 
 #[rstest]
