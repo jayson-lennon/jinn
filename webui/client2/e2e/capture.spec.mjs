@@ -6,28 +6,119 @@
 //! from the fake device's rolling pattern — the same path a phone takes,
 //! minus the hardware.
 
-import { expect, sel, sendAndWaitForEcho, test } from "./fixture.mjs";
+import { expect, openCapture, sel, sendAndWaitForEcho, test } from "./fixture.mjs";
 
 /** The KiB figure out of a byte-count label like `(1,234 KiB)`. */
 function parseKib(text) {
   return Number(text.replace(/[^0-9]/g, ""));
 }
 
-test("the 📷 button opens the capture overlay on the Photo tab", async ({ page }) => {
+test("the + opens the attach menu with File, Camera, and Record on it", async ({ page }) => {
   // Given an idle composer.
 
-  // When pressing 📷.
-  await page.locator(sel.CAPTURE).click();
+  // When pressing the +.
+  await page.locator(sel.ATTACH).click();
 
-  // Then the overlay is up, the Photo tab is selected, and a camera preview is showing.
+  // Then the menu is up with its three rows, and the button says so.
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+  await expect(page.locator(sel.ATTACH_FILE)).toBeVisible();
+  await expect(page.locator(sel.ATTACH_CAMERA)).toBeVisible();
+  await expect(page.locator(sel.ATTACH_RECORD)).toBeVisible();
+  await expect(page.locator(sel.ATTACH)).toHaveAttribute("aria-expanded", "true");
+  // And there is no separate camera button beside it any more.
+  await expect(page.locator('[data-testid="capture"]')).toHaveCount(0);
+});
+
+test("pressing the + again closes the menu", async ({ page }) => {
+  // Given the menu open.
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // When pressing the + again.
+  await page.locator(sel.ATTACH).click();
+
+  // Then it is gone.
+  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
+  await expect(page.locator(sel.ATTACH)).toHaveAttribute("aria-expanded", "false");
+});
+
+test("Escape closes the menu without opening anything", async ({ page }) => {
+  // Given the menu open.
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // When pressing Escape.
+  await page.keyboard.press("Escape");
+
+  // Then the menu is gone and no overlay opened.
+  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
+  await expect(page.locator(sel.CAPTURE_OVERLAY)).toHaveCount(0);
+});
+
+test("a tap outside the menu closes it", async ({ page }) => {
+  // Given the menu open.
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // When tapping the transcript above.
+  await page.locator(sel.TRANSCRIPT).click({ position: { x: 10, y: 10 } });
+
+  // Then it is gone.
+  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
+});
+
+test("Camera opens the overlay on Photo; Record opens it on Audio", async ({ page }) => {
+  // Given the menu open.
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // When picking Camera.
+  await page.locator(sel.ATTACH_CAMERA).click();
+
+  // Then the overlay is on Photo, the menu is gone, and a preview is showing.
   await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
+  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
   await expect(page.locator(sel.CAPTURE_TAB("photo"))).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+
+  // When closing it and picking Record instead.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(sel.CAPTURE_OVERLAY)).toHaveCount(0);
+  await page.locator(sel.ATTACH).click();
+  await page.locator(sel.ATTACH_RECORD).click();
+
+  // Then the overlay is on Audio, with no camera preview.
+  await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
+  await expect(page.locator(sel.CAPTURE_TAB("audio"))).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(sel.CAPTURE_PREVIEW)).toHaveCount(0);
+  await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
 });
+
+test("File opens the file picker's input, and a picked image lands as a chip", async ({ page }) => {
+  // Given the menu open, and a listener on the hidden input's click.
+  const picked = page.waitForEvent("filechooser");
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // When picking File and choosing an image.
+  await page.locator(sel.ATTACH_FILE).click();
+  const chooser = await picked;
+  await chooser.setFiles({ name: "dot.png", mimeType: "image/png", buffer: TINY_PNG_BYTES });
+
+  // Then the menu is gone and one image chip waits.
+  await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
+  await expect(page.locator(sel.CHIP)).toHaveCount(1);
+});
+
+/** The 1×1 PNG the attachment specs use. */
+const TINY_PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64",
+);
 
 test("Escape closes the capture overlay without attaching anything", async ({ page }) => {
   // Given the capture overlay open.
-  await page.locator(sel.CAPTURE).click();
+  await openCapture(page, "photo");
   await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
 
   // When pressing Escape.
@@ -41,7 +132,7 @@ test("Escape closes the capture overlay without attaching anything", async ({ pa
 
 test("the Audio tab shows the recording indicator and no camera preview", async ({ page }) => {
   // Given the capture overlay open.
-  await page.locator(sel.CAPTURE).click();
+  await openCapture(page, "photo");
   await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
 
   // When switching to the Audio tab.
@@ -57,9 +148,7 @@ test("the Audio tab shows the recording indicator and no camera preview", async 
 
 test("recording a video on the Video tab lands a clip chip with a duration", async ({ page }) => {
   // Given the capture overlay open on the Video tab.
-  await page.locator(sel.CAPTURE).click();
-  await page.locator(sel.CAPTURE_TAB("video")).click();
-  await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
+  await openCapture(page, "video");
 
   // When recording for a moment and stopping.
   await page.locator(sel.CAPTURE_RECORD).click();
@@ -77,8 +166,7 @@ test("recording a video on the Video tab lands a clip chip with a duration", asy
 
 test("a sent video clip renders a player on the user entry", async ({ page }) => {
   // Given a video clip captured and waiting in the composer.
-  await page.locator(sel.CAPTURE).click();
-  await page.locator(sel.CAPTURE_TAB("video")).click();
+  await openCapture(page, "video");
   await page.locator(sel.CAPTURE_RECORD).click();
   await expect(page.locator(sel.CAPTURE_STOP)).toBeVisible();
   await page.waitForTimeout(1200);
@@ -98,8 +186,7 @@ test("a sent video clip renders a player on the user entry", async ({ page }) =>
 
 test("a clip chip can be removed with its ✕", async ({ page }) => {
   // Given a video clip waiting in the composer.
-  await page.locator(sel.CAPTURE).click();
-  await page.locator(sel.CAPTURE_TAB("video")).click();
+  await openCapture(page, "video");
   await page.locator(sel.CAPTURE_RECORD).click();
   await expect(page.locator(sel.CAPTURE_STOP)).toBeVisible();
   await page.waitForTimeout(1200);
@@ -116,7 +203,7 @@ test("a clip chip can be removed with its ✕", async ({ page }) => {
 
 test("Cancel on the overlay closes it without attaching", async ({ page }) => {
   // Given the capture overlay open.
-  await page.locator(sel.CAPTURE).click();
+  await openCapture(page, "photo");
   await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
 
   // When pressing Cancel.
@@ -152,8 +239,7 @@ async function distinctColoursInChip(page) {
 
 test("a photo taken on the Photo tab is a real picture, not a black frame", async ({ page }) => {
   // Given the capture overlay open with the camera showing.
-  await page.locator(sel.CAPTURE).click();
-  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+  await openCapture(page, "photo");
   await expect(page.locator(sel.CAPTURE_TAKE)).toBeEnabled();
 
   // When taking a photo.
@@ -172,7 +258,7 @@ test("a photo taken on the Photo tab is a real picture, not a black frame", asyn
 
 test("a sent photo renders on its user entry as a picture with pixels", async ({ page }) => {
   // Given a photo taken and waiting in the composer.
-  await page.locator(sel.CAPTURE).click();
+  await openCapture(page, "photo");
   await expect(page.locator(sel.CAPTURE_TAKE)).toBeEnabled();
   await page.locator(sel.CAPTURE_TAKE).click();
   await expect(page.locator(sel.CHIP)).toHaveCount(1, { timeout: 10_000 });
@@ -192,8 +278,7 @@ test("a sent photo renders on its user entry as a picture with pixels", async ({
 test("with one camera, no switch is offered", async ({ page }) => {
   // Given the capture overlay open on a device with a single camera — the
   // fake device the e2e browser registers.
-  await page.locator(sel.CAPTURE).click();
-  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+  await openCapture(page, "photo");
 
   // Then there is nothing to switch to, and no switch button.
   await expect(page.locator(sel.CAPTURE_SWITCH)).toHaveCount(0);
@@ -229,10 +314,7 @@ test("the first open prefers the back camera, and a tab switch keeps the same ca
   await recordCameraRequests(page);
 
   // When opening the overlay on Photo, then switching to Video.
-  await page.locator(sel.CAPTURE).click();
-  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
-  await page.locator(sel.CAPTURE_TAB("video")).click();
-  await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
+  await openCapture(page, "video");
 
   // Then the first request preferred the back camera with no device named…
   const asked = await page.evaluate(() => window.__cameraRequests);
@@ -246,8 +328,7 @@ test("the first open prefers the back camera, and a tab switch keeps the same ca
 
 test("while recording, the status line counts bytes and the bar fills", async ({ page }) => {
   // Given recording on the Video tab.
-  await page.locator(sel.CAPTURE).click();
-  await page.locator(sel.CAPTURE_TAB("video")).click();
+  await openCapture(page, "video");
   await page.locator(sel.CAPTURE_RECORD).click();
   await expect(page.locator(sel.CAPTURE_STOP)).toBeVisible();
 
@@ -271,8 +352,7 @@ test("while recording, the status line counts bytes and the bar fills", async ({
 
 test("the bar is shown on Video and Audio and not on Photo", async ({ page }) => {
   // Given the overlay on Photo.
-  await page.locator(sel.CAPTURE).click();
-  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+  await openCapture(page, "photo");
 
   // Then Photo shows a timer but no bar and no byte count.
   await expect(page.locator(sel.CAPTURE_ELAPSED)).toBeVisible();

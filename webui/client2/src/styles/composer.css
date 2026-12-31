@@ -274,3 +274,42 @@ img.attachment { max-width: 320px; max-height: 240px; border-radius: 6px; border
 }
 .menu-group-option:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
+
+/* The hidden file input every pick goes through; the menu's File row
+   opens it. */
+.attach-input { display: none; }
+/* The attach menu: a small list above the `+`, opening upward. It is not
+   a modal — no backdrop — so a tap anywhere else closes it. */
+.attach-menu {
+  position: absolute;
+  left: 18px;
+  bottom: calc(100% - 4px);
+  margin: 0 0 4px;
+  padding: 4px;
+  list-style: none;
+  min-width: 220px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px var(--shadow);
+  z-index: 6;
+}
+.attach-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.attach-menu-row:hover,
+.attach-menu-row:focus-visible { background: var(--bg-active); outline: none; }
+.attach-menu-icon { font-size: 18px; line-height: 1; width: 24px; text-align: center; }
+.attach-menu-name { display: block; }
+.attach-menu-desc { display: block; font-size: 12px; color: var(--fg-dim); }

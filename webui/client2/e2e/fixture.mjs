@@ -168,8 +168,11 @@ export const sel = {
   /** The composer's `+`, and the hidden file input behind it. */
   ATTACH: '[data-testid="attach"]',
   ATTACH_INPUT: '[data-testid="attach-input"]',
-  /** The 📷 button beside `+`, which opens the capture overlay. */
-  CAPTURE: '[data-testid="capture"]',
+  /** The attach menu the `+` opens, and its three rows. */
+  ATTACH_MENU: '[data-testid="attach-menu"]',
+  ATTACH_FILE: '[data-testid="attach-file"]',
+  ATTACH_CAMERA: '[data-testid="attach-camera"]',
+  ATTACH_RECORD: '[data-testid="attach-record"]',
   /** The capture overlay and its parts: the scrim, the tabs, the preview,
    *  the one primary control, the elapsed timer, and the failure line. */
   CAPTURE_OVERLAY: '[data-testid="capture-overlay"]',
@@ -630,6 +633,24 @@ export async function startBackgroundTurn(jinn, sessionId) {
  * @param {import('@playwright/test').Page} page the test's own page.
  * @param {{ name: string, bytes: Buffer, mimeType: string }} image the file to attach.
  */
+/**
+ * Opens the capture overlay through the attach menu on the given tab —
+ * the one path to it: the `+`, then the Camera row (Photo) or the Record
+ * row (Audio). A Video tab is reached from Camera, as a user reaches it.
+ *
+ * @param {"photo" | "video" | "audio"} tab
+ */
+export async function openCapture(page, tab = "photo") {
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+  await page.locator(tab === "audio" ? sel.ATTACH_RECORD : sel.ATTACH_CAMERA).click();
+  await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
+  if (tab === "video") {
+    await page.locator(sel.CAPTURE_TAB("video")).click();
+    await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
+  }
+}
+
 export async function attachImage(page, image) {
   await page.locator(sel.ATTACH_INPUT).setInputFiles({
     name: image.name,

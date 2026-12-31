@@ -190,15 +190,15 @@ mode. An installed app picks up a jinn update by reloading itself — see
     under its text once the result is opened; a closed result fetches
     nothing. Tap the picture to open it at full size in a lightbox over the
     page. `Esc`, a tap outside the picture, or its `✕` closes the lightbox.
-- **Composer** — one row: the draft, a `+` to attach a file, a `📷` to
-  capture one, and the buttons, all on the same line. Sends a message,
-  queues one while a turn is running, or cancels the running turn. An
-  image can arrive three ways — pasted into the draft, picked through the
-  `+`, or named by an `https://` image URL in the text — and a video or
-  audio file two more, pasted or picked; each one shows as a chip above
-  the draft, with an `✕` to remove it, until the message is sent. A sent
-  image renders on its message; a sent clip renders as a player.
-  `📷` opens the capture overlay (`chat-input-tokens.md`).
+- **Composer** — one row: the draft, a `+`, and the buttons, all on the
+  same line. Sends a message, queues one while a turn is running, or
+  cancels the running turn. The `+` opens a small menu — **File**,
+  **Camera**, **Record** — the one way to attach: a picked or pasted
+  file, a photo or video from the camera, or an audio recording. An
+  image can also arrive by an `https://` image URL in the text. Each one
+  shows as a chip above the draft, with an `✕` to remove it, until the
+  message is sent. A sent image renders on its message; a sent clip
+  renders as a player. The capture overlay is `chat-input-tokens.md`'s.
 - **Model** — the title bar's model chip opens a two-row chooser:
   **OpenRouter Model Market** (below) or **Provider Model Picker**. The
   provider picker lists the available models, built by the TUI picker's

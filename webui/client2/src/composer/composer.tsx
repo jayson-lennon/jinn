@@ -20,7 +20,7 @@
 // selection change — so a caret moved out of its token by any means closes
 // it. The popup is not a modal: it has no backdrop and never takes focus.
 
-import { createSignal, For, Show } from 'solid-js';
+import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type {
   ClientMsg,
@@ -31,7 +31,7 @@ import type {
 import { filterPrompts, findPromptCompletion } from './prompts';
 import { type ClientStore, isBusy } from '../store/store';
 import { addOptimistic } from '../transcript/transcript_entries';
-import { attachableFiles, durationLabel, kindOfMediaType } from '../capture/capture_media';
+import { attachableFiles, durationLabel, kindOfMediaType, type CaptureTab } from '../capture/capture_media';
 import { uploadClip, UploadRefused } from '../capture/upload';
 import { CaptureOverlay, type Captured } from '../capture/capture';
 import {
@@ -93,9 +93,50 @@ export function Composer(props: ComposerProps): JSX.Element {
   const clips = (): ClipUpload[] => props.store.state.clips;
   // A send needs something to send: text, an image, or a clip.
   const hasContent = (): boolean => hasSendContent(draft(), chips(), clips());
-  // The capture overlay, open or not. The one piece of view state here,
-  // and it lives in the component because nothing else reads it.
-  const [capturing, setCapturing] = createSignal(false);
+  // The attach popup, open or not: the small menu the `+` opens, with a
+  // file, the camera, and a recording on it. The capture overlay, and the
+  // tab it opens on. View state that lives here because nothing else
+  // reads it.
+  const [attachMenuOpen, setAttachMenuOpen] = createSignal(false);
+  const [capturing, setCapturing] = createSignal<CaptureTab | null>(null);
+  const [attachMenuRef, setAttachMenuRef] = createSignal<HTMLElement | undefined>();
+  const [attachButtonRef, setAttachButtonRef] = createSignal<HTMLElement | undefined>();
+  // Escape closes the popup while it is open. The listener is registered
+  // only while open and removed on the close, as the effect's own return:
+  // a listener left on `document` after the menu closed would claim
+  // Escape from the capture overlay that opened in its place.
+  createEffect(
+    () => attachMenuOpen(),
+    (open) => {
+      if (!open) return undefined;
+      const onKeydown = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return;
+        setAttachMenuOpen(false);
+        event.stopImmediatePropagation();
+      };
+      document.addEventListener('keydown', onKeydown);
+      return () => document.removeEventListener('keydown', onKeydown);
+    },
+  );
+  // A pointer down anywhere outside the popup — the `+` included, whose
+  // own click toggles — closes it. Registered in the capture phase so the
+  // close lands before any other handler reads the open state.
+  createEffect(
+    () => attachMenuOpen(),
+    (open) => {
+      if (!open) return undefined;
+      const onPointerdown = (event: PointerEvent): void => {
+        const menu = attachMenuRef();
+        const button = attachButtonRef();
+        const target = event.target as Node;
+        if (menu !== undefined && menu.contains(target)) return;
+        if (button !== undefined && button.contains(target)) return;
+        setAttachMenuOpen(false);
+      };
+      document.addEventListener('pointerdown', onPointerdown, true);
+      return () => document.removeEventListener('pointerdown', onPointerdown, true);
+    },
+  );
   // Why the last attach was refused, shown under the chips until the next.
   const [attachNotice, setAttachNotice] = createSignal<string | null>(null);
 
@@ -161,6 +202,7 @@ export function Composer(props: ComposerProps): JSX.Element {
    *  image to a chip as before, a clip to the upload route and a chip by
    *  id. A refused file leaves a sentence and nothing else. */
   const attach = (files: File[]): void => {
+    setAttachMenuOpen(false);
     setAttachNotice(null);
     for (const file of files) {
       const kind = kindOfMediaType(file.type);
@@ -443,34 +485,106 @@ export function Composer(props: ComposerProps): JSX.Element {
             attach(files);
           }}
         />
-        <label class="attach" data-testid="attach" title="Attach an image, video, or audio file">
-          <input
-            type="file"
-            data-testid="attach-input"
-            accept="image/*,video/*,audio/*"
-            multiple
-            onChange={(e) => {
-              attach(attachableFiles(Array.from(e.currentTarget.files ?? [])));
-              e.currentTarget.value = '';
-            }}
-          />
-          +
-        </label>
+        {/* The hidden input every file pick goes through, whichever menu
+            row opened it. */}
+        <input
+          type="file"
+          data-testid="attach-input"
+          accept="image/*,video/*,audio/*"
+          multiple
+          class="attach-input"
+          onChange={(e) => {
+            attach(attachableFiles(Array.from(e.currentTarget.files ?? [])));
+            e.currentTarget.value = '';
+          }}
+        />
         <button
           type="button"
-          class="attach capture-button"
-          data-testid="capture"
-          title="Take a photo, video, or audio recording"
-          aria-label="Capture"
-          onClick={() => setCapturing(true)}
+          class="attach"
+          data-testid="attach"
+          ref={setAttachButtonRef}
+          title="Attach a file, photo, or recording"
+          aria-label="Attach"
+          aria-haspopup="menu"
+          aria-expanded={attachMenuOpen() ? 'true' : 'false'}
+          onClick={() => setAttachMenuOpen((open) => !open)}
         >
-          📷
+          +
         </button>
-        <Show when={capturing()}>
-          <CaptureOverlay
-            onCapture={onCapture}
-            onClose={() => setCapturing(false)}
-          />
+        <Show when={attachMenuOpen()}>
+          <ul
+            class="attach-menu"
+            role="menu"
+            data-testid="attach-menu"
+            ref={setAttachMenuRef}
+            // The popup is not the draft: a click inside must not reach the
+            // draft's blur and close itself before the row's own click.
+            onClick={(e) => e.stopPropagation()}
+          >
+            <li>
+              <button
+                type="button"
+                class="attach-menu-row"
+                role="menuitem"
+                data-testid="attach-file"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  document.querySelector<HTMLInputElement>('[data-testid="attach-input"]')?.click();
+                }}
+              >
+                <span class="attach-menu-icon">📄</span>
+                <span>
+                  <span class="attach-menu-name">File</span>
+                  <span class="attach-menu-desc">Image, video, or audio</span>
+                </span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="attach-menu-row"
+                role="menuitem"
+                data-testid="attach-camera"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  setCapturing('photo');
+                }}
+              >
+                <span class="attach-menu-icon">📷</span>
+                <span>
+                  <span class="attach-menu-name">Camera</span>
+                  <span class="attach-menu-desc">Photo or video</span>
+                </span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="attach-menu-row"
+                role="menuitem"
+                data-testid="attach-record"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  setCapturing('audio');
+                }}
+              >
+                <span class="attach-menu-icon">🎙</span>
+                <span>
+                  <span class="attach-menu-name">Record</span>
+                  <span class="attach-menu-desc">Audio</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </Show>
+        <Show when={capturing()} keyed>
+          {(tab) => (
+            <CaptureOverlay
+              initialTab={tab}
+              onCapture={onCapture}
+              onClose={() => setCapturing(null)}
+            />
+          )}
         </Show>
         <div class="composer-actions">
           <Show

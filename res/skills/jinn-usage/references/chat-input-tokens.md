@@ -55,19 +55,25 @@ The web UI's composer takes images three ways, all ingested when you send:
 
 - **Paste** a screenshot (or any image) from the clipboard — anywhere on
   the page.
-- **The `+` button** beside the composer opens the file picker (the
-  photo library on phones). Several at once works. It takes video and
-  audio files as well as images.
+- **The `+` button** beside the composer opens a small menu with three
+  rows: **File**, **Camera**, and **Record**. *File* opens the file picker
+  (the photo library on phones); several at once works, and it takes
+  video and audio files as well as images. *Camera* and *Record* open the
+  capture overlay — the first on its Photo tab, the second on its Audio
+  tab. `Esc` or a tap anywhere else closes the menu.
 - **A URL in the text**: any `https://…` link ending in
   `.png .jpg .jpeg .gif .webp` is fetched and attached at send. The
   link stays visible in the message. Other links stay text.
 
-The **`📷` button** beside the `+` opens a full-screen capture overlay
-with three tabs — **Photo**, **Video**, **Audio**. Photo and Video show a
-live camera preview; Audio shows a recording indicator and a timer. One
-control per tab: *Take photo*, or *Record* / *Stop*. A finished capture
-lands as a chip; `Esc`, a tap outside, or *Cancel* closes the overlay
-without attaching anything.
+The **capture overlay** is full screen with three tabs — **Photo**,
+**Video**, **Audio**. Photo and Video show a live camera preview, opening
+on the back camera where there is one; a `⇄` over the preview switches
+cameras, and the choice is kept across tabs. Audio shows a recording
+indicator. One control per tab: *Take photo*, or *Record* / *Stop*. While
+recording, the elapsed time and the bytes so far sit under the frame —
+`00:12 (1,234 KiB)` — with a bar that fills toward the clip's cap; at the
+cap the recording stops itself. A finished capture lands as a chip; `Esc`,
+a tap outside, or *Cancel* closes the overlay without attaching anything.
 
 Pending images and clips show as removable chips above the composer — a
 clip's chip carries a thumbnail (video) or its playing time. A 5 MB

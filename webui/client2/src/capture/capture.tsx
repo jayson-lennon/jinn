@@ -29,6 +29,9 @@ export interface Captured {
 }
 
 export interface CaptureOverlayProps {
+  /** The tab to open on; Photo when none is given. The attach menu's
+   *  Camera and Record rows each open their own. */
+  readonly initialTab?: CaptureTab;
   /** Receives a finished capture. */
   readonly onCapture: (captured: Captured) => void;
   /** Closes the overlay without attaching anything. */
@@ -52,7 +55,7 @@ export function failureSentence(failure: CaptureFailure): string {
 }
 
 export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
-  const [tab, setTab] = createSignal<CaptureTab>('photo');
+  const [tab, setTab] = createSignal<CaptureTab>(props.initialTab ?? 'photo');
   const [session, setSession] = createSignal<CaptureSession | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
   // Set once the preview element's ref has landed, so the effect that wires
