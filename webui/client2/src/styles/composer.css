@@ -38,9 +38,10 @@
 }
 .draft:focus { outline: none; border-color: var(--accent); }
 /* The `+` and its menu: one box in the composer row, stretched to the
-   draft's height like every control, and the positioning context the
-   right-aligned menu anchors to. */
-.attach-wrap { position: relative; align-self: stretch; display: inline-flex; }
+   draft's height like every control. Not positioned — the menu's
+   containing block is the composer itself, whose padding edge is the
+   viewport's, so the menu can be flush with it. */
+.attach-wrap { position: static; align-self: stretch; display: inline-flex; }
 .attach {
   align-self: stretch;
   display: inline-flex;
@@ -284,10 +285,12 @@ img.attachment { max-width: 320px; max-height: 240px; border-radius: 6px; border
 .attach-input { display: none; }
 /* The attach menu: a small list above the `+`, opening upward. It is not
    a modal — no backdrop — so a tap anywhere else closes it. */
-/* The menu hangs off the `+`'s right edge and opens upward from its top.
-   The `+` is always at the right of the composer row, so a right-aligned
-   menu is inside the viewport at every width and orientation with
-   nothing measured: it grows leftward, as far as its rows need. */
+/* The menu is anchored to the composer, not the `+`: its right edge on
+   the composer's edge — the viewport's — and its bottom at the
+   composer's top. The composer spans the row and the row is at the
+   bottom of the screen, so the menu is inside the viewport at every
+   width and orientation with nothing measured: it grows leftward and
+   upward, as far as its rows need. */
 .attach-menu {
   position: absolute;
   right: 0;

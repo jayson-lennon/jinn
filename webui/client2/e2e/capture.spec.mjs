@@ -10,15 +10,15 @@ import { expect, openCapture, sel, sendAndWaitForEcho, test } from "./fixture.mj
 
 /**
  * The attach menu's box beside the `+`'s and the viewport's: whether the
- * menu opens upward from the button, whether its right edge is on the
- * button's, and whether it is wholly inside the viewport horizontally.
+ * menu opens upward from the button, how far its right edge is from the
+ * viewport's, and whether it is wholly inside the viewport horizontally.
  */
 async function menuGeometry(page) {
   return page.evaluate(() => {
     const button = document.querySelector('[data-testid="attach"]').getBoundingClientRect();
     const menu = document.querySelector('[data-testid="attach-menu"]').getBoundingClientRect();
     return {
-      rightGap: Math.round(menu.right - button.right),
+      rightGap: Math.round(menu.right - window.innerWidth),
       above: menu.bottom <= button.top + 1,
       insideViewport: menu.left >= 0 && menu.right <= window.innerWidth + 1,
     };
@@ -27,13 +27,13 @@ async function menuGeometry(page) {
 
 /**
  * The assertion every viewport shares: the menu opens above the `+`,
- * right-aligned to it, and wholly on screen.
+ * flush with the viewport's right edge, and wholly on screen.
  */
-async function expectMenuAboveThePlus(page) {
+async function expectMenuFlushRight(page) {
   const geometry = await menuGeometry(page);
   expect(geometry.above).toBe(true);
   expect(geometry.insideViewport).toBe(true);
-  // Its right edge is on the button's (within a pixel of rounding).
+  // Its right edge is the viewport's (within a pixel of rounding).
   expect(Math.abs(geometry.rightGap)).toBeLessThanOrEqual(1);
 }
 
@@ -44,34 +44,34 @@ function parseKib(text) {
   return Number(match[1].replace(/,/g, ""));
 }
 
-test("the menu opens above the +, right-aligned to it, on a desktop width", async ({ page }) => {
-  // Given a desktop-width page.
+test("the menu opens above the +, flush with the right edge, on a desktop width", async ({ page }) => {
+  // Given a desktop-width page, with the composer's 18px side padding.
   // When opening the menu.
   await page.locator(sel.ATTACH).click();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it is above the button, right-aligned to it, and on screen.
-  await expectMenuAboveThePlus(page);
+  // Then it is above the button and flush with the viewport's right edge.
+  await expectMenuFlushRight(page);
 });
 
-test.onPhone({})("the menu opens above the +, right-aligned to it, on a phone", async ({ page }) => {
-  // Given a phone in portrait.
+test.onPhone({})("the menu opens above the +, flush with the right edge, on a phone", async ({ page }) => {
+  // Given a phone in portrait, with its 12px side padding.
   // When opening the menu.
   await page.locator(sel.ATTACH).tap();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it is above the button, right-aligned to it, and on screen.
-  await expectMenuAboveThePlus(page);
+  // Then it is above the button and flush with the viewport's right edge.
+  await expectMenuFlushRight(page);
 });
 
-test.onLandscapePhone({})("the menu opens above the +, right-aligned to it, on a landscape phone", async ({ page }) => {
+test.onLandscapePhone({})("the menu opens above the +, flush with the right edge, on a landscape phone", async ({ page }) => {
   // Given a phone in landscape: short, and the + near the right edge.
   // When opening the menu.
   await page.locator(sel.ATTACH).tap();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it is above the button, right-aligned to it, and on screen.
-  await expectMenuAboveThePlus(page);
+  // Then it is above the button and flush with the viewport's right edge.
+  await expectMenuFlushRight(page);
 });
 
 /** The 1×1 PNG the attachment specs use. */
