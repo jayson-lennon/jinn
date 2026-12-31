@@ -135,11 +135,11 @@ const LIBRARIES: &[(&str, &str, &str)] = &[
     ("lucide", "0.545.0", "dist/umd/lucide.min.js"),
     // Markdown to HTML. UMD global `marked`.
     ("marked", "18.4.5", "lib/marked.umd.min.js"),
-    // 3D rigid-body physics, the engine behind Godot 4. The `wasm-compat`
-    // build inlines the WebAssembly as base64 so it is one ES module with
-    // no sibling `.wasm` to locate; its size is what sets the per-asset
-    // cap in `vendor.rs`. ES module, default export; init is `await Jolt()`.
-    ("jolt-physics", "1.1.2", "dist/jolt-physics.wasm-compat.js"),
+    // 3D rigid-body physics. The `-compat` build inlines the WebAssembly
+    // as base64 so it is one ES module with no sibling `.wasm` to locate;
+    // its size is what sets the per-asset cap in `vendor.rs`. Namespace
+    // export; init is `await RAPIER.init()`.
+    ("@dimforge/rapier3d-compat", "0.21.0", "dist/rapier.mjs"),
     // three.js addons beyond the loaders: SVG outlines to extrude into
     // 3D, and the post-processing chain (EffectComposer pulls RenderPass,
     // ShaderPass, MaskPass, Pass, UnrealBloomPass, and two shaders by
@@ -225,7 +225,7 @@ const LIBRARY_DIRS: &[(&str, &str)] = &[
     ("gridstack", "gridstack"),
     ("lucide", "lucide"),
     ("marked", "marked"),
-    ("jolt-physics", "jolt"),
+    ("@dimforge/rapier3d-compat", "rapier"),
 ];
 
 /// License rows: (package, version, package-relative file, served name).
@@ -273,7 +273,12 @@ const LICENSES: &[(&str, &str, &str, &str)] = &[
     ("gridstack", "12.2.2", "LICENSE", "gridstack/LICENSE"),
     ("lucide", "0.545.0", "LICENSE", "lucide/LICENSE"),
     ("marked", "18.4.5", "LICENSE", "marked/LICENSE"),
-    ("jolt-physics", "1.1.2", "LICENSE", "jolt/LICENSE"),
+    (
+        "@dimforge/rapier3d-compat",
+        "0.21.0",
+        "LICENSE",
+        "rapier/LICENSE",
+    ),
 ];
 
 /// The 20 woff2 fonts `katex.min.css` references by relative URL; the

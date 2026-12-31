@@ -455,6 +455,21 @@ chromium --headless=new --no-sandbox --disable-gpu-sandbox \
   then writes the verdict — the cheaper and usual answer), or run with
   `--remote-debugging-port=<port>` and read the DOM over that port after a
   real wait, which lets rAF run on wall-clock time.
+- **A WebGL page under headless software GL is slow, and virtual time
+  does not help.** Headless Chromium has no GPU; `--use-angle=swiftshader
+  --use-gl=angle --enable-unsafe-swiftshader` gives it a software one,
+  which renders a lit scene at a fraction of real speed. The virtual
+  budget fast-forwards the clock, not that compute, so `--dump-dom`
+  captures while the scene is still on its first frames and the verdict
+  never lands — it reads as "the page doesn't run" when the page is
+  fine. For a 3D page, do not step the sim inside the rendered loop for
+  the check: the `?debug=1` block should turn `renderer.shadowMap.enabled`
+  off, step the **physics** only (`world.step()` N times, no
+  `composer.render()`), and write the verdict from body positions. The
+  served module graph and the WASM init are fast — three.js, OrbitControls
+  and Rapier together load and initialise in about a quarter second through
+  the canvas server — so a verdict that never arrives is a harness
+  problem, not a hosting one.
 - `--dump-dom` prints the final DOM. **It cannot see JS variables,
   `console.log`, or the canvas bitmap** — only markup.
 
@@ -535,7 +550,7 @@ verified against this exact vendored build; stay inside them.
 | A dashboard the user rearranges (drag, resize)                    | **gridstack.js**                          |
 | Icons in a page                                                   | **lucide**                                |
 | Markdown body text on a page                                       | **marked**                                |
-| 3D rigid-body physics (falls, stacks, joints)                     | **Jolt** (3D) — matter.js is 2D only      |
+| 3D rigid-body physics (falls, stacks, joints)                     | **Rapier** (3D) — matter.js is 2D only    |
 | A logo / icon / floor plan turned into a 3D solid                 | **three.js** + `SVGLoader`                |
 | Bloom, glow, and other post effects in a 3D scene                 | **three.js** + `EffectComposer`           |
 
@@ -572,7 +587,7 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/gridstack/gridstack-all.js` + `gridstack.min.css` | gridstack.js        | Draggable, resizable, multi-column dashboard grid with save/restore of the layout. Global `GridStack`; `GridStack.init({ column: 12 })`. | Needs both the script and the stylesheet. Each widget is a `.grid-stack-item` with `.grid-stack-item-content`; read `grid.save()` to persist. |
 | `/vendor/lucide/lucide.min.js`                           | lucide                | ~1,800 icons: write `<i data-lucide="menu"></i>`, call `lucide.createIcons()`. Inline SVG, coloured by `currentColor`. | Call `createIcons()` after any DOM that adds icons (Vue re-render, dynamic cards). Icon names are the kebab-case ones on lucide.dev; a wrong name leaves the `<i>` empty, not an error. |
 | `/vendor/marked/marked.umd.min.js`                       | marked                | Markdown → HTML: `marked.parse(md)`. Global `marked`. | It does not sanitise. For any text the user did not write through you, keep to your own strings or strip the output before inserting it. |
-| `/vendor/jolt/jolt-physics.wasm-compat.js`               | Jolt Physics          | 3D rigid-body engine (Godot 4's). ES module, default export, WASM inlined: `const Jolt = await jolt();`. Fixed-step loop; copy body transforms into three.js meshes. | The one vendored asset above 2 MB (~0.9 MB gzipped, ~3.2 MB raw): load it only on a page that needs physics. API mirrors the C++ engine — see `canvas/3d.md` for the body/collider/step shape. |
+| `/vendor/rapier/rapier.mjs`                              | Rapier                | 3D rigid-body engine. ES module, namespace export, WASM inlined: `await RAPIER.init()`, then `new RAPIER.World({x,y,z})`, `RigidBodyDesc.dynamic()`, `ColliderDesc.cuboid()`, `world.step()`. | The one vendored asset above 2 MB (~1.7 MB gzipped, ~4.3 MB raw): load it only on a page that needs physics. Rotations are plain `{x,y,z,w}` objects; no setup tables. See `canvas/3d.md`. |
 | `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts, and a thin component layer: bare `button`/`input`/`select`/`textarea`/`table`/`dialog` styled on the tokens, plus `.jinn-btn--accent`, `.jinn-card`, `.jinn-badge--ok/--warn/--danger`, `td.num`. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link. | Does not style charts. Every component rule is overridable by name. |
 
 ### The mapping: what to build for the request

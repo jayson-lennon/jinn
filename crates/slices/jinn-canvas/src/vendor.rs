@@ -10,10 +10,10 @@
 
 /// Library dists are committed gzipped and never raw; this is the
 /// regression guard on that rule. The cap is set by the largest vendored
-/// asset, Jolt Physics's `wasm-compat` build (an inlined WebAssembly
-/// payload as base64, ~3.2 MB gzipped — base64 does not compress), with
-/// headroom for a minor-version bump.
-pub const MAX_EMBEDDED_BYTES: usize = 4 * 1024 * 1024;
+/// asset, Rapier's `-compat` build (an inlined WebAssembly payload as
+/// base64, ~1.7 MB gzipped over a ~4.3 MB module), with headroom for a
+/// minor-version bump.
+pub const MAX_EMBEDDED_BYTES: usize = 5 * 1024 * 1024;
 
 use crate::VENDOR_ASSETS;
 

@@ -116,7 +116,7 @@ only, not benchmark items.
 | gridstack.js | `gridstack` | 12.2.2 | MIT | https://github.com/gridstack/gridstack.js |
 | Lucide icons | `lucide` | 0.545.0 | ISC (Feather portions MIT) | https://github.com/lucide-icons/lucide |
 | marked | `marked` | 18.4.5 | MIT | https://github.com/markedjs/marked |
-| Jolt Physics JS | `jolt-physics` | 1.1.2 | MIT | https://github.com/jrouwe/JoltPhysics.js |
+| Rapier | `@dimforge/rapier3d-compat` | 0.21.0 | Apache-2.0 | https://github.com/dimforge/rapier.js |
 
 `canvas.css` in the same tree is jinn's own work (AGPL-3.0, like the
 rest of jinn) — it is authored, not vendored, and carries no upstream

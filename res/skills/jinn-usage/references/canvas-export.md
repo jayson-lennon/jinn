@@ -93,10 +93,10 @@ license files are identity. The vendored data file
 `worldatlas/countries-110m.json` is gzip too — it is text. The first
 two bytes settle it: `1f 8b` is gzip, `2f 2a` is `/*`, `7b` is `{`.
 
-`jolt/jolt-physics.wasm-compat.js` is the one asset over 2 MB (3.2 MB
-raw, 0.9 MB gzipped). It is still one JS text file with the WASM
-inlined as base64; nothing about its handling differs from any other
-gzip row except size. Serve it with `curl` as above and move on to §11.
+`rapier/rapier.mjs` is the one asset over 2 MB (4.3 MB raw, 1.7 MB
+gzipped). It is still one JS text file with the WASM inlined as base64;
+nothing about its handling differs from any other gzip row except
+size. Serve it with `curl` as above and move on to §11.
 
 ### 3. Fonts and images are bytes
 
@@ -604,49 +604,47 @@ prose. The request log is the measure.
 A page that renders, made no network requests, and logged no errors is
 a finished export.
 
-### 11. Jolt — a WASM-inlined module into one classic script
+### 11. Rapier — a WASM-inlined module into one classic script
 
-`/vendor/jolt/jolt-physics.wasm-compat.js` is an ES module with one
-default export and the WASM inlined as base64 — no sibling `.wasm`, no
-worker, no `locateFile`. It is the one vendored module whose export is
-a **function** (`Jolt`), called once to initialise the engine, and it
-contains two `import.meta.url` uses on a Node-only branch that a
-classic script refuses to parse. Three edits turn it into a classic
-script; everything else is verbatim.
+`/vendor/rapier/rapier.mjs` is an ES module with a namespace export and
+the WebAssembly inlined as base64 — no sibling `.wasm`, no worker, no
+`locateFile`, and (unlike most Emscripten builds) no `import.meta` use,
+so nothing in it is module-only syntax except the final export list.
+Two edits turn it into a classic script; everything else is verbatim.
 
 **Before** — the page's module script:
 
 ```html
   <script type="module">
-    import jolt from '/vendor/jolt/jolt-physics.wasm-compat.js';
-    const Jolt = await jolt();
-    const settings = new Jolt.JoltSettings();
+    import * as RAPIER from '/vendor/rapier/rapier.mjs';
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     ...
 ```
 
-**After** — the library first, the page's code after it:
+**After** — the library first as a classic script, the page's code after it:
 
 ```html
   <script>
-  var JoltModule = (function(){
-    /* the whole jolt-physics.wasm-compat.js body, with:
-       — every `import.meta.url` replaced by `(typeof document!=="undefined"?document.baseURI:"")`
-       — the final `export default Jolt;` replaced by `return Jolt;` */
+  var RAPIER = (function(){
+    /* the whole rapier.mjs body, verbatim except its last statement:
+         export{ NC as default, FC as init, ..., GC as version};
+       becomes
+         return{ default: NC, init: FC, ..., version: GC };
+       — every `X as name` pair rewritten to `name: X`; the list has 112
+       entries and sits on the file's last line. */
   })();
   </script>
   <script type="module">
-    const Jolt = await JoltModule();
-    const settings = new Jolt.JoltSettings();
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     ...
 ```
 
-The `import.meta.url` sites are inside `if (ENVIRONMENT_IS_NODE) { … }`;
-the replacement expression is never evaluated in a browser, and its
-value would be unused if it were. Keep the page's own script a module:
-top-level `await` is what makes `JoltModule()` return before the scene
-builds, and a classic script would need an async IIFE for the same
-effect. The bundle is 3 MB in the file; that is the price of an
-inlined engine, and the reason the standalone is one file.
+Keep the page's own script a module for its top-level `await`: a
+classic script would need an async IIFE for the same effect. The bundle
+is 4.3 MB in the file; that is the price of an inlined engine, and the
+reason the standalone is one file.
 
 ### Appendix — the two headless browsers
 

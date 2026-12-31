@@ -109,22 +109,6 @@ bytes = 43514
 encoding = "gzip"
 
 [[assets]]
-served = "jolt/LICENSE"
-package = "jolt-physics"
-version = "1.1.2"
-sha256 = "9907e3cd4976e88e7b4d8aee1a035ffa7d3ebe84993d00b6b273f716c74b794c"
-bytes = 1074
-encoding = "identity"
-
-[[assets]]
-served = "jolt/jolt-physics.wasm-compat.js"
-package = "jolt-physics"
-version = "1.1.2"
-sha256 = "39326050e6e81799de1f76a42873a4d5a8063cb0809fb9cddba8a6cc7066e497"
-bytes = 915781
-encoding = "gzip"
-
-[[assets]]
 served = "kanti/CMUDICT-LICENSE"
 package = "kanti-tts"
 version = "1.0.0"
@@ -474,6 +458,22 @@ package = "htm"
 version = "3.1.1"
 sha256 = "6b2dad7f436b56d1a51b91c4e54113274afbbc153ed97b16711408bd8fc1820b"
 bytes = 5349
+encoding = "gzip"
+
+[[assets]]
+served = "rapier/LICENSE"
+package = "@dimforge/rapier3d-compat"
+version = "0.21.0"
+sha256 = "4c05555705e3efde601fb1252ae48f1d63992af8a8fb8947745b7fa834e8f519"
+bytes = 11343
+encoding = "identity"
+
+[[assets]]
+served = "rapier/rapier.mjs"
+package = "@dimforge/rapier3d-compat"
+version = "0.21.0"
+sha256 = "a5c232cc58d1b3da670677af0f19ed7826a1fc516b777fafcf35c855b7e5b126"
+bytes = 1656410
 encoding = "gzip"
 
 [[assets]]

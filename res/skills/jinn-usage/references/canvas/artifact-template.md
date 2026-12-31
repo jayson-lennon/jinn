@@ -142,12 +142,12 @@ debugging_ in `canvas.md`).
   <!-- Markdown to HTML (explainer and study pages): -->
   <!-- <script src="/vendor/marked/marked.umd.min.js"></script> -->
 
-  <!-- 3D rigid-body physics (Jolt). ES module, default export, WASM inlined —
-       no locateFile, no sibling .wasm. Init once: `const Jolt = await jolt();`
-       then see 3d.md for body/collider/step-loop shape. -->
+  <!-- 3D rigid-body physics (Rapier). ES module, namespace export, WASM
+       inlined — no locateFile, no sibling .wasm. Init once with
+       `await RAPIER.init()`, then see 3d.md for the body/collider/step shape. -->
   <!-- <script type="module">
-    import jolt from '/vendor/jolt/jolt-physics.wasm-compat.js';
-    window.Jolt = await jolt();
+    import * as RAPIER from '/vendor/rapier/rapier.mjs';
+    await RAPIER.init();
   </script> -->
 
   <!-- Offline English text → speech (Kanti Tiny). ES module, not a script
