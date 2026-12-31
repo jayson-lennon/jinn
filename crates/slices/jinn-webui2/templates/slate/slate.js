@@ -79,7 +79,7 @@
    * @typedef {{ id: string, outerHTML: string, note: string }} Picked
    */
 
-  var root, toolbar, surface, noteBox, noteArea, pillEl, buildBtn;
+  var root, toolbar, surface, noteBox, noteArea, pillEl, pillLong, pillShort, buildBtn, veil;
   var openNoteFor = null; // { kind: 'region' | 'element', id } whose note box is open
   var socket = null;
   var reconnectDelay = 500;
@@ -138,6 +138,7 @@
     rectBtn.className = 'slate-btn slate-tool-rect';
     rectBtn.type = 'button';
     rectBtn.textContent = '▭ Region';
+    rectBtn.setAttribute('aria-label', 'Region tool');
     rectBtn.title = 'Draw a region';
     rectBtn.addEventListener('click', function () {
       setTool('rect');
@@ -148,27 +149,12 @@
     pickBtn.className = 'slate-btn slate-tool-pick';
     pickBtn.type = 'button';
     pickBtn.textContent = '⌖ Element';
+    pickBtn.setAttribute('aria-label', 'Element tool');
     pickBtn.title = 'Pick an element';
     pickBtn.addEventListener('click', function () {
       setTool('pick');
     });
     toolbar.appendChild(pickBtn);
-
-    // On a phone the toolbar is a stack; this folds it to its first row
-    // so it stops covering the app between actions. CSS shows the button
-    // only on narrow viewports.
-    var foldBtn = document.createElement('button');
-    foldBtn.className = 'slate-btn slate-fold';
-    foldBtn.type = 'button';
-    foldBtn.textContent = '▾ tools';
-    foldBtn.title = 'Show or hide the slate tools';
-    foldBtn.setAttribute('aria-expanded', 'true');
-    foldBtn.addEventListener('click', function () {
-      var collapsed = toolbar.classList.toggle('slate-collapsed');
-      foldBtn.textContent = collapsed ? '▸ tools' : '▾ tools';
-      foldBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    });
-    toolbar.appendChild(foldBtn);
 
     buildBtn = document.createElement('button');
     buildBtn.className = 'slate-btn slate-build';
@@ -181,13 +167,22 @@
     pillEl = document.createElement('span');
     pillEl.id = 'slate-pill';
     pillEl.dataset.state = pill;
-    pillEl.textContent = 'nothing to build';
+    // Two texts: the long one for a wide toolbar, a short one a phone's
+    // single row has room for. CSS picks by viewport; the title carries
+    // the long one so nothing is lost on a phone.
+    pillLong = document.createElement('span');
+    pillLong.className = 'slate-pill-long';
+    pillShort = document.createElement('span');
+    pillShort.className = 'slate-pill-short';
+    pillEl.appendChild(pillLong);
+    pillEl.appendChild(pillShort);
     toolbar.appendChild(pillEl);
 
     var clearBtn = document.createElement('button');
     clearBtn.className = 'slate-btn slate-clear';
     clearBtn.type = 'button';
     clearBtn.textContent = 'Clear';
+    clearBtn.setAttribute('aria-label', 'Clear every region and element');
     clearBtn.title = 'Remove every region and element';
     clearBtn.addEventListener('click', function () {
       state = { regions: [], elements: [] };
@@ -197,6 +192,21 @@
     toolbar.appendChild(clearBtn);
 
     root.appendChild(toolbar);
+
+    // The veil: a light tint and a spinner over the whole page while a
+    // Build is in flight, so the user does not keep using an app that is
+    // being rewritten under them. It never takes the pointer — the app
+    // stays clickable if the user insists — and the toolbar stays above it.
+    veil = document.createElement('div');
+    veil.id = 'slate-veil';
+    var spinner = document.createElement('div');
+    spinner.className = 'slate-spinner';
+    veil.appendChild(spinner);
+    var veilText = document.createElement('div');
+    veilText.className = 'slate-veil-text';
+    veilText.textContent = 'building…';
+    veil.appendChild(veilText);
+    root.appendChild(veil);
 
     noteBox = document.createElement('div');
     noteBox.id = 'slate-note';
@@ -411,20 +421,39 @@
   function renderPill() {
     pillEl.dataset.state = pill;
     var empty = state.regions.length === 0 && state.elements.length === 0;
-    pillEl.textContent =
-      pill === 'idle'
+    var inflight = pill === 'sent' || pill === 'waiting';
+    var connected = socket && socket.readyState === 1;
+    var longText = inflight
+      ? connected
+        ? pill === 'sent'
+          ? 'sent…'
+          : 'waiting…'
+        : 'waiting… (reconnecting)'
+      : pill === 'idle'
         ? empty
           ? 'nothing to build'
           : state.regions.length + ' region(s), ' + state.elements.length + ' element(s)'
-        : pill === 'sent'
+        : pill === 'done'
+          ? 'done'
+          : pill === 'canceled'
+            ? 'canceled'
+            : 'failed';
+    var shortText = inflight
+      ? connected
+        ? pill === 'sent'
           ? 'sent…'
-          : pill === 'waiting'
-            ? 'waiting…'
-            : pill === 'done'
-              ? 'done'
-              : pill === 'canceled'
-                ? 'canceled'
-                : 'failed';
+          : 'waiting…'
+        : 'reconnecting…'
+      : pill === 'idle'
+        ? empty
+          ? 'empty'
+          : state.regions.length + 'R · ' + state.elements.length + 'E'
+        : longText;
+    pillLong.textContent = longText;
+    pillShort.textContent = shortText;
+    pillEl.title = longText;
+    root.classList.toggle('slate-busy', inflight);
+    root.classList.toggle('slate-offline', inflight && !connected);
   }
 
   function setMode(next) {
@@ -827,6 +856,7 @@
     var text = buildBlock(regions, elements);
     if (!socket || socket.readyState !== 1) {
       setPill('failed');
+      pillEl.title = 'not connected to jinn — the Build was not sent';
       return;
     }
     socket.send(JSON.stringify({ type: 'build', text: text }));
@@ -858,6 +888,9 @@
     }
     socket.onopen = function () {
       reconnectDelay = 500;
+      // The server answers a connect with the session's current phase,
+      // which is what an orphaned flight — restored from storage by a
+      // refresh mid-turn — needs in order to resolve.
     };
     socket.onmessage = function (ev) {
       var frame;
@@ -869,8 +902,13 @@
       onFrame(frame);
     };
     socket.onclose = function () {
+      // A close is a transport event, not an answer: the server may be
+      // mid-turn and fine. The in-flight state is kept, not failed, and
+      // the server's phase on reconnect is the truth that resolves it.
+      // On a page unload this also fires, and must not touch what is
+      // persisted — the next page restores the flight from storage.
       socket = null;
-      if (pill === 'sent' || pill === 'waiting') setPill('failed');
+      if (pill === 'sent' || pill === 'waiting') renderPill();
       setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 8000);
     };
@@ -925,7 +963,15 @@
       if (pill === 'sent') setPill('waiting');
       return;
     }
-    // idle: the Build's turn has ended.
+    // idle: the Build's turn has ended. This is also the server's answer
+    // to a reconnect, so a flight restored by a refresh mid-turn — whose
+    // working frames were lost — resolves here rather than hanging.
+    if (pill === 'sent' && !sawWorking) {
+      // Sent, never accepted, and the session is idle with nothing queued:
+      // the send did not land. Keep the drawings so the user can Build again.
+      setPill('failed');
+      return;
+    }
     if (sawCancelling) {
       setPill('canceled');
       return;
