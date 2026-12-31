@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod browser_cli;
 pub mod cli_paths;
 pub mod config_path;
+pub mod exit_code;
 #[cfg(debug_assertions)]
 pub mod headless;
 pub mod lua_cli;
@@ -16,6 +17,7 @@ pub mod tracing;
 
 pub use app::{App, AppError};
 pub use config_path::{ConfigPathResolution, resolve_config_path};
+pub use exit_code::ExitCode;
 #[cfg(debug_assertions)]
 pub use headless::HeadlessApp;
 pub use runner::Runner;

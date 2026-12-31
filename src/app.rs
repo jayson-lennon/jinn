@@ -121,7 +121,7 @@ impl App {
         &mut self,
         runner: crate::runner::Runner,
         store: &jinn_session_state::SessionStoreService,
-    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
+    ) -> Result<Option<crate::exit_code::ExitCode>, Report<AppError>> {
         // Extract the trouper system handle before the runner is consumed,
         // so the graceful shutdown sweep can run after the event loop exits.
         let trouper_system = runner.trouper_system();
@@ -226,7 +226,7 @@ impl App {
     pub fn dispatch(
         &mut self,
         cli: Cli,
-    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
+    ) -> Result<Option<crate::exit_code::ExitCode>, Report<AppError>> {
         // Read config and build every service the actors will hold. This
         // also runs the recovery subcommands (`config init`,
         // `config providers`, `install`) — and intercepts the bundled MCP
@@ -320,7 +320,7 @@ impl App {
         &mut self,
         cli: Cli,
         services: LaunchServices,
-    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
+    ) -> Result<Option<crate::exit_code::ExitCode>, Report<AppError>> {
         use jinn_cli::cli::Commands;
         let LaunchServices {
             config_storage,
@@ -478,7 +478,7 @@ impl App {
         shells: jinn_common::shell::Shells,
         resolved_config_path: MarkedPathBuf<Absolute>,
         session_pool: jinn_discord::backend::spawn::SessionPool,
-    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
+    ) -> Result<Option<crate::exit_code::ExitCode>, Report<AppError>> {
         let (core, services, discord_activated) = self.activate_system(
             llm_service,
             provider_registry,
@@ -538,7 +538,7 @@ impl App {
         shells: jinn_common::shell::Shells,
         resolved_config_path: MarkedPathBuf<Absolute>,
         command: Option<jinn_cli::cli::HeadlessCommands>,
-    ) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
+    ) -> Result<Option<crate::exit_code::ExitCode>, Report<AppError>> {
         use jinn_cli::cli::HeadlessCommands;
 
         let (core, services, _discord_activated) = self.activate_system(

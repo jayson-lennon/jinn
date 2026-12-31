@@ -42,7 +42,7 @@ impl Runner {
     /// # Errors
     ///
     /// Returns an error if the runner fails.
-    pub fn run(self) -> Result<Option<crate::headless::ExitCode>, Report<AppError>> {
+    pub fn run(self) -> Result<Option<crate::exit_code::ExitCode>, Report<AppError>> {
         match self {
             Runner::Tui(app) => {
                 jinn_tui::run(*app).change_context(AppError)?;

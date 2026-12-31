@@ -7,6 +7,10 @@
 //! terminal outcome back over a oneshot — and prints the transcript the way
 //! `script` does, so a non-interactive caller reads the answer, not just
 //! the echo of its own message.
+//!
+//! The [`ExitCode`] a `send-chat` run yields is defined in
+//! [`crate::exit_code`], so the public signatures that name it keep the
+//! same shape in release builds, where this module does not exist.
 
 use error_stack::{Report, ResultExt};
 use jinn_chat_input_msg::EnqueueUserMessage;
@@ -22,6 +26,8 @@ use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
 use wherror::Error;
+
+use crate::exit_code::ExitCode;
 
 /// How long `send-chat` waits for its turn to end before giving up. A
 /// turn that runs tool loops can legitimately take minutes; this is the
@@ -41,10 +47,6 @@ pub enum SendChatOutcome {
     /// No terminal outcome arrived within [`SEND_CHAT_TURN_TIMEOUT`].
     TimedOut,
 }
-
-/// The process exit code a `send-chat` run exits with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExitCode(pub i32);
 
 impl ExitCode {
     /// The code for a `send-chat` run: 0 when the turn completed without
@@ -217,7 +219,7 @@ impl HeadlessApp {
         clippy::print_stderr,
         reason = "a send-chat turn that never completed is one sentence on stderr before the process exits; no TUI exists"
     )]
-    pub fn wait_for_turn_and_exit_code(&mut self) -> Option<crate::headless::ExitCode> {
+    pub fn wait_for_turn_and_exit_code(&mut self) -> Option<ExitCode> {
         let receiver = self.turn_completion.take()?;
         let outcome = match self
             .services
