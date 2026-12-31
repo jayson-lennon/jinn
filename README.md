@@ -49,6 +49,7 @@ Add "bots" that can fire when their parent session turn ends (or manually with `
 - Restarting a session if it stops mid-task (shipped by default as `auto-nudge`)
 - Ensure implementation is actually done (shipped by default as `gap-check`)
 - Code quality gate
+- Build an orchestrator configuration (bots run concurrently; subagents are blocking)
 
 They can be created entirely in-app by typing in the instructions in the bot session and then turning it on. Bots can be optionally saved to your `jinn.toml` via keybind so you can spawn them on-demand.
 
@@ -74,7 +75,7 @@ Included workflows:
 
 ### Canvas
 
-`jinn` hosts a web server which includes embedded JavaScript libraries so an agent can make interactive illustrations, guides, charts, presentations, etc.
+`jinn` hosts a web server which includes embedded JavaScript libraries so an agent can make interactive illustrations, guides, charts, presentations, apps, etc.
 
 Ask to "show me" something, and it will create a web page with an appropriate visual. Examples:
 
@@ -83,6 +84,8 @@ Ask to "show me" something, and it will create a web page with an appropriate vi
 - "show me a 3D surface of this equation"
 - "make an interactive quiz to test me on this chapter"
 - "animate how this sorting algorithm works".
+
+Additionally, there is an injected "canvas editor." This enables you to select regions and elements on the canvas and tell the agent what to change about the selection. The agent can then update it without leaving the canvas at all.
 
 Embedded libraries include:
 
@@ -108,7 +111,7 @@ Embedded libraries include:
 
 #### Applets
 
-If you have a [canvas](#canvas) page you want to reuse, ask `jinn` turn it into an applet so you can open it again later anytime from a picker.
+[Canvas](#canvas) artifacts are transient, so if you want to keep it around ask `jinn` turn it into an applet so you can open it again later anytime.
 
 ### Task/todo list
 
@@ -130,18 +133,25 @@ Run TUI apps in a separate task that an agent can interact with.
 
 ![Interactive term](doc/screenshots/interactive-term.png)
 
-### Comprehensive context management
+### Context Curation
 
-- Background workers continuously manage the context while sessions are in-progress. Changes are buffered to take advantage of prefix cache pricing.
-- Individual chat entries can toggled in and out of context using `x`, good for when you send a message but then change your mind to avoid context poisoning.
-- Pin messages with `p` to keep them in context indefinitely, with coarse positioning (start/mid/end).
-- Made a plan and want to implement it? Use keybind `gci` on the plan message to "isolate" it, which excludes everything except the selected plan message and pins. No spawning of dedicated subagents nor session forking needed.
-- Compaction at a configurable threshold, with customizable compaction prompts per [persona](#persona).
-- Cache hit rate indicator should floor at 98% _during agentic coding loops_ (usually 99%). Anything lower than 98% means your configuration should be adjusted.
+`jinn` splits context curation into "micro" and "macro" operations. There are also manual interventions that can be taken to adjust the context.
 
-#### Model-driven context editing
+#### "Micro" context operations
 
-Switching to the `freehand` system template, an agent can edit its own context. Snapshots of the history are taken prior to editing, so nothing is lost. The implementation is based on the [Freehand](https://github.com/microsoft/FreeHand) harness, from the paper [*Freehand: The Bitter Lesson Comes to Agent Harnesses*](https://arxiv.org/abs/2612.02442) (Zeng et al., 2026).
+Micro operations work on individual chat entries and are designed mostly to cut out the middle of long tool loops. This is accomplished using background workers that continuously check the state of the session and determine when an entry needs to be evicted. Changes are buffered so cache hits remain high.
+
+This works well in agentic loops, but doesn't do much in freeform chat sessions.
+
+#### "Macro" context operations
+
+Macro operations work on the entire context at once. There are three kinds available:
+
+- "Handoff compaction" which generates a handoff based on the persona, clears the context (except pins), then continues the session. This is the traditional "compaction" that many harnesses offer.
+- "Context continuation" which clears the context immediately (except pins), and then instructs the agent to search the session for what it was doing, and then continue the session. This tends to work better than compaction because the agent sees what it was working on and gathers the relevant context from the session. Since the tool calls to search the session are at the start of the new context, an agent is more likely to search again later to find information rather than hallucinate something new.
+- "Freehand" allows the agent to edit it's own context whenever it decides that it should do so. See below for more info.
+
+Switching to the `freehand` system template, an agent can edit its own context. Snapshots of the history are taken prior to editing, so nothing is lost. The implementation is based on the [Freehand](https://github.com/microsoft/FreeHand) harness, from the paper [*Freehand: The Bitter Lesson Comes to Agent Harnesses*](https://arxiv.org/abs/2612.02442) (Zeng et al., 2026). Note that the `freehand` implementation requires dumping the entire session to disk in JSON format on every chat message, so it might result in some drive thrashing. If you use this mode frequently and want it to be more efficient, please open an issue.
 
 <details>
 <summary>BibTeX</summary>
@@ -157,6 +167,12 @@ Switching to the `freehand` system template, an agent can edit its own context. 
 ```
 
 </details>
+
+#### Manual interventions
+
+- Individual chat entries can toggled in and out of context using `x`, good for when you send a message but then change your mind to avoid context poisoning.
+- Pin messages with `p` to keep them in context indefinitely, with coarse positioning (start/mid/end).
+- Made a plan and want to implement it? Use keybind `gci` on the plan message to "isolate" it, which excludes everything except the selected plan message and pins. No spawning of dedicated subagents nor session forking needed.
 
 ### Embedded Lua engine
 
@@ -200,6 +216,8 @@ auto_enable = false
 
 Save Lua MCP scripts under `~/.local/share/jinn/scripts` and reference them with the `<scripts>` token, so it works in any session.
 
+Note that since `jinn` provides host functions for easy tool/MCP creation, you can also instruct `jinn` to turn a website operation or an API or a series of CLI tool calls into an MCP server for easy reuse.
+
 #### Raw provider requests
 
 A script can make a direct LLM call through the running `jinn` via `jinn.llm.request`. The created session starts with nothing enabled: no tools, skills, MCP servers, persona, or context files unless the call asks for one. Its prompt is rendered from your `behavioral` system template. It is rooted in the calling session's directory, or wherever a `cwd` knob says.
@@ -234,7 +252,7 @@ print(reply.text)
   - Ask `jinn` anything about a `jinn` feature, or how to do something, or have it update a config, or build a custom workflow
 - Subagents/tasks as first-class citizens
   - They are regular sessions linked to a parent. So they can be steered in realtime, searched, viewed, canceled, forked from, etc.
-- Image input
+- Image, video, audio input.
 - Deterministic stream abort via regex
 - Automatic continuation on intermittent errors
 - SCM-aware (`git` worktrees) via [lifecycle scripts](#lifecycle-scripts)
@@ -557,6 +575,7 @@ Lots of inspiration from other projects went into the design of `jinn`:
 - [OpenCode](https://github.com/anomalyco/opencode)
 - [Which Key](https://github.com/folke/which-key.nvim)
 - [telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
+- [DeepSeek Harness](https://www.deepseek.com/en/harness/)
 
 ## License
 
