@@ -42,15 +42,15 @@ test("clicking the context figure opens the dash", async ({ page }) => {
   await expect(page.locator(sel.DASH_PINS)).toBeVisible();
 });
 
-test("the slate row reads (none) for a session with no slate, in the dash's own shape", async ({ page }) => {
-  // Given the boot session, which has no slate.
+test("the canvas row reads (none) for a session with no canvas, in the dash's own shape", async ({ page }) => {
+  // Given the boot session, which has no canvas.
   await openDash(page);
 
-  // Then the Slate row is there — the dash's shape does not shift when a
-  // slate comes or goes — and its value is a quiet (none), not a link.
-  await expect(statRow(page, "Slate")).toHaveText("(none)");
-  await expect(page.locator('[data-testid="dash-slate"]')).toHaveCount(0);
-  await expect(page.locator('[data-testid="dash-slate-none"] a')).toHaveCount(0);
+  // Then the Canvas row is there — the dash's shape does not shift when a
+  // canvas comes or goes — and its value is a quiet (none), not a link.
+  await expect(statRow(page, "Canvas")).toHaveText("(none)");
+  await expect(page.locator('[data-testid="dash-canvas"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="dash-canvas-none"] a')).toHaveCount(0);
 });
 
 test("the dash's context figure is the status bar's", async ({ page }) => {

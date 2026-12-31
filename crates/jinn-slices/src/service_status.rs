@@ -3,7 +3,7 @@
 //! [`ServiceStatusUpdate`] is the generic projection any feature publishes
 //! onto its dashboard row. It lives in the kernel surface layer (not in the
 //! dashboard crate) because the *owning* features publish it — including
-//! kernel-resident ones — while the dashboard canvas actor merely folds it.
+//! kernel-resident ones — while the dashboard actor merely folds it.
 //! The dashboard never needs to know a feature exists; a feature never needs
 //! to depend on the dashboard.
 //!
@@ -43,7 +43,7 @@ pub enum NoteTone {
 /// event so the dashboard never needs to know a feature exists.
 ///
 /// This is a bridge-crossing type: the forward relay serializes it onto
-/// `jinn.fabric` as a schema broadcast, so the canvas actor's
+/// `jinn.fabric` as a schema broadcast, so the dashboard actor's
 /// subscription decodes it.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
 #[schema(

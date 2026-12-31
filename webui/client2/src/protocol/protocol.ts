@@ -376,10 +376,10 @@ export interface SessionStats {
    *  server's frame, which leaves the page's value unchanged. */
   input_modalities?: InputModality[];
   tree: TreeStats | null;
-  /** The session's slate page, as an absolute URL, while that page is
-   *  served; `null` when the session has no slate, and the dash shows no
+  /** The session's canvas page, as an absolute URL, while that page is
+   *  served; `null` when the session has no canvas, and the dash shows no
    *  row. Absent from an older server's frame, which reads the same. */
-  slate?: string | null;
+  canvas?: string | null;
 }
 
 /** What a model takes as input, in OpenRouter's vocabulary. `file` is held
@@ -665,7 +665,7 @@ export type ServerMsg =
       filter: string;
       rows: ProfileRow[];
     }
-  | { type: 'applet_rows'; filter: string; serving: boolean; bind: string; rows: AppletRow[] }
+  | { type: 'applet_rows'; filter: string; serving: boolean; origin: string; rows: AppletRow[] }
   | { type: 'prompt_templates'; session_id: string; templates: PromptTemplate[] }
   | { type: 'new_session_options'; projects: string[]; lifecycles: LifecycleOption[] }
   | { type: 'theme'; theme: Theme }

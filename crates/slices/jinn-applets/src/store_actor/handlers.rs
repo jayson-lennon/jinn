@@ -145,14 +145,12 @@ pub(crate) async fn handle_delete(
         .await;
 }
 
-/// Handles an open: ensure the server is bound, build the URL, launch
-/// the OS browser.
+/// Handles an open: ask the serving actor for the web UI's origin,
+/// build the URL, launch the OS browser.
 ///
-/// This is where the lazy bind happens — the first `OpenApplet` after
-/// launch is the first `EnsureServing` the server actor sees; every
-/// later open reads back the same resolved bind. The id is validated
-/// before the ask; a failed bind or launch is logged (the user sees no
-/// browser) but never crashes the actor.
+/// The id is validated before the ask; a web UI that has not bound yet,
+/// or a failed launch, is logged (the user sees no browser) but never
+/// crashes the actor.
 pub(crate) async fn handle_open(actor: &mut AppletsStoreActor, msg: &jinn_applets_msg::OpenApplet) {
     if !jinn_applets_msg::is_valid_app_id(&msg.id) {
         tracing::warn!(id = %msg.id, "open refused: invalid applet id");
@@ -162,7 +160,7 @@ pub(crate) async fn handle_open(actor: &mut AppletsStoreActor, msg: &jinn_applet
         return;
     };
 
-    let url = crate::browser::applet_url(bind, &msg.id);
+    let url = crate::browser::applet_url(&bind, &msg.id);
     if let Err(report) = crate::browser::open_in_browser(&url) {
         tracing::warn!(%report, "browser launch failed");
         chat_error(
@@ -174,12 +172,12 @@ pub(crate) async fn handle_open(actor: &mut AppletsStoreActor, msg: &jinn_applet
     }
 }
 
-/// Handles a kiosk open: ensure the server is bound, build the kiosk
+/// Handles a kiosk open: ask for the web UI's origin, build the kiosk
 /// URL, launch the kiosk window.
 ///
 /// Mirrors [`handle_open`] through the same
 /// [`ensure_serving_resolved`] block; diverges at the URL (the
-/// `?kiosk=1` marker) and the launcher. `[applets] kiosk_command` is
+/// `?kiosk=1` marker) and the launcher. `[webui] kiosk_command` is
 /// read from the live config layer at open time — a reloaded section
 /// takes effect without a restart — and `None`/blank falls through to
 /// the built-in Chromium-family launcher. A failed launch surfaces as
@@ -218,15 +216,15 @@ pub(crate) async fn handle_kiosk_open(
 
     let kiosk_command = match actor
         .config
-        .get::<jinn_preferences_config::schemas::AppletsConfig>()
+        .get::<jinn_preferences_config::schemas::WebUi2Config>()
     {
         Ok(config) => config.effective_kiosk_command().map(str::to_owned),
         Err(error) => {
-            tracing::error!(%error, "failed to read the [applets] config section");
+            tracing::error!(%error, "failed to read the [webui] config section");
             chat_error(
                 actor,
                 &msg.session_id,
-                "could not read the [applets] config for the kiosk launch",
+                "could not read the [webui] config for the kiosk launch",
             )
             .await;
             return;
@@ -234,7 +232,7 @@ pub(crate) async fn handle_kiosk_open(
     };
 
     let request = crate::browser::KioskLaunchRequest {
-        url: crate::browser::applet_kiosk_url(bind, &msg.id),
+        url: crate::browser::applet_kiosk_url(&bind, &msg.id),
         profile: actor.kiosk_profile.clone(),
         id: msg.id.clone(),
         title,
@@ -301,44 +299,39 @@ async fn publish_chat_error(
     .await;
 }
 
-/// Ensures the server is bound and returns the resolved bind.
+/// Asks for the web UI's origin, the base every applet URL is built from.
 ///
-/// The shared ensure-bind block both open paths ride: ask the server
-/// actor, decode the reply, parse the bind. Every refusal is logged and
-/// answered `None` — the caller returns without launching.
-async fn ensure_serving_resolved(actor: &mut AppletsStoreActor) -> Option<std::net::SocketAddr> {
-    let ask = crate::server_actor::EnsureServing {
-        apps_root: actor.applets_dir.to_string_lossy().into_owned(),
-    };
+/// The shared ask block both open paths ride: ask the serving actor,
+/// decode the reply. Every refusal is logged and answered `None` — the
+/// caller returns without launching.
+async fn ensure_serving_resolved(actor: &mut AppletsStoreActor) -> Option<String> {
     let reply = actor
         .bus
         .system_ref()
-        .ask(actor.server_actor.clone(), ask, OPEN_ENSURE_TIMEOUT)
+        .ask(
+            actor.server_actor.clone(),
+            crate::server_actor::EnsureServing,
+            OPEN_ENSURE_TIMEOUT,
+        )
         .await;
     let outcome: crate::server_actor::EnsureServingOutcome = match reply {
         Ok(value) => match value.decode() {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::error!(%error, "the applets server actor's reply did not decode");
+                tracing::error!(%error, "the applets serving actor's reply did not decode");
                 return None;
             }
         },
         Err(error) => {
-            tracing::error!(%error, "the applets server actor did not answer the ensure ask");
+            tracing::error!(%error, "the applets serving actor did not answer the ensure ask");
             return None;
         }
     };
     if !outcome.ok {
-        tracing::error!(reason = %outcome.error, "the applets server did not come up");
+        tracing::error!(reason = %outcome.error, "applets are not reachable");
         return None;
     }
-    match outcome.bind.parse::<std::net::SocketAddr>() {
-        Ok(bind) => Some(bind),
-        Err(_) => {
-            tracing::error!(bind = %outcome.bind, "the resolved bind did not parse");
-            None
-        }
-    }
+    Some(outcome.origin)
 }
 
 /// The outer bound on the ensure round trip inside the open path.
@@ -349,6 +342,9 @@ mod tests {
     #![allow(clippy::expect_used, clippy::panic, reason = "test code")]
 
     use std::sync::Arc;
+
+    /// The web UI origin the test harness's serving actor answers with.
+    const ORIGIN: &str = "http://127.0.0.1:41234";
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use marked_path::MarkedPathAccess as _;
@@ -475,12 +471,14 @@ mod tests {
             },
         );
 
+        // The serving actor, with a web UI that has already bound —
+        // the origin every open in these tests builds its URL from.
+        let webui_base = Arc::new(std::sync::OnceLock::new());
+        let _ = webui_base.set(ORIGIN.to_owned());
         let server = crate::server_actor::AppletsServerActor::spawn(
             &system,
             &crate::server_actor::AppletsServerActorDeps {
-                bind: "127.0.0.1:0".parse().expect("bind parses"),
-                config: config.clone(),
-                apps_root: applets_dir.clone(),
+                webui_base,
                 bus: harness.bus(),
             },
         );
@@ -489,16 +487,18 @@ mod tests {
         let reply = system
             .ask(
                 server.clone(),
-                crate::server_actor::EnsureServing {
-                    apps_root: applets_dir.to_string_lossy().into_owned(),
-                },
+                crate::server_actor::EnsureServing,
                 std::time::Duration::from_secs(5),
             )
             .await
             .expect("the warmup ensure answers");
         let outcome: crate::server_actor::EnsureServingOutcome =
             reply.decode().expect("the warmup outcome decodes");
-        assert!(outcome.ok, "the warmup ensure binds: {:?}", outcome.error);
+        assert!(
+            outcome.ok,
+            "the warmup ensure answers the origin: {:?}",
+            outcome.error
+        );
 
         (actor, system, pushes, harness, applets_dir)
     }
@@ -562,7 +562,7 @@ mod tests {
             request.url.ends_with("/applets/quiz/?kiosk=1"),
             "got {request:?}"
         );
-        assert!(request.url.contains("http://127.0.0.1:"));
+        assert!(request.url.starts_with(ORIGIN));
         assert!(request.profile.as_path().ends_with("kiosk-profile"));
         assert_eq!(request.id, "quiz");
         assert_eq!(request.title, "The Quiz");
@@ -643,7 +643,7 @@ mod tests {
     async fn a_configured_kiosk_command_rides_to_the_launcher_verbatim() {
         // Given a store actor over a layer that sets the kiosk command.
         let doc = toml_edit::DocumentMut::from_str(
-            "[applets]\nkiosk_command = 'firefox --kiosk \"{url}\" --profile \"{profile}\"'\n",
+            "[webui]\nkiosk_command = 'firefox --kiosk \"{url}\" --profile \"{profile}\"'\n",
         )
         .expect("doc parses");
         let config =
@@ -681,7 +681,7 @@ mod tests {
         // run — the exact user bug: a `jinn.toml` command that exits
         // nonzero immediately.
         let doc = toml_edit::DocumentMut::from_str(
-            "[applets]\nkiosk_command = 'definitely-not-a-real-command'\n",
+            "[webui]\nkiosk_command = 'definitely-not-a-real-command'\n",
         )
         .expect("doc parses");
         let config =
@@ -727,7 +727,7 @@ mod tests {
     #[tokio::test]
     async fn a_blank_kiosk_command_falls_through_to_the_builtin() {
         // Given a store actor over a layer whose kiosk command is blank.
-        let doc = toml_edit::DocumentMut::from_str("[applets]\nkiosk_command = \"   \"\n")
+        let doc = toml_edit::DocumentMut::from_str("[webui]\nkiosk_command = \"   \"\n")
             .expect("doc parses");
         let config =
             jinn_config::ConfigLayer::load(Arc::new(jinn_config::InMemoryConfigStorage::new(doc)))

@@ -13,7 +13,7 @@
 //!   per-keystroke typing.
 //!
 //! The command log is owned by the
-//! [`QuakeBarCanvasActor`](super::canvas_actor::QuakeBarCanvasActor); submit
+//! [`QuakeBarActor`](super::quake_bar_actor::QuakeBarActor); submit
 //! clears the input in the hook action and emits [`SubmitQuakeBarCommand`] so
 //! the actor remains the single writer of the log.
 
@@ -242,7 +242,7 @@ pub fn register_quake_input_hook(routes: &KeyRoutes, cell: &TypedCell<QuakeBarSt
 ///
 /// Reads and trims the input text, clears the input buffer, and — if
 /// the text is non-empty — emits a [`SubmitQuakeBarCommand`] so the
-/// [`QuakeBarCanvasActor`](super::canvas_actor::QuakeBarCanvasActor) appends it
+/// [`QuakeBarActor`](super::quake_bar_actor::QuakeBarActor) appends it
 /// to the log. Empty input is a no-op (no command emitted).
 fn handle_submit(cell: &TypedCell<QuakeBarState>, _ctx: ActionCtx<'_>) -> IntentResult {
     let text = {

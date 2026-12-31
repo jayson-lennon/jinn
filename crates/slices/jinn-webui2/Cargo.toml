@@ -60,14 +60,18 @@ jinn-status-bar-msg = { workspace = true }
 jinn-work-time-msg = { workspace = true }
 # The applets modal's rows are the saved-app catalog the applets store actor
 # writes into its cell, and the open gesture publishes that crate's rescan
-# and wake commands. Contract crate only: never the applets implementation
-# slice.
+# and wake commands.
 jinn-applets-msg = { workspace = true }
-# The canvas slice's pure helpers the slate reuses: the vendored library
-# table (so a slate page's /vendor/ paths resolve on this origin), the
+# The applets' `/applets/` routes ride this listener: the web UI mounts the
+# router the applets slice builds, and the row href is that crate's own URL
+# formula so the two can never disagree.
+jinn-applets = { workspace = true }
+# The canvas slice's contract (the per-session registry, the socket
+# frames, the metrics types) and its pure helpers: the vendored library
+# table (so a canvas page's /vendor/ paths resolve on this origin), the
 # `</head>` injection, and the traversal-guarded sibling-file server.
 jinn-canvas = { workspace = true }
-jinn-slate-msg = { workspace = true }
+jinn-canvas-msg = { workspace = true }
 # The composer's `#` popup re-filters when a session's prompt scan finishes:
 # the outbound actor subscribes that crate's `PromptTemplatesLoaded`.
 # Contract crate only: never the session-init implementation slice.

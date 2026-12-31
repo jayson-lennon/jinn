@@ -569,8 +569,8 @@ async fn enqueue(
     Reply::none()
 }
 
-/// Sends a slate **Build** as a user entry in `session_id` — the session
-/// the slate belongs to, never whichever one the web UI is viewing.
+/// Sends a canvas **Build** as a user entry in `session_id` — the session
+/// the canvas belongs to, never whichever one the web UI is viewing.
 ///
 /// The same `EnqueueUserMessage` a send publishes, marked human-typed
 /// because the user pressed the button. The turn dispatcher routes by the
@@ -578,13 +578,13 @@ async fn enqueue(
 /// entry behind the running turn. Nothing here reads a phase, so there
 /// is no busy refusal to hit — the sessions doing the most work are the
 /// ones a Build must not fail on.
-pub async fn slate_build(
+pub async fn canvas_build(
     out: &OutboundHandle,
     session_id: &jinn_core_types::SessionId,
     text: String,
-) -> jinn_slate_msg::SlateFrame {
+) -> jinn_canvas_msg::CanvasFrame {
     if text.trim().is_empty() {
-        return jinn_slate_msg::SlateFrame::BuildRefused {
+        return jinn_canvas_msg::CanvasFrame::BuildRefused {
             error: Refusal::EmptyText.sentence(),
         };
     }
@@ -599,7 +599,7 @@ pub async fn slate_build(
         ChatEntry::user(text),
     ))
     .await;
-    jinn_slate_msg::SlateFrame::BuildAccepted
+    jinn_canvas_msg::CanvasFrame::BuildAccepted
 }
 
 /// Cancels the running turn.
@@ -1671,7 +1671,7 @@ pub async fn applet_rows(out: &OutboundHandle, filter: String) -> Reply {
 /// The cells as they stand, in the filter asked. Both guards are opened,
 /// cloned, and dropped inside the block — none crosses the caller.
 pub(crate) fn applet_rows_body_from_cells(out: &OutboundHandle, filter: &str) -> AppletRowsBody {
-    let (catalog, (serving, bind)) = {
+    let (catalog, (serving, origin)) = {
         let catalog = out.applets_catalog_cell().read().clone();
         let serving = {
             let picker = out.applets_picker_cell().read();
@@ -1679,33 +1679,32 @@ pub(crate) fn applet_rows_body_from_cells(out: &OutboundHandle, filter: &str) ->
                 .serving
                 .as_ref()
                 .map_or((false, String::new()), |address| {
-                    (true, address.bind.clone())
+                    (true, address.origin.clone())
                 })
         };
         (catalog, serving)
     };
-    applet_rows_body(&catalog, serving, &bind, filter)
+    applet_rows_body(&catalog, serving, &origin, filter)
 }
 
 /// One saved applet as the wire carries it: the title split for the filter,
 /// and the href the row opens.
 ///
-/// The href is the applets slice's own URL formula — the resolved bind plus
-/// `/applets/<id>/` with the trailing slash, so relative sibling references
-/// in the artifact resolve — and only while the server is serving **and** the
+/// The href is the applets slice's own URL formula — the web UI's origin
+/// plus `/applets/<id>/` with the trailing slash, so relative sibling
+/// references in the artifact resolve — and only while serving **and** the
 /// id passes the validity gate. A hand-edited `applets.json` could carry a
 /// traversal id; a refused id renders the disabled row instead of an href,
 /// which is the modal's one injection surface.
 #[must_use]
 fn applet_row_body(
     entry: &jinn_applets_msg::AppletEntry,
-    bind: Option<&str>,
+    origin: Option<&str>,
     runs: Vec<TextRunBody>,
 ) -> AppletRowBody {
-    let href = bind.and_then(|bind| {
-        jinn_applets_msg::is_valid_app_id(&entry.id)
-            .then(|| format!("http://{bind}/applets/{}/", entry.id))
-    });
+    let href = origin
+        .filter(|_| jinn_applets_msg::is_valid_app_id(&entry.id))
+        .map(|origin| jinn_applets::browser::applet_url(origin, &entry.id));
     AppletRowBody {
         id: entry.id.clone(),
         title: entry.title.clone(),
@@ -1723,7 +1722,7 @@ fn applet_row_body(
 pub(crate) fn applet_rows_body(
     catalog: &jinn_applets_msg::AppletsCatalog,
     serving: bool,
-    bind: &str,
+    origin: &str,
     filter: &str,
 ) -> AppletRowsBody {
     let rows: Vec<AppletRowBody> = if filter.is_empty() {
@@ -1735,7 +1734,7 @@ pub(crate) fn applet_rows_body(
                     text: entry.title.clone(),
                     matched: false,
                 }];
-                applet_row_body(entry, serving.then_some(bind), plain)
+                applet_row_body(entry, serving.then_some(origin), plain)
             })
             .collect()
     } else {
@@ -1748,7 +1747,7 @@ pub(crate) fn applet_rows_body(
                     jinn_selection_widget::split_matched_runs(&entry.title, &hit.match_indices);
                 Some(applet_row_body(
                     entry,
-                    serving.then_some(bind),
+                    serving.then_some(origin),
                     runs(segments),
                 ))
             })
@@ -1757,8 +1756,8 @@ pub(crate) fn applet_rows_body(
     AppletRowsBody {
         filter: filter.to_owned(),
         serving,
-        bind: if serving {
-            bind.to_owned()
+        origin: if serving {
+            origin.to_owned()
         } else {
             String::new()
         },

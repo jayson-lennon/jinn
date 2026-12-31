@@ -1,7 +1,7 @@
 //! The dashboard's VIEW artifact — draws the dashboard slice payload.
 //!
 //! Third of the contribution triple (STATE = [`DashboardState`] cell,
-//! LOGIC = [`DashboardCanvasActor`](crate::canvas_actor::DashboardCanvasActor),
+//! LOGIC = [`DashboardActor`](crate::dashboard_actor::DashboardActor),
 //! VIEW = [`DashboardView`]): a pure renderer over `&DashboardState`
 //! plus the current theme, which stays in `AppState` because themes are
 //! runtime-switchable application data, not slice payload.

@@ -22,7 +22,7 @@ use jinn_slices::BusMessage;
 ///
 /// Published by the intent router on behalf of the dashboard feature's
 /// keybind rows; consumed only by
-/// [`DashboardCanvasActor`](super::canvas_actor::DashboardCanvasActor).
+/// [`DashboardActor`](super::dashboard_actor::DashboardActor).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DashboardNav {
     /// Move selection up one entry (`k`).

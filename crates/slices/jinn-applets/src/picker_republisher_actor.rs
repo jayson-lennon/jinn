@@ -136,12 +136,12 @@ impl MsgHandler<AppletDeleted> for AppletsPickerRepublisherActor {
 
 impl MsgHandler<AppletsServingChanged> for AppletsPickerRepublisherActor {
     /// Folds the serving fact into the picker cell's phase — online
-    /// keeps the resolved bind, offline clears it, so a dead address
+    /// keeps the web UI's origin, offline clears it, so a dead address
     /// leaves the footer the moment its transition lands. The rows are
     /// untouched: a serving change repaints nothing but the footer.
     async fn handle(&mut self, msg: &AppletsServingChanged, _ctx: &mut MsgCtx<'_>) {
         self.picker_cell
-            .update(|state| state.apply_serving(msg.serving, &msg.bind));
+            .update(|state| state.apply_serving(msg.serving, &msg.origin));
     }
 }
 
@@ -192,18 +192,21 @@ mod tests {
         system
             .publish(jinn_applets_msg::AppletsServingChanged {
                 serving: true,
-                bind: "127.0.0.1:41234".to_owned(),
+                origin: "http://127.0.0.1:41234".to_owned(),
             })
             .await;
         jinn_testutil::wait::await_inbox_drained(&system, &path, std::time::Duration::from_secs(5))
             .await;
 
-        // Then the picker cell carries the resolved bind — the footer's
+        // Then the picker cell carries the origin — the footer's
         // next render shows the serving URL.
         let guard = cell.read();
         assert_eq!(
-            guard.serving.as_ref().map(|address| address.bind.as_str()),
-            Some("127.0.0.1:41234")
+            guard
+                .serving
+                .as_ref()
+                .map(|address| address.origin.as_str()),
+            Some("http://127.0.0.1:41234")
         );
     }
 
@@ -213,13 +216,13 @@ mod tests {
         // Given the wired republisher whose cell holds a serving phase
         // (a picker open over a live server).
         let (_slices, system, path, cell) = wired().await;
-        cell.update(|state| state.apply_serving(true, "127.0.0.1:41234"));
+        cell.update(|state| state.apply_serving(true, "http://127.0.0.1:41234"));
 
         // When the failed-rebind offline fact publishes.
         system
             .publish(jinn_applets_msg::AppletsServingChanged {
                 serving: false,
-                bind: String::new(),
+                origin: String::new(),
             })
             .await;
         jinn_testutil::wait::await_inbox_drained(&system, &path, std::time::Duration::from_secs(5))
@@ -249,7 +252,7 @@ mod tests {
         system
             .publish(jinn_applets_msg::AppletsServingChanged {
                 serving: true,
-                bind: "127.0.0.1:1".to_owned(),
+                origin: "http://127.0.0.1:1".to_owned(),
             })
             .await;
         jinn_testutil::wait::await_inbox_drained(&system, &path, std::time::Duration::from_secs(5))

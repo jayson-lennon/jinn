@@ -164,17 +164,11 @@ pub struct ToolContext {
     /// every tool that doesn't need it.
     pub mcp_coordinator: Option<std::sync::Arc<dyn jinn_mcp_msg::McpCoordinatorHandle>>,
     /// Canvas serving handle — `Some` only for the `canvas` tool, which
-    /// asks the canvas actor to serve (or re-target) an artifact and
-    /// relays the resolved URL. Resolved from `services.canvas_server`
-    /// at dispatch time. `None` in tests and for every tool that
-    /// doesn't need it.
-    pub canvas_server: Option<std::sync::Arc<dyn jinn_canvas_msg::CanvasServerHandle>>,
-    /// Slate serving handle — `Some` only for the `slate` tool, which
-    /// asks the slate actor to serve an artifact as the calling
-    /// session's slate and relays the resolved URL. Resolved from
-    /// `services.slate_server` at dispatch time. `None` in tests and
+    /// asks the canvas actor to serve an artifact as the calling
+    /// session's canvas and relays the resolved URL. Resolved from
+    /// `services.canvas_server` at dispatch time. `None` in tests and
     /// for every tool that doesn't need it.
-    pub slate_server: Option<std::sync::Arc<dyn jinn_slate_msg::SlateServerHandle>>,
+    pub canvas_server: Option<std::sync::Arc<dyn jinn_canvas_msg::CanvasServerHandle>>,
     /// Interactive-term coordinator handle — `Some` only for the
     /// `interactive_term` tool, which asks the coordinator to spawn, drive,
     /// snapshot, and kill PTY sessions. Resolved from
@@ -268,7 +262,6 @@ mod tests {
             turn: crate::tool_types::test_turn(),
             mcp_coordinator: None,
             canvas_server: None,
-            slate_server: None,
             interactive_term: None,
             decision: None,
             task_spawns: None,

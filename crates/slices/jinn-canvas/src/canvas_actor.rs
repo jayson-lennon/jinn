@@ -1,92 +1,82 @@
-//! The canvas actor — the one serving host.
+//! The canvas actor — the one writer of which artifact is each session's
+//! canvas, and the one drainer of each session's metric buffer.
 //!
-//! Serves one HTML artifact per process over HTTP (on whatever interface
-//! the `[canvas] bind` config names; loopback by default) with
-//! WebSocket live reload. Dormant until the `canvas` tool's first serve
-//! ask: no listener, no watcher, no filesystem work at activation. The
-//! first [`CanvasCommand`] establishes the axum listener and the
-//! directory watcher; every later ask swaps the served artifact on the
-//! live listener (same bind, watcher re-armed onto the new directory).
-//! Pages live and die with the process: when jinn exits, the listener
-//! closes.
+//! A canvas belongs to exactly one session. The `canvas` tool asks this
+//! actor, through [`CanvasCommand`], to serve an artifact for the calling
+//! session; the actor validates the file, arms a directory watcher on its
+//! parent so every edit under it reloads the page, records the artifact
+//! in the shared [`CanvasRegistry`], and answers with the page's URL on
+//! the web UI's listener. A second serve for the same session swaps the
+//! artifact and the watcher on the live record; a serve for another
+//! session touches nothing about the first.
 //!
-//! The actor owns the server state exclusively — the [`ServerShared`],
-//! the listener task, and the watcher — and is the sole writer of its
-//! dashboard row, through [`ServiceStatusUpdate`] publications on every
-//! observable transition: offline at activation, the bind URL and
-//! served path on each successful serve, an error-toned note on a
-//! failed serve. The message carries no lifecycle field (the recorded
-//! asymmetry: liveness is the runtime census's verdict, not the row's
-//! to contradict).
+//! The registry is the seam to the web UI: the actor is its only writer
+//! of records, the web UI's `/canvas/<id>` routes are its readers, and
+//! neither names the other's internals. One exception is deliberate — the
+//! web UI's metrics route pushes into a record's buffer, and this actor's
+//! drain takes everything out — because the route has no session of its
+//! own to route through, and the drain is the session-turn path's.
 //!
-//! The tool layer reaches the actor through the
-//! [`CanvasServerHandle`] minted in [`activate`]; the actor-side
-//! implementation bounds the ask, so a wedged actor yields a transport
-//! error rather than hanging the caller.
+//! A serve also binds the artifact to the session durably — through the
+//! store actor, which owns the session map — so the page comes back on
+//! its own: when the session next becomes active, this actor reads the
+//! binding and serves again with no second tool call. The binding is
+//! dropped only when the session leaves the live map (archived); losing
+//! active status keeps it. The web UI's origin is not known when this
+//! actor spawns (the web UI binds later in boot), so it arrives through
+//! a `OnceLock` the web UI fills once it has; a serve that lands before
+//! then is refused with a sentence naming the fix.
+//!
+//! The tool layer and the session-turn enqueue path reach the actor
+//! through the [`CanvasServerHandle`] minted in [`canvas_server_handle`];
+//! the actor-side implementation bounds each ask, so a wedged actor
+//! yields a transport error rather than hanging the caller.
 
 mod handlers;
 
-use std::path::Path;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jinn_boot_msg::JinnTomlReloaded;
-use jinn_canvas_msg::CanvasCommand;
-use jinn_canvas_msg::DrainCanvasMetrics;
-use jinn_slices::bus::BusService;
+use jinn_canvas_msg::{
+    CanvasCommand, CanvasMetricsDrainOutcome, CanvasRecord, CanvasRegistry, CanvasServeOutcome,
+    CanvasServeTransportError, CanvasServerHandle, DrainCanvasMetrics,
+};
+use jinn_kernel::common::state::State;
+use jinn_kernel::protocol::system::ActiveSessionChanged;
+use jinn_session_msg::SessionRemoved;
+use jinn_session_store_msg::{SESSION_CANVAS_BLOB_KEY, SetSessionCanvas};
+use parking_lot::Mutex;
 use trouper::actor::ActorPath;
 use trouper::actor::{MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
 use trouper::system::ActorSystem;
 
-use crate::server::ServerShared;
-
-/// The actor's registered path segment. The dashboard row and the
-/// status publications key off this name.
+/// The actor's registered path segment.
 pub const CANVAS_ACTOR_NAME: &str = "canvas";
 
-/// The outer bound on a serve round trip. The actor answers every
-/// command (success or a real refusal), so reaching this bound means
-/// the actor never processed the ask — reported as a transport failure,
-/// never as a domain one.
-pub(crate) const SERVE_ASK_TIMEOUT: Duration = Duration::from_secs(15);
+/// The outer bound on an ask's round trip. The actor answers every
+/// command (success or a real refusal), so reaching this bound means the
+/// actor never processed the ask — reported as a transport failure,
+/// never a domain one.
+pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The canvas actor: dormant until the first serve command.
+/// The canvas actor: owns the watchers and the registry.
 pub struct CanvasActor {
-    /// The bind to listen on, from `[canvas] bind`. Port `0` binds an
-    /// OS-assigned port at the first serve. Re-read from the config
-    /// layer on every `JinnTomlReloaded`; while a listener is live a
-    /// changed bind parks here until the last browser disconnects (see
-    /// `pending_bind`), then applies.
-    bind: std::net::SocketAddr,
-    /// The config layer the bind re-reads from on a reload.
-    config: jinn_config::ConfigLayer,
-    /// The server state once the first serve has established it; `None`
-    /// is the dormant phase (no listener has ever bound).
-    server: Option<ServingState>,
-    /// A bind change observed while a listener was live. `None` until
-    /// such a change lands; cleared when it applies. The apply point is
-    /// the actor's drain tick: once no browser holds a page (zero ws
-    /// clients), the old URL has nobody holding it and the next serve
-    /// uses the new bind.
-    pending_bind: Option<std::net::SocketAddr>,
-    /// The message fabric, for the dashboard status publications.
-    bus: BusService,
-}
-
-/// Everything the live serving phase owns.
-struct ServingState {
-    /// The resolved bind the listener accepted (port `0` already
-    /// resolved at the first serve; stable for the server's life).
-    bind: std::net::SocketAddr,
-    /// Shared request-handler state: artifact path, reload broadcast,
-    /// watcher slot.
-    shared: ServerShared,
-    /// The axum serve task. Held (not detached) so a pending-bind
-    /// rebind aborts it — aborting closes the old listener and frees
-    /// the old port; a detached task would pin the port forever.
-    serve_task: tokio::task::JoinHandle<()>,
+    /// The per-session record every serve writes and the web UI reads.
+    registry: CanvasRegistry,
+    /// One live directory watcher per served session. Held here, not in
+    /// the registry, because dropping one unregisters its watch: a
+    /// re-serve drops the old watcher by replacing the entry, and a
+    /// dead session's watcher is dropped with the map entry.
+    watchers: HashMap<jinn_core_types::SessionId, Option<Arc<notify::RecommendedWatcher>>>,
+    /// The web UI's origin (`http://host:port`), filled by the web UI
+    /// once its listener binds. `None` until then.
+    webui_base: Arc<std::sync::OnceLock<String>>,
+    /// The shared state, read on every activation to find the session's
+    /// durable canvas binding. Read only: the store actor owns the map.
+    state: State,
 }
 
 impl ServiceActor for CanvasActor {
@@ -105,20 +95,19 @@ impl ServiceActor for CanvasActor {
 /// Dependencies for [`CanvasActor`].
 #[derive(Clone)]
 pub struct CanvasActorDeps {
-    /// The bind from `[canvas] bind`, pre-parsed. A bind that fails to
-    /// parse cannot activate the slice: the serve path would refuse
-    /// every ask with the same sentence, so the failure is surfaced
-    /// where it can abort launch instead.
-    pub bind: std::net::SocketAddr,
-    /// The live config layer: a `JinnTomlReloaded` re-reads the bind
-    /// from here while the actor is dormant.
-    pub config: jinn_config::ConfigLayer,
-    /// The message fabric, for the dashboard status publications.
-    pub bus: BusService,
+    /// The registry the actor writes and the web UI reads. Minted once
+    /// at activation, cloned into the actor, and handed to the web UI
+    /// through the same activation's `set_registry`.
+    pub registry: CanvasRegistry,
+    /// The slot the web UI fills with its origin once bound; the actor
+    /// reads it on every serve.
+    pub webui_base: Arc<std::sync::OnceLock<String>>,
+    /// The shared state, for reading a session's binding on activation.
+    pub state: State,
 }
 
 impl CanvasActor {
-    /// Spawns the actor at `canvas` and publishes the offline status.
+    /// Spawns the actor at `canvas`.
     ///
     /// The spawn handshake is the readiness point: once it returns, the
     /// actor's `CanvasCommand` subscription is live and a serve ask can
@@ -131,84 +120,99 @@ impl CanvasActor {
                 let deps = deps.clone();
                 move || {
                     Box::pin(async move {
-                        let actor = Self {
-                            bind: deps.bind,
-                            config: deps.config,
-                            server: None,
-                            pending_bind: None,
-                            bus: deps.bus.clone(),
-                        };
-                        // The offline publication is the row's baseline:
-                        // created by the status fold, corrected by the
-                        // runtime census's own spawn announcement.
-                        actor.publish_offline().await;
-                        Ok(actor)
+                        Ok(Self {
+                            registry: deps.registry,
+                            watchers: HashMap::new(),
+                            webui_base: deps.webui_base,
+                            state: deps.state,
+                        })
                     })
                 }
             })
             .handles::<CanvasCommand>()
+            // The session-turn enqueue path's drain, per session.
             .handles::<DrainCanvasMetrics>()
-            // Live config: a jinn.toml reload re-reads `[canvas] bind`.
-            .handles::<jinn_boot_msg::JinnTomlReloaded>()
-            .emits::<jinn_canvas_msg::CanvasServeOutcome>()
-            .emits::<jinn_canvas_msg::CanvasMetricsDrainOutcome>()
-            .emits::<jinn_slices::ServiceStatusUpdate>()
+            // Every activation is a chance to bring a bound canvas back.
+            .handles::<ActiveSessionChanged>()
+            // A session leaving the live map takes its canvas with it.
+            .handles::<SessionRemoved>()
+            .emits::<CanvasServeOutcome>()
+            .emits::<CanvasMetricsDrainOutcome>()
+            // The binding is written through the store, never here.
+            .emits::<SetSessionCanvas>()
             .mailbox(16, trouper::inbox::OverloadPolicy::Block)
             .start()
     }
 
-    /// Publishes the offline row status: no server is live.
-    pub(crate) async fn publish_offline(&self) {
-        self.publish_status(Some(crate::status::offline_message()), None)
-            .await;
+    /// The registry this actor writes — the handle the web UI reads.
+    #[must_use]
+    pub fn registry(&self) -> &CanvasRegistry {
+        &self.registry
     }
 
-    /// Publishes the serving row status: bind URL and artifact path.
-    pub(crate) async fn publish_serving(&self, url: &str, artifact: &Path) {
-        self.publish_status(Some(crate::status::serving_message(url, artifact)), None)
-            .await;
+    /// A fresh, empty metrics buffer: a session's first canvas starts
+    /// with nothing queued.
+    pub(crate) fn fresh_metrics() -> Arc<Mutex<VecDeque<jinn_canvas_msg::CanvasMetricEvent>>> {
+        Arc::new(Mutex::new(VecDeque::new()))
     }
 
-    /// Publishes a failed serve as an error-toned note on the row.
-    pub(crate) async fn publish_serve_failed(&self, reason: &str) {
-        self.publish_status(Some(reason.to_owned()), Some(jinn_slices::NoteTone::Error))
-            .await;
+    /// The web UI's origin, when the web UI has bound one.
+    pub(crate) fn webui_base(&self) -> Option<String> {
+        self.webui_base.get().cloned()
     }
 
-    /// The single publication path: row name fixed to the actor's
-    /// registered name, description left to whatever the row already
-    /// says.
-    async fn publish_status(
-        &self,
-        status_message: Option<String>,
-        note_tone: Option<jinn_slices::NoteTone>,
+    /// Records a session's canvas: the registry entry and the watcher
+    /// that keeps its reload signal firing. A previous entry's watcher
+    /// is dropped by the replacement, which unregisters its watch.
+    pub(crate) fn install(
+        &mut self,
+        session_id: jinn_core_types::SessionId,
+        record: CanvasRecord,
+        watcher: Option<Arc<notify::RecommendedWatcher>>,
     ) {
-        self.bus
-            .publish(jinn_slices::ServiceStatusUpdate {
-                name: CANVAS_ACTOR_NAME.to_owned(),
-                description: None,
-                status_message,
-                note_tone,
-            })
-            .await;
+        self.registry.insert(session_id.clone(), record);
+        self.watchers.insert(session_id, watcher);
+    }
+
+    /// Forgets a session's canvas: the registry entry and the watcher
+    /// both go, so nothing reloads and no route answers for it.
+    pub(crate) fn uninstall(&mut self, session_id: &jinn_core_types::SessionId) {
+        self.registry.remove(session_id);
+        self.watchers.remove(session_id);
+    }
+
+    /// The artifact a session's durable binding names, when the session
+    /// is loaded and carries one. A read of the session map, which the
+    /// store actor owns; this actor never writes it.
+    pub(crate) fn bound_artifact(&self, session_id: &jinn_core_types::SessionId) -> Option<String> {
+        let guard = self.state.read();
+        let session = guard.session.get(session_id)?;
+        let value = session.blobs().get(SESSION_CANVAS_BLOB_KEY)?;
+        Some(value.get("artifact")?.as_str()?.to_owned())
     }
 }
 
 impl MsgHandler<CanvasCommand> for CanvasActor {
     async fn handle(&mut self, msg: &CanvasCommand, ctx: &mut MsgCtx<'_>) {
-        handlers::handle_serve(self, msg, ctx).await;
+        handlers::handle_serve(self, msg, ctx);
     }
 }
 
 impl MsgHandler<DrainCanvasMetrics> for CanvasActor {
-    async fn handle(&mut self, _msg: &DrainCanvasMetrics, ctx: &mut MsgCtx<'_>) {
-        handlers::handle_drain_metrics(self, ctx).await;
+    async fn handle(&mut self, msg: &DrainCanvasMetrics, ctx: &mut MsgCtx<'_>) {
+        handlers::handle_drain(self, msg, ctx);
     }
 }
 
-impl MsgHandler<JinnTomlReloaded> for CanvasActor {
-    async fn handle(&mut self, _msg: &JinnTomlReloaded, _ctx: &mut MsgCtx<'_>) {
-        handlers::handle_reload(self).await;
+impl MsgHandler<ActiveSessionChanged> for CanvasActor {
+    async fn handle(&mut self, msg: &ActiveSessionChanged, ctx: &mut MsgCtx<'_>) {
+        handlers::handle_activated(self, msg, ctx);
+    }
+}
+
+impl MsgHandler<SessionRemoved> for CanvasActor {
+    async fn handle(&mut self, msg: &SessionRemoved, _ctx: &mut MsgCtx<'_>) {
+        handlers::handle_removed(self, msg);
     }
 }
 
@@ -216,80 +220,70 @@ impl MsgHandler<JinnTomlReloaded> for CanvasActor {
 ///
 /// Composition calls this after the spawn handshake and stores the
 /// result in `Services.canvas_server`; an unset handle keeps the
-/// `canvas` tool's graceful-error path.
+/// `canvas` tool's graceful-error path and the enqueue path's
+/// no-block path.
 #[must_use]
 pub fn canvas_server_handle(
     system: ActorSystem,
     actor_path: ActorPath,
-) -> Arc<dyn jinn_canvas_msg::CanvasServerHandle> {
+) -> Arc<dyn CanvasServerHandle> {
     struct Impl(ActorSystem, ActorPath);
 
     #[async_trait::async_trait]
-    impl jinn_canvas_msg::CanvasServerHandle for Impl {
+    impl CanvasServerHandle for Impl {
         async fn serve(
             &self,
+            session_id: jinn_core_types::SessionId,
             path: String,
-        ) -> Result<jinn_canvas_msg::CanvasServeOutcome, jinn_canvas_msg::CanvasServeTransportError>
-        {
+        ) -> Result<CanvasServeOutcome, CanvasServeTransportError> {
             // Outer bound so a wedged actor yields Timeout instead of
             // hanging the tool caller. The trouper ask has its own
             // mandatory timeout; this outer timeout wraps the whole
             // round trip and stays the authoritative bound.
             match tokio::time::timeout(
-                SERVE_ASK_TIMEOUT,
-                self.0
-                    .ask(self.1.clone(), CanvasCommand { path }, SERVE_ASK_TIMEOUT),
+                ASK_TIMEOUT,
+                self.0.ask(
+                    self.1.clone(),
+                    CanvasCommand { session_id, path },
+                    ASK_TIMEOUT,
+                ),
             )
             .await
             {
-                Ok(Ok(value)) => {
-                    let outcome = value
-                        .decode::<jinn_canvas_msg::CanvasServeOutcome>()
-                        .unwrap_or_else(|_| {
-                            jinn_canvas_msg::CanvasServeOutcome::refused(
-                                "the canvas actor's reply did not decode".to_owned(),
-                            )
-                        });
-                    Ok(outcome)
-                }
-                Ok(Err(_report)) => Err(jinn_canvas_msg::CanvasServeTransportError::Mailbox),
-                Err(_) => Err(jinn_canvas_msg::CanvasServeTransportError::Timeout),
+                Ok(Ok(value)) => Ok(value.decode::<CanvasServeOutcome>().unwrap_or_else(|_| {
+                    CanvasServeOutcome::refused(
+                        "the canvas actor's reply did not decode".to_owned(),
+                    )
+                })),
+                Ok(Err(_report)) => Err(CanvasServeTransportError::Mailbox),
+                Err(_) => Err(CanvasServeTransportError::Timeout),
             }
         }
 
         async fn drain_metrics(
             &self,
-        ) -> Result<
-            jinn_canvas_msg::CanvasMetricsDrainOutcome,
-            jinn_canvas_msg::CanvasServeTransportError,
-        > {
-            // The same outer bound as `serve`: a wedged actor yields a
-            // transport error instead of hanging the enqueue path — the
-            // user's message must go out either way.
+            session_id: jinn_core_types::SessionId,
+        ) -> Result<CanvasMetricsDrainOutcome, CanvasServeTransportError> {
             match tokio::time::timeout(
-                SERVE_ASK_TIMEOUT,
+                ASK_TIMEOUT,
                 self.0.ask(
                     self.1.clone(),
-                    jinn_canvas_msg::DrainCanvasMetrics,
-                    SERVE_ASK_TIMEOUT,
+                    DrainCanvasMetrics { session_id },
+                    ASK_TIMEOUT,
                 ),
             )
             .await
             {
-                Ok(Ok(value)) => match value.decode::<jinn_canvas_msg::CanvasMetricsDrainOutcome>()
-                {
-                    Ok(outcome) => Ok(outcome),
-                    Err(_decode) => Err(jinn_canvas_msg::CanvasServeTransportError::Mailbox),
-                },
-                Ok(Err(_report)) => Err(jinn_canvas_msg::CanvasServeTransportError::Mailbox),
-                Err(_) => Err(jinn_canvas_msg::CanvasServeTransportError::Timeout),
+                Ok(Ok(value)) => Ok(value
+                    .decode::<CanvasMetricsDrainOutcome>()
+                    .unwrap_or_else(|_| CanvasMetricsDrainOutcome::empty())),
+                Ok(Err(_report)) => Err(CanvasServeTransportError::Mailbox),
+                Err(_) => Err(CanvasServeTransportError::Timeout),
             }
-        }
-
-        fn name(&self) -> &'static str {
-            "canvas-server"
         }
     }
 
     Arc::new(Impl(system, actor_path))
 }
+
+use std::collections::HashMap;

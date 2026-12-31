@@ -47,16 +47,16 @@ use crate::{ActorLifecycle, DashboardState, ServiceStatusUpdate};
 use jinn_slices::TypedCell;
 use trouper::LifecycleState;
 
-/// The dashboard actor on the canvas runtime.
+/// The dashboard actor on the actor runtime.
 ///
 /// Receives [`trouper::ActorLifecycle`], [`ServiceStatusUpdate`], and
 /// [`DashboardNav`], folding all of them into the slice cell.
-pub struct DashboardCanvasActor {
+pub struct DashboardActor {
     /// The dashboard's slice cell — minted at wiring, owned here.
     cell: TypedCell<DashboardState>,
 }
 
-impl ServiceActor for DashboardCanvasActor {
+impl ServiceActor for DashboardActor {
     #[expect(
         clippy::unused_async_trait_impl,
         reason = "ServiceActor::init is async by trait contract; this impl never awaits"
@@ -64,14 +64,13 @@ impl ServiceActor for DashboardCanvasActor {
     async fn init(_args: &trouper::json::Json) -> Result<Self, error_stack::Report<RegistryError>> {
         // Never called: the spawn helper injects the cell via `init_with`.
         Err(
-            error_stack::IntoReport::into_report(RegistryError::InvalidSpec).attach(
-                "DashboardCanvasActor is spawned via init_with; start requires the typed cell",
-            ),
+            error_stack::IntoReport::into_report(RegistryError::InvalidSpec)
+                .attach("DashboardActor is spawned via init_with; start requires the typed cell"),
         )
     }
 }
 
-impl DashboardCanvasActor {
+impl DashboardActor {
     /// Spawns the actor at `dashboard` and subscribes it to the census
     /// and feature-status schemas.
     ///
@@ -161,19 +160,19 @@ impl DashboardCanvasActor {
     }
 }
 
-impl MsgHandler<trouper::ActorLifecycle> for DashboardCanvasActor {
+impl MsgHandler<trouper::ActorLifecycle> for DashboardActor {
     async fn handle(&mut self, msg: &trouper::ActorLifecycle, _ctx: &mut MsgCtx<'_>) {
         self.apply_lifecycle(msg);
     }
 }
 
-impl MsgHandler<ServiceStatusUpdate> for DashboardCanvasActor {
+impl MsgHandler<ServiceStatusUpdate> for DashboardActor {
     async fn handle(&mut self, msg: &ServiceStatusUpdate, _ctx: &mut MsgCtx<'_>) {
         self.apply_service_status(msg);
     }
 }
 
-impl MsgHandler<DashboardNav> for DashboardCanvasActor {
+impl MsgHandler<DashboardNav> for DashboardActor {
     async fn handle(&mut self, msg: &DashboardNav, _ctx: &mut MsgCtx<'_>) {
         self.apply_nav(msg);
     }
@@ -260,13 +259,13 @@ mod tests {
             .collect()
     }
 
-    /// Wires one dashboard cell + canvas actor onto the test fabric.
+    /// Wires one dashboard cell + dashboard actor onto the test fabric.
     fn wire_actor(fabric: &TestFabric) -> TypedCell<DashboardState> {
         let slices = Slices::new();
         let cell = slices
             .register(dashboard_slot(), DashboardState::new())
             .expect("fresh registry");
-        DashboardCanvasActor::spawn(fabric.system(), &cell);
+        DashboardActor::spawn(fabric.system(), &cell);
         cell
     }
 
@@ -319,7 +318,7 @@ mod tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn a_spawn_announcement_creates_a_running_row() {
-        // Given a dashboard canvas actor subscribed to the census.
+        // Given a dashboard actor subscribed to the census.
         let fabric = TestFabric::new();
         let cell = wire_actor(&fabric);
 
@@ -340,7 +339,7 @@ mod tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn an_actor_that_publishes_nothing_gets_a_row() {
-        // Given a dashboard canvas actor subscribed to the census.
+        // Given a dashboard actor subscribed to the census.
         let fabric = TestFabric::new();
         let cell = wire_actor(&fabric);
 
@@ -629,7 +628,7 @@ mod tests {
         fabric
             .send_to_topic(stopped("vanished", LifecycleState::Shutdown))
             .await;
-        // The canvas actor's inbox draining is the positive signal that the
+        // The dashboard actor's inbox draining is the positive signal that the
         // announcement was *processed*. Asserting the absence before that
         // would prove nothing — the actor might simply not have run yet.
         jinn_testutil::wait::await_inbox_drained(

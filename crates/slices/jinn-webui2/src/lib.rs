@@ -36,6 +36,7 @@ fn install_rustls_provider_for_tests() {
 
 mod actions;
 mod attachment;
+mod canvas;
 mod connections;
 mod frames;
 pub(crate) mod health;
@@ -49,7 +50,6 @@ pub(crate) mod push;
 mod revision;
 mod server;
 mod settle;
-mod slate;
 mod snapshot;
 mod upload;
 
@@ -91,7 +91,9 @@ pub async fn activate(
     bus: BusService,
     state: State,
     services: &Services,
-    slate_origin: &std::sync::OnceLock<String>,
+    canvas_origin: &std::sync::OnceLock<String>,
+    applets_origin: &std::sync::OnceLock<String>,
+    applets_routes: axum::Router,
 ) -> Result<(), error_stack::Report<WebUi2ActivationError>> {
     let webui2_config = config
         .get::<jinn_preferences_config::schemas::WebUi2Config>()
@@ -150,7 +152,7 @@ pub async fn activate(
     // subscription, in one file under the data dir. Each instance signs as
     // itself — nothing is registered with any push service.
     let push = crate::push::notify::PushSender::open(services, config);
-    // Filled below, once the listener binds; the dash's slate link is
+    // Filled below, once the listener binds; the dash's canvas link is
     // built from it.
     let origin: std::sync::Arc<std::sync::OnceLock<String>> = std::sync::Arc::default();
 
@@ -160,7 +162,7 @@ pub async fn activate(
             state,
             bus: bus.clone(),
             connections: connections::ConnectionRegistry::default(),
-            slate_connections: connections::SlateConnectionRegistry::default(),
+            canvas_connections: connections::CanvasConnectionRegistry::default(),
             revisions: revision::RevisionTracker::default(),
             settles: settle::SettleTracker::default(),
             push,
@@ -182,10 +184,10 @@ pub async fn activate(
         outbound: outbound.clone(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         health: health::WebUi2Health::new(bus.clone()),
-        slate_registry: services
-            .slate_registry
+        canvas_registry: services
+            .canvas_registry
             .get()
-            .map_or_else(jinn_slate_msg::SlateRegistry::new, |registry| {
+            .map_or_else(jinn_canvas_msg::CanvasRegistry::new, |registry| {
                 (**registry).clone()
             }),
     });
@@ -195,17 +197,19 @@ pub async fn activate(
         &listener::ListenerDeps {
             bind,
             shared,
+            mounted: applets_routes,
             bus: bus.clone(),
         },
     )
     .await
     .map_err(|report| report.change_context(WebUi2ActivationError::Bind))?;
 
-    // The slate serves on this listener; its origin is the base every
-    // `/slate/<session-id>` URL is built from. Set once the listener has
-    // bound, so a slate serve can never answer with an origin nothing
-    // listens on.
-    let _ = slate_origin.set(bound.base_url());
+    // The canvas and the applets serve on this listener; its origin is the
+    // base every `/canvas/<session-id>` and `/applets/<id>` URL is built
+    // from. Set once the listener has bound, so a serve can never answer
+    // with an origin nothing listens on.
+    let _ = canvas_origin.set(bound.base_url());
+    let _ = applets_origin.set(bound.base_url());
     let _ = origin.set(bound.base_url());
 
     tracing::info!(url = %bound.connection_note(), "web UI listening");

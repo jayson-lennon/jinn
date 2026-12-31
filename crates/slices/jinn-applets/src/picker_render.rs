@@ -120,15 +120,15 @@ mod tests {
     }
 
     /// A registry carrying only the applets picker cell, seeded with
-    /// `serving` and one catalog row.
-    fn cell_with(serving: Option<&str>) -> (jinn_slices::Slices, TypedCell<AppletsPickerState>) {
+    /// `origin` while serving and one catalog row.
+    fn cell_with(origin: Option<&str>) -> (jinn_slices::Slices, TypedCell<AppletsPickerState>) {
         let slices = jinn_slices::Slices::new();
         let cell = slices
             .register::<AppletsPickerState>(applets_picker_slot(), AppletsPickerState::default())
             .expect("register the picker cell");
         cell.update(|state| {
-            match serving {
-                Some(bind) => state.apply_serving(true, bind),
+            match origin {
+                Some(origin) => state.apply_serving(true, origin),
                 None => state.apply_serving(false, ""),
             }
             let theme = state.theme.clone();
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn the_footer_names_the_serving_url_when_bound() {
         // Given the picker over a serving server at a resolved bind.
-        let (slices, _cell) = cell_with(Some("127.0.0.1:41234"));
+        let (slices, _cell) = cell_with(Some("http://127.0.0.1:41234"));
 
         // When rendering a frame through the real render pass.
         let buffer = draw(&slices);
@@ -223,7 +223,7 @@ mod tests {
     fn the_serving_status_line_is_success_colored() {
         // Given the picker over a serving server.
         let theme = jinn_theme::default_theme();
-        let (slices, _cell) = cell_with(Some("127.0.0.1:41234"));
+        let (slices, _cell) = cell_with(Some("http://127.0.0.1:41234"));
 
         // When rendering a frame.
         let buffer = draw(&slices);
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn the_keybind_line_still_renders_below_the_status_line() {
         // Given the picker over a serving server.
-        let (slices, _cell) = cell_with(Some("127.0.0.1:41234"));
+        let (slices, _cell) = cell_with(Some("http://127.0.0.1:41234"));
 
         // When rendering a frame through the real render pass.
         let buffer = draw(&slices);

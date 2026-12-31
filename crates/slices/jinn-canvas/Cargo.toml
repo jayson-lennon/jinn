@@ -2,34 +2,33 @@
 name = "jinn-canvas"
 version.workspace = true
 edition.workspace = true
-description = "The canvas slice: the serving actor — one HTML artifact per process over HTTP (loopback by default) with embedded vendored viz libraries and WebSocket live reload."
+description = "The canvas slice: the per-session actor that records which HTML artifact is each session's canvas, arms its live reload, and drains its metrics — served by the web UI with the embedded vendored viz libraries."
 
 [dependencies]
-# The canvas slice is a leaf: jinn-preferences-config ([canvas] schema),
-# jinn-slices (SliceHost, BusService, ServiceStatusUpdate),
-# jinn-canvas-msg (the serve contract). No kernel, no other slice's
-# implementation crate; the only workspace consumer is the jinn binary
-# (composition) and jinn-install (the offline guard on the vendor css).
-jinn-preferences-config = { workspace = true }
-jinn-slices = { workspace = true }
+# The canvas slice is a leaf: jinn-canvas-msg (the contract), jinn-slices
+# (SliceHost), jinn-session-store-msg (the durable binding), and the
+# kernel's State read for a session's binding. No other slice's
+# implementation crate; the workspace consumers are the jinn binary
+# (composition), the web UI (the pure helpers), and jinn-install (the
+# offline guard on the vendor css).
 jinn-canvas-msg = { workspace = true }
-jinn-config = { workspace = true }
-# The live-reload trigger: a jinn.toml change re-reads [canvas] bind.
-jinn-boot-msg = { workspace = true }
+jinn-core-types = { workspace = true }
+jinn-kernel = { workspace = true }
+jinn-session-msg = { workspace = true }
+jinn-session-store-msg = { path = "../jinn-session-store-msg" }
+jinn-slices = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
 notify = "8.2"
 parking_lot = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-jiff = { workspace = true }
-wherror = { workspace = true }
-error-stack = { workspace = true }
 tracing = { workspace = true }
 marked-path = { workspace = true }
-futures = { workspace = true }
 async-trait = { workspace = true }
 trouper = { workspace = true }
+wherror = { workspace = true }
+error-stack = { workspace = true }
 # Percent-decoding of root-relative request paths for the sibling-file
 # route: `Uri::path()` arrives still encoded, and an encoded `..` must be
 # seen as `..` before the traversal guard judges it.
@@ -50,6 +49,7 @@ toml = { workspace = true }
 [dev-dependencies]
 rstest = { workspace = true }
 jinn-testutil = { workspace = true }
+jinn-session-state = { workspace = true }
 # The gitattributes guard test parses the vendor manifest itself, the same
 # document the build script's pin gate reads.
 toml = { workspace = true }

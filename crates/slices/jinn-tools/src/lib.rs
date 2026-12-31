@@ -20,7 +20,6 @@ pub mod bash;
 pub mod bot_tools;
 pub mod canvas;
 pub mod capabilities;
-pub mod slate;
 pub mod tell_session;
 
 #[cfg(test)]
