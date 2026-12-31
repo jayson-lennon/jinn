@@ -18,7 +18,7 @@ import {
   nextFrame,
   type CaptureFailure,
 } from './capture_recorder';
-import { durationLabel, type CaptureTab } from './capture_media';
+import { capFor, durationLabel, type CaptureTab } from './capture_media';
 
 /** One finished capture, as the composer receives it. */
 export interface Captured {
@@ -78,11 +78,11 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
       const opened = new CaptureSession();
       setSession(opened);
       setNotice(null);
-      void opened.open(current, activeCameraId() ?? undefined).then(() => {
+      void opened.open(current, activeCameraId() ?? undefined).then((openedId) => {
         // Remember whichever camera actually opened — the preferred one
         // when it exists, the browser's pick otherwise — so the next tab
         // asks for it by id.
-        setActiveCameraId(opened.cameraId());
+        setActiveCameraId(openedId);
       });
       onCleanup(() => opened.close());
     },
@@ -158,12 +158,27 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
   // Another camera to switch to — false on a desk with one webcam, true
   // on a phone, where the front one is what the browser opened first.
   const canSwitch = (): boolean => session()?.canSwitchCamera() ?? false;
+  // The status line under the frame: how long, and how many KiB so far —
+  // the recorder's own count, so it is the number the upload will measure.
+  const elapsed = (): string => durationLabel(session()?.elapsedMs() ?? 0);
+  const kibRecorded = (): string => {
+    const bytes = session()?.bytesRecorded() ?? 0;
+    return `${Math.floor(bytes / 1024).toLocaleString('en-US')} KiB`;
+  };
+  // The bar's fill as a percentage of the cap, clamped to 100. A tab
+  // with no cap (Photo) shows no bar at all.
+  const fillPercent = (): number => {
+    const cap = session()?.byteCap();
+    if (cap === null || cap === undefined || cap === 0) return 0;
+    return Math.min(100, ((session()?.bytesRecorded() ?? 0) / cap) * 100);
+  };
+  const showBar = (): boolean => tab() !== 'photo';
 
   const onSwitchCamera = (): void => {
     const current = session();
     if (current === null || recording()) return;
     setNotice(null);
-    void current.switchCamera(tab()).then(() => setActiveCameraId(current.cameraId()));
+    void current.switchCamera(tab()).then(setActiveCameraId);
   };
 
   return (
@@ -225,10 +240,38 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
             <Show when={recording()}>
               <span class="capture-recording-dot" data-testid="capture-recording-dot" />
             </Show>
-            <span class="capture-elapsed" data-testid="capture-elapsed">
-              {durationLabel(session()?.elapsedMs() ?? 0)}
-            </span>
           </div>
+        </Show>
+        {/* The status line and the bar sit at the bottom of the frame, on
+            every tab: how long, how many KiB, and how far to the cap. */}
+        <div class="capture-status" data-testid="capture-status">
+          <span class="capture-elapsed" data-testid="capture-elapsed">
+            {elapsed()}
+          </span>
+          <Show when={showBar()}>
+            <span class="capture-bytes" data-testid="capture-bytes">
+              ({kibRecorded()})
+            </span>
+          </Show>
+        </div>
+        <Show when={showBar()}>
+          <div
+            class="capture-bar"
+            data-testid="capture-bar"
+            role="progressbar"
+            aria-label="Recording size"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={fillPercent().toFixed(0)}
+            data-near-cap={fillPercent() >= 85 ? 'true' : 'false'}
+          >
+            <div class="capture-bar-fill" style={{ width: `${fillPercent()}%` }} />
+          </div>
+        </Show>
+        <Show when={session()?.stopReason() === 'cap'}>
+          <p class="capture-notice" data-testid="capture-capped">
+            Stopped at the {tab() === 'audio' ? '20 MB' : '50 MB'} limit.
+          </p>
         </Show>
         <Show when={notice() !== null}>
           <p class="capture-notice" data-testid="capture-notice">
@@ -265,7 +308,7 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
                   if (recording()) {
                     current.stop();
                   } else {
-                    current.start();
+                    current.start(capFor(tab() === 'audio' ? 'audio' : 'video'));
                   }
                 }}
               >

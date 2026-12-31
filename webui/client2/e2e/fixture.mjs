@@ -177,6 +177,9 @@ export const sel = {
   CAPTURE_PREVIEW: '[data-testid="capture-preview"]',
   CAPTURE_AUDIO: '[data-testid="capture-audio"]',
   CAPTURE_ELAPSED: '[data-testid="capture-elapsed"]',
+  /** The byte count beside the timer, and the size bar under the frame. */
+  CAPTURE_BYTES: '[data-testid="capture-bytes"]',
+  CAPTURE_BAR: '[data-testid="capture-bar"]',
   CAPTURE_TAKE: '[data-testid="capture-take"]',
   CAPTURE_RECORD: '[data-testid="capture-record"]',
   CAPTURE_STOP: '[data-testid="capture-stop"]',

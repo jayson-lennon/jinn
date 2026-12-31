@@ -57,10 +57,8 @@
 }
 .capture-audio {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
   min-height: 180px;
   color: var(--on-scrim);
 }
@@ -75,7 +73,32 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
-.capture-elapsed { font-variant-numeric: tabular-nums; font-size: 22px; }
+/* The status line at the bottom of the frame: timer, then bytes. */
+.capture-status {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--on-scrim);
+  font-variant-numeric: tabular-nums;
+}
+.capture-elapsed { font-size: 22px; }
+.capture-bytes { font-size: 15px; color: var(--on-scrim); opacity: 0.8; }
+/* The bar: a track with a fill whose width is the bytes as a share of
+   the cap. The fill turns to the danger colour near the end so the stop
+   is not a surprise. */
+.capture-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+.capture-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+.capture-bar[data-near-cap="true"] .capture-bar-fill { background: var(--danger); }
 .capture-notice { color: var(--on-scrim); margin: 0; text-align: center; }
 .capture-controls { display: flex; justify-content: space-between; gap: 12px; }
 .capture-secondary,

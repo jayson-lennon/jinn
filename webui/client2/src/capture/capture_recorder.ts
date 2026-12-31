@@ -165,6 +165,15 @@ export class CaptureSession {
   readonly cameras: Accessor<MediaDeviceInfo[]>;
   /** The `deviceId` of the open camera, or `null`. */
   readonly cameraId: Accessor<string | null>;
+  /** The bytes recorded so far in the running recording, as the
+   *  recorder has handed them over — exact, at the recorder's timeslice
+   *  resolution, never an estimate. Zero when nothing is recording. */
+  readonly bytesRecorded: Accessor<number>;
+  /** The cap the running recording will be stopped at, or `null` when
+   *  none was given. */
+  readonly byteCap: Accessor<number | null>;
+  /** Why the last recording stopped: the user, or the cap. */
+  readonly stopReason: Accessor<'user' | 'cap' | null>;
   #setState: Setter<CaptureState>;
   #setFailure: Setter<CaptureFailure | null>;
   #setElapsed: Setter<number>;
@@ -173,10 +182,17 @@ export class CaptureSession {
   #setMimeType: Setter<string | null>;
   #setCameras: Setter<MediaDeviceInfo[]>;
   #setCameraId: Setter<string | null>;
+  #setBytesRecorded: Setter<number>;
+  #setByteCap: Setter<number | null>;
+  #setStopReason: Setter<'user' | 'cap' | null>;
   #recorder: MediaRecorder | null = null;
   #chunks: Blob[] = [];
   #startedAt = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
+  // The running byte total as a plain field, beside the signal that
+  // publishes it: a signal's write lands on the next update, so reading
+  // the signal back to accumulate would sum against the previous chunk.
+  #bytes = 0;
 
   constructor() {
     ;[this.state, this.#setState] = createSignal<CaptureState>('idle');
@@ -187,6 +203,9 @@ export class CaptureSession {
     ;[this.mimeType, this.#setMimeType] = createSignal<string | null>(null);
     ;[this.cameras, this.#setCameras] = createSignal<MediaDeviceInfo[]>([]);
     ;[this.cameraId, this.#setCameraId] = createSignal<string | null>(null);
+    ;[this.bytesRecorded, this.#setBytesRecorded] = createSignal(0);
+    ;[this.byteCap, this.#setByteCap] = createSignal<number | null>(null);
+    ;[this.stopReason, this.#setStopReason] = createSignal<'user' | 'cap' | null>(null);
   }
 
   /** Clears the finished result, so a consumer that has taken it does not
@@ -202,31 +221,41 @@ export class CaptureSession {
    *  With `deviceId`, that camera is asked for exactly; without it the
    *  browser picks its default. Once granted, the camera list is read —
    *  a device's label exists only after a grant — so the switcher knows
-   *  whether there is another camera to switch to. */
-  async open(tab: CaptureTab, deviceId?: string): Promise<void> {
+   *  whether there is another camera to switch to. Resolves to the
+   *  `deviceId` that opened, or `null` when nothing did. */
+  async open(tab: CaptureTab, deviceId?: string): Promise<string | null> {
     this.#setFailure(null);
     this.#setResult(null);
     this.#setElapsed(0);
-    this.#setMimeType(
+    const mimeType =
       typeof MediaRecorder === 'undefined'
         ? null
         : pickRecordingMimeType(
             tab,
             [],
             (type) => MediaRecorder.isTypeSupported(type),
-          ),
-    );
+          );
+    this.#setMimeType(mimeType);
     if (navigator.mediaDevices === undefined) {
       this.#setState('failed');
       this.#setFailure('no-device');
-      return;
+      return null;
     }
+    let openedId: string | null = null;
     try {
       const stream = await navigator.mediaDevices.getUserMedia(constraintsFor(tab, deviceId));
+      openedId = cameraIdOf(stream);
       this.#setStream(stream);
-      this.#setCameraId(cameraIdOf(stream));
-      this.#setState(this.mimeType() === null && tab !== 'photo' ? 'failed' : 'ready');
-      if (this.state() === 'failed') this.#setFailure('cannot-record');
+      this.#setCameraId(openedId);
+      // The decision is made here and written once; the state is not read
+      // back, since a signal's write lands on the next update.
+      const canRecord = mimeType !== null;
+      if (!canRecord && tab !== 'photo') {
+        this.#setState('failed');
+        this.#setFailure('cannot-record');
+      } else {
+        this.#setState('ready');
+      }
       if (tab !== 'audio') {
         const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
         this.#setCameras(camerasAmong(devices));
@@ -234,7 +263,11 @@ export class CaptureSession {
     } catch (error) {
       this.#setState('failed');
       this.#setFailure(failureOf(error));
+      return null;
     }
+    // Returned rather than read back: the caller that must know the camera
+    // takes it from here.
+    return openedId;
   }
 
   /** Whether another camera exists to switch to. */
@@ -244,15 +277,19 @@ export class CaptureSession {
 
   /** Releases the open stream and opens the next camera for `tab`. The
    *  light goes off between the two only for the moment the swap takes. */
-  async switchCamera(tab: CaptureTab): Promise<void> {
+  async switchCamera(tab: CaptureTab): Promise<string | null> {
     const next = nextCamera(this.cameras(), this.cameraId());
-    if (next === undefined) return;
+    if (next === undefined) return null;
     this.releaseStream();
-    await this.open(tab, next.deviceId);
+    return this.open(tab, next.deviceId);
   }
 
-  /** Starts recording the open stream. */
-  start(): void {
+  /**
+   * Starts recording the open stream, stopping itself once the recorded
+   * bytes reach `byteCap` — so a clip that would have been refused at
+   * upload for its size is instead cut at the limit and attachable.
+   */
+  start(byteCap: number | null = null): void {
     const stream = this.stream();
     const mimeType = this.mimeType();
     if (stream === null || mimeType === null || typeof MediaRecorder === 'undefined') {
@@ -263,8 +300,22 @@ export class CaptureSession {
     const recorder = new MediaRecorder(stream, { mimeType });
     this.#recorder = recorder;
     this.#chunks = [];
+    this.#bytes = 0;
+    this.#setBytesRecorded(0);
+    this.#setByteCap(byteCap);
+    this.#setStopReason(null);
     recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) this.#chunks.push(event.data);
+      if (event.data.size === 0) return;
+      this.#chunks.push(event.data);
+      // The count is the real encoded bytes as the recorder hands them
+      // over — not a bitrate estimate — so the bar and the stop both read
+      // the same number the upload will measure.
+      this.#bytes += event.data.size;
+      this.#setBytesRecorded(this.#bytes);
+      if (byteCap !== null && this.#bytes >= byteCap && recorder.state === 'recording') {
+        this.#setStopReason('cap');
+        recorder.stop();
+      }
     };
     recorder.onstop = () => {
       this.#stopTimer();
@@ -282,6 +333,7 @@ export class CaptureSession {
    *  `result` once the recorder has flushed. */
   stop(): void {
     if (this.#recorder !== null && this.#recorder.state !== 'inactive') {
+      this.#setStopReason('user');
       this.#recorder.stop();
     }
   }
@@ -330,6 +382,8 @@ export class CaptureSession {
     this.#recorder = null;
     this.releaseStream();
     this.#setState('idle');
+    this.#setBytesRecorded(0);
+    this.#setStopReason(null);
   }
 
   /** Stops the open stream's tracks and forgets it. */

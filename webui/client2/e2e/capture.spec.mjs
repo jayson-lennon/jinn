@@ -8,6 +8,11 @@
 
 import { expect, sel, sendAndWaitForEcho, test } from "./fixture.mjs";
 
+/** The KiB figure out of a byte-count label like `(1,234 KiB)`. */
+function parseKib(text) {
+  return Number(text.replace(/[^0-9]/g, ""));
+}
+
 test("the 📷 button opens the capture overlay on the Photo tab", async ({ page }) => {
   // Given an idle composer.
 
@@ -237,4 +242,48 @@ test("the first open prefers the back camera, and a tab switch keeps the same ca
   const second = JSON.parse(asked[1]);
   expect(second.deviceId?.exact).toEqual(expect.any(String));
   expect(second.deviceId.exact.length).toBeGreaterThan(0);
+});
+
+test("while recording, the status line counts bytes and the bar fills", async ({ page }) => {
+  // Given recording on the Video tab.
+  await page.locator(sel.CAPTURE).click();
+  await page.locator(sel.CAPTURE_TAB("video")).click();
+  await page.locator(sel.CAPTURE_RECORD).click();
+  await expect(page.locator(sel.CAPTURE_STOP)).toBeVisible();
+
+  // Then the byte count rises above zero and reads in KiB.
+  await expect
+    .poll(async () => parseKib(await page.locator(sel.CAPTURE_BYTES).innerText()), {
+      timeout: 10_000,
+    })
+    .toBeGreaterThan(0);
+  await expect(page.locator(sel.CAPTURE_BYTES)).toContainText("KiB");
+
+  // And the bar has begun to fill.
+  await expect
+    .poll(() => page.locator(sel.CAPTURE_BAR).getAttribute("aria-valuenow"), { timeout: 10_000 })
+    .not.toBe("0");
+
+  // And the timer has left zero.
+  await expect(page.locator(sel.CAPTURE_ELAPSED)).not.toHaveText("0:00");
+  await page.locator(sel.CAPTURE_STOP).click();
+});
+
+test("the bar is shown on Video and Audio and not on Photo", async ({ page }) => {
+  // Given the overlay on Photo.
+  await page.locator(sel.CAPTURE).click();
+  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+
+  // Then Photo shows a timer but no bar and no byte count.
+  await expect(page.locator(sel.CAPTURE_ELAPSED)).toBeVisible();
+  await expect(page.locator(sel.CAPTURE_BAR)).toHaveCount(0);
+  await expect(page.locator(sel.CAPTURE_BYTES)).toHaveCount(0);
+
+  // When switching to Audio.
+  await page.locator(sel.CAPTURE_TAB("audio")).click();
+
+  // Then the bar and the byte count appear, empty until recording starts.
+  await expect(page.locator(sel.CAPTURE_BAR)).toBeVisible();
+  await expect(page.locator(sel.CAPTURE_BYTES)).toHaveText("(0 KiB)");
+  await expect(page.locator(sel.CAPTURE_BAR)).toHaveAttribute("aria-valuenow", "0");
 });
