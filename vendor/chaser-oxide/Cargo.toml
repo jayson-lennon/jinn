@@ -223,6 +223,12 @@ version = "2"
 [dependencies.which]
 version = "8"
 
+# jinn patch: the test harness gives each launch an owned --user-data-dir
+# (see tests/lib.rs), so Chromium's singleton directories never land in the
+# shared temp dir. Upstream launches with none and leaves one per run.
+[dev-dependencies.tempfile]
+version = "3"
+
 [dev-dependencies.chrono]
 version = "0.4.1"
 
