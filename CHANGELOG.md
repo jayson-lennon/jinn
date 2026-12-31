@@ -2,6 +2,8 @@
 
 ## (development)
 
+## 2026-12-31 v1.53.0
+
 - Add OAuth support for OpenAI.
 - `interactive_term` tool now doesn't time out when using long `wait_secs`.
 - (dev) Add a "turn coordinator" actor to manage turn handling. This should reduce turn-related bugs.
@@ -27,8 +29,6 @@
 - Remove `[canvas]` TOML configuration key.
 - Remove `[applet]` TOML configuration key.
 - Move `kiosk_command` from `[applets]` to `[webui]`
-
-
 
 ## 2026-12-24 v1.52.0
 
