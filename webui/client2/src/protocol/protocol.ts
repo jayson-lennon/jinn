@@ -40,7 +40,7 @@ export type EntryKind =
  *  like the rest of this file, so a variant changed on the server is a
  *  change here. */
 export type EntryKindMap = {
-  user: { User: { display: string; expanded: string } };
+  user: { User: { display: string; expanded: string; attachments?: WireAttachment[] } };
   system: { System: string };
   error: { Error: string };
   assistant: { Assistant: string };
@@ -152,6 +152,34 @@ export type Theme = 'light' | 'dark' | 'system';
 export interface ImageUpload {
   name: string;
   data_base64: string;
+}
+
+/** A clip as the wire names it on a send: by the id the upload route
+ *  answered with, never by its bytes. */
+export interface ClipRef {
+  id: string;
+  name: string;
+}
+
+/** One pending composer clip, before it is sent: the upload's id, the name
+ *  the chip shows, its kind and media type, its playing time when the page
+ *  measured one, and — for a video — a thumbnail the chip shows. The bytes
+ *  are not here: they went over the upload route and wait on the server. */
+export interface ClipUpload {
+  id: string;
+  name: string;
+  kind: 'video' | 'audio';
+  media_type: string;
+  duration_ms: number | null;
+  /** A small JPEG/PNG data URL of the clip's first frame, or `null`. */
+  thumbnail: string | null;
+}
+
+/** One attachment on an entry, as the wire carries it: its kind and media
+ *  type, and no bytes — the page fetches those from the attachment route. */
+export interface WireAttachment {
+  kind: 'image' | 'video' | 'audio';
+  media_type: string;
 }
 
 /** One lifecycle the new-session form can list. */
@@ -344,12 +372,19 @@ export interface SessionStats {
   turn_count: number;
   working: string;
   model: string;
+  /** The model's input modalities, spelled out. Absent from an older
+   *  server's frame, which leaves the page's value unchanged. */
+  input_modalities?: InputModality[];
   tree: TreeStats | null;
   /** The session's slate page, as an absolute URL, while that page is
    *  served; `null` when the session has no slate, and the dash shows no
    *  row. Absent from an older server's frame, which reads the same. */
   slate?: string | null;
 }
+
+/** What a model takes as input, in OpenRouter's vocabulary. `file` is held
+ *  in the cache and never sent, so the page never sees it. */
+export type InputModality = 'text' | 'image' | 'video' | 'audio';
 
 /** A directory-path verdict from the server, resolved the way the terminal
  *  cwd popup resolves one. Internally tagged by `kind` on the wire — the
@@ -437,8 +472,8 @@ export type DeltaField = 'text' | 'thinking' | 'args' | 'output';
 /** Browser -> server. Exactly one object per user gesture or connect. */
 export type ClientMsg =
   | { type: 'hello'; last_entry_id: string | null; revision: number | null }
-  | { type: 'send'; text: string; images: ImageUpload[] }
-  | { type: 'queue'; text: string; images: ImageUpload[] }
+  | { type: 'send'; text: string; images: ImageUpload[]; clips: ClipRef[] }
+  | { type: 'queue'; text: string; images: ImageUpload[]; clips: ClipRef[] }
   | { type: 'cancel' }
   | { type: 'activate_session'; session_id: string }
   | { type: 'switch_model'; provider_id: string }
@@ -510,6 +545,9 @@ export type ServerMsg =
       session_id: string | null;
       phase: { session_id: string; phase: Phase; queue_len: number };
       model_label: string;
+      /** The active model's input modalities. Empty when no session is
+       *  active; absent from an older server's frame. */
+      input_modalities?: InputModality[];
       title: string;
       /** The session's persona, as the status bar shows it. Empty when no
        *  session is active. */
@@ -555,7 +593,14 @@ export type ServerMsg =
     }
   | { type: 'phase'; session_id: string; phase: Phase; queue_len: number }
   | { type: 'sessions'; rows: SessionRow[]; library: SessionRow[]; hydrating: boolean }
-  | { type: 'model'; session_id: string; label: string }
+  | {
+      type: 'model';
+      session_id: string;
+      label: string;
+      /** The switched-to model's input modalities; absent from an older
+       *  server's frame. */
+      input_modalities?: InputModality[];
+    }
   | { type: 'title'; session_id: string; title: string }
   /** The status bar's two facts, pushed when either changed. The figure is
    *  the server's own formatted string — the terminal's — so the page

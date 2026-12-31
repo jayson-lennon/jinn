@@ -614,13 +614,35 @@ pub(crate) fn provider_switched(
     handle: &super::OutboundHandle,
     msg: &jinn_provider_selection_msg::ProviderSwitched,
 ) {
+    // The switch has landed in state by the time this event is handled, so
+    // the session's own resolved model is the one just chosen. Read the
+    // list from the same resolver the dash and the header use.
+    let input_modalities = {
+        let guard = handle.state().read();
+        let model_cache = handle.provider_cell().read().model_cache.clone();
+        guard
+            .session
+            .get(&msg.session_id)
+            .map_or_else(Vec::new, |session| {
+                wire_strings(jinn_status_bar_msg::session_input_modalities(
+                    model_cache.as_ref(),
+                    session,
+                ))
+            })
+    };
     handle.broadcast(&jinn_webui2_msg::ServerMsg::Model(
         jinn_webui2_msg::ModelBody {
             session_id: msg.session_id.clone(),
             label: msg.provider_name.clone(),
+            input_modalities,
         },
     ));
     push_status(handle);
+}
+
+/// The resolver's `&'static str` spellings as owned wire strings.
+fn wire_strings(spellings: Vec<&'static str>) -> Vec<String> {
+    spellings.into_iter().map(ToOwned::to_owned).collect()
 }
 
 impl MsgHandler<jinn_session_store_msg::SessionLoadCompleted> for OutboundActor {
@@ -1092,6 +1114,12 @@ pub(crate) fn follow_active_session(
     for server_msg in crate::frames::snapshot_frames(&frame) {
         handle.broadcast(&server_msg);
     }
+    // The dash's figures follow the snapshot, so the page holds the model's
+    // inputs and the statistics from the moment it switches. Absent when the
+    // session is not in memory.
+    if let Some(body) = dash_stats_body(handle, &msg.session_id) {
+        handle.broadcast(&ServerMsg::SessionStats(Box::new(body)));
+    }
     tracing::info!(
         session_id = %msg.session_id,
         "webui: session snapshot pushed to every page"
@@ -1324,6 +1352,21 @@ pub(crate) fn with_status_figure(
     if body.session_id.as_ref() != Some(&session_id) {
         return;
     }
+    // The active model's inputs ride beside the label for the same reason
+    // the figure does: the page holds them from the moment it lands.
+    body.input_modalities = {
+        let guard = handle.state().read();
+        let model_cache = handle.provider_cell().read().model_cache.clone();
+        guard
+            .session
+            .get(&session_id)
+            .map_or_else(Vec::new, |session| {
+                wire_strings(jinn_status_bar_msg::session_input_modalities(
+                    model_cache.as_ref(),
+                    session,
+                ))
+            })
+    };
     handle.told_status.lock().insert(
         session_id.clone(),
         StatusFacts {
@@ -1432,6 +1475,10 @@ pub(crate) fn dash_stats_body(
         turn_count: stats.turn_count,
         working: labels.working,
         model: stats.model,
+        input_modalities: wire_strings(jinn_status_bar_msg::session_input_modalities(
+            model_cache.as_ref(),
+            session,
+        )),
         tree: jinn_status_bar_msg::tree_is_shown(&tree).then(|| TreeStatsBody {
             session_count: tree.session_count,
             cache_hit_percent: tree.cache_hit_percent,
@@ -1453,15 +1500,15 @@ struct StatsLabels {
     working: String,
 }
 
-/// Pushes the dash's statistics, but only while a dash is open on some page
-/// and only when a displayed value differs from what pages were last told.
+/// Pushes the dash's statistics on every flush while a dash is open.
 ///
-/// The first read of a session records a baseline and pushes nothing; the
-/// dash's opening reply is what seeded it, with the figures the page already
-/// holds. With no dash open the flush does no work at all, and an unchanged
-/// frame is never sent: an idle connection with a dash open is silent too.
+/// With no dash open the flush does no work at all. With one open, every
+/// flush that runs pushes the card: whether a figure moved is not asked,
+/// because a flush only runs after a write, and a write is the only way a
+/// figure moves. An open dash on an idle session is silent because no
+/// flush is armed, not because a frame was held back.
 pub(crate) fn push_dash(handle: &super::OutboundHandle) {
-    if *handle.dash_open.lock() == 0 {
+    if !handle.dash_gate.is_any_open() {
         return;
     }
     let Some(session_id) = active_session_id(handle) else {
@@ -1470,29 +1517,13 @@ pub(crate) fn push_dash(handle: &super::OutboundHandle) {
     let Some(body) = dash_stats_body(handle, &session_id) else {
         return;
     };
-    let mut told = handle.told_dash.lock();
-    // No baseline means the page has nothing to show yet — an open dash, or
-    // one that just opened: the frame goes out. A known baseline is pushed
-    // past only when a displayed value differs from it.
-    if told
-        .get(&body.session_id)
-        .is_some_and(|known| *known == body)
-    {
-        return;
-    }
-    told.insert(body.session_id.clone(), body.clone());
-    drop(told);
     handle.broadcast(&ServerMsg::SessionStats(Box::new(body)));
 }
 
-/// The dash's rows — pins, tasks, MCP — on the flush, while a dash is open
-/// and only when one of them changed.
-///
-/// The opening reply carries the rows a dash opens with; this is what keeps
-/// them current while it stays open, read on the flush the way the
-/// statistics are, and the diff keeps an idle one silent.
+/// Pushes the dash's rows — pins, tasks, MCP — on every flush while a dash
+/// is open, under the same rule as the statistics.
 pub(crate) fn push_dash_rows(handle: &super::OutboundHandle) {
-    if *handle.dash_open.lock() == 0 {
+    if !handle.dash_gate.is_any_open() {
         return;
     }
     let Some(session_id) = active_session_id(handle) else {
@@ -1501,12 +1532,6 @@ pub(crate) fn push_dash_rows(handle: &super::OutboundHandle) {
     let Some(now) = dash_rows(handle, &session_id) else {
         return;
     };
-    let mut told = handle.told_dash_rows.lock();
-    if told.get(&session_id).is_some_and(|known| *known == now) {
-        return;
-    }
-    told.insert(session_id, now.clone());
-    drop(told);
     for frame in dash_row_frames(&now) {
         handle.broadcast(&frame);
     }
@@ -1527,13 +1552,10 @@ pub(crate) struct DashFrames {
     pub rows: DashRows,
 }
 
-/// The frames an opened dash is answered with, and the baselines they seed.
+/// The frames an opened dash is answered with.
 ///
 /// Reads the session once, so the statistics and the rows describe the same
-/// session even if the active pointer moves while the reply is built. The
-/// flush would push these same frames on its next run, diffed against the
-/// baselines seeded here; seeding them is what keeps that run silent while
-/// nothing displayed has changed.
+/// session even if the active pointer moves while the reply is built.
 ///
 /// `None` when the session is not in memory, and the reply is then empty.
 pub(crate) fn dash_frames(
@@ -1542,14 +1564,6 @@ pub(crate) fn dash_frames(
 ) -> Option<DashFrames> {
     let stats = dash_stats_body(handle, session_id)?;
     let rows = dash_rows(handle, session_id)?;
-    handle
-        .told_dash
-        .lock()
-        .insert(session_id.clone(), stats.clone());
-    handle
-        .told_dash_rows
-        .lock()
-        .insert(session_id.clone(), rows.clone());
     Some(DashFrames { stats, rows })
 }
 

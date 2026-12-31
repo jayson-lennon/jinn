@@ -8,6 +8,7 @@ jinn-slices = { workspace = true }
 # The context figure reads a session's assembled size and token ledger, and
 # the model cache for the window. Shared by the terminal status bar and the web UI.
 jinn-session-state = { workspace = true }
+jinn-provider = { workspace = true }
 jinn-provider-config = { workspace = true }
 # The session statistics read the token ledger's sums and the reasoning
 # effort, and shorten the session's cwd for display. All pure functions over

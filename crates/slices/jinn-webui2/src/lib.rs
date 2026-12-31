@@ -51,6 +51,7 @@ mod server;
 mod settle;
 mod slate;
 mod snapshot;
+mod upload;
 
 #[cfg(test)]
 mod tests;

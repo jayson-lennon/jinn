@@ -168,9 +168,40 @@ export const sel = {
   /** The composer's `+`, and the hidden file input behind it. */
   ATTACH: '[data-testid="attach"]',
   ATTACH_INPUT: '[data-testid="attach-input"]',
+  /** The attach menu the `+` opens, and its three rows. */
+  ATTACH_MENU: '[data-testid="attach-menu"]',
+  ATTACH_FILE: '[data-testid="attach-file"]',
+  ATTACH_CAMERA: '[data-testid="attach-camera"]',
+  ATTACH_RECORD: '[data-testid="attach-record"]',
+  /** The capture overlay and its parts: the scrim, the tabs, the preview,
+   *  the one primary control, the elapsed timer, and the failure line. */
+  CAPTURE_OVERLAY: '[data-testid="capture-overlay"]',
+  CAPTURE_TAB: (name) => `[data-testid="capture-tab-${name}"]`,
+  CAPTURE_PREVIEW: '[data-testid="capture-preview"]',
+  CAPTURE_AUDIO: '[data-testid="capture-audio"]',
+  CAPTURE_ELAPSED: '[data-testid="capture-elapsed"]',
+  /** The byte count beside the timer, and the size bar under the frame. */
+  CAPTURE_BYTES: '[data-testid="capture-bytes"]',
+  CAPTURE_BAR: '[data-testid="capture-bar"]',
+  CAPTURE_TAKE: '[data-testid="capture-take"]',
+  CAPTURE_RECORD: '[data-testid="capture-record"]',
+  CAPTURE_STOP: '[data-testid="capture-stop"]',
+  CAPTURE_CLOSE: '[data-testid="capture-close"]',
+  /** The camera switch, offered only when a second camera exists. */
+  CAPTURE_SWITCH: '[data-testid="capture-switch-camera"]',
+  CAPTURE_FAILURE: '[data-testid="capture-failure"]',
   CHIP: '[data-testid="chip"]',
+  /** A clip chip, and the duration the chip shows when one was measured. */
+  CLIP_CHIP: '[data-testid="clip-chip"]',
+  CLIP_DURATION: '[data-testid="clip-duration"]',
+  CLIP_REMOVE: '[data-testid="clip-remove"]',
+  /** The refusal sentence under the chips, when a file was refused. */
+  ATTACH_NOTICE: '[data-testid="attach-notice"]',
   CHIP_REMOVE: '[data-testid="chip-remove"]',
   ATTACHMENT: '[data-testid="attachment"]',
+  /** A clip's player on a sent user entry, by kind. */
+  ATTACHMENT_VIDEO: '[data-testid="attachment-video"]',
+  ATTACHMENT_AUDIO: '[data-testid="attachment-audio"]',
   /** The lightbox: a tool result's picture at full size, over the page. */
   LIGHTBOX: '[data-testid="lightbox"]',
   LIGHTBOX_CLOSE: '[data-testid="lightbox-close"]',
@@ -602,6 +633,24 @@ export async function startBackgroundTurn(jinn, sessionId) {
  * @param {import('@playwright/test').Page} page the test's own page.
  * @param {{ name: string, bytes: Buffer, mimeType: string }} image the file to attach.
  */
+/**
+ * Opens the capture overlay through the attach menu on the given tab —
+ * the one path to it: the `+`, then the Camera row (Photo) or the Record
+ * row (Audio). A Video tab is reached from Camera, as a user reaches it.
+ *
+ * @param {"photo" | "video" | "audio"} tab
+ */
+export async function openCapture(page, tab = "photo") {
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+  await page.locator(tab === "audio" ? sel.ATTACH_RECORD : sel.ATTACH_CAMERA).click();
+  await expect(page.locator(sel.CAPTURE_OVERLAY)).toBeVisible();
+  if (tab === "video") {
+    await page.locator(sel.CAPTURE_TAB("video")).click();
+    await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
+  }
+}
+
 export async function attachImage(page, image) {
   await page.locator(sel.ATTACH_INPUT).setInputFiles({
     name: image.name,
@@ -1078,6 +1127,7 @@ const test = base.extend({
       prompt: stage.prompt === true,
       market: stage.market === true,
       profiles: stage.profiles === true,
+      modelCache: stage.modelCache === true,
     });
     await use(run);
     await teardownJinn(run);

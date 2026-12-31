@@ -2241,6 +2241,98 @@ async fn user_entry_with_image_attachment_roundtrips_through_sqlite() {
     );
 }
 
+#[rstest::rstest]
+#[case(
+    jinn_provider::Attachment::video("video/webm".to_owned(), vec![1, 1, 1, 1], Some(12_345)),
+    jinn_core_types::attachment::AttachmentKind::Video,
+    "video/webm",
+    vec![1, 1, 1, 1],
+    Some(12_345),
+)]
+#[case(
+    jinn_provider::Attachment::audio("audio/ogg".to_owned(), vec![2, 2, 2], Some(90_000)),
+    jinn_core_types::attachment::AttachmentKind::Audio,
+    "audio/ogg",
+    vec![2, 2, 2],
+    Some(90_000),
+)]
+#[tokio::test]
+async fn a_clip_roundtrips_through_entry_blobs_as_its_own_kind(
+    #[case] clip: jinn_provider::Attachment,
+    #[case] kind: jinn_core_types::attachment::AttachmentKind,
+    #[case] media_type: &str,
+    #[case] bytes: Vec<u8>,
+    #[case] duration_ms: Option<u64>,
+) {
+    // Given a session with a user entry carrying one clip.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut entry = ChatEntry::user("listen to this");
+    if let ChatEntryKind::User { attachments, .. } = &mut entry.kind {
+        attachments.push(clip);
+    }
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("Clip Session".to_owned());
+    session.push_entry(entry);
+
+    // When saving and reloading the session.
+    store.save(&session.capture_snapshot()).await.expect("save");
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load_session")
+        .expect("session should exist");
+
+    // Then the user entry's attachment is the same kind, media type, bytes,
+    // and duration it was saved as — not an image with a clip's media type.
+    let ChatEntryKind::User { attachments, .. } = &loaded.history()[0].kind else {
+        panic!("expected a User entry");
+    };
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].kind(), kind);
+    assert_eq!(attachments[0].media_type(), media_type);
+    assert_eq!(attachments[0].data(), bytes);
+    assert_eq!(attachments[0].duration_ms(), duration_ms);
+    assert!(!attachments[0].is_image());
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn an_image_roundtrips_through_entry_blobs_without_a_duration() {
+    // Given a session with a user entry carrying one image.
+    let (_dir, store) = make_store().await;
+    let session_id = SessionId::new();
+    let mut entry = ChatEntry::user("look");
+    if let ChatEntryKind::User { attachments, .. } = &mut entry.kind {
+        attachments.push(jinn_provider::Attachment::image(
+            "image/png".to_owned(),
+            TINY_PNG.to_vec(),
+        ));
+    }
+    let mut session = ChatSessionState::new();
+    session.set_session_id(session_id.clone());
+    session.set_title("Image Session".to_owned());
+    session.push_entry(entry);
+
+    // When saving and reloading the session.
+    store.save(&session.capture_snapshot()).await.expect("save");
+    let loaded = store
+        .load_session(&session_id)
+        .await
+        .expect("load_session")
+        .expect("session should exist");
+
+    // Then it is still an image with no duration, byte for byte.
+    let ChatEntryKind::User { attachments, .. } = &loaded.history()[0].kind else {
+        panic!("expected a User entry");
+    };
+    assert!(attachments[0].is_image());
+    assert_eq!(attachments[0].media_type(), "image/png");
+    assert_eq!(attachments[0].data(), TINY_PNG);
+    assert_eq!(attachments[0].duration_ms(), None);
+}
+
 /// Minimal valid PNG (1×1) magic bytes for attachment roundtrip tests.
 const TINY_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,

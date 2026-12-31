@@ -73,7 +73,7 @@ impl Modality {
 
     /// The wire spelling, verbatim from OpenRouter's
     /// `architecture.input_modalities` and from `providers.toml`.
-    const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Modality::Text => "text",
             Modality::Image => "image",
@@ -171,6 +171,20 @@ impl InputModalities {
             }
         }
         out
+    }
+
+    /// The wire spellings of the modalities a surface shows, in display
+    /// order (text first), `file` left out for the reason [`display`]
+    /// leaves it out. Empty when no modalities are set.
+    ///
+    /// [`display`]: Self::display
+    #[must_use]
+    pub fn shown_wire_list(self) -> Vec<&'static str> {
+        Modality::SHOWN
+            .into_iter()
+            .filter(|modality| self.contains(*modality))
+            .map(Modality::as_str)
+            .collect()
     }
 
     /// Compact ordered display, e.g. `"ti"` (text then image).

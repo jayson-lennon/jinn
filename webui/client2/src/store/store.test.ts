@@ -912,6 +912,95 @@ describe('isBusy', () => {
   });
 });
 
+// --- the active model's inputs ---
+
+describe('the active model\'s inputs', () => {
+  it('the session header lands the model\'s inputs', async () => {
+    // Given a page holding nothing.
+    const store = createStore();
+
+    // When the header arrives naming a model with text and image.
+    apply(store, sessionMeta({ input_modalities: ['text', 'image'] }));
+    await settled();
+
+    // Then the page holds exactly those inputs.
+    expect(store.state.inputModalities).toEqual(['text', 'image']);
+  });
+
+  it('a model switch lands the switched-to model\'s inputs', async () => {
+    // Given a page viewing s1 on a text-only model.
+    const store = createStore();
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
+    apply(store, sessionMeta({ input_modalities: ['text'] }));
+    await settled();
+
+    // When a model switch names a model with every input.
+    apply(store, {
+      type: 'model',
+      session_id: 's1',
+      label: 'gpt',
+      input_modalities: ['text', 'image', 'video', 'audio'],
+    });
+    await settled();
+
+    // Then the page holds the new model's inputs, not the old one's.
+    expect(store.state.inputModalities).toEqual(['text', 'image', 'video', 'audio']);
+  });
+
+  it('the dash statistics land the model\'s inputs', async () => {
+    // Given a page viewing s1 with no inputs yet.
+    const store = createStore();
+    applyAll(store, snapshotFrames({ session_id: 's1' }));
+    apply(store, sessionMeta({ input_modalities: [] }));
+    await settled();
+
+    // When the statistics arrive naming the model's inputs.
+    apply(store, sessionStats({ input_modalities: ['text', 'audio'] }));
+    await settled();
+
+    // Then the page holds them.
+    expect(store.state.inputModalities).toEqual(['text', 'audio']);
+  });
+
+  it('a frame from an older server with no inputs leaves the page\'s value alone', async () => {
+    // Given a page holding inputs from the header.
+    const store = createStore();
+    apply(store, sessionMeta({ input_modalities: ['text', 'image'] }));
+    await settled();
+
+    // When a model frame arrives carrying no inputs at all.
+    const { input_modalities: _dropped, ...older } = {
+      type: 'model',
+      session_id: 's1',
+      label: 'opus',
+      input_modalities: ['text'],
+    };
+    apply(store, older as Extract<ServerMsg, { type: 'model' }>);
+    await settled();
+
+    // Then the page still holds the header's inputs.
+    expect(store.state.inputModalities).toEqual(['text', 'image']);
+  });
+
+  it('a session switch clears the last session\'s inputs until its header lands', async () => {
+    // Given a page viewing s1 on a model with image.
+    const store = createStore();
+    apply(store, sessionMeta({ input_modalities: ['text', 'image'] }));
+    await settled();
+
+    // When the page switches to s2 on a text-only model.
+    apply(store, sessionMeta({
+      session_id: 's2',
+      phase: { session_id: 's2', phase: 'Idle', queue_len: 0 },
+      input_modalities: ['text'],
+    }));
+    await settled();
+
+    // Then the page holds s2's inputs alone.
+    expect(store.state.inputModalities).toEqual(['text']);
+  });
+});
+
 // --- the dash ---
 
 function sessionStats(

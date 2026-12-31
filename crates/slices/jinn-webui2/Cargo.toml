@@ -93,6 +93,8 @@ jinn-session-lifecycle-msg = { workspace = true }
 reqwest = { workspace = true }
 base64 = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
+# A staged clip upload is keyed by a fresh id the send names back.
+uuid = { workspace = true }
 # The stored-session picker ranks titles with the terminal picker's own matcher.
 fuzzy-matcher = "0.3"
 # `MarkedPathAccess` names a session project by its directory, as the TUI picker does.

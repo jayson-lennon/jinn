@@ -135,6 +135,13 @@ pub struct SessionMetaBody {
     pub phase: PhaseBody,
     /// The active session's current model label (empty when none).
     pub model_label: String,
+    /// The active model's input modalities, in OpenRouter's vocabulary —
+    /// `text`, `image`, `video`, `audio`. Empty when no session is active.
+    /// Carried beside the label so the page holds the fact from the
+    /// moment it lands or switches, with no dash to open first.
+    /// Serde-defaulted: an older server's frame reads as naming none.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
     /// The active session's title (empty when no session is active).
     pub title: String,
     /// The active session's persona name (empty when no session is active).
@@ -305,22 +312,24 @@ impl<'de> Deserialize<'de> for WireEntry {
 /// An attachment as the wire carries it: its kind and media type, and no
 /// bytes.
 ///
-/// The browser fetches an image from the attachment route, which needs an
-/// address rather than the bytes themselves. This is built by hand from an
-/// [`Attachment`] and never serializes one, so an image's bytes are not so
-/// much as visited on the way to a frame.
+/// The browser fetches an attachment from the attachment route, which needs
+/// an address rather than the bytes themselves. This is built by hand from
+/// an [`Attachment`] and never serializes one, so an image's or a clip's
+/// bytes are not so much as visited on the way to a frame — a 50 MB video
+/// never becomes a frame, however the socket is sized.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireAttachment {
-    /// The attachment's kind, spelled as the persisted form spells it.
+    /// The attachment's kind, spelled as the persisted form spells it:
+    /// `image`, `video`, or `audio`. The page picks its element by it.
     pub kind: &'static str,
-    /// The image MIME type (e.g. `"image/png"`).
+    /// The MIME type (e.g. `"image/png"`, `"video/webm"`, `"audio/webm"`).
     pub media_type: String,
 }
 
 impl From<&Attachment> for WireAttachment {
     fn from(attachment: &Attachment) -> Self {
         Self {
-            kind: "image",
+            kind: attachment.kind().as_str(),
             media_type: attachment.media_type().to_owned(),
         }
     }
@@ -602,6 +611,12 @@ pub struct ModelBody {
     pub session_id: SessionId,
     /// The human-readable model label.
     pub label: String,
+    /// The model's input modalities, in OpenRouter's vocabulary — `text`,
+    /// `image`, `video`, `audio` — so the page knows what it may attach
+    /// without a dash. Text-only for a model no listing describes.
+    /// Serde-defaulted: an older server's frame reads as naming none.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
 }
 
 /// The session's title, after a rename lands.
@@ -1281,6 +1296,19 @@ pub struct ImageUploadBody {
     pub data_base64: String,
 }
 
+/// One clip the page has already uploaded, named on a send by its id.
+///
+/// A video or audio clip's bytes went over the upload route and wait under
+/// `id`; the send carries the id and the name the chip showed, never the
+/// bytes. The server takes the staged clip when it builds the entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipRefBody {
+    /// The id the upload route answered with.
+    pub id: String,
+    /// A display name for the transcript, as the chip showed it.
+    pub name: String,
+}
+
 /// The new-session form's choices, read from the live configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewSessionOptionsBody {
@@ -1363,6 +1391,12 @@ pub struct SessionStatsBody {
     /// The provider, model, reasoning effort and modalities, as the bar's
     /// right side shows them.
     pub model: String,
+    /// The active model's input modalities, in OpenRouter's vocabulary —
+    /// `text`, `image`, `video`, `audio` — spelled out beside the glyphs
+    /// the label carries. Serde-defaulted: an older server's frame reads as
+    /// naming none, and the page keeps what it holds.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
     /// The tree's totals; absent while the tree has one session.
     pub tree: Option<TreeStatsBody>,
     /// The session's slate page — the absolute URL the `slate` tool

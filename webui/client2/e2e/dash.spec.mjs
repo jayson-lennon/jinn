@@ -62,9 +62,17 @@ test("the dash's context figure is the status bar's", async ({ page }) => {
   await page.locator(sel.STATUS_CONTEXT).click();
   const row = statRow(page, "Context");
 
-  // Then the dash's Context row carries the same figure as the bar.
+  // Then the dash's Context row carries the same figure as the bar. Both
+  // follow the context size as it settles, so they are compared at one
+  // instant, until they agree.
   await expect(row).toHaveText(FIGURE);
-  await expect(row).toHaveText((await page.locator(sel.STATUS_CONTEXT).innerText()).trim());
+  await expect
+    .poll(async () => {
+      const dashFigure = (await row.innerText()).trim();
+      const barFigure = (await page.locator(sel.STATUS_CONTEXT).innerText()).trim();
+      return dashFigure === barFigure;
+    })
+    .toBe(true);
 });
 
 test("the dash lists the session's statistics one per line", async ({ page }) => {
@@ -81,6 +89,42 @@ test("the dash lists the session's statistics one per line", async ({ page }) =>
   await expect(statRow(page, "Tokens")).toHaveText(/↑.+ ↓.+/);
   // And the working time is a clock.
   await expect(statRow(page, "Working time")).toHaveText(/^\d\d:\d\d:\d\d$/);
+});
+
+test.with({ modelCache: true })(
+  "the dash spells the model's inputs out directly under its Model row",
+  async ({ page }) => {
+  // Given the boot session's model, recorded to take every input.
+  await page.locator(sel.STATUS_CONTEXT).click();
+  const inputs = statRow(page, "Inputs");
+  await expect(inputs).toHaveText("text \u00b7 image \u00b7 video \u00b7 audio");
+
+  // Then the row sits directly under the Model row, and nowhere else.
+  const labels = await page
+    .locator(`${sel.DASH_STATS} .dash-row-label`)
+    .allInnerTexts();
+  const at = labels.indexOf("Inputs");
+  expect(at).toBeGreaterThan(0);
+  expect(labels[at - 1]).toBe("Model");
+});
+
+test("a model no listing describes reads as text alone", async ({ page }) => {
+  // Given the boot session on the sample model, which a fresh root has no
+  // cache for — the unrecorded case.
+  await page.locator(sel.STATUS_CONTEXT).click();
+
+  // Then the Inputs row names text alone, the terminal's own `<t>` rule.
+  await expect(statRow(page, "Inputs")).toHaveText("text");
+});
+
+const textOnly = test.with({ textOnly: true });
+
+textOnly("a text-only model's dash names text alone", async ({ page }) => {
+  // Given a boot session on a model declared to take text only.
+  await page.locator(sel.STATUS_CONTEXT).click();
+
+  // Then the Inputs row says so, in one word.
+  await expect(statRow(page, "Inputs")).toHaveText("text");
 });
 
 test("Escape closes the dash", async ({ page }) => {

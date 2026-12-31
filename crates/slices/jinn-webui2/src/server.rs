@@ -1,15 +1,16 @@
 //! The HTTP surface of the web UI: the page shell, the web manifest, the
 //! client bundle, and the one WebSocket every message rides.
 //!
-//! The page is served at the root of the listener. There are exactly seven
+//! The page is served at the root of the listener. There are exactly eight
 //! routes and no others: the page, the web manifest, the vendored client
 //! assets and icons, a health probe, one attachment's bytes, one tool
-//! result's full output, and the socket upgrade. The server renders no HTML
-//! beyond the shell and answers no action with a page — every fact crosses
-//! the socket as a `ServerMsg`. The two exceptions are the on-demand
-//! routes: a transcript's `<img>` needs an address to fetch, and a tool
-//! result's full untruncated output is too heavy to ride every snapshot, so
-//! the page fetches it when its disclosure opens.
+//! result's full output, one clip upload, and the socket upgrade. The
+//! server renders no HTML beyond the shell and answers no action with a
+//! page — every fact crosses the socket as a `ServerMsg`. The three
+//! exceptions are the byte routes: a transcript's `<img>` needs an address
+//! to fetch, a tool result's full untruncated output is too heavy to ride
+//! every snapshot, and a clip is too large for a frame, so the page posts
+//! its bytes and the send that follows names the upload by id.
 
 use std::{
     sync::{Arc, LazyLock},
@@ -149,8 +150,10 @@ fn split_hashed_vendor_path(path: &str) -> Option<(String, &str)> {
 }
 
 /// Builds the router: the page and the manifest at the root, the socket and
-/// the two on-demand routes at the top level, the assets and the health
-/// probe beside them.
+/// the three byte routes at the top level, the assets and the health probe
+/// beside them. The clip upload is the one route that reads a body, and it
+/// reads up to one clip's worth more than the largest clip it accepts — so
+/// an oversized clip is measured and refused by name, never cut short.
 pub fn router(shared: Arc<ServerShared>) -> Router {
     Router::new()
         .route("/", get(page))
@@ -160,6 +163,10 @@ pub fn router(shared: Arc<ServerShared>) -> Router {
         .route("/vendor/{*path}", get(vendor))
         .route("/attachment/{session}/{entry}/{ordinal}", get(attachment))
         .route("/tool-output/{session}/{entry}", get(tool_output))
+        .route("/upload/{session}", axum::routing::post(upload))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            crate::upload::MAX_UPLOAD_BYTES,
+        ))
         .route("/health", get(health))
         // The slate: a session's artifact with the annotation layer, its
         // own narrow socket, and the files under the artifact's directory.
@@ -364,7 +371,7 @@ where
 }
 
 /// `GET /attachment/{session}/{entry}/{ordinal}` — one attachment's
-/// bytes, for the transcript's `<img>`.
+/// bytes, for the transcript's `<img>`, `<video>`, or `<audio>`.
 ///
 /// Resolved from live state, under a bounded wait — a just-sent entry may
 /// still be crossing the bus — and 404 when it never lands. The response is
@@ -386,8 +393,66 @@ async fn attachment(
     })
     .await;
     match found {
-        Some(attachment) => image_response(&attachment),
+        Some(attachment) => media_response(&attachment),
         None => plain(StatusCode::NOT_FOUND, "no such attachment"),
+    }
+}
+
+/// `POST /upload/{session}` — one clip's bytes, staged for the send
+/// that names the id this answers with.
+///
+/// The body is the clip, raw; `Content-Type` is its media type and
+/// `X-Clip-Name` the name the chip showed; `X-Clip-Duration-Ms` is its
+/// playing time when the page measured one. The kind is the media type's
+/// prefix and the kind's cap is applied here, before anything is kept, so
+/// a clip over its cap is refused with its size in the sentence — the
+/// server's own check, independent of the browser's. The session in the
+/// path is not read: a clip is keyed by the id alone, and the send that
+/// carries it is what resolves a session.
+///
+/// Answers `200 {"id": "…"}` on success, `413` for an oversized clip, and
+/// `415` for a type that is neither a video nor an audio clip.
+async fn upload(
+    AxumState(shared): AxumState<Arc<ServerShared>>,
+    headers: header::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let name = headers
+        .get("x-clip-name")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("clip")
+        .to_owned();
+    let duration_ms = headers
+        .get("x-clip-duration-ms")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+
+    match crate::upload::staged_attachment(content_type, duration_ms, body.to_vec()) {
+        Ok(attachment) => {
+            let id = shared
+                .outbound
+                .uploads()
+                .stage(crate::upload::StagedClip { attachment });
+            tracing::info!(clip = %name, id = %id, "webui: clip staged for send");
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                format!("{{\"id\":\"{id}\"}}"),
+            )
+                .into_response()
+        }
+        Err(refusal) => {
+            let status = if refusal.contains("the limit is") {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::UNSUPPORTED_MEDIA_TYPE
+            };
+            (status, refusal).into_response()
+        }
     }
 }
 
@@ -436,10 +501,10 @@ fn full_output_at(entry: &ChatEntry, entry_id: &ChatEntryId) -> Option<String> {
 }
 
 /// One attachment, as the route hands it out of the state read: its media
-/// type and its bytes on a shared handle.
+/// type and its bytes on a shared handle — an image's or a clip's alike.
 ///
 /// The handle is what keeps this lookup cheap. It copies a pointer under
-/// the state's read guard and the image's bytes exactly once, when the
+/// the state's read guard and the attachment's bytes exactly once, when the
 /// response body is built — the one copy a response cannot do without.
 #[derive(Debug, Clone)]
 struct ServedAttachment {
@@ -468,12 +533,14 @@ fn attachment_at(
     };
     attachments.get(ordinal).map(|attachment| ServedAttachment {
         media_type: attachment.media_type().to_owned(),
-        bytes: attachment.image_bytes().clone(),
+        bytes: attachment.bytes().clone(),
     })
 }
 
-/// An attachment's bytes as an immutable, cacheable image response.
-fn image_response(attachment: &ServedAttachment) -> Response {
+/// An attachment's bytes as an immutable, cacheable response, served
+/// under its own media type — what an `<img>`, a `<video>`, and an
+/// `<audio>` element each read the same way.
+fn media_response(attachment: &ServedAttachment) -> Response {
     (
         [
             (header::CONTENT_TYPE, attachment.media_type.clone()),
@@ -1879,7 +1946,8 @@ mod vendor_route_tests {
 mod router_tests {
     #![allow(
         clippy::expect_used,
-        reason = "test assertions need expect to state what went wrong"
+        clippy::panic,
+        reason = "test assertions need expect and panic to state what went wrong"
     )]
 
     use super::*;
@@ -2063,6 +2131,115 @@ mod router_tests {
                 "no icon names {expected}: {body}"
             );
         }
+    }
+
+    /// Issues a POST to the full router with the given headers and body.
+    async fn router_post(
+        shared: &Arc<ServerShared>,
+        path: &str,
+        headers: &[(&'static str, &str)],
+        body: Vec<u8>,
+    ) -> Response {
+        let mut request = axum::http::Request::builder().uri(path).method("POST");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        router(shared.clone())
+            .oneshot(
+                request
+                    .body(axum::body::Body::from(body))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("the router answers")
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_upload_route_stages_a_clip_and_answers_its_id() {
+        // Given a built router and a small video's bytes.
+        let shared = shared();
+
+        // When posting them with the clip's type and duration.
+        let response = router_post(
+            &shared,
+            "/upload/00000000-0000-0000-0000-000000000000",
+            &[
+                (header::CONTENT_TYPE.as_str(), "video/webm"),
+                ("x-clip-duration-ms", "12000"),
+            ],
+            vec![1, 2, 3, 4],
+        )
+        .await;
+
+        // Then the answer is an id, and the staging holds a video clip
+        // with those bytes and that duration under it.
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        let id = serde_json::from_str::<serde_json::Value>(&body)
+            .expect("json")
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .expect("an id")
+            .to_owned();
+        let taken = shared.outbound.uploads().take_all(&[id]).expect("staged");
+        let [clip] = taken.as_slice() else {
+            panic!("one staged clip, got {}", taken.len());
+        };
+        assert!(clip.attachment.is_video());
+        assert_eq!(clip.attachment.media_type(), "video/webm");
+        assert_eq!(clip.attachment.data(), &[1, 2, 3, 4]);
+        assert_eq!(clip.attachment.duration_ms(), Some(12_000));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_upload_route_refuses_an_audio_clip_one_byte_over_its_cap() {
+        // Given a built router and an audio clip of 20 MB + 1 bytes.
+        let shared = shared();
+
+        // When posting it.
+        let response = router_post(
+            &shared,
+            "/upload/00000000-0000-0000-0000-000000000000",
+            &[(header::CONTENT_TYPE.as_str(), "audio/webm")],
+            vec![0u8; crate::upload::MAX_AUDIO_BYTES + 1],
+        )
+        .await;
+
+        // Then the route refuses it by name — size and cap — and stages nothing.
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let sentence = body_text(response).await;
+        assert!(sentence.contains("20.0 MB"), "{sentence}");
+        assert!(sentence.contains("the limit is 20.0 MB"), "{sentence}");
+        assert!(
+            shared
+                .outbound
+                .uploads()
+                .take_all(&["nothing".to_owned()])
+                .is_none()
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_upload_route_refuses_an_image_because_an_image_rides_the_send() {
+        // Given a built router and bytes typed as an image.
+        let shared = shared();
+
+        // When posting them to the clip route.
+        let response = router_post(
+            &shared,
+            "/upload/00000000-0000-0000-0000-000000000000",
+            &[(header::CONTENT_TYPE.as_str(), "image/png")],
+            vec![1, 2, 3],
+        )
+        .await;
+
+        // Then the route refuses them: an image rides the socket as it always has.
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let sentence = body_text(response).await;
+        assert!(sentence.contains("an image rides the send"), "{sentence}");
     }
 
     #[rstest::rstest]

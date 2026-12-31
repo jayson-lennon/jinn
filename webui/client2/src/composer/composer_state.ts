@@ -8,7 +8,7 @@
 
 import type { ClientStore } from '../store/store';
 import { applyPromptPick, type PromptCompletion } from './prompts';
-import type { ImageUpload } from '../protocol/protocol';
+import type { ClipUpload, ImageUpload } from '../protocol/protocol';
 
 /** Replaces the composer's draft. */
 export function setDraft(store: ClientStore, text: string): void {
@@ -31,11 +31,27 @@ export function removeChip(store: ClientStore, index: number): void {
   });
 }
 
-/** Clears the draft and every pending image — what a successful send does. */
+/** Adds pending clips to the composer, in the order given. */
+export function addClips(store: ClientStore, clips: ClipUpload[]): void {
+  store.set((s) => {
+    s.clips = [...s.clips, ...clips];
+  });
+}
+
+/** Removes one pending clip, by its position in chip order. */
+export function removeClip(store: ClientStore, index: number): void {
+  store.set((s) => {
+    s.clips = s.clips.filter((_, at) => at !== index);
+  });
+}
+
+/** Clears the draft, every pending image, and every pending clip — what a
+ *  successful send does. */
 export function clearComposer(store: ClientStore): void {
   store.set((s) => {
     s.draft = '';
     s.chips = [];
+    s.clips = [];
   });
 }
 

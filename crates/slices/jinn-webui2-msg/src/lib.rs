@@ -16,19 +16,19 @@ pub mod server;
 
 pub use client::ClientMsg;
 pub use payload::{
-    AppletRowBody, AppletRowsBody, ContextUsageBody, CwdBody, CwdCheckBody, CwdVerdict,
-    DashMcpRowBody, DashMcpRowsBody, DashPinRowBody, DashPinRowsBody, DashTaskPhaseBody,
-    DashTaskRowBody, DashTasksBody, DeltaField, DetailSortBody, DetailViewBody, EntriesPageBody,
-    EntryDeltaBody, EntryEnvelope, EntryUpsertBody, ErrorBody, HoldEndedBody, ImageUploadBody,
-    LifecycleOptionBody, MarketDetailBody, MarketDirBody, MarketEndpointBody, MarketMixBody,
-    MarketRowBody, MarketRowsBody, MarketSortBody, MarketStaleBody, MarketViewBody, McpBadgeBody,
-    McpRowBody, McpRowsBody, ModelBody, ModelRowBody, ModelRowsBody, NewSessionOptionsBody,
-    PersonaRowBody, PersonaRowsBody, PhaseBody, PickerRowBody, PickerRowsBody, ProfileResultBody,
-    ProfileRowBody, ProfileRowsBody, PromptTemplateBody, PromptTemplatesBody, PushInfoBody,
-    PushKeysBody, PushSubscriptionBody, SessionMetaBody, SessionRowBody, SessionRowOrigin,
-    SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody, TAIL_MAX_BYTES, TAIL_MAX_ENTRIES,
-    TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody, TranscriptTailBody,
-    TreeStatsBody, WireEntry, wire_entry,
+    AppletRowBody, AppletRowsBody, ClipRefBody, ContextUsageBody, CwdBody, CwdCheckBody,
+    CwdVerdict, DashMcpRowBody, DashMcpRowsBody, DashPinRowBody, DashPinRowsBody,
+    DashTaskPhaseBody, DashTaskRowBody, DashTasksBody, DeltaField, DetailSortBody, DetailViewBody,
+    EntriesPageBody, EntryDeltaBody, EntryEnvelope, EntryUpsertBody, ErrorBody, HoldEndedBody,
+    ImageUploadBody, LifecycleOptionBody, MarketDetailBody, MarketDirBody, MarketEndpointBody,
+    MarketMixBody, MarketRowBody, MarketRowsBody, MarketSortBody, MarketStaleBody, MarketViewBody,
+    McpBadgeBody, McpRowBody, McpRowsBody, ModelBody, ModelRowBody, ModelRowsBody,
+    NewSessionOptionsBody, PersonaRowBody, PersonaRowsBody, PhaseBody, PickerRowBody,
+    PickerRowsBody, ProfileResultBody, ProfileRowBody, ProfileRowsBody, PromptTemplateBody,
+    PromptTemplatesBody, PushInfoBody, PushKeysBody, PushSubscriptionBody, SessionMetaBody,
+    SessionRowBody, SessionRowOrigin, SessionStatsBody, SessionsBody, SkillRowBody, SkillRowsBody,
+    TAIL_MAX_BYTES, TAIL_MAX_ENTRIES, TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody,
+    TranscriptTailBody, TreeStatsBody, WireEntry, wire_entry,
 };
 pub use server::ServerMsg;
 

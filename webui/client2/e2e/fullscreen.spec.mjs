@@ -97,7 +97,7 @@ test("entering hides every chrome row and the transcript fills the viewport", as
   expect(box.bottom).toBe(box.height);
 });
 
-test.onPhone("entering on a phone hides the chrome and fills the viewport", async ({ page }) => {
+test.onPhone({})("entering on a phone hides the chrome and fills the viewport", async ({ page }) => {
   // Given the phone layout, with the title bar and composer in place.
   await expect(page.locator(sel.TITLE)).toBeVisible();
   await expect(page.locator('[data-testid="composer"]')).toBeVisible();
@@ -114,7 +114,7 @@ test.onPhone("entering on a phone hides the chrome and fills the viewport", asyn
   expect(box.bottom).toBe(box.height);
 });
 
-test.onLandscapePhone("entering on a landscape phone hides the rail and fills the width", async ({
+test.onLandscapePhone({})("entering on a landscape phone hides the rail and fills the width", async ({
   page,
 }) => {
   // Given the landscape-phone layout — wide enough that the rail's column

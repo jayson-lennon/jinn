@@ -121,13 +121,14 @@ fn text_only_session() -> ChatSessionState {
 /// allocate, in total.
 ///
 /// The real cost is the attachment on each image entry, re-created by each
-/// clone: a media-type string and a shared handle. Measured at 146,400
-/// bytes across the whole turn, for 96 images cloned twelve times. One
-/// copied image — the smallest regression this test exists to catch —
-/// would add 192,933 bytes on its own, so the bound sits between the
-/// two: above the real cost with room, below a single copied image. It
+/// clone: a media-type string, a shared handle, and the enum's tag — the
+/// attachment is one of three kinds, and the tag has no niche to hide in.
+/// Measured at 184,800 bytes across the whole turn, for 96 images cloned
+/// twelve times. One copied image — the smallest regression this test
+/// exists to catch — would add 192,933 bytes on its own, so the bound sits
+/// between the two: above the real cost, below a single copied image. It
 /// is in bytes rather than a round binary size for exactly that reason.
-const ALLOWANCE: usize = 160 * 1024;
+const ALLOWANCE: usize = 190_000;
 
 #[rstest::rstest]
 #[test]
