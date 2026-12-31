@@ -77,6 +77,8 @@ export function applySessionMeta(
     s.phase = msg.phase.phase;
     s.queueLen = msg.phase.queue_len;
     s.modelLabel = msg.model_label;
+    // The header's list replaces whatever the last session's model had.
+    s.inputModalities = msg.input_modalities ?? [];
     s.title = msg.title;
     s.persona = msg.persona;
     // The figure is the header's own, so the bar is whole on arrival: the

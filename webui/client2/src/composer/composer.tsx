@@ -1,30 +1,48 @@
-// The composer: the draft, the pending images, and the one row they sit in.
+// The composer: the draft, the pending images and clips, and the one row
+// they sit in.
 //
-// The draft and the chips are store state rather than the component's own,
-// so a session switch — which replaces the transcript — leaves them where
-// they are and the user never loses unsent text. This component reads
-// them, writes them, and turns a submit into the one message a send or a
-// queue is. Nothing here holds view state of its own — the one signal is
-// the draft textarea's ref, so the popup can read the caret.
+// The draft, the chips, and the clips are store state rather than the
+// component's own, so a session switch — which replaces the transcript —
+// leaves them where they are and the user never loses unsent text. This
+// component reads them, writes them, and turns a submit into the one
+// message a send or a queue is. Nothing here holds view state of its own
+// beyond the draft textarea's ref, so the popup can read the caret, and
+// whether the capture overlay is open.
+//
+// A file that arrives — picked through `+`, pasted, or captured — goes one
+// of two ways by its type: an image is read to base64 and rides the socket
+// as a chip, as before; a video or audio clip is uploaded over HTTP and
+// kept by the id the server answered with, so no clip's bytes ever ride
+// the socket. The caps are checked before an upload starts.
 //
 // The `#` popup is the one thing it draws besides the draft. Whether it is
 // open is derived from the caret — re-read on every input, key, click, and
 // selection change — so a caret moved out of its token by any means closes
 // it. The popup is not a modal: it has no backdrop and never takes focus.
 
-import { createSignal, For, Show } from 'solid-js';
+import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
-import type { ClientMsg, ImageUpload, PromptTemplate } from '../protocol/protocol';
+import type {
+  ClientMsg,
+  ClipUpload,
+  ImageUpload,
+  PromptTemplate,
+} from '../protocol/protocol';
 import { filterPrompts, findPromptCompletion } from './prompts';
 import { type ClientStore, isBusy } from '../store/store';
 import { addOptimistic } from '../transcript/transcript_entries';
+import { attachableFiles, durationLabel, kindOfMediaType, type CaptureTab } from '../capture/capture_media';
+import { uploadClip, UploadRefused } from '../capture/upload';
+import { CaptureOverlay, type Captured } from '../capture/capture';
 import {
   addChips,
+  addClips,
   clearComposer,
   movePromptHighlight,
   pickPrompt,
   promptHighlightOf,
   removeChip,
+  removeClip,
   setDraft,
   setPromptCompletion,
 } from './composer_state';
@@ -41,8 +59,8 @@ export interface ComposerProps {
   send: (msg: ClientMsg) => void;
 }
 
-/** Reads a picked or pasted file into the wire's base64 shape. */
-function readImage(file: File, name: string): Promise<ImageUpload> {
+/** Reads a picked, pasted, or captured image into the wire's base64 shape. */
+function readImage(image: Blob, name: string): Promise<ImageUpload> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error);
@@ -50,15 +68,15 @@ function readImage(file: File, name: string): Promise<ImageUpload> {
       const url = typeof reader.result === 'string' ? reader.result : '';
       resolve({ name, data_base64: url.slice(url.indexOf(',') + 1) });
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(image);
   });
 }
 
-/** The image files a clipboard event carries, if any. */
-function pastedImages(event: ClipboardEvent): File[] {
+/** The files a clipboard event carries that can be attached, if any. */
+function pastedFiles(event: ClipboardEvent): File[] {
   const files = event.clipboardData?.files;
   if (!files) return [];
-  return Array.from(files).filter((file) => file.type.startsWith('image/'));
+  return attachableFiles(Array.from(files));
 }
 
 export function Composer(props: ComposerProps): JSX.Element {
@@ -72,8 +90,55 @@ export function Composer(props: ComposerProps): JSX.Element {
   const queueLen = (): number => props.store.state.queueLen;
   const draft = (): string => props.store.state.draft;
   const chips = (): ImageUpload[] => props.store.state.chips;
-  // A send needs something to send: text, or an image.
-  const hasContent = (): boolean => hasSendContent(draft(), chips());
+  const clips = (): ClipUpload[] => props.store.state.clips;
+  // A send needs something to send: text, an image, or a clip.
+  const hasContent = (): boolean => hasSendContent(draft(), chips(), clips());
+  // The attach popup, open or not: the small menu the `+` opens, with a
+  // file, the camera, and a recording on it. The capture overlay, and the
+  // tab it opens on. View state that lives here because nothing else
+  // reads it.
+  const [attachMenuOpen, setAttachMenuOpen] = createSignal(false);
+  const [capturing, setCapturing] = createSignal<CaptureTab | null>(null);
+  const [attachMenuRef, setAttachMenuRef] = createSignal<HTMLElement | undefined>();
+  const [attachButtonRef, setAttachButtonRef] = createSignal<HTMLElement | undefined>();
+  // Escape closes the popup while it is open. The listener is registered
+  // only while open and removed on the close, as the effect's own return:
+  // a listener left on `document` after the menu closed would claim
+  // Escape from the capture overlay that opened in its place.
+  createEffect(
+    () => attachMenuOpen(),
+    (open) => {
+      if (!open) return undefined;
+      const onKeydown = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return;
+        setAttachMenuOpen(false);
+        event.stopImmediatePropagation();
+      };
+      document.addEventListener('keydown', onKeydown);
+      return () => document.removeEventListener('keydown', onKeydown);
+    },
+  );
+  // A pointer down anywhere outside the popup — the `+` included, whose
+  // own click toggles — closes it. Registered in the capture phase so the
+  // close lands before any other handler reads the open state.
+  createEffect(
+    () => attachMenuOpen(),
+    (open) => {
+      if (!open) return undefined;
+      const onPointerdown = (event: PointerEvent): void => {
+        const menu = attachMenuRef();
+        const button = attachButtonRef();
+        const target = event.target as Node;
+        if (menu !== undefined && menu.contains(target)) return;
+        if (button !== undefined && button.contains(target)) return;
+        setAttachMenuOpen(false);
+      };
+      document.addEventListener('pointerdown', onPointerdown, true);
+      return () => document.removeEventListener('pointerdown', onPointerdown, true);
+    },
+  );
+  // Why the last attach was refused, shown under the chips until the next.
+  const [attachNotice, setAttachNotice] = createSignal<string | null>(null);
 
   const placeholder = (): string => {
     if (readOnly()) return 'read-only record';
@@ -133,12 +198,50 @@ export function Composer(props: ComposerProps): JSX.Element {
     setPromptCompletion(props.store, null);
   };
 
+  /** Takes files the picker or a paste offered, each by its kind: an
+   *  image to a chip as before, a clip to the upload route and a chip by
+   *  id. A refused file leaves a sentence and nothing else. */
   const attach = (files: File[]): void => {
+    setAttachMenuOpen(false);
+    setAttachNotice(null);
     for (const file of files) {
+      const kind = kindOfMediaType(file.type);
+      if (kind === 'video' || kind === 'audio') {
+        uploadClip(file, file.name || `${kind}.webm`, { durationMs: null, thumbnail: null })
+          .then((clip) => addClips(props.store, [clip]))
+          .catch((error: unknown) =>
+            setAttachNotice(error instanceof Error ? error.message : 'The clip could not be attached.'),
+          );
+        continue;
+      }
       readImage(file, file.name || 'pasted image')
         .then((image) => addChips(props.store, [image]))
         .catch(() => undefined);
     }
+  };
+
+  /** Takes one finished capture from the overlay: a photo is an image
+   *  chip; a clip is uploaded and kept by id. */
+  const onCapture = (captured: Captured): void => {
+    setAttachNotice(null);
+    if (captured.kind === 'photo') {
+      readImage(captured.blob, `photo-${Date.now()}.png`)
+        .then((image) => addChips(props.store, [image]))
+        .catch(() => undefined);
+      return;
+    }
+    const ext = captured.blob.type.split('/')[1]?.split(';')[0] ?? 'webm';
+    const name = `${captured.kind}-${Date.now()}.${ext}`;
+    uploadClip(captured.blob, name, {
+      durationMs: captured.durationMs,
+      thumbnail: captured.thumbnail,
+    })
+      .then((clip) => addClips(props.store, [clip]))
+      .catch((error: unknown) =>
+        setAttachNotice(
+          error instanceof UploadRefused ? error.message : 'The clip could not be uploaded.',
+        ),
+      );
   };
 
   const submit = (): void => {
@@ -147,7 +250,7 @@ export function Composer(props: ComposerProps): JSX.Element {
     // the message, and reading them after the clear would send none.
     const text = draft();
     const images = chips();
-    const message = decideSend(text, images, props.store.state.phase);
+    const message = decideSend(text, images, props.store.state.phase, clips());
     if (message === null) return;
     // The message appears now; the server's own entry replaces it.
     if (text.trim() !== '') addOptimistic(props.store, text);
@@ -292,7 +395,7 @@ export function Composer(props: ComposerProps): JSX.Element {
           </For>
         </ul>
       </Show>
-      <Show when={chips().length > 0}>
+      <Show when={chips().length > 0 || clips().length > 0}>
         <div class="chips" data-testid="chips">
           <For each={chips()}>
             {(chip, index) => (
@@ -314,7 +417,44 @@ export function Composer(props: ComposerProps): JSX.Element {
               </div>
             )}
           </For>
+          <For each={clips()}>
+            {(clip, index) => (
+              <div
+                class="chip chip-clip"
+                data-testid="clip-chip"
+                data-clip-name={clip.name}
+                data-clip-kind={clip.kind}
+              >
+                <Show
+                  when={clip.thumbnail !== null}
+                  fallback={<span class="chip-clip-icon">{clip.kind === 'video' ? '▶' : '♪'}</span>}
+                >
+                  <img class="chip-img" src={clip.thumbnail ?? ''} alt="" />
+                </Show>
+                <span class="chip-name">{clip.name}</span>
+                <Show when={clip.duration_ms !== null}>
+                  <span class="chip-duration" data-testid="clip-duration">
+                    {durationLabel(clip.duration_ms ?? 0)}
+                  </span>
+                </Show>
+                <button
+                  type="button"
+                  class="chip-x"
+                  data-testid="clip-remove"
+                  aria-label={`Remove ${clip.name}`}
+                  onClick={() => removeClip(props.store, index())}
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+          </For>
         </div>
+      </Show>
+      <Show when={attachNotice() !== null}>
+        <p class="attach-notice" data-testid="attach-notice" role="alert">
+          {attachNotice()}
+        </p>
       </Show>
       <div class="composer-row">
         <textarea
@@ -339,25 +479,118 @@ export function Composer(props: ComposerProps): JSX.Element {
           // to complete at anymore.
           onBlur={onDraftBlur}
           onPaste={(e) => {
-            const images = pastedImages(e);
-            if (images.length === 0) return;
+            const files = pastedFiles(e);
+            if (files.length === 0) return;
             e.preventDefault();
-            attach(images);
+            attach(files);
           }}
         />
-        <label class="attach" data-testid="attach" title="Attach an image">
-          <input
-            type="file"
-            data-testid="attach-input"
-            accept="image/*"
-            multiple
-            onChange={(e) => {
-              attach(Array.from(e.currentTarget.files ?? []));
-              e.currentTarget.value = '';
-            }}
-          />
+        {/* The hidden input every file pick goes through, whichever menu
+            row opened it. */}
+        <input
+          type="file"
+          data-testid="attach-input"
+          accept="image/*,video/*,audio/*"
+          multiple
+          class="attach-input"
+          onChange={(e) => {
+            attach(attachableFiles(Array.from(e.currentTarget.files ?? [])));
+            e.currentTarget.value = '';
+          }}
+        />
+        {/* The button and its menu share one positioning context, so the
+            menu opens directly above the button — not wherever the nearest
+            positioned ancestor happens to be. */}
+        <div class="attach-wrap">
+        <button
+          type="button"
+          class="attach"
+          data-testid="attach"
+          ref={setAttachButtonRef}
+          title="Attach a file, photo, or recording"
+          aria-label="Attach"
+          aria-haspopup="menu"
+          aria-expanded={attachMenuOpen() ? 'true' : 'false'}
+          onClick={() => setAttachMenuOpen((open) => !open)}
+        >
           +
-        </label>
+        </button>
+        <Show when={attachMenuOpen()}>
+          <ul
+            class="attach-menu"
+            role="menu"
+            data-testid="attach-menu"
+            ref={setAttachMenuRef}
+            // The popup is not the draft: a click inside must not reach the
+            // draft's blur and close itself before the row's own click.
+            onClick={(e) => e.stopPropagation()}
+          >
+            <li>
+              <button
+                type="button"
+                class="attach-menu-row"
+                role="menuitem"
+                data-testid="attach-file"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  document.querySelector<HTMLInputElement>('[data-testid="attach-input"]')?.click();
+                }}
+              >
+                <span class="attach-menu-icon">📄</span>
+                <span>
+                  <span class="attach-menu-name">File</span>
+                  <span class="attach-menu-desc">Image, video, or audio</span>
+                </span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="attach-menu-row"
+                role="menuitem"
+                data-testid="attach-camera"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  setCapturing('photo');
+                }}
+              >
+                <span class="attach-menu-icon">📷</span>
+                <span>
+                  <span class="attach-menu-name">Camera</span>
+                  <span class="attach-menu-desc">Photo or video</span>
+                </span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="attach-menu-row"
+                role="menuitem"
+                data-testid="attach-record"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  setCapturing('audio');
+                }}
+              >
+                <span class="attach-menu-icon">🎙</span>
+                <span>
+                  <span class="attach-menu-name">Record</span>
+                  <span class="attach-menu-desc">Audio</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </Show>
+        </div>
+        <Show when={capturing()} keyed>
+          {(tab) => (
+            <CaptureOverlay
+              initialTab={tab}
+              onCapture={onCapture}
+              onClose={() => setCapturing(null)}
+            />
+          )}
+        </Show>
         <div class="composer-actions">
           <Show
             when={busy()}

@@ -58,6 +58,22 @@ describe('copyTextFor', () => {
     expect(copyTextFor(envelope)).toBe('make it prettier');
   });
 
+  it('a user entry that is a slate Build copies nothing: the block is jinn\'s, not the user\'s words', () => {
+    // Given a display text that is the block a slate page's Build sends.
+    const display = [
+      '<slate-build regions="1" elements="0">',
+      '<region index="1" bbox="10,20,300,140">',
+      'make this chart taller',
+      '</region>',
+      '</slate-build>',
+    ].join('\n');
+    const envelope = entry({ User: { display, expanded: display } });
+
+    // When reading its copy text.
+    // Then no words come off — there are none of the user's own.
+    expect(copyTextFor(envelope)).toBe('');
+  });
+
   it('a user entry that merely types the tag copies it whole', () => {
     // Given a display text that opens the tag but never closes it, which
     // the block rule declines to claim.

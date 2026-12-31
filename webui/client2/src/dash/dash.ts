@@ -33,9 +33,13 @@ export function applySessionStats(
     working: msg.working,
     model: msg.model,
     tree: msg.tree,
+    slate: msg.slate ?? null,
   };
   store.set((s) => {
     s.dashStats = stats;
+    // The statistics name the model's inputs too; a frame from an older
+    // server carries none, and leaves what the page holds alone.
+    if (msg.input_modalities !== undefined) s.inputModalities = msg.input_modalities;
   });
 }
 

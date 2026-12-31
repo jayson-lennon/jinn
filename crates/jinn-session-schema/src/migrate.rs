@@ -1,4 +1,4 @@
-//! The migration runner and individual migrations (v0..=v34).
+//! The migration runner and individual migrations (v0..=v35).
 //!
 //! This crate is the single source of truth for the session schema. Note the
 //! deliberate version pins, which keep the migrations immutable:
@@ -393,12 +393,17 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "remark_all_sessions_fts_dirty",
         apply: migrate_v34,
     },
+    Migration {
+        version: 35,
+        name: "add_entry_blobs_duration_ms",
+        apply: migrate_v35,
+    },
 ];
 
 /// The newest migration in [`MIGRATIONS`], kept in lockstep with
 /// [`LATEST_VERSION`] (which is asserted equal to this by
 /// `latest_version_matches_chain`).
-pub const CHAIN_LATEST_VERSION: i32 = 34;
+pub const CHAIN_LATEST_VERSION: i32 = 35;
 
 /// Applies every migration in `(lower_exclusive, upper_exclusive)` under the
 /// given announcer.
@@ -1609,6 +1614,26 @@ pub fn migrate_v34(conn: &mut rusqlite::Connection) -> Result<(), Report<SchemaM
     Ok(())
 }
 
+/// v35: add `duration_ms` to `entry_blobs`, so a clip's playing time
+/// survives a reload.
+///
+/// A video or audio attachment carries how long it plays beside its media
+/// type and bytes; the blob table kept only the latter two, so a clip read
+/// back knew nothing of its length and the transcript's placeholder lost
+/// its `0:12`. The column is nullable and every existing row — an image,
+/// or a reasoning item — leaves it `NULL`: nothing is rewritten.
+///
+/// # Errors
+///
+/// Returns an error if the column cannot be added.
+pub fn migrate_v35(conn: &mut rusqlite::Connection) -> Result<(), Report<SchemaMigrationError>> {
+    conn.execute_batch("ALTER TABLE entry_blobs ADD COLUMN duration_ms INTEGER")
+        .change_context(SchemaMigrationError)
+        .attach("v35: add duration_ms to entry_blobs")?;
+
+    Ok(())
+}
+
 /// The body of migration v32: flip the database to incremental auto-vacuum
 /// and pay for it with a full `VACUUM`.
 ///
@@ -1825,7 +1850,8 @@ pub mod testing {
         CHAIN_LATEST_VERSION, LATEST_VERSION, MIGRATIONS, announcement_line,
         apply_migrations_inner, bootstrap_tracking_table, migrate_v10, migrate_v15, migrate_v16,
         migrate_v17, migrate_v18, migrate_v19, migrate_v21, migrate_v22, migrate_v23, migrate_v25,
-        migrate_v26, migrate_v31, migrate_v32, migrate_v33, migrate_v34, record_version,
+        migrate_v26, migrate_v31, migrate_v32, migrate_v33, migrate_v34, migrate_v35,
+        record_version,
     };
 
     /// The debug-build integrity-walk announcement, re-exported for the

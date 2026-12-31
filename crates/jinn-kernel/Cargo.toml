@@ -28,6 +28,7 @@ jinn-mcp-msg = { workspace = true }
 # The canvas slice's serve contract: the kernel's Services carries the
 # canvas actor's handle slot (mcp_coordinator shape) for the tool layer.
 jinn-canvas-msg = { workspace = true }
+jinn-slate-msg = { workspace = true }
 # Internal deps
 jinn-common = { workspace = true }
 jinn-cell-catalog = { workspace = true }

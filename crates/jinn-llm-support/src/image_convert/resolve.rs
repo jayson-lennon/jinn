@@ -109,9 +109,14 @@ enum OneOutcome {
 /// Resolves a single path to an attachment, or degrades it.
 ///
 /// - Missing file → [`OneOutcome::Degraded`] (no error).
-/// - Existing file, not a recognized image → [`OneOutcome::Degraded`].
+/// - Existing file, not a recognized image or clip → [`OneOutcome::Degraded`].
 /// - Recognizable image needing conversion → conversion runs; on success
 ///   attaches, on failure returns `Err` (hard error — the user meant an image).
+/// - Recognizable video or audio clip → attaches as that kind, under the
+///   kind's cap; a clip over its cap is `Err` (the user meant a clip).
+///
+/// A clip's duration is not read here: the terminal has no decoder for one,
+/// and the placeholder shows a clip's size when it has no duration.
 fn resolve_one_blocking(
     path: &MarkedPathBuf<Absolute>,
     converter: &ImageConverterService,
@@ -129,8 +134,38 @@ fn resolve_one_blocking(
         ImageKind::NeedsConversion => {
             convert_to_png_attachment(path, converter).map(OneOutcome::Attached)
         }
-        ImageKind::NotAnImage => Ok(OneOutcome::Degraded),
+        ImageKind::NotAnImage => match &clip_attachment(&bytes) {
+            Some(Ok(attachment)) => Ok(OneOutcome::Attached(attachment.clone())),
+            Some(Err(refusal)) => Err(Report::new(ImageResolveError).attach(refusal.clone())),
+            None => Ok(OneOutcome::Degraded),
+        },
     }
+}
+
+/// The attachment a recognized clip's bytes become, `None` when the bytes
+/// are no clip, and a refusal sentence when the clip is over its cap.
+fn clip_attachment(bytes: &[u8]) -> Option<Result<Attachment, String>> {
+    let media_type = crate::media::sniff_clip_media_type(bytes)?;
+    let kind = jinn_core_types::attachment::AttachmentKind::of_media_type(media_type);
+    if let Some(cap) = crate::media::cap_for(kind)
+        && bytes.len() > cap
+    {
+        return Some(Err(format!(
+            "the {kind} clip is {} but the limit is {} — trim it and try again",
+            crate::media::human_size(bytes.len()),
+            crate::media::human_size(cap)
+        )));
+    }
+    let duration_ms = None;
+    Some(Ok(match kind {
+        jinn_core_types::attachment::AttachmentKind::Video => {
+            Attachment::video(media_type.to_owned(), bytes.to_vec(), duration_ms)
+        }
+        jinn_core_types::attachment::AttachmentKind::Audio => {
+            Attachment::audio(media_type.to_owned(), bytes.to_vec(), duration_ms)
+        }
+        jinn_core_types::attachment::AttachmentKind::Image => return None,
+    }))
 }
 
 /// Transcodes a non-native image to PNG via the converter service (the Rust
@@ -215,15 +250,19 @@ pub fn resolve_image_file_blocking(
 
 /// Renders a resolution-failure [`Report`] into a user-facing message.
 ///
-/// Joins the error's context chain (the top-level message plus attached
-/// context frames) into a single string.
+/// Walks the report's frames for the strings attached along the way — the
+/// path that failed, the size and the cap — newest first, and ends with the
+/// error itself. The error alone names only that a file failed; the
+/// attachments are what tell the user which one and why.
 #[must_use]
 pub fn format_attachment_error(report: &Report<ImageResolveError>) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::from("Could not attach image: ");
-    // The Report's Display already includes the error and all attachments.
-    let _ = write!(out, "{report:}");
-    out
+    let mut parts: Vec<String> = report
+        .frames()
+        .filter_map(|frame| frame.downcast_ref::<String>().cloned())
+        .collect();
+    parts.reverse();
+    parts.push(report.to_string());
+    format!("Could not attach file: {}", parts.join(": "))
 }
 
 /// Why in-memory image bytes could not become an attachment.
@@ -522,6 +561,81 @@ mod tests {
         assert_eq!(outcome.attachments, [] as [jinn_core_types::Attachment; 0]);
         assert_eq!(outcome.degraded.len(), 1);
         assert_eq!(outcome.degraded[0].abs, path);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_webm_file_attaches_as_a_video_clip() {
+        // Given a file whose bytes are an EBML (WebM) header.
+        let tmp = jinn_testutil::tempdir();
+        let path = tmp
+            .path
+            .join("take.webm")
+            .expect("temp root joins a bare name");
+        std::fs::write(&path, [0x1A, 0x45, 0xDF, 0xA3, 0x00, 0x01]).expect("write");
+        let converter = service(false, false);
+
+        // When resolving it as an `@path`.
+        let outcome =
+            resolve_attachments_blocking(&[pending(path.clone())], &converter).expect("resolve");
+
+        // Then it is a video attachment with the file's bytes — no converter ran.
+        assert_eq!(outcome.attachments.len(), 1);
+        assert!(outcome.attachments[0].is_video());
+        assert_eq!(outcome.attachments[0].media_type(), "video/webm");
+        assert_eq!(outcome.attachments[0].data().len(), 6);
+        assert_eq!(outcome.degraded, [] as [jinn_core_types::ResolvedToken; 0]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_wav_file_attaches_as_an_audio_clip() {
+        // Given a file whose bytes are a RIFF/WAVE header.
+        let tmp = jinn_testutil::tempdir();
+        let path = tmp
+            .path
+            .join("note.wav")
+            .expect("temp root joins a bare name");
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&[0x24, 0, 0, 0]);
+        bytes.extend_from_slice(b"WAVEfmt ");
+        std::fs::write(&path, bytes).expect("write");
+        let converter = service(false, false);
+
+        // When resolving it as an `@path`.
+        let outcome = resolve_attachments_blocking(&[pending(path)], &converter).expect("resolve");
+
+        // Then it is an audio attachment.
+        assert_eq!(outcome.attachments.len(), 1);
+        assert!(outcome.attachments[0].is_audio());
+        assert_eq!(outcome.attachments[0].media_type(), "audio/wav");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_audio_clip_over_its_cap_is_a_hard_error_naming_size_and_cap() {
+        // Given a WAV file of 20 MB + 1 bytes.
+        let tmp = jinn_testutil::tempdir();
+        let path = tmp
+            .path
+            .join("long.wav")
+            .expect("temp root joins a bare name");
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&[0x24, 0, 0, 0]);
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.resize(crate::media::MAX_AUDIO_BYTES + 1, 0);
+        std::fs::write(&path, &bytes).expect("write");
+        let converter = service(false, false);
+
+        // When resolving it as an `@path`.
+        let report =
+            resolve_attachments_blocking(&[pending(path)], &converter).expect_err("over the cap");
+
+        // Then the error's sentence names the size and the cap — a clip the
+        // user meant to attach is never silently dropped.
+        let sentence = format_attachment_error(&report);
+        assert!(sentence.contains("20.0 MB"), "{sentence}");
+        assert!(sentence.contains("the limit is 20.0 MB"), "{sentence}");
     }
 
     #[rstest::rstest]

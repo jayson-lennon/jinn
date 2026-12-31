@@ -6,7 +6,7 @@
 // data — no store, no DOM, no events — and the component only carries out
 // what they decide. Moving them changed nothing about what a key does.
 
-import type { ImageUpload, Phase } from '../protocol/protocol';
+import type { ClipUpload, ImageUpload, Phase } from '../protocol/protocol';
 import { isBusy } from '../store/store';
 
 /** One keystroke in the draft, as the key handler sees it. */
@@ -26,7 +26,12 @@ export type ComposerKeyAction =
 
 /** The message a send publishes, or null when there is nothing to send. */
 export type SendDecision =
-  | { readonly type: 'send' | 'queue'; readonly text: string; readonly images: ImageUpload[] }
+  | {
+      readonly type: 'send' | 'queue';
+      readonly text: string;
+      readonly images: ImageUpload[];
+      readonly clips: { readonly id: string; readonly name: string }[];
+    }
   | null;
 
 /**
@@ -59,23 +64,34 @@ export function composerKeyAction(
   }
 }
 
-/** Whether a send has something to send: text, or an image. */
-export function hasSendContent(text: string, images: readonly ImageUpload[]): boolean {
-  return text.trim() !== '' || images.length > 0;
+/** Whether a send has something to send: text, an image, or a clip. */
+export function hasSendContent(
+  text: string,
+  images: readonly ImageUpload[],
+  clips: readonly ClipUpload[] = [],
+): boolean {
+  return text.trim() !== '' || images.length > 0 || clips.length > 0;
 }
 
 /**
  * The message a send publishes: `queue` while a turn runs, `send` at idle,
- * and null when the draft is empty and no image is pending. The images are
- * copied so the message is not a live view of the composer's chips.
+ * and null when the draft is empty and nothing is pending. The images are
+ * copied and the clips reduced to their ids so the message is not a live
+ * view of the composer's chips — and no clip's bytes ride it.
  */
 export function decideSend(
   text: string,
   images: readonly ImageUpload[],
   phase: Phase,
+  clips: readonly ClipUpload[] = [],
 ): SendDecision {
-  if (!hasSendContent(text, images)) return null;
-  return { type: isBusy(phase) ? 'queue' : 'send', text, images: [...images] };
+  if (!hasSendContent(text, images, clips)) return null;
+  return {
+    type: isBusy(phase) ? 'queue' : 'send',
+    text,
+    images: [...images],
+    clips: clips.map((clip) => ({ id: clip.id, name: clip.name })),
+  };
 }
 
 /** How far a pointer may move between down and up and still be a tap. */

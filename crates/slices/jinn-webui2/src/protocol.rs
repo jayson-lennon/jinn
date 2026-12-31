@@ -69,8 +69,16 @@ pub async fn dispatch(
             actions::jump_to_entry(out, &entry_id, jump_cancelled)
         }
         ClientMsg::CancelJump => actions::cancel_jump(jump_cancelled),
-        ClientMsg::Send { text, images } => actions::send(out, text, images).await,
-        ClientMsg::Queue { text, images } => actions::queue(out, text, images).await,
+        ClientMsg::Send {
+            text,
+            images,
+            clips,
+        } => actions::send(out, text, images, clips).await,
+        ClientMsg::Queue {
+            text,
+            images,
+            clips,
+        } => actions::queue(out, text, images, clips).await,
         ClientMsg::Cancel => actions::cancel(out).await,
         ClientMsg::ActivateSession { session_id } => {
             actions::activate_session(out, session_id).await

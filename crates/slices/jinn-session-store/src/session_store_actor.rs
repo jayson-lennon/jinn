@@ -20,7 +20,7 @@ use jinn_session_store_msg::{
     RefreshTranscriptSnapshotCounts, SessionPickerEntriesLoaded, StartupHydrationFinished,
     TranscriptSnapshotCountsLoaded, TranscriptSnapshotsChanged, TranscriptSnapshotsLoaded,
 };
-use jinn_session_store_msg::{SessionForkRequested, SetSessionLibrary};
+use jinn_session_store_msg::{SessionForkRequested, SetSessionLibrary, SetSessionSlate};
 use trouper::actor::{ActorPath, MsgHandler, ServiceActor};
 use trouper::context::MsgCtx;
 use trouper::registry::RegistryError;
@@ -131,6 +131,7 @@ impl SessionStoreActor {
             .handles::<TranscriptSnapshotsChanged>()
             .handles::<LoadLibraryEntries>()
             .handles::<SetSessionLibrary>()
+            .handles::<SetSessionSlate>()
             .handles::<LoadSessionTree>()
             .handles::<SessionForkRequested>()
             .handles::<PersistSession>()
@@ -147,6 +148,10 @@ impl SessionStoreActor {
             // Membership changes tell the sidebar's Sessions and Library
             // sections that their lists are stale.
             .emits::<jinn_session_store_msg::SessionLibraryMembershipChanged>()
+            // A slate binding set or cleared is announced here, after the
+            // persist, so a reader of the blob on this fact sees the
+            // durable value.
+            .emits::<jinn_session_store_msg::SessionSlateChanged>()
             // Every activation announces itself: the disk-load branch
             // publishes through `restore_loaded_session`, the in-memory
             // branch through `on_activate_in_memory`. Without this
@@ -236,6 +241,12 @@ impl MsgHandler<LoadLibraryEntries> for SessionStoreActor {
 impl MsgHandler<SetSessionLibrary> for SessionStoreActor {
     async fn handle(&mut self, msg: &SetSessionLibrary, _ctx: &mut MsgCtx<'_>) {
         self.handle_set_session_library(msg).await;
+    }
+}
+
+impl MsgHandler<SetSessionSlate> for SessionStoreActor {
+    async fn handle(&mut self, msg: &SetSessionSlate, _ctx: &mut MsgCtx<'_>) {
+        self.handle_set_session_slate(msg).await;
     }
 }
 

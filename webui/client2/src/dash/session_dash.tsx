@@ -1,17 +1,19 @@
 // The session dash: a card under the status bar's context figure.
 //
 // It lists the session's statistics, the enabled MCP servers, the pinned
-// entries, and the task list. Every row is the server's own: the figures are
+// entries, and the task list. Under the directory sits the session's slate
+// link while its slate is served. Every row is the server's own: the figures are
 // pre-formatted by the same function the terminal status bar calls, the pin
 // labels by the one the terminal sidebar calls, so this component renders
-// strings and computes nothing. The one gesture it owns is its own dismiss;
+// strings and computes nothing — the Inputs row joins the words the server
+// sends and derives none. The one gesture it owns is its own dismiss;
 // a tap on the MCP section hands over to the picker, a tap on a pin to the
 // transcript, and both close the dash first.
 
 import { For, Show, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { ClientStore } from '../store/store';
-import type { DashPinRow, DashTaskPhase, DashTasks, McpBadge, SessionStats, TaskStatus, TreeStats } from '../protocol/protocol';
+import type { DashPinRow, DashTaskPhase, DashTasks, InputModality, McpBadge, SessionStats, TaskStatus, TreeStats } from '../protocol/protocol';
 import { closeDash, jumpToEntry } from './dash';
 
 type Send = (msg: import('../protocol/protocol').ClientMsg) => void;
@@ -79,11 +81,25 @@ function TreeBlock(props: { readonly tree: TreeStats }): JSX.Element {
   );
 }
 
-function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: () => void }): JSX.Element {
+/** The model's inputs as the dash spells them: the words, joined. */
+function inputsLabel(modalities: readonly InputModality[]): string {
+  return modalities.join(' \u00b7 ');
+}
+
+function Statistics(props: {
+  readonly stats: SessionStats;
+  readonly modalities: readonly InputModality[];
+  readonly onOpenCwd: () => void;
+}): JSX.Element {
   return (
     <div class="dash-section" data-testid="dash-stats">
       <h3 class="dash-section-title">Session</h3>
       <StatRow label="Model" value={props.stats.model} />
+      {/* Directly under the model it describes; absent while no model is
+          named, the way a session with no model shows no label. */}
+      <Show when={props.modalities.length > 0}>
+        <StatRow label="Inputs" value={inputsLabel(props.modalities)} />
+      </Show>
       {/* A decision record is not a conversation: it has no context in use,
           no turns and no working time, so those rows are not drawn — the
           terminal status bar's own rule. */}
@@ -112,6 +128,33 @@ function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: (
         >
           {props.stats.cwd}
         </button>
+      </div>
+      {/* The slate row is always here, so the dash's shape does not
+          shift when a slate comes or goes: the link while the session's
+          slate is served, "(none)" while it has none. It is the page, not
+          a document, so it opens beside the transcript. */}
+      <div class="dash-row">
+        <span class="dash-row-label">Slate</span>
+        <Show
+          when={props.stats.slate}
+          fallback={
+            <span class="dash-row-value" data-testid="dash-slate-none">
+              (none)
+            </span>
+          }
+        >
+          {(href) => (
+            <a
+              class="dash-row-value dash-cwd dash-cwd-button"
+              data-testid="dash-slate"
+              href={href()}
+              target="_blank"
+              rel="noopener"
+            >
+              open ↗
+            </a>
+          )}
+        </Show>
       </div>
     </div>
   );
@@ -260,6 +303,7 @@ export function Dash(props: {
       <div class="dash" role="dialog" aria-label="Session dash" data-testid="dash">
         <Statistics
           stats={props.store.state.dashStats ?? emptyStats()}
+          modalities={props.store.state.inputModalities}
           onOpenCwd={() => props.onOpenCwd(props.store.state.dashStats?.cwd ?? '')}
         />
         <McpSection store={props.store} onOpen={props.onOpenMcp} />

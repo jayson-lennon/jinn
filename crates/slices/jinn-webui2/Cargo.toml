@@ -63,6 +63,11 @@ jinn-work-time-msg = { workspace = true }
 # and wake commands. Contract crate only: never the applets implementation
 # slice.
 jinn-applets-msg = { workspace = true }
+# The canvas slice's pure helpers the slate reuses: the vendored library
+# table (so a slate page's /vendor/ paths resolve on this origin), the
+# `</head>` injection, and the traversal-guarded sibling-file server.
+jinn-canvas = { workspace = true }
+jinn-slate-msg = { workspace = true }
 # The composer's `#` popup re-filters when a session's prompt scan finishes:
 # the outbound actor subscribes that crate's `PromptTemplatesLoaded`.
 # Contract crate only: never the session-init implementation slice.
@@ -88,6 +93,8 @@ jinn-session-lifecycle-msg = { workspace = true }
 reqwest = { workspace = true }
 base64 = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
+# A staged clip upload is keyed by a fresh id the send names back.
+uuid = { workspace = true }
 # The stored-session picker ranks titles with the terminal picker's own matcher.
 fuzzy-matcher = "0.3"
 # `MarkedPathAccess` names a session project by its directory, as the TUI picker does.

@@ -3515,6 +3515,8 @@ dependencies = [
  "jinn-sidebar-msg",
  "jinn-skills",
  "jinn-skills-msg",
+ "jinn-slate",
+ "jinn-slate-msg",
  "jinn-slices",
  "jinn-status-bar",
  "jinn-status-bar-msg",
@@ -3961,6 +3963,7 @@ dependencies = [
  "jinn-session-store-msg",
  "jinn-sidebar-msg",
  "jinn-skills-msg",
+ "jinn-slate-msg",
  "jinn-slices",
  "jinn-testutil",
  "jinn-theme",
@@ -4606,6 +4609,7 @@ dependencies = [
  "jinn-session-turn",
  "jinn-sidebar-msg",
  "jinn-skills",
+ "jinn-slate-msg",
  "jinn-slices",
  "jinn-status-bar-msg",
  "jinn-term-msg",
@@ -5800,6 +5804,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "jinn-slate"
+version = "1.52.0"
+dependencies = [
+ "async-trait",
+ "error-stack",
+ "jinn-canvas",
+ "jinn-core-types",
+ "jinn-kernel",
+ "jinn-session-msg",
+ "jinn-session-state",
+ "jinn-session-store-msg",
+ "jinn-slate-msg",
+ "jinn-slices",
+ "jinn-testutil",
+ "marked-path",
+ "notify",
+ "parking_lot",
+ "rstest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "trouper",
+ "wherror",
+]
+
+[[package]]
+name = "jinn-slate-msg"
+version = "1.52.0"
+dependencies = [
+ "async-trait",
+ "jinn-core-types",
+ "jinn-slices",
+ "jinn-testutil",
+ "marked-path",
+ "parking_lot",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "trouper",
+]
+
+[[package]]
 name = "jinn-slices"
 version = "1.52.0"
 dependencies = [
@@ -5860,6 +5907,7 @@ dependencies = [
  "jiff",
  "jinn-common",
  "jinn-core-types",
+ "jinn-provider",
  "jinn-provider-config",
  "jinn-provider-selection-msg",
  "jinn-session-msg",
@@ -6215,6 +6263,7 @@ dependencies = [
  "jinn-session-turn",
  "jinn-skills",
  "jinn-skills-msg",
+ "jinn-slate-msg",
  "jinn-slices",
  "jinn-stream-rules",
  "jinn-system-templates",
@@ -6415,6 +6464,7 @@ dependencies = [
  "jiff",
  "jinn-app-state",
  "jinn-applets-msg",
+ "jinn-canvas",
  "jinn-cell-catalog",
  "jinn-chat-input-msg",
  "jinn-common",
@@ -6442,6 +6492,7 @@ dependencies = [
  "jinn-session-state",
  "jinn-session-store-msg",
  "jinn-skills-msg",
+ "jinn-slate-msg",
  "jinn-slices",
  "jinn-status-bar-msg",
  "jinn-testutil",
@@ -6467,6 +6518,7 @@ dependencies = [
  "tracing",
  "trouper",
  "unicode-segmentation",
+ "uuid",
  "wherror",
 ]
 

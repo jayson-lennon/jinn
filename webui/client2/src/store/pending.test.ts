@@ -41,7 +41,7 @@ describe('markPending', () => {
   it.each([
     ['a toggle', { type: 'toggle_pin', entry_id: 'e1' } as ClientMsg],
     ['a rename', { type: 'rename', title: 'x' } as ClientMsg],
-    ['a send', { type: 'send', text: 'hi', images: [] } as ClientMsg],
+    ['a send', { type: 'send', text: 'hi', images: [], clips: [] } as ClientMsg],
     ['a theme change', { type: 'set_theme', theme: 'dark' } as ClientMsg],
   ])('does not wait on %s, which nothing answers', async (_label, msg) => {
     // Given a page with nothing outstanding.

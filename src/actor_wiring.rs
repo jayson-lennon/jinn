@@ -217,6 +217,8 @@ impl ActorSystemBuilder {
             trouper_system,
             mcp_coordinator: std::sync::Arc::new(std::sync::OnceLock::new()),
             canvas_server: std::sync::Arc::new(std::sync::OnceLock::new()),
+            slate_server: std::sync::Arc::new(std::sync::OnceLock::new()),
+            slate_registry: std::sync::Arc::new(std::sync::OnceLock::new()),
             interactive_term: std::sync::Arc::new(std::sync::OnceLock::new()),
             remote_port: std::sync::Arc::new(std::sync::OnceLock::new()),
             decision: std::sync::Arc::new(std::sync::OnceLock::new()),

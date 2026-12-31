@@ -19,12 +19,13 @@ pub mod transcript_snapshot_picker_state;
 pub use command::{
     ArchiveSession, ArchiveSessionTree, LoadLibraryEntries, LoadSessionPickerEntries,
     LoadSessionTree, LoadTranscriptSnapshots, PersistSession, RefreshTranscriptSnapshotCounts,
-    SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
+    SESSION_SLATE_BLOB_KEY, SessionForkRequested, SessionLoadRequested, SetSessionLibrary,
+    SetSessionSlate,
 };
 pub use event::{
     SessionLibraryMembershipChanged, SessionLoadCompleted, SessionPickerEntriesLoaded,
-    StartupHydrationFinished, TranscriptSnapshotCountsLoaded, TranscriptSnapshotsChanged,
-    TranscriptSnapshotsLoaded,
+    SessionSlateChanged, StartupHydrationFinished, TranscriptSnapshotCountsLoaded,
+    TranscriptSnapshotsChanged, TranscriptSnapshotsLoaded,
 };
 pub use library_state::{LibraryState, library_slot};
 pub use projections::{FrozenTreeNode, SessionSummary};

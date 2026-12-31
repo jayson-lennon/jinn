@@ -1,0 +1,36 @@
+[package]
+name = "jinn-slate"
+version.workspace = true
+edition.workspace = true
+description = "The slate slice: the actor that records which HTML artifact is each session's slate, arms its live reload, and hands the web UI the record to serve."
+
+[dependencies]
+jinn-kernel = { workspace = true }
+serde_json = { workspace = true }
+jinn-session-msg = { workspace = true }
+jinn-session-store-msg = { path = "../jinn-session-store-msg" }
+# The slate slice is a leaf: jinn-slices (SliceHost), jinn-canvas (the
+# canonical-artifact helper and the directory watcher it shares with the
+# canvas server), jinn-slate-msg (the serve contract). No kernel, no other
+# slice's implementation crate beyond canvas's pure helpers.
+jinn-core-types = { workspace = true }
+jinn-slices = { workspace = true }
+jinn-canvas = { workspace = true }
+jinn-slate-msg = { workspace = true }
+async-trait = { workspace = true }
+marked-path = { workspace = true }
+notify = "8.2"
+parking_lot = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+trouper = { workspace = true }
+wherror = { workspace = true }
+error-stack = { workspace = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+jinn-session-state = { workspace = true }
+jinn-testutil = { workspace = true }
+
+[lints]
+workspace = true

@@ -121,6 +121,20 @@ pub struct Services {
     pub canvas_server:
         Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_canvas_msg::CanvasServerHandle>>>,
 
+    /// Slate serving handle, exposed to the tool layer (the `slate`
+    /// tool) after the slate slice's activation spawns its actor and
+    /// mints the implementation. Unset until then; the tool's graceful
+    /// error path covers the gap.
+    #[debug(skip)]
+    pub slate_server:
+        Arc<std::sync::OnceLock<std::sync::Arc<dyn jinn_slate_msg::SlateServerHandle>>>,
+
+    /// The per-session slate registry: the slate actor writes it, the
+    /// web UI reads it to answer `/slate/<session-id>`. Unset until the
+    /// slate slice activates.
+    #[debug(skip)]
+    pub slate_registry: Arc<std::sync::OnceLock<std::sync::Arc<jinn_slate_msg::SlateRegistry>>>,
+
     /// Interactive-term coordinator handle, exposed to the tool layer
     /// (the `interactive_term` tool) after actor wiring spawns the
     /// term slice's coordinator and mints the implementation.
@@ -287,6 +301,8 @@ impl Services {
             bridge,
             mcp_coordinator: Arc::new(std::sync::OnceLock::new()),
             canvas_server: Arc::new(std::sync::OnceLock::new()),
+            slate_server: Arc::new(std::sync::OnceLock::new()),
+            slate_registry: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
             remote_port: Arc::new(std::sync::OnceLock::new()),
             decision: Arc::new(std::sync::OnceLock::new()),
@@ -366,6 +382,8 @@ impl Services {
             bridge,
             mcp_coordinator: Arc::new(std::sync::OnceLock::new()),
             canvas_server: Arc::new(std::sync::OnceLock::new()),
+            slate_server: Arc::new(std::sync::OnceLock::new()),
+            slate_registry: Arc::new(std::sync::OnceLock::new()),
             interactive_term: Arc::new(std::sync::OnceLock::new()),
             remote_port: Arc::new(std::sync::OnceLock::new()),
             decision: Arc::new(std::sync::OnceLock::new()),

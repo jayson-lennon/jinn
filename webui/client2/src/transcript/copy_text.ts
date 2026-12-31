@@ -20,7 +20,7 @@
 import type { EntryEnvelope } from '../protocol/protocol';
 import { body, str } from './shared';
 import { parseInterruptBody } from './shared';
-import { splitCanvasMetrics } from './raw_blocks';
+import { userOwnWords } from './raw_blocks';
 
 /** One named field of a struct body, or undefined when the body is not a struct. */
 function field(value: unknown, name: string): unknown {
@@ -76,11 +76,10 @@ export function needsFullOutput(envelope: EntryEnvelope): boolean {
   return field(body(envelope), 'truncation') != null;
 }
 
-/** A user entry's own words: its display text with a leading canvas-metrics
- *  block taken off. */
+/** A user entry's own words: its display text with a leading jinn-authored
+ *  block — canvas-metrics, or the slate-build a Build sent — taken off. */
 export function userWords(display: string): string {
-  const words = splitCanvasMetrics(display)?.rest ?? display;
-  return stripAnsi(words);
+  return stripAnsi(userOwnWords(display));
 }
 
 /**

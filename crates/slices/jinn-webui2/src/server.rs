@@ -1,15 +1,16 @@
 //! The HTTP surface of the web UI: the page shell, the web manifest, the
 //! client bundle, and the one WebSocket every message rides.
 //!
-//! The page is served at the root of the listener. There are exactly seven
+//! The page is served at the root of the listener. There are exactly eight
 //! routes and no others: the page, the web manifest, the vendored client
 //! assets and icons, a health probe, one attachment's bytes, one tool
-//! result's full output, and the socket upgrade. The server renders no HTML
-//! beyond the shell and answers no action with a page — every fact crosses
-//! the socket as a `ServerMsg`. The two exceptions are the on-demand
-//! routes: a transcript's `<img>` needs an address to fetch, and a tool
-//! result's full untruncated output is too heavy to ride every snapshot, so
-//! the page fetches it when its disclosure opens.
+//! result's full output, one clip upload, and the socket upgrade. The
+//! server renders no HTML beyond the shell and answers no action with a
+//! page — every fact crosses the socket as a `ServerMsg`. The three
+//! exceptions are the byte routes: a transcript's `<img>` needs an address
+//! to fetch, a tool result's full untruncated output is too heavy to ride
+//! every snapshot, and a clip is too large for a frame, so the page posts
+//! its bytes and the send that follows names the upload by id.
 
 use std::{
     sync::{Arc, LazyLock},
@@ -42,6 +43,9 @@ pub struct ServerShared {
     /// The dashboard row's health: told when a page connects, a `hello`
     /// is answered, or a write stalls.
     pub health: crate::health::WebUi2Health,
+    /// The per-session slates the `/slate/` routes serve: written by the
+    /// slate actor, read here.
+    pub slate_registry: jinn_slate_msg::SlateRegistry,
 }
 
 /// The page shell, as committed under `templates/`.
@@ -146,8 +150,10 @@ fn split_hashed_vendor_path(path: &str) -> Option<(String, &str)> {
 }
 
 /// Builds the router: the page and the manifest at the root, the socket and
-/// the two on-demand routes at the top level, the assets and the health
-/// probe beside them.
+/// the three byte routes at the top level, the assets and the health probe
+/// beside them. The clip upload is the one route that reads a body, and it
+/// reads up to one clip's worth more than the largest clip it accepts — so
+/// an oversized clip is measured and refused by name, never cut short.
 pub fn router(shared: Arc<ServerShared>) -> Router {
     Router::new()
         .route("/", get(page))
@@ -157,7 +163,20 @@ pub fn router(shared: Arc<ServerShared>) -> Router {
         .route("/vendor/{*path}", get(vendor))
         .route("/attachment/{session}/{entry}/{ordinal}", get(attachment))
         .route("/tool-output/{session}/{entry}", get(tool_output))
+        .route("/upload/{session}", axum::routing::post(upload))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            crate::upload::MAX_UPLOAD_BYTES,
+        ))
         .route("/health", get(health))
+        // The slate: a session's artifact with the annotation layer, its
+        // own narrow socket, and the files under the artifact's directory.
+        .route(crate::slate::SLATE_ROUTE, get(crate::slate::page))
+        .route(crate::slate::SLATE_WS_ROUTE, get(crate::slate::ws))
+        .route(crate::slate::SLATE_FILE_ROUTE, get(crate::slate::file))
+        .route(
+            crate::slate::SLATE_STATIC_ROUTE,
+            get(crate::slate::slate_static),
+        )
         .with_state(shared)
 }
 
@@ -226,17 +245,22 @@ async fn health(AxumState(shared): AxumState<Arc<ServerShared>>) -> Response {
 
 async fn vendor(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches("/vendor/");
-    // Only the hashed form is served: a path naming an asset without its
-    // hash is a shell from before this bundle, or a hand-typed URL, and
-    // answering it would hand a cached-stale page the bytes it expects.
-    let Some((served, sha)) = split_hashed_vendor_path(path) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Some(asset) = vendor_assets::VENDOR_ASSETS
-        .iter()
-        .find(|asset| asset.path == served && asset.sha256 == sha)
-    else {
-        return StatusCode::NOT_FOUND.into_response();
+    // Only the hashed form is served from this build's bundle: a path
+    // naming an asset without its hash is a shell from before this
+    // bundle, or a hand-typed URL, and answering it would hand a
+    // cached-stale page the bytes it expects. Anything that is not this
+    // build's hashed bundle — including a path with no hash to split, like
+    // `canvas.css` — falls through to the canvas table by plain path, so
+    // a slate page's `/vendor/…` resolves on this origin. The two tables
+    // cannot collide — a hashed path always carries a 64-hex segment — so
+    // every request that resolved before still resolves identically.
+    let hashed = split_hashed_vendor_path(path).and_then(|(served, sha)| {
+        vendor_assets::VENDOR_ASSETS
+            .iter()
+            .find(|asset| asset.path == served && asset.sha256 == sha)
+    });
+    let Some(asset) = hashed else {
+        return canvas_vendor(uri.path());
     };
     // Only the built bundle is gzipped. An icon is its own bytes, and a
     // spurious `gzip` header would make the browser try to inflate a PNG.
@@ -253,6 +277,37 @@ async fn vendor(uri: Uri) -> Response {
             header::CONTENT_ENCODING,
             header::HeaderValue::from_static("gzip"),
         );
+    }
+    response
+}
+
+/// A vendored library, as the canvas server serves it: looked up by its
+/// plain `/vendor/`-relative path in the canvas table, forwarded with that
+/// row's own encoding and content type. The bytes are already gzipped on
+/// disk for library dists; the compressed form is forwarded verbatim.
+fn canvas_vendor(path: &str) -> Response {
+    let plain = path.trim_start_matches("/vendor/");
+    let Some(asset) = jinn_canvas::VENDOR_ASSETS
+        .iter()
+        .find(|asset| asset.path == plain)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, asset.content_type),
+            (header::CONTENT_ENCODING, asset.encoding),
+            // ES module imports and font loads from a foreign origin need
+            // the CORS blessing; `*` is safe because the assets carry no
+            // credentials and the route exposes no session state.
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
+    )
+        .into_response();
+    {
+        use axum::body::Body as AxBody;
+        *response.body_mut() = AxBody::from(asset.bytes.to_vec());
     }
     response
 }
@@ -316,7 +371,7 @@ where
 }
 
 /// `GET /attachment/{session}/{entry}/{ordinal}` — one attachment's
-/// bytes, for the transcript's `<img>`.
+/// bytes, for the transcript's `<img>`, `<video>`, or `<audio>`.
 ///
 /// Resolved from live state, under a bounded wait — a just-sent entry may
 /// still be crossing the bus — and 404 when it never lands. The response is
@@ -338,8 +393,66 @@ async fn attachment(
     })
     .await;
     match found {
-        Some(attachment) => image_response(&attachment),
+        Some(attachment) => media_response(&attachment),
         None => plain(StatusCode::NOT_FOUND, "no such attachment"),
+    }
+}
+
+/// `POST /upload/{session}` — one clip's bytes, staged for the send
+/// that names the id this answers with.
+///
+/// The body is the clip, raw; `Content-Type` is its media type and
+/// `X-Clip-Name` the name the chip showed; `X-Clip-Duration-Ms` is its
+/// playing time when the page measured one. The kind is the media type's
+/// prefix and the kind's cap is applied here, before anything is kept, so
+/// a clip over its cap is refused with its size in the sentence — the
+/// server's own check, independent of the browser's. The session in the
+/// path is not read: a clip is keyed by the id alone, and the send that
+/// carries it is what resolves a session.
+///
+/// Answers `200 {"id": "…"}` on success, `413` for an oversized clip, and
+/// `415` for a type that is neither a video nor an audio clip.
+async fn upload(
+    AxumState(shared): AxumState<Arc<ServerShared>>,
+    headers: header::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let name = headers
+        .get("x-clip-name")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("clip")
+        .to_owned();
+    let duration_ms = headers
+        .get("x-clip-duration-ms")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+
+    match crate::upload::staged_attachment(content_type, duration_ms, body.to_vec()) {
+        Ok(attachment) => {
+            let id = shared
+                .outbound
+                .uploads()
+                .stage(crate::upload::StagedClip { attachment });
+            tracing::info!(clip = %name, id = %id, "webui: clip staged for send");
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                format!("{{\"id\":\"{id}\"}}"),
+            )
+                .into_response()
+        }
+        Err(refusal) => {
+            let status = if refusal.contains("the limit is") {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::UNSUPPORTED_MEDIA_TYPE
+            };
+            (status, refusal).into_response()
+        }
     }
 }
 
@@ -388,10 +501,10 @@ fn full_output_at(entry: &ChatEntry, entry_id: &ChatEntryId) -> Option<String> {
 }
 
 /// One attachment, as the route hands it out of the state read: its media
-/// type and its bytes on a shared handle.
+/// type and its bytes on a shared handle — an image's or a clip's alike.
 ///
 /// The handle is what keeps this lookup cheap. It copies a pointer under
-/// the state's read guard and the image's bytes exactly once, when the
+/// the state's read guard and the attachment's bytes exactly once, when the
 /// response body is built — the one copy a response cannot do without.
 #[derive(Debug, Clone)]
 struct ServedAttachment {
@@ -420,12 +533,14 @@ fn attachment_at(
     };
     attachments.get(ordinal).map(|attachment| ServedAttachment {
         media_type: attachment.media_type().to_owned(),
-        bytes: attachment.image_bytes().clone(),
+        bytes: attachment.bytes().clone(),
     })
 }
 
-/// An attachment's bytes as an immutable, cacheable image response.
-fn image_response(attachment: &ServedAttachment) -> Response {
+/// An attachment's bytes as an immutable, cacheable response, served
+/// under its own media type — what an `<img>`, a `<video>`, and an
+/// `<audio>` element each read the same way.
+fn media_response(attachment: &ServedAttachment) -> Response {
     (
         [
             (header::CONTENT_TYPE, attachment.media_type.clone()),
@@ -895,7 +1010,7 @@ async fn write_loop<S>(
 }
 
 #[cfg(test)]
-mod attachment_route_tests {
+pub(crate) mod attachment_route_tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
@@ -903,8 +1018,14 @@ mod attachment_route_tests {
 
     /// A shared server over a harness-shaped handle: a fresh state on a
     /// recording bus, nothing spawned.
-    pub(super) fn shared() -> Arc<ServerShared> {
-        let (bus, _audit) = jinn_slices::bus::BusService::new_recording();
+    pub(crate) fn shared() -> Arc<ServerShared> {
+        shared_with_audit().0
+    }
+
+    /// The same shared server, with the recording bus's audit so a test
+    /// can assert on what a route published.
+    pub(crate) fn shared_with_audit() -> (Arc<ServerShared>, jinn_slices::bus::BusAudit) {
+        let (bus, audit) = jinn_slices::bus::BusService::new_recording();
         let note_bus = bus.clone();
         let slices = jinn_slices::Slices::new();
         jinn_cell_catalog::register_all_cells(&slices);
@@ -953,11 +1074,12 @@ mod attachment_route_tests {
                 endpoint_defaults: vec![],
             })
             .build();
-        Arc::new(ServerShared {
+        let shared = Arc::new(ServerShared {
             outbound: OutboundHandle::new(crate::outbound::OutboundActorDeps {
                 state,
                 bus,
                 connections: crate::connections::ConnectionRegistry::default(),
+                slate_connections: crate::connections::SlateConnectionRegistry::default(),
                 revisions: crate::revision::RevisionTracker::default(),
                 settles: crate::settle::SettleTracker::default(),
                 push: crate::push::notify::PushSender {
@@ -965,6 +1087,7 @@ mod attachment_route_tests {
                     contact: "mailto:test@example.com".to_owned(),
                 },
                 config: services.config.clone(),
+                origin: std::sync::Arc::default(),
                 services,
                 provider_cell,
                 work_time_cell,
@@ -977,7 +1100,9 @@ mod attachment_route_tests {
             }),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(note_bus),
-        })
+            slate_registry: jinn_slate_msg::SlateRegistry::new(),
+        });
+        (shared, audit)
     }
 
     /// A user entry carrying one PNG, pushed onto the active session.
@@ -1670,6 +1795,58 @@ mod vendor_route_tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
+    /// GETs a vendor path through the handler, as a slate page's asset
+    /// reference does.
+    async fn plain(path: &str) -> Response {
+        let uri: Uri = format!("/vendor/{path}").parse().expect("a valid uri");
+        vendor(uri).await
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_canvas_asset_with_a_single_dot_in_its_name_is_served() {
+        // Given the canvas's authored stylesheet, whose name carries one
+        // dot and so no hash to split — the shape the hashed lookup
+        // declined before it ever reached the canvas table.
+        let response = plain(jinn_canvas::vendor::AUTHORED_CSS_PATH).await;
+
+        // Then it is served from the canvas table, with that row's type.
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header_of(&response, header::CONTENT_TYPE).as_deref(),
+            Some("text/css; charset=utf-8")
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_canvas_library_is_served_from_the_canvas_table_with_cors() {
+        // Given a vendored library's plain path, as a slate page references it.
+        let response = plain("chartjs/chart.umd.js").await;
+
+        // Then it is served, gzipped as on disk, and CORS-blessed for a
+        // page that loads it from this origin.
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header_of(&response, header::CONTENT_ENCODING).as_deref(),
+            Some("gzip")
+        );
+        assert_eq!(
+            header_of(&response, header::ACCESS_CONTROL_ALLOW_ORIGIN).as_deref(),
+            Some("*")
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn a_path_in_neither_table_is_404() {
+        // Given a vendor path no table holds.
+        let response = plain("nope/missing.js").await;
+
+        // Then 404, so the fall-through is a lookup, not a catch-all.
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
     /// GETs one vendor asset at its hashed path, through the handler itself —
     /// the same path the shell names, so what is tested is what is linked.
     async fn hashed(served: &str) -> Response {
@@ -1769,7 +1946,8 @@ mod vendor_route_tests {
 mod router_tests {
     #![allow(
         clippy::expect_used,
-        reason = "test assertions need expect to state what went wrong"
+        clippy::panic,
+        reason = "test assertions need expect and panic to state what went wrong"
     )]
 
     use super::*;
@@ -1953,6 +2131,115 @@ mod router_tests {
                 "no icon names {expected}: {body}"
             );
         }
+    }
+
+    /// Issues a POST to the full router with the given headers and body.
+    async fn router_post(
+        shared: &Arc<ServerShared>,
+        path: &str,
+        headers: &[(&'static str, &str)],
+        body: Vec<u8>,
+    ) -> Response {
+        let mut request = axum::http::Request::builder().uri(path).method("POST");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        router(shared.clone())
+            .oneshot(
+                request
+                    .body(axum::body::Body::from(body))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("the router answers")
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_upload_route_stages_a_clip_and_answers_its_id() {
+        // Given a built router and a small video's bytes.
+        let shared = shared();
+
+        // When posting them with the clip's type and duration.
+        let response = router_post(
+            &shared,
+            "/upload/00000000-0000-0000-0000-000000000000",
+            &[
+                (header::CONTENT_TYPE.as_str(), "video/webm"),
+                ("x-clip-duration-ms", "12000"),
+            ],
+            vec![1, 2, 3, 4],
+        )
+        .await;
+
+        // Then the answer is an id, and the staging holds a video clip
+        // with those bytes and that duration under it.
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        let id = serde_json::from_str::<serde_json::Value>(&body)
+            .expect("json")
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .expect("an id")
+            .to_owned();
+        let taken = shared.outbound.uploads().take_all(&[id]).expect("staged");
+        let [clip] = taken.as_slice() else {
+            panic!("one staged clip, got {}", taken.len());
+        };
+        assert!(clip.attachment.is_video());
+        assert_eq!(clip.attachment.media_type(), "video/webm");
+        assert_eq!(clip.attachment.data(), &[1, 2, 3, 4]);
+        assert_eq!(clip.attachment.duration_ms(), Some(12_000));
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_upload_route_refuses_an_audio_clip_one_byte_over_its_cap() {
+        // Given a built router and an audio clip of 20 MB + 1 bytes.
+        let shared = shared();
+
+        // When posting it.
+        let response = router_post(
+            &shared,
+            "/upload/00000000-0000-0000-0000-000000000000",
+            &[(header::CONTENT_TYPE.as_str(), "audio/webm")],
+            vec![0u8; crate::upload::MAX_AUDIO_BYTES + 1],
+        )
+        .await;
+
+        // Then the route refuses it by name — size and cap — and stages nothing.
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let sentence = body_text(response).await;
+        assert!(sentence.contains("20.0 MB"), "{sentence}");
+        assert!(sentence.contains("the limit is 20.0 MB"), "{sentence}");
+        assert!(
+            shared
+                .outbound
+                .uploads()
+                .take_all(&["nothing".to_owned()])
+                .is_none()
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn the_upload_route_refuses_an_image_because_an_image_rides_the_send() {
+        // Given a built router and bytes typed as an image.
+        let shared = shared();
+
+        // When posting them to the clip route.
+        let response = router_post(
+            &shared,
+            "/upload/00000000-0000-0000-0000-000000000000",
+            &[(header::CONTENT_TYPE.as_str(), "image/png")],
+            vec![1, 2, 3],
+        )
+        .await;
+
+        // Then the route refuses them: an image rides the socket as it always has.
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let sentence = body_text(response).await;
+        assert!(sentence.contains("an image rides the send"), "{sentence}");
     }
 
     #[rstest::rstest]

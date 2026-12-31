@@ -21,6 +21,9 @@ jinn-session-history = { workspace = true }
 jinn-slices = { workspace = true }
 jinn-core-types = { workspace = true }
 jinn-skills-msg = { workspace = true }
+# The slate block opening/closing tags, shared with the web UI formatter so
+# both surfaces agree on what a leading `<slate-build>` is.
+jinn-slate-msg = { workspace = true }
 jinn-theme = { workspace = true }
 jinn-provider = { workspace = true }
 jinn-tools-msg = { workspace = true }

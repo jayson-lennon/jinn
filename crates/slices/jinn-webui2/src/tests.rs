@@ -38,7 +38,7 @@ use jinn_session_store_msg::{
 };
 use jinn_slices::bus::BusService;
 use jinn_webui2_msg::{
-    ClientMsg, CwdVerdict, EntryEnvelope, ServerMsg, SessionMetaBody, SessionsBody,
+    ClientMsg, ClipRefBody, CwdVerdict, EntryEnvelope, ServerMsg, SessionMetaBody, SessionsBody,
     TranscriptTailBody,
 };
 
@@ -55,6 +55,9 @@ struct Harness {
     handle: OutboundHandle,
     audit: jinn_slices::bus::BusAudit,
     state: State,
+    /// The listener-origin slot the dash's slate link is built from; a
+    /// test fills it to stand in for a bound listener.
+    origin: std::sync::Arc<std::sync::OnceLock<String>>,
     /// The asking connection's cancel flag. A harness is one connection,
     /// so one flag serves every dispatch the test makes, as the reader
     /// would hand the real one to each of a connection's dispatches.
@@ -125,7 +128,11 @@ fn outbound_deps(
     bus: BusService,
     services: jinn_kernel::Services,
     seed: &Seed,
-) -> (crate::outbound::OutboundActorDeps, State) {
+) -> (
+    crate::outbound::OutboundActorDeps,
+    State,
+    std::sync::Arc<std::sync::OnceLock<String>>,
+) {
     // One `Slices`, registered with the catalog once, is both the registry
     // the cells are resolved from and the one the state carries: the
     // frontend and the session map each attach it, so `tool_registry()` on
@@ -210,14 +217,17 @@ fn outbound_deps(
             .expect("the test config accepts the profile list");
     }
 
+    let origin: std::sync::Arc<std::sync::OnceLock<String>> = std::sync::Arc::default();
     (
         crate::outbound::OutboundActorDeps {
             state: state.clone(),
             bus,
             connections: ConnectionRegistry::default(),
+            slate_connections: crate::connections::SlateConnectionRegistry::default(),
             revisions: RevisionTracker::default(),
             settles: crate::settle::SettleTracker::default(),
             config: services.config.clone(),
+            origin: std::sync::Arc::clone(&origin),
             services,
             provider_cell,
             work_time_cell,
@@ -233,6 +243,7 @@ fn outbound_deps(
             session_picker_cell,
         },
         state,
+        origin,
     )
 }
 
@@ -241,13 +252,14 @@ fn harness_seeded(providers: jinn_provider_config::ProvidersConfig, seed: &Seed)
     let services = jinn_kernel::TestServices::builder()
         .providers(providers)
         .build();
-    let (deps, state) = outbound_deps(bus, services, seed);
+    let (deps, state, origin) = outbound_deps(bus, services, seed);
     let handle = OutboundHandle::new(deps);
 
     Harness {
         handle,
         audit,
         state,
+        origin,
         jump_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }
 }
@@ -418,6 +430,7 @@ async fn send_publishes_mark_interacted_before_enqueue() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -441,6 +454,7 @@ async fn send_enqueues_the_text_as_a_user_entry() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -464,6 +478,7 @@ async fn send_enqueues_on_the_active_session() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -500,6 +515,7 @@ async fn send_while_busy_is_refused_with_an_error() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -527,6 +543,7 @@ async fn send_while_busy_publishes_nothing() {
         ClientMsg::Send {
             text: "hello".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -550,6 +567,7 @@ async fn send_of_blank_text_is_refused() {
         ClientMsg::Send {
             text: "   ".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -581,6 +599,7 @@ async fn queue_while_busy_still_enqueues() {
         ClientMsg::Queue {
             text: "next".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -5115,6 +5134,7 @@ async fn send_with_an_image_enqueues_a_user_entry_carrying_it() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
     )
     .await;
@@ -5135,6 +5155,7 @@ async fn send_with_an_image_and_no_text_is_accepted() {
         ClientMsg::Send {
             text: String::new(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
     )
     .await;
@@ -5154,6 +5175,7 @@ async fn send_of_a_non_image_is_refused_naming_its_position() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("notes.txt", "aGVsbG8=")],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -5182,6 +5204,7 @@ async fn a_refused_image_send_publishes_nothing() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("notes.txt", "aGVsbG8=")],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -5189,6 +5212,86 @@ async fn a_refused_image_send_publishes_nothing() {
     .await;
 
     // Then nothing reached the bus.
+    assert_eq!(h.audit.names().len(), 0);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn send_with_an_uploaded_clip_enqueues_a_user_entry_carrying_the_clip() {
+    // Given an idle session and a clip the upload route staged.
+    let h = harness();
+    let id = h.handle.uploads().stage(crate::upload::StagedClip {
+        attachment: jinn_core_types::attachment::Attachment::video(
+            "video/webm".to_owned(),
+            vec![9, 9, 9],
+            Some(12_000),
+        ),
+    });
+
+    // When the page sends a message naming the clip by id, with no text.
+    say(
+        &h,
+        ClientMsg::Send {
+            text: String::new(),
+            images: Vec::new(),
+            clips: vec![ClipRefBody {
+                id,
+                name: "take.webm".to_owned(),
+            }],
+        },
+    )
+    .await;
+
+    // Then the enqueued entry is a user entry carrying that video clip —
+    // kind, bytes, and duration — and the staging is empty.
+    let enqueued = h.audit.of_type::<EnqueueUserMessage>();
+    assert_eq!(enqueued.len(), 1);
+    let jinn_core_types::ChatEntryKind::User { attachments, .. } = &enqueued[0].entry.kind else {
+        panic!("expected a user entry");
+    };
+    assert_eq!(attachments.len(), 1);
+    assert!(attachments[0].is_video());
+    assert_eq!(attachments[0].data(), &[9, 9, 9]);
+    assert_eq!(attachments[0].duration_ms(), Some(12_000));
+    assert!(
+        h.handle
+            .uploads()
+            .take_all(&["anything".to_owned()])
+            .is_none()
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn send_naming_a_clip_the_server_does_not_hold_is_refused_by_its_name() {
+    // Given an idle session and nothing staged.
+    let h = harness();
+
+    // When the page sends a message naming a clip id nothing staged.
+    let reply = dispatch(
+        ClientMsg::Send {
+            text: "watch".to_owned(),
+            images: Vec::new(),
+            clips: vec![ClipRefBody {
+                id: "no-such-id".to_owned(),
+                name: "gone.webm".to_owned(),
+            }],
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the refusal names the clip, and nothing reached the bus.
+    let [ServerMsg::Error(error)] = reply.frames.as_slice() else {
+        panic!("expected one error frame, got {reply:?}");
+    };
+    assert!(error.message.contains("gone.webm"), "{}", error.message);
+    assert!(
+        error.message.contains("upload it again"),
+        "{}",
+        error.message
+    );
     assert_eq!(h.audit.names().len(), 0);
 }
 
@@ -5209,6 +5312,7 @@ async fn send_with_an_oversize_image_is_refused_naming_its_size() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("big.bin", &oversize)],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -5245,6 +5349,7 @@ async fn queue_with_an_image_still_enqueues() {
         ClientMsg::Queue {
             text: "after".to_owned(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
     )
     .await;
@@ -5269,6 +5374,7 @@ async fn send_with_an_image_while_busy_is_refused_before_ingestion() {
         ClientMsg::Send {
             text: "look".to_owned(),
             images: vec![upload("dot.png", TINY_PNG)],
+            clips: vec![],
         },
         &h.handle,
         &h.jump_cancelled,
@@ -7638,6 +7744,37 @@ async fn follow_snapshot_marks_the_new_sessions_history_delivered() {
     assert_eq!(frames.len(), 0);
 }
 
+#[rstest::rstest]
+#[tokio::test]
+async fn active_session_changed_pushes_the_dash_statistics_after_the_snapshot() {
+    // Given a page with one turn on the active session.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    push(&h.state, ChatEntry::user("one"));
+
+    // When the instance's active session moves to it.
+    crate::outbound::follow_active_session(
+        &h.handle,
+        &jinn_kernel::protocol::system::ActiveSessionChanged {
+            session_id: active_id(&h.state),
+        },
+    );
+
+    // Then a statistics frame follows the snapshot frames, for that session.
+    let frames = drain(&mut inbox);
+    assert!(
+        matches!(frames.last(), Some(ServerMsg::SessionStats(_))),
+        "the snapshot ends with the statistics: {tags:?}",
+        tags = frames
+            .iter()
+            .map(jinn_webui2_msg::server::tag_of)
+            .collect::<Vec<_>>()
+    );
+    let stats = one_stats(&frames).expect("a session_stats frame");
+    assert_eq!(stats.session_id, active_id(&h.state));
+    assert_eq!(stats.turn_count, 1);
+}
+
 /// Runs one flush for a harness and returns every frame its page received.
 fn flush_frames_h(
     h: &Harness,
@@ -7997,6 +8134,7 @@ async fn spawn_listener_and_collect_notes() -> (Vec<jinn_slices::ServiceStatusUp
             outbound: h.handle.clone(),
             version: "test".to_owned(),
             health: crate::health::WebUi2Health::new(fabric.bus()),
+            slate_registry: jinn_slate_msg::SlateRegistry::new(),
         }),
         bus: fabric.bus(),
     };
@@ -8281,6 +8419,7 @@ async fn a_sent_hash_token_from_the_web_expands() {
         ClientMsg::Send {
             text: "#task".to_owned(),
             images: Vec::new(),
+            clips: vec![],
         },
     )
     .await;
@@ -8391,6 +8530,82 @@ async fn hello_answers_a_snapshot_naming_the_sessions_persona() {
     // Then the header names it.
     let (_, meta, _) = snapshot_parts(&reply.frames);
     assert_eq!(meta.persona, "reviewer");
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hello_answers_the_dash_statistics_after_the_snapshot() {
+    // Given a session with one turn, idle.
+    let h = harness();
+    push(&h.state, ChatEntry::user("hello"));
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the reply carries the statistics frame after the snapshot
+    // frames, for the active session.
+    let tags: Vec<&str> = reply
+        .frames
+        .iter()
+        .map(jinn_webui2_msg::server::tag_of)
+        .collect();
+    let stats_at = tags
+        .iter()
+        .position(|tag| *tag == "session_stats")
+        .unwrap_or_else(|| panic!("the snapshot reply carries the statistics: {tags:?}"));
+    assert!(
+        stats_at
+            > tags
+                .iter()
+                .position(|tag| *tag == "transcript_tail")
+                .expect("a tail"),
+        "the statistics follow the snapshot: {tags:?}"
+    );
+    let stats = one_stats(&reply.frames).expect("a session_stats frame");
+    assert_eq!(stats.session_id, active_id(&h.state));
+    assert_eq!(stats.turn_count, 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hello_answers_the_active_models_input_modalities_on_the_header() {
+    // Given a session on a windowed, text-only model.
+    let h = harness();
+    seed_window(&h.handle);
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_model(ModelSelection::Single(WINDOWED_MODEL.to_owned()));
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the header and the statistics both carry text alone, the same list.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.input_modalities, ["text"]);
+    assert_eq!(
+        one_stats(&reply.frames)
+            .expect("a session_stats frame")
+            .input_modalities,
+        ["text"]
+    );
 }
 
 #[rstest::rstest]
@@ -8532,6 +8747,62 @@ fn a_provider_switch_pushes_the_model_and_the_figure_at_once() {
     assert_eq!(label, "50.0%/200k");
 }
 
+#[rstest::rstest]
+#[test]
+fn a_provider_switch_pushes_the_new_models_input_modalities() {
+    // Given a connected page on a windowed, text-only model, drained.
+    let mut page = connected_page();
+    seed_window(&page.handle);
+    put_session_at_half_window(&page);
+    let _ = flush_frames(&mut page);
+    let session_id = active_id(&page.state);
+    // And a cache recording the model switched to as text and image.
+    page.handle.provider_cell().update(|cell| {
+        let cache = cell
+            .model_cache
+            .as_mut()
+            .expect("seed_window wrote a cache");
+        cache.entries.insert(
+            "openrouter".to_owned(),
+            vec![jinn_provider_config::ModelInfo {
+                id: "gpt-4o".to_owned(),
+                context_length: Some(200_000),
+                input_modalities: {
+                    let mut m = jinn_provider_config::InputModalities::text();
+                    m.insert(jinn_provider_config::Modality::Image);
+                    m
+                },
+                output_modalities: jinn_provider_config::OutputModalities::text(),
+            }],
+        );
+    });
+    page.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_model(ModelSelection::Single("openrouter/gpt-4o".to_owned()));
+
+    // When the provider switch lands.
+    crate::outbound::provider_switched(
+        &page.handle,
+        &jinn_provider_selection_msg::ProviderSwitched {
+            session_id: session_id.clone(),
+            provider_name: "openrouter/gpt-4o".to_owned(),
+        },
+    );
+
+    // Then the model frame carries the switched-to model's inputs.
+    let frames = drain(&mut page.inbox);
+    let [ServerMsg::Model(body)] = frames
+        .iter()
+        .filter(|f| matches!(f, ServerMsg::Model(_)))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one model frame: {frames:?}");
+    };
+    assert_eq!(body.input_modalities, ["text", "image"]);
+}
+
 // ---------------------------------------------------------------------------
 // The dash
 // ---------------------------------------------------------------------------
@@ -8599,6 +8870,63 @@ fn opening_a_dash_is_answered_with_the_statistics_for_the_active_session() {
 
 #[rstest::rstest]
 #[test]
+fn opening_a_dash_is_answered_with_the_slate_link_while_the_session_has_a_slate() {
+    // Given a bound listener and a slate registry holding the active
+    // session's slate.
+    let h = harness();
+    let session = active_id(&h.state);
+    let _ = h.origin.set("http://127.0.0.1:4000".to_owned());
+    let registry = jinn_slate_msg::SlateRegistry::new();
+    let (reload_tx, _keep) = tokio::sync::broadcast::channel(1);
+    let artifact =
+        jinn_canvas::server::canonical_artifact(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+            .expect("the crate directory resolves");
+    registry.insert(
+        session.clone(),
+        jinn_slate_msg::SlateRecord {
+            artifact,
+            reload_tx,
+        },
+    );
+    let _ = h
+        .handle
+        .services()
+        .slate_registry
+        .set(std::sync::Arc::new(registry));
+
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
+
+    // Then the statistics frame carries the slate's URL.
+    let body = one_stats(&frames).expect("one session_stats frame");
+    assert_eq!(
+        body.slate.as_deref(),
+        Some(format!("http://127.0.0.1:4000/slate/{session}").as_str())
+    );
+}
+
+#[rstest::rstest]
+#[test]
+fn opening_a_dash_is_answered_without_a_slate_link_while_the_session_has_none() {
+    // Given a bound listener and an empty slate registry.
+    let h = harness();
+    let _ = h.origin.set("http://127.0.0.1:4000".to_owned());
+    let _ = h
+        .handle
+        .services()
+        .slate_registry
+        .set(std::sync::Arc::new(jinn_slate_msg::SlateRegistry::new()));
+
+    // When the dash opens.
+    let frames = dash_open_frames(&h);
+
+    // Then the statistics frame carries no slate.
+    let body = one_stats(&frames).expect("one session_stats frame");
+    assert!(body.slate.is_none());
+}
+
+#[rstest::rstest]
+#[test]
 fn opening_a_dash_is_answered_with_four_frames_in_the_dashs_draw_order() {
     // Given a session in memory.
     let h = harness();
@@ -8633,7 +8961,7 @@ fn opening_a_dash_is_answered_with_four_frames_in_the_dashs_draw_order() {
 
 #[rstest::rstest]
 #[test]
-fn the_flush_after_a_dash_opens_pushes_nothing_while_nothing_changed() {
+fn the_flush_after_a_dash_opens_pushes_the_whole_dash_again() {
     // Given a connected page whose dash opened and was answered.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
@@ -8643,12 +8971,13 @@ fn the_flush_after_a_dash_opens_pushes_nothing_while_nothing_changed() {
     // When a flush runs.
     crate::outbound::flush(&h.handle);
 
-    // Then the page receives no dash frame: the reply already carried them.
+    // Then the page receives every dash frame again: an open dash is
+    // pushed on every flush, and nothing is diffed against the reply.
     let frames = drain(&mut inbox);
-    assert!(one_stats(&frames).is_none());
-    assert!(one_pin_rows(&frames).is_none());
-    assert!(one_tasks(&frames).is_none());
-    assert!(one_mcp_rows(&frames).is_none());
+    assert!(one_stats(&frames).is_some());
+    assert!(one_pin_rows(&frames).is_some());
+    assert!(one_tasks(&frames).is_some());
+    assert!(one_mcp_rows(&frames).is_some());
 }
 
 #[rstest::rstest]
@@ -8670,22 +8999,39 @@ fn opening_a_dash_rings_no_redraw_bell() {
 
 #[rstest::rstest]
 #[test]
-fn a_dash_open_reaches_only_the_page_that_opened_it() {
+fn the_dash_open_reply_reaches_only_the_page_that_opened_it() {
     // Given two connected pages, one of which opens a dash.
     let h = harness();
-    let (mut asking, _asking_connection) = dash_page(&h);
+    let (_asking, _asking_connection) = dash_page(&h);
     let (_id, mut other, _other_connection) = h.handle.register();
     let _ = drain(&mut other);
     let reply = actions::dash_open(&h.handle);
     assert_eq!(reply.frames.len(), 4);
 
-    // When the reply is delivered, and a flush runs.
+    // When the reply is built, before any flush runs.
+    // Then the other page received nothing: the reply is the asking
+    // page's alone.
+    assert!(drain(&mut other).is_empty());
+}
+
+#[rstest::rstest]
+#[test]
+fn an_open_dash_is_pushed_to_every_page_on_every_flush() {
+    // Given two connected pages, one of which opened a dash, both drained.
+    let h = harness();
+    let (mut asking, _asking_connection) = dash_page(&h);
+    let (_id, mut other, _other_connection) = h.handle.register();
+    let _ = actions::dash_open(&h.handle);
+    let _ = drain(&mut asking);
+    let _ = drain(&mut other);
+
+    // When a flush runs with nothing about the session changed.
     crate::outbound::flush(&h.handle);
 
-    // Then the other page has received nothing — the reply is the asking
-    // page's, and the flush found the baselines seeded.
-    assert_eq!(drain(&mut other).len(), 0);
-    assert_eq!(drain(&mut asking).len(), 0);
+    // Then both pages receive the statistics: the dash is broadcast, and
+    // an open dash is pushed on every flush, changed or not.
+    assert!(one_stats(&drain(&mut asking)).is_some());
+    assert!(one_stats(&drain(&mut other)).is_some());
 }
 
 #[rstest::rstest]
@@ -8724,7 +9070,7 @@ fn a_chat_sessions_stats_frame_is_not_a_record() {
 
 #[rstest::rstest]
 #[test]
-fn an_open_dash_is_pushed_again_only_when_a_figure_changed() {
+fn an_open_dash_is_pushed_when_no_figure_changed() {
     // Given an open dash that has already received its statistics.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
@@ -8734,8 +9080,8 @@ fn an_open_dash_is_pushed_again_only_when_a_figure_changed() {
     // When a flush runs and nothing about the session changed.
     crate::outbound::flush(&h.handle);
 
-    // Then the page receives nothing.
-    assert_eq!(drain(&mut inbox).len(), 0);
+    // Then the page receives the statistics again regardless.
+    assert!(one_stats(&drain(&mut inbox)).is_some());
 }
 
 #[rstest::rstest]
@@ -9207,7 +9553,7 @@ fn a_dash_lists_the_enabled_mcp_servers_only() {
 
 #[rstest::rstest]
 #[test]
-fn an_unchanged_dash_pushes_no_rows_on_the_next_tick() {
+fn an_unchanged_dash_pushes_its_rows_on_the_next_tick() {
     // Given an open dash that has already received its rows.
     let h = harness();
     let (mut inbox, _connection) = dash_page(&h);
@@ -9217,11 +9563,11 @@ fn an_unchanged_dash_pushes_no_rows_on_the_next_tick() {
     // When a flush runs and no pin, task, or server changed.
     crate::outbound::flush(&h.handle);
 
-    // Then the page receives no dash row frames.
+    // Then the page receives every dash row frame again regardless.
     let frames = drain(&mut inbox);
-    assert!(one_pin_rows(&frames).is_none());
-    assert!(one_tasks(&frames).is_none());
-    assert!(one_mcp_rows(&frames).is_none());
+    assert!(one_pin_rows(&frames).is_some());
+    assert!(one_tasks(&frames).is_some());
+    assert!(one_mcp_rows(&frames).is_some());
 }
 
 #[rstest::rstest]
@@ -9936,7 +10282,7 @@ async fn spawned_outbound(mailbox: crate::outbound::OutboundMailbox) -> SpawnedO
     use jinn_kernel::common::bus::HarnessServices as _;
     let fabric = jinn_testutil::bus_harness::TestHarness::new().await;
     let services = fabric.services().await;
-    let (deps, state) = outbound_deps(fabric.bus(), services.clone(), &Seed::default());
+    let (deps, state, _origin) = outbound_deps(fabric.bus(), services.clone(), &Seed::default());
     let session_id = active_id(&state);
     let handle = crate::outbound::spawn_with_mailbox(fabric.system(), deps, mailbox);
     SpawnedOutbound {

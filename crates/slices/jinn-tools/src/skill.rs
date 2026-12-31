@@ -281,6 +281,7 @@ mod tests {
             dispatched_at: jiff::Timestamp::now(),
             mcp_coordinator: None,
             canvas_server: None,
+            slate_server: None,
             interactive_term: None,
             decision: None,
             task_spawns: None,

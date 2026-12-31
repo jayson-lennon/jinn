@@ -1247,6 +1247,179 @@ fn render_auto_scrolls_jumped_compaction_into_view() {
     );
 }
 
+/// A user entry carrying one clip and no image.
+fn user_entry_with_clip(clip: jinn_core_types::attachment::Attachment) -> ChatEntry {
+    ChatEntry::user_with_attachments("listen", vec![clip])
+}
+
+/// The rendered cells of the row holding `needle`, with the gutter and
+/// the entry's text, as (symbol, style) pairs — what a colour assertion reads.
+fn row_cells(
+    buffer: &ratatui::buffer::Buffer,
+    needle: &str,
+) -> Vec<(String, ratatui::style::Style)> {
+    let area = buffer.area;
+    for y in 0..area.height {
+        let row: Vec<String> = (0..area.width)
+            .map(|x| {
+                buffer
+                    .cell((x, y))
+                    .map_or(String::new(), |c| c.symbol().to_owned())
+            })
+            .collect();
+        if row.concat().contains(needle) {
+            return (0..area.width)
+                .map(|x| {
+                    buffer
+                        .cell((x, y))
+                        .map_or((String::new(), ratatui::style::Style::default()), |c| {
+                            (c.symbol().to_owned(), c.style())
+                        })
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+#[rstest::rstest]
+#[case(
+    jinn_core_types::attachment::Attachment::video("video/webm".to_owned(), vec![0; 4_300_000], Some(12_000)),
+    "(video) 0:12 · 4.1 MB"
+)]
+#[case(
+    jinn_core_types::attachment::Attachment::audio("audio/webm".to_owned(), vec![0; 1_250_000], Some(90_000)),
+    "(audio) 1:30 · 1.2 MB"
+)]
+fn a_user_entry_renders_one_placeholder_line_per_clip_in_the_entry_colour(
+    #[case] clip: jinn_core_types::attachment::Attachment,
+    #[case] expected: &str,
+) {
+    // Given a ChatLogElement whose one entry carries one clip and no image.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        s.active_session_mut()
+            .push_entry(user_entry_with_clip(clip));
+        s
+    };
+
+    // When rendering.
+    let terminal = render_element(&mut element, &state, 60, 10);
+
+    // Then the placeholder is on screen, spelled without a glyph, and its
+    // row carries the user block's background.
+    let buffer = terminal.backend().buffer();
+    let text = buffer_text(buffer);
+    assert!(
+        text.contains(expected),
+        "placeholder should render: {text:?}"
+    );
+    let bg = jinn_theme::default_theme().user_block_bg;
+    let cells = row_cells(buffer, expected);
+    assert!(
+        !cells.is_empty(),
+        "a placeholder row should exist: {text:?}"
+    );
+    // Every cell from the opening parenthesis to the closing one carries
+    // the user block's background — the placeholder is inside the block.
+    let mut kind = expected.split(')').next().unwrap_or_default().to_owned();
+    kind.push(')');
+    let run: Vec<_> = cells
+        .iter()
+        .skip_while(|(symbol, _)| symbol != "(")
+        .take_while(|(symbol, _)| symbol != " ")
+        .collect();
+    let spelled: String = run.iter().map(|(symbol, _)| symbol.as_str()).collect();
+    assert!(
+        spelled.starts_with(&kind),
+        "the run should start at the kind: {spelled:?} in {text:?}"
+    );
+    for (symbol, style) in run {
+        assert_eq!(
+            style.bg,
+            Some(bg),
+            "placeholder cell {symbol:?} should carry the user block bg"
+        );
+    }
+}
+
+#[rstest::rstest]
+fn a_user_entry_with_an_image_and_a_clip_renders_the_placeholder_beside_the_image_slot() {
+    // Given a ChatLogElement whose entry carries an image then a clip.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        let mut entry = ChatEntry::user("look and listen");
+        if let jinn_kernel::protocol::ChatEntryKind::User { attachments, .. } = &mut entry.kind {
+            attachments.push(jinn_core_types::attachment::Attachment::image(
+                "image/png".to_owned(),
+                black_png(),
+            ));
+            attachments.push(jinn_core_types::attachment::Attachment::audio(
+                "audio/wav".to_owned(),
+                vec![0; 2_000],
+                None,
+            ));
+        }
+        s.active_session_mut().push_entry(entry);
+        s
+    };
+
+    // When rendering with graphics off.
+    let terminal = render_element(&mut element, &state, 60, 12);
+
+    // Then the clip's placeholder is on screen, spelled without a duration.
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(
+        text.contains("(audio) 2 KB"),
+        "placeholder should render: {text:?}"
+    );
+}
+
+#[rstest::rstest]
+fn a_clip_on_a_tool_result_renders_its_placeholder_in_the_tool_colour() {
+    // Given a tool result carrying one audio clip.
+    let mut element = ChatLogElement::new();
+    let state = {
+        let mut s = normal_state();
+        s.active_session_mut()
+            .push_entry(ChatEntry::tool_result_with_attachments(
+                "call-1",
+                "record_audio",
+                "recorded",
+                ToolResultStatus::Success,
+                vec![jinn_core_types::attachment::Attachment::audio(
+                    "audio/ogg".to_owned(),
+                    vec![0; 1_250_000],
+                    Some(90_000),
+                )],
+            ));
+        s
+    };
+
+    // When rendering.
+    let terminal = render_element(&mut element, &state, 60, 12);
+
+    // Then the placeholder is on screen in the tool result's text colour.
+    let buffer = terminal.backend().buffer();
+    let text = buffer_text(buffer);
+    assert!(
+        text.contains("(audio) 1:30 · 1.2 MB"),
+        "placeholder should render: {text:?}"
+    );
+    let cells = row_cells(buffer, "(audio)");
+    assert!(
+        !cells.is_empty(),
+        "a placeholder row should exist: {text:?}"
+    );
+    let fg = jinn_theme::default_theme().tool_fg;
+    assert!(
+        cells.iter().any(|(s, st)| s == "(" && st.fg == Some(fg)),
+        "the placeholder should carry tool_fg"
+    );
+}
+
 /// Collect every rendered cell symbol into a single string (row-major),
 /// so substring assertions can scan the whole viewport.
 fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
@@ -2849,10 +3022,6 @@ fn red_png() -> Vec<u8> {
 
 /// A solid-black 200x100 PNG: taller than the halfblock row a red image
 /// reserves, so the two paints are distinguishable by row count.
-#[expect(
-    dead_code,
-    reason = "kept for the two-image comparison tests planned next"
-)]
 fn black_png() -> Vec<u8> {
     let img = image::DynamicImage::new_rgb8(200, 100);
     let mut bytes = std::io::Cursor::new(Vec::new());
