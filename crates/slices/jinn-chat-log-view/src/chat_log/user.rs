@@ -425,11 +425,12 @@ mod tests {
     fn slate_block() -> String {
         concat!(
             "<slate-build regions=\"1\" elements=\"1\">\n",
+            "<hint>A region is where the user drew. Notes say what; the bbox says where.</hint>\n",
             "<region index=\"1\" bbox=\"10,20,300,140\">\n",
             "make this chart taller\n",
             "</region>\n",
-            "<element index=\"1\">\n",
-            "&lt;button class=\"go\"&gt;Go&lt;/button&gt;\n",
+            "<element index=\"1\" note=\"rename to Start\">\n",
+            "<button type=\"button\" class=\"go\">Go</button>\n",
             "</element>\n",
             "</slate-build>",
         )
@@ -447,8 +448,9 @@ mod tests {
         let lines = to_lines(&display, &AttachmentOutcome::default(), &ctx());
 
         // Then every block line renders as its exact stored text in the
-        // metrics foreground — the tags, the bbox, the note, and the
-        // escaped markup all intact, none markdown-processed.
+        // metrics foreground — the tags, the hint, the bbox, the note,
+        // and the element's real markup all intact, none markdown-
+        // processed and no real button rendered.
         let span_with = |needle: &str| {
             lines
                 .iter()
@@ -473,10 +475,19 @@ mod tests {
             Some(theme.metrics_fg)
         );
         assert_eq!(
-            span_with("&lt;button class=\"go\"&gt;Go&lt;/button&gt;")
-                .expect("the element markup renders escaped, verbatim")
+            span_with("<button type=\"button\" class=\"go\">Go</button>")
+                .expect("the element markup renders as real HTML, verbatim")
                 .style
                 .fg,
+            Some(theme.metrics_fg)
+        );
+        assert_eq!(
+            span_with(
+                "<hint>A region is where the user drew. Notes say what; the bbox says where.</hint>"
+            )
+            .expect("the hint renders verbatim")
+            .style
+            .fg,
             Some(theme.metrics_fg)
         );
     }

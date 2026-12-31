@@ -77,10 +77,39 @@ make this chart taller
   each one, each without a note of its own — the region's note speaks
   for them.
 
-Read the notes as the brief and the markup as the address. Edit the file
-so the marked elements and regions do what the notes say; leave the rest
-alone. The `<`, `>`, `&` escapes are the block's, not the page's — the
-file holds the real characters.
+Read the notes as the brief, the markup as the address, and the bbox as
+a place. Edit the file so the marked elements and regions do what the
+notes say; leave the rest alone. The values are the real text — an
+element's markup is real HTML, exactly as the page holds it.
+
+### Where a region sits is part of the instruction
+
+A `bbox` is where the user drew, in the page's own pixels from the
+top-left. That position is information the note alone cannot carry, and
+the two must be read together:
+
+- **A region with no elements inside it, or beside the content, is a
+  place to put something.** The user drew a box in empty space — a
+  margin, a column that does not exist yet, the area left of the main
+  content — and that is where the new thing belongs. Do not fold it into
+  the existing layout because that is where content already lives; the
+  box is the user telling you *there*. Create the column, the sidebar,
+  the panel, or the slot at that location, and size it to roughly the
+  box.
+- **A region with elements inside it is about those elements.** The note
+  says what to change; the markup says which nodes; the bbox says the
+  extent of the change.
+- **A region that spans most of the page is about the layout as a
+  whole** — spacing, alignment, overall structure — not one node.
+
+When the note and the position seem to disagree, the position wins on
+*where* and the note wins on *what*. "Add a red border" on a box at the
+far left means a red-bordered thing at the far left.
+
+The viewport's size is not in the block; infer it from the bboxes. A box
+whose `x` is small and whose `w` stops well before the largest `x + w`
+you see sits at the left edge, beside content that begins further
+right. A box whose `x + w` is the largest is at the right edge.
 
 ## Rules
 

@@ -630,4 +630,17 @@ mod tests {
         // Then nothing is registered for A.
         assert_eq!(shared.outbound.slate_connections().len_for(&a), 0);
     }
+
+    #[rstest::rstest]
+    #[test]
+    fn the_page_layer_carries_the_contracts_reading_rule() {
+        // Given the page's script, which builds the block the page sends,
+        // and the contract's own hint.
+        // Then the script spells the hint verbatim, so the two builders of
+        // one block cannot drift apart on the rule the agent reads.
+        assert!(
+            SLATE_JS.contains(jinn_slate_msg::SLATE_BUILD_HINT),
+            "the page's HINT must equal SLATE_BUILD_HINT"
+        );
+    }
 }

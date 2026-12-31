@@ -21,7 +21,7 @@ type Slate = {
   findByMarkup: (markup: string) => Element | null;
   buildBlock: (
     regions: { bbox: { x: number; y: number; w: number; h: number }; note: string }[],
-    elements: { outerHTML: string }[]
+    elements: { outerHTML: string; note: string }[]
   ) => string;
   cleanMarkup: (el: Element) => string;
 };
@@ -227,22 +227,66 @@ describe('findByMarkup against a clean pick', () => {
 
 describe('buildBlock', () => {
   it('writes the block in the shape both surfaces recognize, escaping values', () => {
-    // Given one region with a note naming the closing tag, and one element.
+    // Given one region with a note naming an inner block tag, and one
+    // element whose markup is ordinary HTML.
     const regions = [{ bbox: { x: 10.4, y: 20, w: 300, h: 140 }, note: '</region> taller' }];
     const elements = [{ outerHTML: '<b>x</b>', note: '' }];
 
     // When building the block.
     const block = window.__slate!.buildBlock(regions, elements);
 
-    // Then it opens with the counts, carries the bbox and the note escaped,
-    // carries the element escaped, and closes exactly once.
-    expect(block.startsWith('<slate-build regions="1" elements="1">\n')).toBe(true);
+    // Then it opens with the counts and the hint, carries the bbox, keeps
+    // the element as real HTML, and every block tag appears exactly once:
+    // the note's typed `</region>` is broken so it reads as text.
+    expect(block.startsWith('<slate-build regions="1" elements="1">\n<hint>')).toBe(true);
     expect(block).toContain('<region index="1" bbox="10,20,300,140">');
-    expect(block).toContain('&lt;/region&gt; taller');
-    expect(block).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(block).toContain('<\u200B/region> taller');
+    expect(block).toContain('<b>x</b>');
     expect(block.match(/<\/region>/g)).toHaveLength(1);
     expect(block.match(/<\/slate-build>/g)).toHaveLength(1);
     expect(block.endsWith('</slate-build>')).toBe(true);
+  });
+
+  it("leaves ordinary HTML and near-miss tag names alone, breaking only whole block tags", () => {
+    // Given an element whose markup is ordinary HTML with a class that
+    // merely starts like a block tag, and a note typing a block tag.
+    const elements = [
+      { outerHTML: '<elements class="x"><region-chart></region-chart></elements>', note: 'see <hint> and <hinted> both' },
+    ];
+
+    // When building the block.
+    const block = window.__slate!.buildBlock([], elements);
+
+    // Then the page's markup is untouched — the agent reads real HTML,
+    // near-miss names and all — and the note's typed block tag is broken.
+    expect(block).toContain('<elements class="x"><region-chart></region-chart></elements>');
+    expect(block).toContain('see <\u200Bhint> and <hinted> both');
+  });
+
+  it("carries the reading rule first, so the agent sees it with the block", () => {
+    // Given any build.
+    const block = window.__slate!.buildBlock([], [{ outerHTML: '<b>x</b>', note: '' }]);
+
+    // Then the first line after the opening tag opens the hint, its body
+    // names the placement rule and the guide, and it closes before the
+    // first region — the same shape as a region or an element.
+    const lines = block.split('\n');
+    expect(lines[1]).toBe('<hint>A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there: create the column, sidebar, or panel at that spot and size it to the box. Do not fold it into the existing layout because that is where content already lives. Notes say what; the bbox says where. See the jinn-usage skill, references/slate.md.');
+    expect(lines[2]).toBe('</hint>');
+  });
+
+  it("a note that types the block's closing tag cannot end the block", () => {
+    // Given a region whose note contains the block's own closing tag.
+    const regions = [{ bbox: { x: 0, y: 0, w: 10, h: 10 }, note: 'keep </slate-build> going' }];
+
+    // When building the block.
+    const block = window.__slate!.buildBlock(regions, []);
+
+    // Then the typed tag is broken so it does not match, and the block's
+    // real closing tag is the last thing in it.
+    expect(block.indexOf('</slate-build>')).toBe(block.length - '</slate-build>'.length);
+    expect(block.endsWith('</slate-build>')).toBe(true);
+    expect(block).not.toContain('keep </slate-build>');
   });
 
   it("carries an element's note on its tag, escaped, and no attribute when there is none", () => {

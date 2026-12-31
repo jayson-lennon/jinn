@@ -29,14 +29,15 @@ test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 /** The block as a slate page's Build writes it: tag with counts, regions, elements, tag. */
 const BLOCK = [
   '<slate-build regions="2" elements="1">',
+  '<hint>A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there. Notes say what; the bbox says where.</hint>',
   '<region index="1" bbox="10,20,300,140">',
   "make this chart taller",
   "</region>",
   '<region index="2" bbox="0,0,80,20">',
   "",
   "</region>",
-  '<element index="1">',
-  '&lt;button class="go"&gt;Go&lt;/button&gt;',
+  '<element index="1" note="Add a red border">',
+  '<button type="button" class="btn primary" id="btn-add">Add item</button>',
   "</element>",
   "</slate-build>",
 ].join("\n");
@@ -80,7 +81,7 @@ test("a Build is a collapsed line naming the region and element counts", async (
   await expect(entry.locator(".entry-prose")).toHaveCount(0);
 });
 
-test("expanding the disclosure shows the block's lines, verbatim and escaped", async ({ page, jinn }) => {
+test("expanding the disclosure shows the block's lines verbatim, markup as text", async ({ page, jinn }) => {
   // Given the collapsed disclosure.
   const entry = await seedUser(page, jinn, BLOCK, BLOCK);
   const details = entry.locator('[data-testid="slate-build"]');
@@ -95,8 +96,8 @@ test("expanding the disclosure shows the block's lines, verbatim and escaped", a
   await expect(body).toBeVisible();
   await expect(body).toContainText('<region index="1" bbox="10,20,300,140">');
   await expect(body).toContainText("make this chart taller");
-  // The block escapes `<`, `>`, and `&` only; the quotes are stored as-is.
-  await expect(body).toContainText("&lt;button class=\"go\"&gt;Go&lt;/button&gt;");
+  // The element's markup is the real HTML a Build sends, shown as text.
+  await expect(body).toContainText('<button type="button" class="btn primary" id="btn-add">Add item</button>');
   await expect(body).not.toContainText("</slate-build>");
   // And the element's markup stayed text: no real button was rendered.
   await expect(body.locator("button")).toHaveCount(0);

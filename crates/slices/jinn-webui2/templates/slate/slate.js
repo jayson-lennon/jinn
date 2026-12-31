@@ -737,14 +737,41 @@
 
   // --------------------------------------------------------------- the build
 
+  /**
+   * A value as the agent is meant to read it: the real text, with every
+   * whole block tag — `<region`, `</element>`, `</slate-build`, `<hint`,
+   * any casing — broken by a zero-width space after the `<`, so nothing a
+   * user typed can end the block or read as structure to the model. Every
+   * other tag is the page's own and stays readable HTML — not entities.
+   * Mirrors the Rust `neutralize_close`.
+   */
+  var BLOCK_TAG = /<(\/?)(slate-build|region|element|hint)(?=[\s>]|$)/gi;
   function escapeValue(v) {
-    return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return v.replace(BLOCK_TAG, '<\u200B$1$2');
   }
+
+  /**
+   * The one reading rule the agent needs, first inside every block so it
+   * is in context exactly when the block is. Mirrors the Rust
+   * SLATE_BUILD_HINT; a structured block does not read as a "fix this
+   * page" ask, so the skill may not have loaded.
+   */
+  // One literal, not a concatenation: a Rust test pins this string
+  // against jinn_slate_msg::SLATE_BUILD_HINT, and the two builders of one
+  // block must spell the rule identically.
+  var HINT = 'A region is where the user drew, in page pixels from the top-left. A region in empty space, or beside the content, is a PLACE TO PUT something there: create the column, sidebar, or panel at that spot and size it to the box. Do not fold it into the existing layout because that is where content already lives. Notes say what; the bbox says where. See the jinn-usage skill, references/slate.md.';
 
   /** The block, in the shape the terminal and web UI formatters recognize. */
   function buildBlock(regions, elements) {
     var out =
-      OPEN + ' regions="' + regions.length + '" elements="' + elements.length + '">\n';
+      OPEN +
+      ' regions="' +
+      regions.length +
+      '" elements="' +
+      elements.length +
+      '">\n<hint>' +
+      escapeValue(HINT) +
+      '\n</hint>\n';
     regions.forEach(function (r, i) {
       var b = r.bbox;
       out +=
