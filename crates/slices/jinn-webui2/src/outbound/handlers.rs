@@ -605,13 +605,35 @@ pub(crate) fn provider_switched(
     handle: &super::OutboundHandle,
     msg: &jinn_provider_selection_msg::ProviderSwitched,
 ) {
+    // The switch has landed in state by the time this event is handled, so
+    // the session's own resolved model is the one just chosen. Read the
+    // list from the same resolver the dash and the header use.
+    let input_modalities = {
+        let guard = handle.state().read();
+        let model_cache = handle.provider_cell().read().model_cache.clone();
+        guard
+            .session
+            .get(&msg.session_id)
+            .map_or_else(Vec::new, |session| {
+                wire_strings(jinn_status_bar_msg::session_input_modalities(
+                    model_cache.as_ref(),
+                    session,
+                ))
+            })
+    };
     handle.broadcast(&jinn_webui2_msg::ServerMsg::Model(
         jinn_webui2_msg::ModelBody {
             session_id: msg.session_id.clone(),
             label: msg.provider_name.clone(),
+            input_modalities,
         },
     ));
     push_status(handle);
+}
+
+/// The resolver's `&'static str` spellings as owned wire strings.
+fn wire_strings(spellings: Vec<&'static str>) -> Vec<String> {
+    spellings.into_iter().map(ToOwned::to_owned).collect()
 }
 
 impl MsgHandler<jinn_session_store_msg::SessionLoadCompleted> for OutboundActor {
@@ -1083,6 +1105,12 @@ pub(crate) fn follow_active_session(
     for server_msg in crate::frames::snapshot_frames(&frame) {
         handle.broadcast(&server_msg);
     }
+    // The dash's figures follow the snapshot, so the page holds the model's
+    // inputs and the statistics from the moment it switches. Absent when the
+    // session is not in memory.
+    if let Some(body) = dash_stats_body(handle, &msg.session_id) {
+        handle.broadcast(&ServerMsg::SessionStats(Box::new(body)));
+    }
     tracing::info!(
         session_id = %msg.session_id,
         "webui: session snapshot pushed to every page"
@@ -1315,6 +1343,21 @@ pub(crate) fn with_status_figure(
     if body.session_id.as_ref() != Some(&session_id) {
         return;
     }
+    // The active model's inputs ride beside the label for the same reason
+    // the figure does: the page holds them from the moment it lands.
+    body.input_modalities = {
+        let guard = handle.state().read();
+        let model_cache = handle.provider_cell().read().model_cache.clone();
+        guard
+            .session
+            .get(&session_id)
+            .map_or_else(Vec::new, |session| {
+                wire_strings(jinn_status_bar_msg::session_input_modalities(
+                    model_cache.as_ref(),
+                    session,
+                ))
+            })
+    };
     handle.told_status.lock().insert(
         session_id.clone(),
         StatusFacts {
@@ -1408,6 +1451,10 @@ pub(crate) fn dash_stats_body(
         turn_count: stats.turn_count,
         working: labels.working,
         model: stats.model,
+        input_modalities: wire_strings(jinn_status_bar_msg::session_input_modalities(
+            model_cache.as_ref(),
+            session,
+        )),
         tree: jinn_status_bar_msg::tree_is_shown(&tree).then(|| TreeStatsBody {
             session_count: tree.session_count,
             cache_hit_percent: tree.cache_hit_percent,

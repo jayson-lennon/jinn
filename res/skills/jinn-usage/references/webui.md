@@ -277,9 +277,11 @@ context figure, with a scrim behind it. It is the session's own facts,
 each computed by the function the terminal uses, so every figure matches
 the TUI's. From top to bottom:
 
-- **Session** — the model, context figure, tokens sent and received,
-  cost, turns, working time, cache hit rate (when the provider reports
-  one), and the directory, one per line. The directory is a button: click
+- **Session** — the model, its inputs (`text · image · video · audio`,
+  the words spelled out, one per kind the model takes; `text` alone is a
+  text-only model), context figure, tokens sent and received, cost,
+  turns, working time, cache hit rate (when the provider reports one),
+  and the directory, one per line. The directory is a button: click
   it to open the [change-directory modal](#change-directory). While the
   session tree holds more than one session, a **Tree** disclosure carries
   the whole tree's totals; its summary line is accent-coloured because it

@@ -68,6 +68,7 @@ import type {
   Theme,
   ToolRow,
   ImageUpload,
+  InputModality,
   ClipUpload,
   LifecycleOption,
 } from '../protocol/protocol';
@@ -79,6 +80,10 @@ export interface ViewState {
   /** How many messages wait behind the running turn. */
   queueLen: number;
   modelLabel: string;
+  /** The active model's input modalities, as the last frame to name them
+   *  carried them — the header, a model switch, or the dash's statistics,
+   *  whichever arrived last. Empty until the page lands on a session. */
+  inputModalities: InputModality[];
   title: string;
   /** The active session's persona, as the snapshot and a `context_usage`
    *  frame carry it. */
@@ -276,6 +281,7 @@ const INITIAL_STATE: ViewState = {
   phase: 'Idle',
   queueLen: 0,
   modelLabel: '',
+  inputModalities: [],
   title: '',
   persona: '',
   contextLabel: '',
@@ -453,6 +459,7 @@ function applyFrame(store: ClientStore, msg: ServerMsg): void {
       if (!belongsToViewedSession(store, msg.session_id)) return;
       store.set((s) => {
         s.modelLabel = msg.label;
+        if (msg.input_modalities !== undefined) s.inputModalities = msg.input_modalities;
       });
       return;
     }

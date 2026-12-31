@@ -7732,6 +7732,37 @@ async fn follow_snapshot_marks_the_new_sessions_history_delivered() {
     assert_eq!(frames.len(), 0);
 }
 
+#[rstest::rstest]
+#[tokio::test]
+async fn active_session_changed_pushes_the_dash_statistics_after_the_snapshot() {
+    // Given a page with one turn on the active session.
+    let h = harness();
+    let (_id, mut inbox, _connection) = h.handle.register();
+    push(&h.state, ChatEntry::user("one"));
+
+    // When the instance's active session moves to it.
+    crate::outbound::follow_active_session(
+        &h.handle,
+        &jinn_kernel::protocol::system::ActiveSessionChanged {
+            session_id: active_id(&h.state),
+        },
+    );
+
+    // Then a statistics frame follows the snapshot frames, for that session.
+    let frames = drain(&mut inbox);
+    assert!(
+        matches!(frames.last(), Some(ServerMsg::SessionStats(_))),
+        "the snapshot ends with the statistics: {tags:?}",
+        tags = frames
+            .iter()
+            .map(jinn_webui2_msg::server::tag_of)
+            .collect::<Vec<_>>()
+    );
+    let stats = one_stats(&frames).expect("a session_stats frame");
+    assert_eq!(stats.session_id, active_id(&h.state));
+    assert_eq!(stats.turn_count, 1);
+}
+
 /// Runs one flush for a harness and returns every frame its page received.
 fn flush_frames_h(
     h: &Harness,
@@ -8489,6 +8520,82 @@ async fn hello_answers_a_snapshot_naming_the_sessions_persona() {
 }
 
 #[rstest::rstest]
+#[tokio::test]
+async fn hello_answers_the_dash_statistics_after_the_snapshot() {
+    // Given a session with one turn, idle.
+    let h = harness();
+    push(&h.state, ChatEntry::user("hello"));
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the reply carries the statistics frame after the snapshot
+    // frames, for the active session.
+    let tags: Vec<&str> = reply
+        .frames
+        .iter()
+        .map(jinn_webui2_msg::server::tag_of)
+        .collect();
+    let stats_at = tags
+        .iter()
+        .position(|tag| *tag == "session_stats")
+        .unwrap_or_else(|| panic!("the snapshot reply carries the statistics: {tags:?}"));
+    assert!(
+        stats_at
+            > tags
+                .iter()
+                .position(|tag| *tag == "transcript_tail")
+                .expect("a tail"),
+        "the statistics follow the snapshot: {tags:?}"
+    );
+    let stats = one_stats(&reply.frames).expect("a session_stats frame");
+    assert_eq!(stats.session_id, active_id(&h.state));
+    assert_eq!(stats.turn_count, 1);
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn hello_answers_the_active_models_input_modalities_on_the_header() {
+    // Given a session on a windowed, text-only model.
+    let h = harness();
+    seed_window(&h.handle);
+    h.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_model(ModelSelection::Single(WINDOWED_MODEL.to_owned()));
+
+    // When a page connects holding nothing.
+    let reply = dispatch(
+        ClientMsg::Hello {
+            last_entry_id: None,
+            revision: None,
+        },
+        &h.handle,
+        &h.jump_cancelled,
+    )
+    .await;
+
+    // Then the header and the statistics both carry text alone, the same list.
+    let (_, meta, _) = snapshot_parts(&reply.frames);
+    assert_eq!(meta.input_modalities, ["text"]);
+    assert_eq!(
+        one_stats(&reply.frames)
+            .expect("a session_stats frame")
+            .input_modalities,
+        ["text"]
+    );
+}
+
+#[rstest::rstest]
 #[test]
 fn a_snapshot_of_no_session_carries_no_persona() {
     // Given a state whose active session has been removed from the map,
@@ -8625,6 +8732,62 @@ fn a_provider_switch_pushes_the_model_and_the_figure_at_once() {
         unreachable!("one figure frame beside the model frame: {frames:?}");
     };
     assert_eq!(label, "50.0%/200k");
+}
+
+#[rstest::rstest]
+#[test]
+fn a_provider_switch_pushes_the_new_models_input_modalities() {
+    // Given a connected page on a windowed, text-only model, drained.
+    let mut page = connected_page();
+    seed_window(&page.handle);
+    put_session_at_half_window(&page);
+    let _ = flush_frames(&mut page);
+    let session_id = active_id(&page.state);
+    // And a cache recording the model switched to as text and image.
+    page.handle.provider_cell().update(|cell| {
+        let cache = cell
+            .model_cache
+            .as_mut()
+            .expect("seed_window wrote a cache");
+        cache.entries.insert(
+            "openrouter".to_owned(),
+            vec![jinn_provider_config::ModelInfo {
+                id: "gpt-4o".to_owned(),
+                context_length: Some(200_000),
+                input_modalities: {
+                    let mut m = jinn_provider_config::InputModalities::text();
+                    m.insert(jinn_provider_config::Modality::Image);
+                    m
+                },
+                output_modalities: jinn_provider_config::OutputModalities::text(),
+            }],
+        );
+    });
+    page.state
+        .write()
+        .session
+        .active_session_mut()
+        .set_model(ModelSelection::Single("openrouter/gpt-4o".to_owned()));
+
+    // When the provider switch lands.
+    crate::outbound::provider_switched(
+        &page.handle,
+        &jinn_provider_selection_msg::ProviderSwitched {
+            session_id: session_id.clone(),
+            provider_name: "openrouter/gpt-4o".to_owned(),
+        },
+    );
+
+    // Then the model frame carries the switched-to model's inputs.
+    let frames = drain(&mut page.inbox);
+    let [ServerMsg::Model(body)] = frames
+        .iter()
+        .filter(|f| matches!(f, ServerMsg::Model(_)))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one model frame: {frames:?}");
+    };
+    assert_eq!(body.input_modalities, ["text", "image"]);
 }
 
 // ---------------------------------------------------------------------------

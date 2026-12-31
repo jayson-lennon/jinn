@@ -73,25 +73,21 @@ impl DashOpenGate {
 
     /// A page opened its dash.
     pub fn open(&self) {
-        self.open
-            .try_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |n| n.checked_add(1),
-            )
-            .ok();
+        let _ = self.open.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |n| n.checked_add(1),
+        );
     }
 
     /// A page closed its dash. A close with no open behind it leaves the
     /// gate closed rather than going negative.
     pub fn close(&self) {
-        self.open
-            .try_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |n| n.checked_sub(1).filter(|n| *n >= 0),
-            )
-            .ok();
+        let _ = self.open.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |n| n.checked_sub(1).filter(|n| *n >= 0),
+        );
     }
 
     /// Whether at least one page has a dash open.
@@ -392,7 +388,7 @@ mod handlers;
 /// snapshot about to be sent gains the status bar's figure (the reply and
 /// the session-switch push both need it), and the dash an opened dash is
 /// answered with.
-pub(crate) use handlers::{dash_frames, dash_row_frames, with_status_figure};
+pub(crate) use handlers::{dash_frames, dash_row_frames, dash_stats_body, with_status_figure};
 
 #[cfg(test)]
 pub(crate) use handlers::{

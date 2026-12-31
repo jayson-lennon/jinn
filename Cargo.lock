@@ -5860,6 +5860,7 @@ dependencies = [
  "jiff",
  "jinn-common",
  "jinn-core-types",
+ "jinn-provider",
  "jinn-provider-config",
  "jinn-provider-selection-msg",
  "jinn-session-msg",

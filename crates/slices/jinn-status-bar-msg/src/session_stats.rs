@@ -223,33 +223,39 @@ pub fn cache_hit_percent_from(cached_total: u64, measured_sent: u64) -> Option<u
     Some(pct.round() as u32)
 }
 
-/// The model display string: resolved name, reasoning effort, modality.
-fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) -> String {
-    // For an Alloy, the bar surfaces the last-rotated member (which one
-    // actually answered) from the token ledger, falling back to the first
-    // member before any dispatch. For a Single selection the model _is_ the
-    // source of truth — never read the historical ledger, which would show a
-    // stale model after switching providers via the picker. A session with no
-    // selection at all — a decision node — shows the model its ledger records
-    // instead of "no model selected"; `model_display` holds that order.
+/// The model the status bar names for `session`, as `provider/model`.
+///
+/// For an Alloy, the bar surfaces the last-rotated member (which one
+/// actually answered) from the token ledger, falling back to the first
+/// member before any dispatch. For a Single selection the model _is_ the
+/// source of truth — never read the historical ledger, which would show a
+/// stale model after switching providers via the picker. A session with no
+/// selection at all — a decision node — shows the model its ledger records
+/// instead of "no model selected"; `model_display` holds that order.
+///
+/// `None` when the session names no model at all.
+#[must_use]
+pub fn resolved_model(session: &ChatSessionState) -> Option<String> {
     let last_dispatched = session.profile().model.as_alloy().and_then(|_| {
         session
             .token_ledger()
             .last()
             .and_then(|record| record.model_used.clone())
     });
-    let resolved = last_dispatched
-        .as_deref()
-        .or_else(|| session.model_display());
-    let (model, resolved_for_lookup) = match resolved {
-        None => ("no model selected".to_owned(), None),
+    last_dispatched.or_else(|| session.model_display().map(ToOwned::to_owned))
+}
+
+/// The model display string: resolved name, reasoning effort, modality.
+fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) -> String {
+    let resolved_for_lookup = resolved_model(session);
+    let model = match &resolved_for_lookup {
+        None => "no model selected".to_owned(),
         Some(resolved) => {
-            let display = if let Some((provider, model_id)) = resolved.split_once('/') {
+            if let Some((provider, model_id)) = resolved.split_once('/') {
                 format!("({provider})/{model_id}")
             } else {
                 resolved.to_owned()
-            };
-            (display, Some(resolved.to_owned()))
+            }
         }
     };
     let model = match session.profile().model.as_alloy() {
@@ -265,13 +271,41 @@ fn model_string(model_cache: Option<&ModelCache>, session: &ChatSessionState) ->
     // The modality indicator follows the effort bracket, read from the SAME
     // resolved model the name shows. An unknown model shows `<t>`: text is
     // always available.
-    let modalities = resolved_for_lookup.map(|resolved| {
-        resolve_modalities(model_cache, &resolved).unwrap_or_else(InputModalities::text)
+    let modalities = resolved_for_lookup.as_deref().map(|resolved| {
+        resolve_modalities(model_cache, resolved).unwrap_or_else(InputModalities::text)
     });
     match modalities {
         Some(m) => format!("{model} <{}>", m.display()),
         None => model,
     }
+}
+
+/// The input modalities of the session's model, as the wire spells them:
+/// `text` first, then `image`, `video`, `audio` — [`Modality::SHOWN`] in
+/// order, `file` never among them.
+///
+/// Read from the same resolved model [`model_string`] names, so the glyphs
+/// in the bar and this list cannot disagree. A model the cache does not
+/// record is text-only; a session naming no model at all yields an empty
+/// list.
+#[must_use]
+pub fn session_input_modalities(
+    model_cache: Option<&ModelCache>,
+    session: &ChatSessionState,
+) -> Vec<&'static str> {
+    let Some(resolved) = resolved_model(session) else {
+        return Vec::new();
+    };
+    input_modalities_for(model_cache, &resolved)
+}
+
+/// The wire spellings of `resolved`'s shown input modalities, text-only
+/// when the cache does not record it.
+#[must_use]
+pub fn input_modalities_for(model_cache: Option<&ModelCache>, resolved: &str) -> Vec<&'static str> {
+    resolve_modalities(model_cache, resolved)
+        .unwrap_or_else(InputModalities::text)
+        .shown_wire_list()
 }
 
 /// The cached modalities of `resolved`, when the cache records the model.
@@ -289,7 +323,7 @@ mod tests {
     )]
     use super::*;
     use jinn_core_types::{ChatEntry, ModelSelection, WorkingInterval};
-    use jinn_provider_config::{ModelInfo, OutputModalities};
+    use jinn_provider_config::{Modality, ModelInfo, OutputModalities};
     use jinn_token_count_msg::TokenRecord;
 
     /// The provider and model id the cache below is keyed by.
@@ -515,6 +549,92 @@ mod tests {
         // Then the label carries a glyph for every modality a surface names,
         // text first, in appended order — and none for `file`.
         assert_eq!(stats.model, "(openrouter)/anthropic/claude-sonnet-4 <tiva>");
+    }
+
+    /// A cache recording the session's model with every shown modality
+    /// and `file`.
+    fn all_modalities_cache() -> ModelCache {
+        let mut cache = cache();
+        let model = cache
+            .entries
+            .get_mut(PROVIDER)
+            .and_then(|models| models.first_mut())
+            .expect("the cache holds the provider's model");
+        for modality in [
+            Modality::Image,
+            Modality::Video,
+            Modality::Audio,
+            Modality::File,
+        ] {
+            model.input_modalities.insert(modality);
+        }
+        cache
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn input_modalities_spell_out_the_glyphs_in_the_model_label() {
+        // Given a session on a model with text, image, and video.
+        let mut cache = cache();
+        let model = cache
+            .entries
+            .get_mut(PROVIDER)
+            .and_then(|models| models.first_mut())
+            .expect("the cache holds the provider's model");
+        model.input_modalities.insert(Modality::Image);
+        model.input_modalities.insert(Modality::Video);
+        let session = session();
+
+        // When computing the statistics and the list.
+        let stats = session_stats(&session, Some(&cache), SignedDuration::ZERO);
+        let list = session_input_modalities(Some(&cache), &session);
+
+        // Then the label carries the glyphs and the list the same spellings,
+        // in the same order.
+        assert!(stats.model.ends_with("<tiv>"), "{}", stats.model);
+        assert_eq!(list, ["text", "image", "video"]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn an_unrecorded_model_is_text_only_in_the_list() {
+        // Given a session on a model the cache does not record.
+        let mut session = session();
+        session.set_model(ModelSelection::Single(
+            "openrouter/unknown-model".to_owned(),
+        ));
+
+        // When reading its modalities.
+        let list = session_input_modalities(Some(&cache()), &session);
+
+        // Then the list names text alone, as the label's `<t>` does.
+        assert_eq!(list, ["text"]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn file_is_never_in_the_list() {
+        // Given a cache recording every modality, `file` included.
+        let cache = all_modalities_cache();
+
+        // When reading the list.
+        let list = session_input_modalities(Some(&cache), &session());
+
+        // Then four spellings come back and `file` is not one.
+        assert_eq!(list, ["text", "image", "video", "audio"]);
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn a_session_naming_no_model_yields_no_modalities() {
+        // Given a session with no selection and no ledger row.
+        let session = ChatSessionState::new();
+
+        // When reading its modalities.
+        let list = session_input_modalities(Some(&cache()), &session);
+
+        // Then the list is empty, not text-only: there is no model to read.
+        assert_eq!(list, Vec::<&str>::new());
     }
 
     #[rstest::rstest]
