@@ -51,56 +51,79 @@ type.
 
 ## The web UI's composer: images and clips
 
-The web UI's composer takes images three ways, all ingested when you send:
+The web UI attaches images and clips three ways. Each lands as a chip
+above the draft and goes with the message when it sends.
 
-- **Paste** a screenshot (or any image) from the clipboard — anywhere on
-  the page.
-- **The `+` button** beside the composer opens a small menu with three
-  rows: **File**, **Camera**, and **Record**. *File* opens the file picker
-  (the photo library on phones); several at once works, and it takes
-  video and audio files as well as images. *Camera* and *Record* open the
-  capture overlay — the first on its Photo tab, the second on its Audio
-  tab. `Esc` or a tap anywhere else closes the menu.
-- **A URL in the text**: any `https://…` link ending in
-  `.png .jpg .jpeg .gif .webp` is fetched and attached at send. The
-  link stays visible in the message. Other links stay text.
+- **Paste** an image, a video, or an audio file anywhere on the page.
+- **The `+`** opens a menu above the composer, flush with the screen's
+  right edge. Three rows:
+  - **File** opens the file picker. It takes images, video, and audio,
+    several at once.
+  - **Camera** opens the capture overlay on Photo.
+  - **Record** opens the capture overlay on Audio.
+  `Esc` or a tap elsewhere closes the menu.
+- **A URL in the text**: an `https://` link ending in
+  `.png .jpg .jpeg .gif .webp` attaches at send. The link stays in the
+  message.
 
-The **capture overlay** is full screen with three tabs — **Photo**,
-**Video**, **Audio**. Photo and Video show a live camera preview, opening
-on the back camera where there is one; a `⇄` over the preview switches
-cameras, and the choice is kept across tabs. Audio shows a recording
-indicator. One control per tab: *Take photo*, or *Record* / *Stop*. While
-recording, the elapsed time and the bytes so far sit under the frame —
-`00:12 (1,234 KiB)` — with a bar that fills toward the clip's cap; at the
-cap the recording stops itself. A finished capture lands as a chip; `Esc`,
-a tap outside, or *Cancel* closes the overlay without attaching anything.
+### The capture overlay
 
-Pending images and clips show as removable chips above the composer — a
-clip's chip carries a thumbnail (video) or its playing time. A 5 MB
-per-image cap applies, and clips are capped at 50 MB per video and 20 MB
-per audio recording, checked in the browser the moment you stop and again
-on the server at upload; oversize, non-media, or failed-URL sends are
-refused with a sentence naming the size and the cap. A clip's bytes cross
-over HTTP when you attach it; the send that follows names it by id. Images
-render inline on the sent message in the transcript, and a clip renders as
-a player — `<video controls>` / `<audio controls>`. The same modality gate
-applies: an image needs a model with the `i` glyph, a video with `v`, a
-recording with `a`. jinn reads that off the provider's own listing —
-OpenRouter publishes what each model accepts, and `<c-r>` in the model
-picker refreshes it — so a newly released multimodal model works once it
-appears in the picker. Only a model no listing describes (a local server,
-say) needs marking by hand, via `[[providers.model_info]]`
-`input_modalities` in providers.toml; the web UI honors that marker even
-before the first model refresh.
+Full screen, three tabs.
 
-The `#` token works in the web composer too: a `#` at a word boundary opens
-the same popup above the draft, `Tab` inserts the bare `#name`, and a tap
-picks on a phone. The `@path` and `/command` tokens are the TUI's: the web
-composer sends that text verbatim and attaches a file through the `+`
-beside the draft. `Ctrl+Enter` and `Shift+Enter` send
-when idle and queue while a turn runs (`Enter` inserts a newline — the
-reverse of the TUI's `<enter>` / `<s-enter>`). The popup and composer keys:
-`webui.md` → [Keys and buttons](webui.md#keys-and-buttons).
+- **Photo** — the camera, and *Take photo*.
+- **Video** — the camera, and *Record* / *Stop*.
+- **Audio** — a recording indicator, and *Record* / *Stop*.
+
+The camera opens on the back one where the phone has it. `⇄` over the
+preview switches cameras; the choice holds across tabs. The switch shows
+when the phone has a second camera.
+
+While Video or Audio records, the elapsed time and the bytes so far sit
+under the frame — `00:12 (1,234 KiB)` — above a bar that fills toward the
+cap. At the cap the recording stops. A photo or a finished recording
+lands as a chip: a video's chip carries a thumbnail, an audio chip its
+playing time. `Esc`, a tap on the scrim, or *Cancel* closes the overlay
+and attaches nothing.
+
+### Caps
+
+| | Cap |
+| --- | --- |
+| Image | 5 MB |
+| Video | 50 MB |
+| Audio | 20 MB |
+
+The browser checks at stop, the server again at upload. A clip over its
+cap is refused in a sentence naming its size and the cap. A clip's bytes
+cross over HTTP when you attach it; the send names it by id.
+`doc/media-limits.md` lists the caps beside each provider's own.
+
+### Sending
+
+The model needs the input for the attachment's kind: image input for an
+image, video input for a video, audio input for a recording. The
+status bar shows the model's input modalities as glyphs after its name —
+`<tiva>` takes all four, `<t>` text alone. On a model without the kind,
+the send lands as an error entry naming the model and the session goes
+back to idle. An image or a clip with no text sends.
+
+A sent image renders on its message. A sent clip renders as a player —
+`<video controls>` or `<audio controls>`.
+
+Where the modalities come from: the provider's listing. OpenRouter
+publishes what each model takes, so a new multimodal model works once it
+is in the picker. A model no listing describes — a local server — takes
+`input_modalities` under `[[providers.<name>.model_info]]` in
+`providers.toml`, and the web UI honours it before the first refresh.
+`models-and-providers.md` has the table.
+
+The `#` token works in the web composer: a `#` at a word boundary opens
+the popup above the draft, `Tab` inserts the bare `#name`, and a tap
+picks on a phone. The `@path` and `/command` tokens are the TUI's; the web
+composer sends that text verbatim and attaches through the `+`.
+`Ctrl+Enter` and `Shift+Enter` send when idle and queue while a turn runs;
+`Enter` inserts a newline. The keys: `webui.md` →
+[Keys and buttons](webui.md#keys-and-buttons).
 
 ## `/command`: command popup
 
