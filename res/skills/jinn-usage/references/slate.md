@@ -156,8 +156,8 @@ Boxes and notes survive hot reloads and browser reloads until a Build
 completes; when the session goes idle after a Build, every region and
 element clears, in either mode. While a Build is in flight the page
 carries a light tint and a spinner, so the user is not tempted to use an
-app that is being rewritten under them. On a phone the toolbar is one
-row across the top. The user can type into the note box with the OS's
+app that is being rewritten under them. On a phone the toolbar is a
+vertical stack pinned to the top-right. The user can type into the note box with the OS's
 own dictation; jinn adds no voice capture.
 
 ## See also

@@ -321,25 +321,34 @@
  * across the top, wrapping onto a second only if the labels truly cannot
  * fit — so it covers the least of the app. Width alone decides the
  * layout; a touchscreen laptop has a coarse pointer and room for a row. */
+/* A narrow viewport (a phone): the toolbar is a vertical stack pinned to
+ * the top-right, each control full-width and thumb-sized. Width alone
+ * decides the layout — a touchscreen laptop has a coarse pointer and
+ * room for a row. */
 @media (max-width: 640px) {
   #slate-toolbar {
-    gap: 4px;
-    padding: 5px 5px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px;
     top: 6px;
     right: 6px;
-    left: 6px;
-    justify-content: center;
-    max-width: none;
+    left: auto;
+    max-width: calc(var(--slate-vw) - 12px);
+    width: max-content;
+    min-width: 124px;
   }
   .slate-btn {
-    padding: 8px 7px;
-    font-size: 13px;
+    padding: 9px 12px;
+    font-size: 14px;
+    text-align: left;
   }
   #slate-pill {
     font-size: 11px;
-    padding: 2px 7px;
+    padding: 4px 8px;
+    text-align: center;
   }
-  /* The pill shows its short form on a phone so the row stays one row. */
+  /* The pill shows its short form on a phone so the stack stays narrow. */
   #slate-pill .slate-pill-long {
     display: none;
   }

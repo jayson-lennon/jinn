@@ -175,6 +175,71 @@ describe('findByMarkup', () => {
   });
 });
 
+describe('findByMarkup without an id', () => {
+  it('re-finds a classed element by its class list, never by tag alone', () => {
+    // Given an outer and an inner element of the same tag, only the
+    // inner one classed, and the inner one's markup picked.
+    const outer = document.createElement('span');
+    const inner = document.createElement('span');
+    inner.className = 'inner';
+    inner.textContent = 'pick me';
+    outer.appendChild(inner);
+    document.body.appendChild(outer);
+    const stored = window.__slate!.cleanMarkup(inner);
+
+    // When re-finding by the stored markup.
+    const found = window.__slate!.findByMarkup(stored);
+
+    // Then it is the inner one, not the first span in the document.
+    expect(found).toBe(inner);
+  });
+
+  it('does not re-find a bare element by tag alone once its exact markup is gone', () => {
+    // Given a picked bare element — no id, no class, no style — whose
+    // markup has since changed (the app re-rendered it), and another
+    // element of the same tag earlier in the document.
+    const earlier = document.createElement('span');
+    earlier.id = 'earlier-bare-probe';
+    document.body.appendChild(earlier);
+    const bare = document.createElement('span');
+    bare.id = 'bare-probe';
+    bare.textContent = 'was here';
+    document.body.appendChild(bare);
+    const stored = window.__slate!.cleanMarkup(bare);
+    // The app re-renders it: the id is gone and the text changed, so the
+    // exact markup no longer matches anything.
+    bare.removeAttribute('id');
+    bare.textContent = 'changed';
+    const storedWithoutId = stored.replace(' id="bare-probe"', '');
+
+    // When re-finding by the stored markup, with no exact match left.
+    const found = window.__slate!.findByMarkup(storedWithoutId);
+
+    // Then nothing is found: a tag alone is not an identity, and the
+    // outline must not jump to the earlier element.
+    expect(found).toBeNull();
+  });
+
+  it('re-finds a bare element by its inline style and text together', () => {
+    // Given a picked element whose only identity is an inline style and
+    // its text, and another element of the same tag earlier.
+    const earlier = document.createElement('span');
+    earlier.textContent = 'earlier';
+    document.body.appendChild(earlier);
+    const styled = document.createElement('span');
+    styled.setAttribute('style', 'color: red');
+    styled.textContent = 'styled';
+    document.body.appendChild(styled);
+    const stored = window.__slate!.cleanMarkup(styled);
+
+    // When re-finding by the stored markup.
+    const found = window.__slate!.findByMarkup(stored);
+
+    // Then it is the styled one.
+    expect(found).toBe(styled);
+  });
+});
+
 describe('cleanMarkup', () => {
   it("strips the layer's own picked class, so outlining an element never changes its identity", () => {
     // Given an element the layer has outlined.

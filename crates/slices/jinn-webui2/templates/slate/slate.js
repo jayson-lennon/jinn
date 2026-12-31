@@ -238,7 +238,12 @@
 
     // Pointer events cover mouse, touch, and pen with one set of
     // handlers, so the region tool draws on a phone as on a desktop.
-    surface.addEventListener('pointerdown', onSurfaceDown);
+    surface.addEventListener('pointerdown', function (ev) {
+      // Remember where this press began: a later click is the surface's
+      // only if the press was on the surface itself.
+      pressWasOnSurface = ev.target === surface;
+      onSurfaceDown(ev);
+    });
     surface.addEventListener('pointermove', onSurfaceMove);
     surface.addEventListener('pointerup', onSurfaceUp);
     surface.addEventListener('pointercancel', onSurfaceCancel);
@@ -247,6 +252,10 @@
       // browsers synthesize a click after a touch pointerup, some do
       // not, and a toggle that fires twice cancels itself.
       if (tapHandledAt && Date.now() - tapHandledAt < 500) return;
+      // A click whose press began on a slate node — a tag removed by its
+      // own tap, a region — is retargeted here once that node is gone.
+      // It is not a pick.
+      if (!pressWasOnSurface) return;
       onSurfaceClick(ev);
     });
     // A tap inside the surface may synthesize no click (touch-action:
@@ -255,9 +264,9 @@
       if (ev.pointerType === 'mouse') return;
       tapHandledAt = Date.now();
       // Only a tap that began on the surface itself is the surface's to
-      // act on: one that began on a region belongs to that region's own
-      // handler, which opens its note.
-      if (ev.target !== surface) return;
+      // act on: one that began on a region or a tag belongs to that
+      // node's own handler.
+      if (ev.target !== surface || !pressWasOnSurface) return;
       if (tool === 'pick') onSurfaceClick(ev);
       else if (mode === 'build' && tool === 'rect' && !drag) {
         // A tap in rect mode drew nothing; forward it to the app beneath.
@@ -331,8 +340,18 @@
       function onRegionTap(ev) {
         ev.preventDefault();
         ev.stopPropagation();
+        // The region's own click opens its note — in the region tool. In
+        // the pick tool a click over a region is a pick of what lies
+        // beneath it, so let the surface do it.
+        if (tool === 'pick') {
+          onSurfaceClick(ev);
+          return;
+        }
         openNote({ kind: 'region', id: region.id });
       }
+      el.addEventListener('pointerdown', function (ev) {
+        ev.stopPropagation();
+      });
       el.addEventListener('click', function (ev) {
         if (Date.now() - tappedAt < 500) return;
         onRegionTap(ev);
@@ -371,14 +390,20 @@
     tag.textContent = name + ' ✕';
     tag.title = 'Remove';
     var tappedAt = 0;
-    tag.addEventListener('click', function (ev) {
-      if (Date.now() - tappedAt < 500) return;
-      onRemove(ev);
-    });
-    tag.addEventListener('pointerup', function (ev) {
-      if (ev.pointerType === 'mouse') return;
-      tappedAt = Date.now();
-      onRemove(ev);
+    // The whole gesture is the tag's: nothing may bubble past it. On
+    // touch, removing the node mid-gesture makes the browser retarget the
+    // synthesized click to whatever is under the finger — the surface —
+    // and the surface would pick that (the removed element's parent).
+    // Stop propagation on every phase, and the surface also refuses any
+    // click whose press began on a slate node that was not the surface.
+    ['pointerdown', 'pointerup', 'click'].forEach(function (type) {
+      tag.addEventListener(type, function (ev) {
+        ev.stopPropagation();
+        if (type === 'pointerdown') return;
+        if (type === 'click' && Date.now() - tappedAt < 500) return;
+        tappedAt = Date.now();
+        onRemove(ev);
+      });
     });
     return tag;
   }
@@ -471,6 +496,7 @@
 
   var drag = null; // { x0, y0, el }
   var tapHandledAt = 0; // when a touch pointerup last acted, to swallow its click
+  var pressWasOnSurface = false; // whether the current press began on the surface itself
 
   function onSurfaceDown(ev) {
     if (mode !== 'build' || tool !== 'rect' || ev.button !== 0) return;
@@ -659,7 +685,12 @@
       noteBox.style.left = Math.max(8, Math.min(r.left, vw - 356)) + 'px';
       noteBox.style.top = Math.max(8, Math.min(r.bottom + 6, vh - 140)) + 'px';
     }
+    // Focus, and select the existing text when there is any: the user
+    // clicked a second time to change the note, so the quickest path is
+    // type-to-replace. A new note has nothing to select and the cursor
+    // sits where it would anyway.
     noteArea.focus();
+    if (noteArea.value) noteArea.select();
   }
 
   function closeNote() {
@@ -754,7 +785,14 @@
     for (var i = 0; i < all.length; i++) {
       if (cleanMarkup(all[i]) === markup) return all[i];
     }
-    // Fall back: same tag and id (if any), else same tag and classes.
+    // Fall back — and only on an identity stable enough to re-find. Same
+    // tag and id first; else same tag and the same non-empty class list;
+    // else same tag, the same non-empty inline style, and the same text.
+    // A root with none of these has no identity: matching by tag alone
+    // would land the outline on the first such element in the document —
+    // often an ancestor — and the selection would appear to move. Better
+    // to lose the outline than to misplace it; the pick stays in the
+    // state and the Build still sends it.
     var probe = document.createElement('tbody');
     probe.innerHTML = markup;
     var want = probe.firstElementChild;
@@ -764,14 +802,34 @@
       if (byId) return byId;
     }
     var tag = want.tagName;
-    var cls = want.className && typeof want.className === 'string' ? want.className.trim() : '';
-    for (var j = 0; j < all.length; j++) {
-      var el = all[j];
-      if (isSlateNode(el) || el.tagName !== tag) continue;
-      if (cls && (typeof el.className !== 'string' || el.className.trim() !== cls)) continue;
-      return el;
+    var cls = classListOf(want);
+    if (cls !== '') {
+      for (var j = 0; j < all.length; j++) {
+        var el = all[j];
+        if (isSlateNode(el) || el.tagName !== tag) continue;
+        if (classListOf(el) === cls) return el;
+      }
+      return null;
+    }
+    var style = (want.getAttribute('style') || '').trim();
+    var text = (want.textContent || '').trim();
+    if (style !== '' && text !== '') {
+      for (var k = 0; k < all.length; k++) {
+        var cand = all[k];
+        if (isSlateNode(cand) || cand.tagName !== tag) continue;
+        if ((cand.getAttribute('style') || '').trim() !== style) continue;
+        if ((cand.textContent || '').trim() !== text) continue;
+        return cand;
+      }
     }
     return null;
+  }
+
+  /** An element's class list as a sorted, space-joined string; '' when none. */
+  function classListOf(el) {
+    var c = el.className;
+    if (typeof c !== 'string') return '';
+    return c.trim().split(/\s+/).filter(Boolean).sort().join(' ');
   }
 
   // --------------------------------------------------------------- the build
