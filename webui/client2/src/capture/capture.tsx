@@ -1,0 +1,251 @@
+// The capture overlay: a photo, a video, or an audio recording, taken
+// with the device's own camera and microphone and handed to the composer.
+//
+// Full screen, over the page, with three tabs. Photo and Video show the
+// live camera; Audio shows the recording state alone. One control per tab —
+// take, record/stop, record/stop — and `Esc` closes without attaching.
+// The finished capture is handed to the composer's `onCapture`; the
+// overlay itself never uploads and never touches the store, so closing it
+// is always the same thing: the stream is released and nothing is kept.
+
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import {
+  CaptureSession,
+  capturedMediaType,
+  frameThumbnail,
+  measureDuration,
+  type CaptureFailure,
+} from './capture_recorder';
+import { durationLabel, type CaptureTab } from './capture_media';
+
+/** One finished capture, as the composer receives it. */
+export interface Captured {
+  readonly kind: 'photo' | 'video' | 'audio';
+  readonly blob: Blob;
+  readonly durationMs: number | null;
+  readonly thumbnail: string | null;
+}
+
+export interface CaptureOverlayProps {
+  /** Receives a finished capture. */
+  readonly onCapture: (captured: Captured) => void;
+  /** Closes the overlay without attaching anything. */
+  readonly onClose: () => void;
+}
+
+const TABS: readonly CaptureTab[] = ['photo', 'video', 'audio'];
+
+/** Why a capture could not start, as a sentence. */
+export function failureSentence(failure: CaptureFailure): string {
+  switch (failure) {
+    case 'no-device':
+      return 'No camera or microphone was found on this device.';
+    case 'permission':
+      return 'jinn was not allowed to use the camera or microphone. Allow it in the browser and try again.';
+    case 'cannot-record':
+      return 'This browser cannot record video or audio.';
+    case 'device-busy':
+      return 'The camera or microphone is in use by another app.';
+  }
+}
+
+export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
+  const [tab, setTab] = createSignal<CaptureTab>('photo');
+  const [session, setSession] = createSignal<CaptureSession | null>(null);
+  const [notice, setNotice] = createSignal<string | null>(null);
+  // Set once the preview element's ref has landed, so the effect that wires
+  // the stream to it runs again after the element exists.
+  const [previewReady, setPreviewReady] = createSignal(false);
+  let preview: HTMLVideoElement | undefined;
+
+  // One session per tab: switching tabs releases the old stream and opens
+  // the new one, so the camera's light follows the tab the user is on.
+  createEffect(
+    // Compute (tracked): the tab.
+    () => tab(),
+    // Effect (untracked): open a session for the tab, close it on the next.
+    (current) => {
+      const opened = new CaptureSession();
+      setSession(opened);
+      setNotice(null);
+      void opened.open(current);
+      onCleanup(() => opened.close());
+    },
+  );
+
+  // The preview shows the session's stream while there is one. The `ref`
+  // lands after the first run, so the effect reads a signal the ref sets.
+  createEffect(
+    () => [previewReady(), session()?.stream()] as const,
+    ([ready, stream]) => {
+      if (!ready || preview === undefined) return;
+      preview.srcObject = stream ?? null;
+      if (stream !== null) void preview.play().catch(() => undefined);
+    },
+  );
+
+  // Escape closes the overlay without attaching. The listener lives only
+  // while the overlay is open, so it hears the key before any layer beneath.
+  createEffect(
+    () => true,
+    () => {
+      const onKeydown = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return;
+        props.onClose();
+        event.stopImmediatePropagation();
+      };
+      document.addEventListener('keydown', onKeydown);
+      onCleanup(() => document.removeEventListener('keydown', onKeydown));
+    },
+  );
+
+  /** Hands a finished clip to the composer: typed by the tab, thumbnailed
+   *  when it is a video, and measured when the recorder did not know. */
+  const finishClip = async (clip: { blob: Blob; durationMs: number | null }): Promise<void> => {
+    const kind = tab() === 'audio' ? 'audio' : 'video';
+    const blob = new Blob([clip.blob], { type: capturedMediaType(tab(), clip.blob) });
+    const thumbnail =
+      kind === 'video' && preview !== undefined && preview.videoWidth > 0
+        ? frameThumbnail(preview)
+        : null;
+    const durationMs = clip.durationMs ?? (await measureDuration(blob, kind));
+    props.onCapture({ kind, blob, durationMs, thumbnail });
+    props.onClose();
+  };
+
+  // A recording's result lands on the session once the recorder has
+  // flushed; carry it from there, once.
+  createEffect(
+    () => session()?.result(),
+    (clip) => {
+      const current = session();
+      if (current === null || clip === null || clip === undefined || !('durationMs' in clip)) return;
+      current.clearResult();
+      void finishClip(clip).catch(() => setNotice('The clip could not be read. Try again.'));
+    },
+  );
+
+  const onTakePhoto = async (): Promise<void> => {
+    const current = session();
+    if (current === null) return;
+    await current.takePhoto();
+    const photo = current.result();
+    if (photo !== null && !('durationMs' in photo)) {
+      current.clearResult();
+      props.onCapture({ kind: 'photo', blob: photo.blob, durationMs: null, thumbnail: null });
+      props.onClose();
+    }
+  };
+
+  const state = (): string => session()?.state() ?? 'idle';
+  const recording = (): boolean => state() === 'recording';
+
+  return (
+    <div
+      class="capture"
+      role="dialog"
+      aria-label="Capture"
+      data-testid="capture-overlay"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) props.onClose();
+      }}
+    >
+      <div class="capture-panel">
+        <div class="capture-tabs" role="tablist">
+          <For each={TABS}>
+            {(name) => (
+              <button
+                type="button"
+                role="tab"
+                class={`capture-tab${tab() === name ? ' active' : ''}`}
+                data-testid={`capture-tab-${name}`}
+                aria-selected={tab() === name ? 'true' : 'false'}
+                onClick={() => setTab(name)}
+              >
+                {name === 'photo' ? 'Photo' : name === 'video' ? 'Video' : 'Audio'}
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={tab() !== 'audio'}>
+          <video
+            ref={(element) => {
+              preview = element;
+              setPreviewReady(true);
+            }}
+            class="capture-preview"
+            data-testid="capture-preview"
+            autoplay
+            playsinline
+            muted
+          />
+        </Show>
+        <Show when={tab() === 'audio'}>
+          <div class="capture-audio" data-testid="capture-audio">
+            <Show when={recording()}>
+              <span class="capture-recording-dot" data-testid="capture-recording-dot" />
+            </Show>
+            <span class="capture-elapsed" data-testid="capture-elapsed">
+              {durationLabel(session()?.elapsedMs() ?? 0)}
+            </span>
+          </div>
+        </Show>
+        <Show when={notice() !== null}>
+          <p class="capture-notice" data-testid="capture-notice">
+            {notice()}
+          </p>
+        </Show>
+        <Show when={session()?.failure() ?? null} keyed>
+          {(failure) => (
+            <p class="capture-notice" data-testid="capture-failure">
+              {failureSentence(failure)}
+            </p>
+          )}
+        </Show>
+        <div class="capture-controls">
+          <button
+            type="button"
+            class="capture-secondary"
+            data-testid="capture-close"
+            onClick={props.onClose}
+          >
+            Cancel
+          </button>
+          <Show
+            when={tab() === 'photo'}
+            fallback={
+              <button
+                type="button"
+                class="capture-primary"
+                data-testid={recording() ? 'capture-stop' : 'capture-record'}
+                disabled={state() === 'failed'}
+                onClick={() => {
+                  const current = session();
+                  if (current === null) return;
+                  if (recording()) {
+                    current.stop();
+                  } else {
+                    current.start();
+                  }
+                }}
+              >
+                {recording() ? 'Stop' : 'Record'}
+              </button>
+            }
+          >
+            <button
+              type="button"
+              class="capture-primary"
+              data-testid="capture-take"
+              disabled={state() !== 'ready'}
+              onClick={() => void onTakePhoto()}
+            >
+              Take photo
+            </button>
+          </Show>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -190,13 +190,15 @@ mode. An installed app picks up a jinn update by reloading itself — see
     under its text once the result is opened; a closed result fetches
     nothing. Tap the picture to open it at full size in a lightbox over the
     page. `Esc`, a tap outside the picture, or its `✕` closes the lightbox.
-- **Composer** — one row: the draft, a `+` to attach an image, and the
-  buttons, all on the same line. Sends a message, queues one while a turn
-  is running, or cancels the running turn. An image can arrive three
-  ways — pasted into the draft, picked through the `+`, or named by an
-  `https://` image URL in the text — and each one shows as a chip above
+- **Composer** — one row: the draft, a `+` to attach a file, a `📷` to
+  capture one, and the buttons, all on the same line. Sends a message,
+  queues one while a turn is running, or cancels the running turn. An
+  image can arrive three ways — pasted into the draft, picked through the
+  `+`, or named by an `https://` image URL in the text — and a video or
+  audio file two more, pasted or picked; each one shows as a chip above
   the draft, with an `✕` to remove it, until the message is sent. A sent
-  image renders on its message.
+  image renders on its message; a sent clip renders as a player.
+  `📷` opens the capture overlay (`chat-input-tokens.md`).
 - **Model** — the title bar's model chip opens a two-row chooser:
   **OpenRouter Model Market** (below) or **Provider Model Picker**. The
   provider picker lists the available models, built by the TUI picker's
@@ -601,9 +603,10 @@ The composer's buttons follow the session's phase:
 
 `Ctrl+Enter` and `Shift+Enter` follow the same rule: idle they send,
 working they queue. `Enter` inserts a newline; on a phone the **Send**
-button sends. An empty draft with no image does nothing either way; an
-image with no text sends. Images are limited to 5 MB each, and a refused
-one is named in a toast while the draft and every chip stay put.
+button sends. An empty draft with no image or clip does nothing either
+way; an image or a clip with no text sends. Images are limited to 5 MB
+each, videos to 50 MB, audio clips to 20 MB, and a refused one is named
+in a toast while the draft and every chip stay put.
 
 A sent message appears at once. When a `user_prompt_submit` hook is
 configured (`hooks.md`), it decides on the message in that moment: one

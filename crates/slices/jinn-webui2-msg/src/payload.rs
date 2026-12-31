@@ -305,22 +305,24 @@ impl<'de> Deserialize<'de> for WireEntry {
 /// An attachment as the wire carries it: its kind and media type, and no
 /// bytes.
 ///
-/// The browser fetches an image from the attachment route, which needs an
-/// address rather than the bytes themselves. This is built by hand from an
-/// [`Attachment`] and never serializes one, so an image's bytes are not so
-/// much as visited on the way to a frame.
+/// The browser fetches an attachment from the attachment route, which needs
+/// an address rather than the bytes themselves. This is built by hand from
+/// an [`Attachment`] and never serializes one, so an image's or a clip's
+/// bytes are not so much as visited on the way to a frame — a 50 MB video
+/// never becomes a frame, however the socket is sized.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireAttachment {
-    /// The attachment's kind, spelled as the persisted form spells it.
+    /// The attachment's kind, spelled as the persisted form spells it:
+    /// `image`, `video`, or `audio`. The page picks its element by it.
     pub kind: &'static str,
-    /// The image MIME type (e.g. `"image/png"`).
+    /// The MIME type (e.g. `"image/png"`, `"video/webm"`, `"audio/webm"`).
     pub media_type: String,
 }
 
 impl From<&Attachment> for WireAttachment {
     fn from(attachment: &Attachment) -> Self {
         Self {
-            kind: "image",
+            kind: attachment.kind().as_str(),
             media_type: attachment.media_type().to_owned(),
         }
     }
@@ -1279,6 +1281,19 @@ pub struct ImageUploadBody {
     pub name: String,
     /// The base64-encoded image bytes, with no data-URL prefix.
     pub data_base64: String,
+}
+
+/// One clip the page has already uploaded, named on a send by its id.
+///
+/// A video or audio clip's bytes went over the upload route and wait under
+/// `id`; the send carries the id and the name the chip showed, never the
+/// bytes. The server takes the staged clip when it builds the entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipRefBody {
+    /// The id the upload route answered with.
+    pub id: String,
+    /// A display name for the transcript, as the chip showed it.
+    pub name: String,
 }
 
 /// The new-session form's choices, read from the live configuration.

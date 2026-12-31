@@ -407,7 +407,7 @@ impl SessionPersistenceActor {
                 self.push_entry_and_block(
                     session_id,
                     entry.clone(),
-                    format!("Could not attach image: background task failed: {join_err}"),
+                    format!("Could not attach file: background task failed: {join_err}"),
                 )
                 .await;
                 false

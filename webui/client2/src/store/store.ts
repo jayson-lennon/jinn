@@ -68,6 +68,7 @@ import type {
   Theme,
   ToolRow,
   ImageUpload,
+  ClipUpload,
   LifecycleOption,
 } from '../protocol/protocol';
 
@@ -152,6 +153,9 @@ export interface ViewState {
   draft: string;
   /** The composer's pending images, in chip order. */
   chips: ImageUpload[];
+  /** The composer's pending clips, in chip order: already uploaded, named
+   *  on the send by id. */
+  clips: ClipUpload[];
   /** True while the model picker is waiting for a refresh to land. */
   refreshing: boolean;
   /** The new-session form's choices, once asked for. */
@@ -298,6 +302,7 @@ const INITIAL_STATE: ViewState = {
   theme: 'system',
   draft: '',
   chips: [],
+  clips: [],
   refreshing: false,
   newSession: null,
   pickerRows: [],

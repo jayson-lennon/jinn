@@ -16,6 +16,7 @@ pub(crate) mod actor;
 pub(crate) mod annotation;
 pub(crate) mod assistant;
 pub mod audit_popup;
+pub(crate) mod clips;
 pub(crate) mod compaction;
 pub(crate) mod continuation;
 pub(crate) mod error_entry;
@@ -48,9 +49,9 @@ pub use viewport::{ScrollState, compute_scroll, find_visible_indices};
 
 use jinn_chat_log_view_msg::{ImageKey, ImageSlot};
 use jinn_core_types::attachment::Attachment;
-use jinn_core_types::{ChatEntry, ChatEntryKind};
+use jinn_core_types::{ChatEntry, ChatEntryId, ChatEntryKind, SessionId};
 use jinn_tools_msg::truncation::format_size;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 
@@ -111,6 +112,55 @@ pub fn wrapped_slot_offsets(lines: &[Line<'static>], slots: &mut [ImageSlot], co
                 .line_count(content_width) as u32
         };
         slot.line_index = wrapped_before;
+    }
+}
+
+/// With graphics active, appends one slot per image attachment — in
+/// attachment order, keyed by the ordinal the graphics index gives it —
+/// with `bg` behind each slot's rows. A no-op when graphics are off.
+fn emit_image_slots(
+    lines: &mut Vec<Line<'static>>,
+    session_id: &SessionId,
+    entry_id: &ChatEntryId,
+    attachments: &[Attachment],
+    bg: Option<Color>,
+    ctx: &RenderContext,
+    slots_out: &mut Option<&mut Vec<ImageSlot>>,
+) {
+    if !ctx.graphics.active() {
+        return;
+    }
+    for (i, _attachment) in image_attachments(attachments) {
+        let rows = ctx.graphics.rows_for(i);
+        emit_slot_lines(
+            lines,
+            ImageKey::new(session_id, entry_id, i),
+            rows,
+            bg,
+            ctx,
+            slots_out.as_deref_mut(),
+        );
+    }
+}
+
+/// Appends one placeholder line per clip to `lines`, inside the block
+/// whose trailing pad row is `lines`' last: the pad moves below the clips
+/// so they sit inside the block rather than under it.
+fn append_clip_lines(
+    lines: &mut Vec<Line<'static>>,
+    attachments: &[Attachment],
+    fg: Option<Color>,
+    bg: Option<Color>,
+    ctx: &RenderContext,
+) {
+    let clip_lines = clips::to_lines(attachments, fg, bg, ctx);
+    if clip_lines.is_empty() {
+        return;
+    }
+    let pad = lines.pop();
+    lines.extend(clip_lines);
+    if let Some(pad) = pad {
+        lines.push(pad);
     }
 }
 
@@ -189,19 +239,24 @@ fn dispatch_to_lines(
             ..
         } => {
             let mut lines = user::to_lines(display, outcome, ctx);
-            if ctx.graphics.active() {
-                for (i, _attachment) in image_attachments(attachments) {
-                    let rows = ctx.graphics.rows_for(i);
-                    emit_slot_lines(
-                        &mut lines,
-                        ImageKey::new(&ctx.session_id, &entry.id, i),
-                        rows,
-                        Some(ctx.theme.user_block_bg),
-                        ctx,
-                        slots_out.as_deref_mut(),
-                    );
-                }
-            }
+            emit_image_slots(
+                &mut lines,
+                &ctx.session_id,
+                &entry.id,
+                attachments,
+                Some(ctx.theme.user_block_bg),
+                ctx,
+                slots_out,
+            );
+            // A clip is one placeholder line per clip, inside the block and
+            // in its colour; the terminal has no player for it.
+            append_clip_lines(
+                &mut lines,
+                attachments,
+                None,
+                Some(ctx.theme.user_block_bg),
+                ctx,
+            );
             lines
         }
         ChatEntryKind::System(text) => system::to_lines(text, ctx),
@@ -222,7 +277,6 @@ fn dispatch_to_lines(
         } => {
             // Graphics active: images render as slots, so the summary line
             // is withheld. Inactive: today's summary line, unchanged.
-            let images = image_attachments(attachments);
             let summary = (!ctx.graphics.active())
                 .then(|| attachments_summary(attachments))
                 .flatten();
@@ -235,19 +289,21 @@ fn dispatch_to_lines(
                 summary,
                 ctx,
             );
-            if ctx.graphics.active() {
-                for (i, _attachment) in images {
-                    let rows = ctx.graphics.rows_for(i);
-                    emit_slot_lines(
-                        &mut lines,
-                        ImageKey::new(&ctx.session_id, &entry.id, i),
-                        rows,
-                        None,
-                        ctx,
-                        slots_out.as_deref_mut(),
-                    );
-                }
-            }
+            emit_image_slots(
+                &mut lines,
+                &ctx.session_id,
+                &entry.id,
+                attachments,
+                None,
+                ctx,
+                slots_out,
+            );
+            lines.extend(clips::to_lines(
+                attachments,
+                Some(ctx.theme.tool_fg),
+                None,
+                ctx,
+            ));
             lines
         }
         ChatEntryKind::Thinking(text) => thinking::to_lines(text, ctx),

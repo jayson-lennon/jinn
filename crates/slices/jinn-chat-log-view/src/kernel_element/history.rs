@@ -1760,7 +1760,7 @@ impl<'a> HistoryRender<'a> {
                         _ => None,
                     })
                     .filter(|attachment| attachment.is_image())
-                    .map(|attachment| attachment.image_bytes().clone())
+                    .map(|attachment| attachment.bytes().clone())
             });
         });
     }

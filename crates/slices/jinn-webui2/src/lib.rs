@@ -50,6 +50,7 @@ mod revision;
 mod server;
 mod settle;
 mod snapshot;
+mod upload;
 
 #[cfg(test)]
 mod tests;

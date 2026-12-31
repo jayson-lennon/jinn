@@ -91,3 +91,8 @@
 .canvas-metrics[open] > summary { margin-bottom: 4px; }
 .canvas-metrics .entry-text { color: var(--fg-dim); font-size: 13px; }
 
+
+/* A clip's player: the image attachment's bounds, so a video sits where a
+   picture would and an audio control reads as one bar. */
+.attachment-video { max-width: 100%; max-height: 480px; border-radius: var(--radius); display: block; }
+.attachment-audio { width: 100%; max-width: 420px; display: block; }

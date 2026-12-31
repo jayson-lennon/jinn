@@ -411,7 +411,7 @@ mod tests {
                     body: "## Heading".to_owned(),
                     summary: None,
                     is_disclosure: false,
-                    images: Vec::new(),
+                    media: Vec::new(),
                     citations: Vec::new(),
                     tool_status: None,
                     line_count: None,

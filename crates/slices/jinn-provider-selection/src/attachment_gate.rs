@@ -1,18 +1,25 @@
-//! Vision-capability gate for multimodal sends.
+//! Capability gate for multimodal sends.
 //!
-//! Before a user entry carrying image attachments is dispatched to the LLM,
-//! the active model is checked against the overlaid model cache first (which
-//! carries `providers.toml` `model_info` overrides, API discovery, and
-//! models.dev enrichment), falling back to raw models.dev reference data. A
-//! model that is **not confirmed** vision-capable is blocked: instead of
-//! dispatching, an explanatory `ChatEntryKind::Error` entry is pushed and the
-//! session returns to `Idle`.
+//! Before a user entry carrying attachments is dispatched to the LLM, every
+//! kind of attachment on it — image, video, audio — is checked against the
+//! active model: the overlaid model cache first (which carries
+//! `providers.toml` `model_info` overrides, API discovery, and models.dev
+//! enrichment), then raw models.dev reference data, then the model's own
+//! `[[providers.model_info]]` row. A model **not confirmed** to take a kind
+//! the entry carries is blocked: instead of dispatching, an explanatory
+//! `ChatEntryKind::Error` entry is pushed and the session returns to `Idle`.
 //!
-//! Only a model positively identified as image-capable is allowed through.
-//! Unknown models are blocked, not allowed: the user marks a model capable via
-//! `[[providers.model_info]]` `input_modalities` in `providers.toml`.
+//! Only a model positively identified as capable of every kind on the entry
+//! is allowed through. Unknown models are blocked, not allowed: the user
+//! marks a model capable via `[[providers.model_info]]` `input_modalities` in
+//! `providers.toml`. The gate runs at dispatch only — capture, attach, and
+//! enqueue are never gated, so a recording is never refused before the
+//! model can be switched.
+
+use std::collections::BTreeSet;
 
 use jinn_core_types::SessionId;
+use jinn_core_types::attachment::{Attachment, AttachmentKind};
 use jinn_kernel::common::services::Services;
 use jinn_kernel::common::state::State;
 use jinn_kernel::protocol::{ChatEntry, ChatEntryKind};
@@ -20,10 +27,11 @@ use jinn_provider_config::{Modality, ModelCache, ModelsDevData, ProvidersConfig}
 
 /// Decides whether a user entry with attachments may be dispatched to the model.
 ///
-/// Returns `None` only when the send is allowed — a text-only entry, or a model
-/// confirmed image-capable by the overlaid model cache or models.dev. Returns
-/// `Some(error_entry)` when the entry carries attachments but the model is
-/// **not confirmed** image-capable.
+/// Returns `None` only when the send is allowed — a text-only entry, or a
+/// model confirmed capable of every attachment kind the entry carries, by
+/// the overlaid model cache or models.dev. Returns `Some(error_entry)` when
+/// the entry carries a kind the model is **not confirmed** to take; the
+/// error names the first such kind.
 ///
 /// Precedence: the overlaid model cache (which carries config, API, and
 /// models.dev enrichment) is consulted first; raw models.dev is the fallback.
@@ -35,32 +43,60 @@ pub fn attachment_gate(
     models_dev: &ModelsDevData,
     model_cache: Option<&ModelCache>,
 ) -> Option<ChatEntry> {
+    // No attachments, or not an entry that carries them — nothing to gate.
+    let kinds = required_kinds(entry)?;
+    // No provider configured — nothing to gate (dispatch is a no-op).
+    let model_id = model_id?;
+
+    if let Some(info) = resolve_cached_model_info(model_cache, model_id) {
+        // An entry in the overlaid cache decides the gate outright.
+        return kinds
+            .iter()
+            .find(|kind| !info.input_modalities.contains(modality_of(**kind)))
+            .map_or_else(|| None, |kind| Some(blocked_error_entry(model_id, *kind)));
+    }
+
+    let bare_id = model_id.split_once('/').map_or(model_id, |(_, rest)| rest);
+    kinds.iter().find_map(|kind| {
+        // An image asks the image lookup, which every caller since before
+        // clips existed has seeded by hand; a clip asks the per-modality
+        // lookup beside it.
+        let supported = match kind {
+            AttachmentKind::Image => models_dev.supports_images(bare_id),
+            AttachmentKind::Video | AttachmentKind::Audio => {
+                models_dev.supports_input(bare_id, modality_of(*kind).as_str())
+            }
+        };
+        match supported {
+            // Only a positively confirmed capable model is allowed through.
+            Some(true) => None,
+            // Some(false) → known not to take it. None → unknown (not in
+            // reference data). Both block: the user marks a model capable
+            // via providers.toml / models.dev.
+            Some(false) | None => Some(blocked_error_entry(model_id, *kind)),
+        }
+    })
+}
+
+/// The distinct attachment kinds the entry requires the model to take, in
+/// a stable order — or `None` when the entry requires nothing: not a user
+/// entry, or one with no attachments.
+fn required_kinds(entry: &ChatEntry) -> Option<BTreeSet<AttachmentKind>> {
     let ChatEntryKind::User { attachments, .. } = &entry.kind else {
         return None;
     };
     if attachments.is_empty() {
         return None;
     }
+    Some(attachments.iter().map(Attachment::kind).collect())
+}
 
-    // No provider configured — nothing to gate (dispatch is a no-op).
-    let model_id = model_id?;
-
-    if let Some(info) = resolve_cached_model_info(model_cache, model_id) {
-        // An entry in the overlaid cache decides the gate outright.
-        return if info.input_modalities.contains(Modality::Image) {
-            None
-        } else {
-            Some(blocked_error_entry(model_id))
-        };
-    }
-
-    let bare_id = model_id.split_once('/').map_or(model_id, |(_, rest)| rest);
-    match models_dev.supports_images(bare_id) {
-        // Only a positively confirmed vision model is allowed through.
-        Some(true) => None,
-        // Some(false) → known text-only. None → unknown (not in reference data).
-        // Both block: the user marks a model capable via providers.toml / models.dev.
-        Some(false) | None => Some(blocked_error_entry(model_id)),
+/// The input modality an attachment kind asks of a model.
+fn modality_of(kind: AttachmentKind) -> Modality {
+    match kind {
+        AttachmentKind::Image => Modality::Image,
+        AttachmentKind::Video => Modality::Video,
+        AttachmentKind::Audio => Modality::Audio,
     }
 }
 
@@ -101,13 +137,25 @@ pub fn evaluate_attachment_gate(
     // at all on a fresh root, where neither the cache nor models.dev can
     // answer. `[[providers.model_info]] input_modalities` is the lever the
     // blocked-entry text names, so it must work even before the first model
-    // refresh seeds the cache.
-    let config_declared = config_declares_image(
+    // refresh seeds the cache. The row is consulted once per kind the entry
+    // carries: a row that declares `image` passes an image and still blocks
+    // a video.
+    let declared = config_declared_modalities(
         &services.provider_registry.read().config().clone(),
         model_id.as_deref(),
     );
-    if config_declared == Some(true) {
-        return None;
+    if let Some(declared) = declared {
+        // The row speaks for the model, per kind: a row that declares
+        // `image` passes an image and still blocks a video.
+        if let Some(kinds) = required_kinds(entry) {
+            return kinds
+                .iter()
+                .find(|kind| !declared.contains(modality_of(**kind).as_str()))
+                .map_or_else(
+                    || None,
+                    |kind| Some(blocked_error_entry(model_id.as_deref()?, *kind)),
+                );
+        }
     }
     attachment_gate(
         model_id.as_deref(),
@@ -117,17 +165,19 @@ pub fn evaluate_attachment_gate(
     )
 }
 
-/// Whether the active model's `[[providers.<name>.model_info]]` row declares
-/// `image` in `input_modalities`. `Some(true)` only on an explicit image
-/// declaration; `None` when the model has no config row (the cache and
-/// models.dev still get their say).
-fn config_declares_image(config: &ProvidersConfig, model_id: Option<&str>) -> Option<bool> {
+/// The `input_modalities` the active model's `[[providers.<name>.model_info]]`
+/// row declares, or `None` when the model has no config row or the row
+/// declares none (the cache and models.dev still get their say).
+fn config_declared_modalities(
+    config: &ProvidersConfig,
+    model_id: Option<&str>,
+) -> Option<BTreeSet<String>> {
     let model_id = model_id?;
     let (provider_name, model_suffix) = model_id.split_once('/')?;
     let entry = config.providers.get(provider_name)?;
     let info = entry.model_info.iter().find(|i| i.id == model_suffix)?;
     let modalities = info.input_modalities.as_deref()?;
-    Some(modalities.iter().any(|m| m == "image"))
+    Some(modalities.iter().cloned().collect())
 }
 
 /// Resolves a `provider/model` display form against the overlaid model cache.
@@ -148,13 +198,20 @@ fn resolve_cached_model_info<'a>(
         .find(|m| m.id == model_suffix)
 }
 
-/// Builds the `Error` entry shown when a model is not confirmed vision-capable.
+/// Builds the `Error` entry shown when a model is not confirmed to take a
+/// kind of attachment.
 ///
-/// Names the model and points the user at `providers.toml` `model_info` so
-/// they can mark it image-capable.
-fn blocked_error_entry(model_id: &str) -> ChatEntry {
+/// Names the model and the kind, and points the user at the two ways out:
+/// switch to a model that takes it, or mark this one capable via
+/// `providers.toml` `model_info`.
+fn blocked_error_entry(model_id: &str, kind: AttachmentKind) -> ChatEntry {
+    let noun = kind.as_str();
+    let adjective = match kind {
+        AttachmentKind::Image => "vision-capable",
+        AttachmentKind::Video | AttachmentKind::Audio => &format!("{noun}-capable"),
+    };
     ChatEntry::error(format!(
-        "{model_id} is not confirmed to support image input, so this attachment was not sent. Switch to a vision-capable model, or mark it image-capable via [[providers.model_info]] input_modalities in providers.toml."
+        "{model_id} is not confirmed to support {noun} input, so this attachment was not sent. Switch to a {adjective} model, or mark it {noun}-capable via [[providers.model_info]] input_modalities in providers.toml."
     ))
 }
 
@@ -313,43 +370,52 @@ mod tests {
         assert!(matches!(blocked.kind, ChatEntryKind::Error(_)));
     }
 
-    #[rstest::rstest]
-    #[test]
-    fn config_declares_image_true_for_marked_model() {
-        // Given a providers config whose model_info row declares image.
-        let config = config_with_modalities(Some(vec!["text".to_owned(), "image".to_owned()]));
-
-        // When asking whether sample/sample declares image.
-        let declared = config_declares_image(&config, Some("sample/sample"));
-
-        // Then it does.
-        assert_eq!(declared, Some(true));
+    /// The active-model modalities the config row declares, as the gate reads
+    /// them, or `None` when nothing is declared.
+    fn declared(config: &ProvidersConfig, model_id: &str) -> Option<BTreeSet<String>> {
+        config_declared_modalities(config, Some(model_id))
     }
 
     #[rstest::rstest]
     #[test]
-    fn config_declares_image_none_for_unmarked_model() {
+    fn config_row_declares_every_modality_it_lists() {
+        // Given a providers config whose model_info row declares text, image, and audio.
+        let config = config_with_modalities(Some(vec![
+            "text".to_owned(),
+            "image".to_owned(),
+            "audio".to_owned(),
+        ]));
+
+        // When asking what sample/sample declares.
+        let declared = declared(&config, "sample/sample").expect("a row");
+
+        // Then every listed modality is declared — video is not.
+        assert_eq!(
+            declared,
+            BTreeSet::from(["text".to_owned(), "image".to_owned(), "audio".to_owned()])
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn config_declares_none_for_unmarked_model() {
         // Given a providers config with no model_info row for the model.
         let config = config_with_modalities(None);
 
-        // When asking whether sample/sample declares image.
-        let declared = config_declares_image(&config, Some("sample/sample"));
-
+        // When asking whether sample/sample declares anything.
         // Then there is no config answer (cache and models.dev still decide).
-        assert_eq!(declared, None);
+        assert_eq!(declared(&config, "sample/sample"), None);
     }
 
     #[rstest::rstest]
     #[test]
-    fn config_declares_image_none_for_text_only_row() {
-        // Given a providers config whose model_info row omits image.
-        let config = config_with_modalities(Some(vec!["text".to_owned()]));
+    fn config_declares_none_for_a_row_that_lists_nothing() {
+        // Given a providers config whose model_info row lists no modalities.
+        let config = config_with_modalities(Some(Vec::new()));
 
-        // When asking whether sample/sample declares image.
-        let declared = config_declares_image(&config, Some("sample/sample"));
-
-        // Then it does not.
-        assert_eq!(declared, Some(false));
+        // When asking what sample/sample declares.
+        // Then it declares the empty set — present, and capable of no kind.
+        assert_eq!(declared(&config, "sample/sample"), Some(BTreeSet::new()));
     }
 
     #[rstest::rstest]
@@ -471,6 +537,143 @@ mod tests {
         assert!(
             text.contains("providers.toml"),
             "must point the user at providers.toml model_info: {text}"
+        );
+    }
+
+    fn entry_with(attachment: Attachment) -> ChatEntry {
+        ChatEntry::user_with_attachments("here", vec![attachment])
+    }
+
+    /// A cache whose one model declares exactly the modalities named.
+    fn cache_with(entries: &[Modality]) -> ModelCache {
+        let mut modalities = jinn_provider_config::InputModalities::text();
+        for m in entries {
+            modalities.insert(*m);
+        }
+        let mut map = std::collections::HashMap::new();
+        map.insert(
+            "ollama".to_owned(),
+            vec![jinn_provider_config::ModelInfo {
+                id: "llama3".to_owned(),
+                context_length: Some(8192),
+                input_modalities: modalities,
+                output_modalities: jinn_provider_config::OutputModalities::text(),
+            }],
+        );
+        ModelCache {
+            entries: map,
+            last_updated_at: None,
+        }
+    }
+
+    #[rstest::rstest]
+    #[case(Attachment::video("video/webm".to_owned(), vec![1], Some(1_000)), "video")]
+    #[case(Attachment::audio("audio/webm".to_owned(), vec![1], Some(1_000)), "audio")]
+    fn gate_blocks_a_clip_on_a_model_that_lacks_its_modality(
+        #[case] clip: Attachment,
+        #[case] noun: &str,
+    ) {
+        // Given a cache entry that declares text and image only, and a clip.
+        let models_dev = ModelsDevData::new();
+        let cache = cache_with(&[Modality::Image]);
+        let entry = entry_with(clip);
+
+        // When gating.
+        let blocked = attachment_gate(Some("ollama/llama3"), &entry, &models_dev, Some(&cache))
+            .expect("blocked");
+
+        // Then the Error entry names the kind and the model, and the fix.
+        let text = match &blocked.kind {
+            ChatEntryKind::Error(t) => t.clone(),
+            _ => panic!("expected an Error entry"),
+        };
+        assert!(text.contains(&format!("support {noun} input")), "{text}");
+        assert!(text.contains("ollama/llama3"), "{text}");
+        assert!(text.contains("providers.toml"), "{text}");
+    }
+
+    #[rstest::rstest]
+    #[case(Attachment::video("video/webm".to_owned(), vec![1], Some(1_000)), Modality::Video)]
+    #[case(Attachment::audio("audio/wav".to_owned(), vec![1], Some(1_000)), Modality::Audio)]
+    fn gate_allows_a_clip_on_a_model_that_declares_its_modality(
+        #[case] clip: Attachment,
+        #[case] modality: Modality,
+    ) {
+        // Given a cache entry that declares the clip's modality.
+        let models_dev = ModelsDevData::new();
+        let cache = cache_with(&[modality]);
+        let entry = entry_with(clip);
+
+        // When gating.
+        // Then the clip is allowed through.
+        assert!(
+            attachment_gate(Some("ollama/llama3"), &entry, &models_dev, Some(&cache)).is_none()
+        );
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn gate_blocks_a_video_on_a_vision_only_model_even_with_an_image_beside_it() {
+        // Given a cache entry that declares text and image, and an entry
+        // carrying both an image and a video.
+        let models_dev = ModelsDevData::new();
+        let cache = cache_with(&[Modality::Image]);
+        let entry = ChatEntry::user_with_attachments(
+            "both",
+            vec![
+                Attachment::image("image/png".to_owned(), vec![1]),
+                Attachment::video("video/mp4".to_owned(), vec![2], Some(1_000)),
+            ],
+        );
+
+        // When gating.
+        let blocked = attachment_gate(Some("ollama/llama3"), &entry, &models_dev, Some(&cache))
+            .expect("blocked");
+
+        // Then the block names the video, not the image the model does take.
+        let text = match &blocked.kind {
+            ChatEntryKind::Error(t) => t.clone(),
+            _ => panic!("expected an Error entry"),
+        };
+        assert!(text.contains("support video input"), "{text}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn gate_blocks_a_clip_on_an_unknown_model() {
+        // Given an audio clip and a model neither the cache nor models.dev knows.
+        let models_dev = ModelsDevData::new();
+        let entry = entry_with(Attachment::audio("audio/ogg".to_owned(), vec![1], None));
+
+        // When gating.
+        let blocked =
+            attachment_gate(Some("my-custom/llm"), &entry, &models_dev, None).expect("blocked");
+
+        // Then the clip is blocked — unknown models block, for every kind.
+        assert!(matches!(blocked.kind, ChatEntryKind::Error(_)));
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn gate_reads_a_clips_modality_from_models_dev_when_the_cache_is_silent() {
+        // Given a models.dev that lists audio for a model the cache does not carry.
+        let mut models_dev = ModelsDevData::new();
+        models_dev.input_support.insert(
+            "whisper".to_owned(),
+            vec!["text".to_owned(), "audio".to_owned()],
+        );
+        let entry = entry_with(Attachment::audio("audio/wav".to_owned(), vec![1], None));
+
+        // When gating with a cache that lacks the model.
+        // Then the audio clip is allowed through by the reference data.
+        assert!(
+            attachment_gate(
+                Some("openai/whisper"),
+                &entry,
+                &models_dev,
+                Some(&cache_text_only())
+            )
+            .is_none()
         );
     }
 

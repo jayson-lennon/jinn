@@ -168,9 +168,32 @@ export const sel = {
   /** The composer's `+`, and the hidden file input behind it. */
   ATTACH: '[data-testid="attach"]',
   ATTACH_INPUT: '[data-testid="attach-input"]',
+  /** The 📷 button beside `+`, which opens the capture overlay. */
+  CAPTURE: '[data-testid="capture"]',
+  /** The capture overlay and its parts: the scrim, the tabs, the preview,
+   *  the one primary control, the elapsed timer, and the failure line. */
+  CAPTURE_OVERLAY: '[data-testid="capture-overlay"]',
+  CAPTURE_TAB: (name) => `[data-testid="capture-tab-${name}"]`,
+  CAPTURE_PREVIEW: '[data-testid="capture-preview"]',
+  CAPTURE_AUDIO: '[data-testid="capture-audio"]',
+  CAPTURE_ELAPSED: '[data-testid="capture-elapsed"]',
+  CAPTURE_TAKE: '[data-testid="capture-take"]',
+  CAPTURE_RECORD: '[data-testid="capture-record"]',
+  CAPTURE_STOP: '[data-testid="capture-stop"]',
+  CAPTURE_CLOSE: '[data-testid="capture-close"]',
+  CAPTURE_FAILURE: '[data-testid="capture-failure"]',
   CHIP: '[data-testid="chip"]',
+  /** A clip chip, and the duration the chip shows when one was measured. */
+  CLIP_CHIP: '[data-testid="clip-chip"]',
+  CLIP_DURATION: '[data-testid="clip-duration"]',
+  CLIP_REMOVE: '[data-testid="clip-remove"]',
+  /** The refusal sentence under the chips, when a file was refused. */
+  ATTACH_NOTICE: '[data-testid="attach-notice"]',
   CHIP_REMOVE: '[data-testid="chip-remove"]',
   ATTACHMENT: '[data-testid="attachment"]',
+  /** A clip's player on a sent user entry, by kind. */
+  ATTACHMENT_VIDEO: '[data-testid="attachment-video"]',
+  ATTACHMENT_AUDIO: '[data-testid="attachment-audio"]',
   /** The lightbox: a tool result's picture at full size, over the page. */
   LIGHTBOX: '[data-testid="lightbox"]',
   LIGHTBOX_CLOSE: '[data-testid="lightbox-close"]',

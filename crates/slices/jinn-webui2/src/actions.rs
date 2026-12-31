@@ -30,11 +30,11 @@ use jinn_session_store_msg::{
     SessionForkRequested, SessionLoadRequested, SessionTreeEntry, SetSessionLibrary,
 };
 use jinn_webui2_msg::{
-    AppletRowBody, AppletRowsBody, CwdCheckBody, CwdVerdict, EntriesPageBody, EntryUpsertBody,
-    ErrorBody, ImageUploadBody, LifecycleOptionBody, McpBadgeBody, McpRowBody, McpRowsBody,
-    ModelRowBody, ModelRowsBody, NewSessionOptionsBody, PersonaRowBody, PersonaRowsBody,
-    PickerRowBody, PromptTemplateBody, PushInfoBody, PushKeysBody, ServerMsg, SkillRowBody,
-    SkillRowsBody, TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody,
+    AppletRowBody, AppletRowsBody, ClipRefBody, CwdCheckBody, CwdVerdict, EntriesPageBody,
+    EntryUpsertBody, ErrorBody, ImageUploadBody, LifecycleOptionBody, McpBadgeBody, McpRowBody,
+    McpRowsBody, ModelRowBody, ModelRowsBody, NewSessionOptionsBody, PersonaRowBody,
+    PersonaRowsBody, PickerRowBody, PromptTemplateBody, PushInfoBody, PushKeysBody, ServerMsg,
+    SkillRowBody, SkillRowsBody, TextRunBody, ThemeBody, TitleBody, ToolRowBody, ToolRowsBody,
 };
 use std::sync::{
     Arc,
@@ -455,7 +455,12 @@ fn snapshot_reply(out: &OutboundHandle) -> Reply {
 /// Mirrors the terminal's submit: `MarkSessionInteracted` first, then
 /// `EnqueueUserMessage`. A busy session is refused — the web has no
 /// steering, so a send while a turn runs would silently become a steer.
-pub async fn send(out: &OutboundHandle, text: String, images: Vec<ImageUploadBody>) -> Reply {
+pub async fn send(
+    out: &OutboundHandle,
+    text: String,
+    images: Vec<ImageUploadBody>,
+    clips: Vec<ClipRefBody>,
+) -> Reply {
     let busy = out
         .state()
         .read()
@@ -466,27 +471,78 @@ pub async fn send(out: &OutboundHandle, text: String, images: Vec<ImageUploadBod
     if busy {
         return refused(&Refusal::SessionBusy);
     }
-    enqueue(out, text, images).await
+    enqueue(out, text, images, clips).await
 }
 
 /// Queues a message for after the running turn.
 ///
 /// The same `EnqueueUserMessage` a send publishes; the turn dispatcher's
 /// existing busy-phase routing queues it. Works whether idle or busy.
-pub async fn queue(out: &OutboundHandle, text: String, images: Vec<ImageUploadBody>) -> Reply {
-    enqueue(out, text, images).await
+pub async fn queue(
+    out: &OutboundHandle,
+    text: String,
+    images: Vec<ImageUploadBody>,
+    clips: Vec<ClipRefBody>,
+) -> Reply {
+    enqueue(out, text, images, clips).await
 }
 
-/// Publishes one message on the idle-or-busy active session, images and all.
+/// Takes every staged clip a send names, in chip order.
 ///
-/// Ingestion runs first, before any state is read: every image refusal is
-/// answered before the session lookup matters, and nothing is published
-/// until every image has passed. A send may carry images and no text.
-async fn enqueue(out: &OutboundHandle, text: String, images: Vec<ImageUploadBody>) -> Reply {
-    let attachments = match crate::attachment::ingest_send_images(&text, &images).await {
+/// A clip the send names that the staging does not hold — its upload never
+/// landed, or an earlier send already took it — refuses the whole send by
+/// name, and the staging is left exactly as it was. The take is what
+/// consumes an upload: a second send naming the same id finds nothing.
+fn take_staged_clips(
+    out: &OutboundHandle,
+    clips: &[ClipRefBody],
+) -> Result<Vec<jinn_core_types::attachment::Attachment>, String> {
+    let ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
+    out.uploads().take_all(&ids).map_or_else(
+        || {
+            Err(clips
+                .iter()
+                .find(|c| !out.uploads().peek(&c.id))
+                .map_or_else(
+                    || {
+                        "the send names a clip the server does not hold — upload it again"
+                            .to_owned()
+                    },
+                    |missing| {
+                        format!(
+                            "the clip \"{}\" was not found on the server — upload it again",
+                            missing.name
+                        )
+                    },
+                ))
+        },
+        |taken| Ok(taken.into_iter().map(|staged| staged.attachment).collect()),
+    )
+}
+
+/// Publishes one message on the idle-or-busy active session, images and
+/// clips and all.
+///
+/// Ingestion runs first, before any state is read: every image refusal and
+/// every missing clip is answered before the session lookup matters, and
+/// nothing is published until every attachment has passed. A send may carry
+/// an image, a clip, or both, and no text.
+async fn enqueue(
+    out: &OutboundHandle,
+    text: String,
+    images: Vec<ImageUploadBody>,
+    clips: Vec<ClipRefBody>,
+) -> Reply {
+    let images_ingested = match crate::attachment::ingest_send_images(&text, &images).await {
         Ok(attachments) => attachments,
         Err(refusal) => return refused_with(refusal),
     };
+    let clips_taken = match take_staged_clips(out, &clips) {
+        Ok(attachments) => attachments,
+        Err(refusal) => return refused_with(refusal),
+    };
+    let mut attachments = images_ingested;
+    attachments.extend(clips_taken);
     if text.trim().is_empty() && attachments.is_empty() {
         return refused(&Refusal::EmptyText);
     }
