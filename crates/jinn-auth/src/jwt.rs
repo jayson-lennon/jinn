@@ -320,6 +320,7 @@ pub(crate) mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "test code")]
 
     use super::*;
+    use marked_path::MarkedPathAccess as _;
     use std::io::Write as _;
 
     /// A 2048-bit RSA key generated for this test and nothing else.
@@ -335,8 +336,8 @@ pub(crate) mod tests {
     /// The test key's `(modulus, exponent)` as base64url, as a JWKS spells
     /// them, read from `openssl rsa -text`'s hex.
     pub(crate) fn public_numbers() -> (String, String) {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let key = dir.path().join("key.pem");
+        let dir = jinn_testutil::tempdir();
+        let key = dir.path.as_path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
         let run = |args: &[&str]| {
             let out = std::process::Command::new("openssl")
@@ -410,15 +411,15 @@ pub(crate) mod tests {
 
     /// Signs `header.claims` with the test key, RS256, via openssl.
     pub(crate) fn sign(header: &Value, claims: &Value) -> String {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let key = dir.path().join("key.pem");
+        let dir = jinn_testutil::tempdir();
+        let key = dir.path.as_path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
         let input = format!(
             "{}.{}",
             b64(header.to_string().as_bytes()),
             b64(claims.to_string().as_bytes())
         );
-        let input_path = dir.path().join("input");
+        let input_path = dir.path.as_path().join("input");
         std::fs::write(&input_path, &input).expect("write input");
         let sig = std::process::Command::new("openssl")
             .args(["dgst", "-sha256", "-sign"])
@@ -472,8 +473,8 @@ pub(crate) mod tests {
         let mine = rsa_public_key_der(&n, &e);
 
         // Then it is byte-identical to openssl's `RSAPublicKey` encoding.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let key = dir.path().join("key.pem");
+        let dir = jinn_testutil::tempdir();
+        let key = dir.path.as_path().join("key.pem");
         std::fs::write(&key, TEST_KEY_PEM).expect("write key");
         let pub_pem = std::process::Command::new("openssl")
             .args(["pkey", "-pubout"])

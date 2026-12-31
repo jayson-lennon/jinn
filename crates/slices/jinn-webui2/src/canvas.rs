@@ -482,15 +482,38 @@ mod tests {
         String::from_utf8(bytes.to_vec()).expect("utf8")
     }
 
+    /// An artifact on disk, owning the temp directory that holds it.
+    ///
+    /// The directory lives exactly as long as this value: a test binds
+    /// it for its own scope, and `Drop` removes it when the test ends,
+    /// on panic too.
+    struct Artifact {
+        /// Held for its `Drop` alone: it removes the directory.
+        _dir: jinn_testutil::JinnTempDir,
+        path: marked_path::MarkedPathBuf<marked_path::Absolute>,
+    }
+
+    impl Artifact {
+        /// Writes `html` to `name` in a fresh temp directory.
+        fn new(name: &str, html: &str) -> Self {
+            let dir = jinn_testutil::temp::tempdir();
+            let path = dir.path.join(name).expect("join");
+            std::fs::write(path.as_path(), html).expect("seed artifact");
+            let path = marked_path::CanonicalPath::from_path(path.as_path())
+                .expect("canonicalizes")
+                .into_marked();
+            Self { _dir: dir, path }
+        }
+
+        /// The canonical artifact path.
+        fn path(&self) -> &marked_path::MarkedPathBuf<marked_path::Absolute> {
+            &self.path
+        }
+    }
+
     /// An artifact on disk, as a marked path, in its own directory.
-    fn artifact(name: &str, html: &str) -> marked_path::MarkedPathBuf<marked_path::Absolute> {
-        let dir = jinn_testutil::temp::tempdir();
-        let path = dir.path.join(name).expect("join");
-        std::fs::write(path.as_path(), html).expect("seed artifact");
-        std::mem::forget(dir);
-        marked_path::CanonicalPath::from_path(path.as_path())
-            .expect("canonicalizes")
-            .into_marked()
+    fn artifact(name: &str, html: &str) -> Artifact {
+        Artifact::new(name, html)
     }
 
     /// A shared server with its audit, for the tests that assert on
@@ -528,7 +551,7 @@ mod tests {
             "app.html",
             "<html><head><title>t</title></head><body>x</body></html>",
         );
-        with_canvas(&shared, &session, path.clone());
+        with_canvas(&shared, &session, path.path().clone());
 
         // When loading the page.
         let response = get(&shared, &format!("/canvas/{session}")).await;
@@ -543,7 +566,7 @@ mod tests {
         assert!(served.contains("data-canvas-session=\""), "{served}");
         assert!(served.ends_with("</body></html>"), "{served}");
         // And the file on disk never carries the layer.
-        let on_disk = std::fs::read_to_string(path.as_path()).expect("read");
+        let on_disk = std::fs::read_to_string(path.path().as_path()).expect("read");
         assert!(!on_disk.contains("canvas"), "{on_disk}");
     }
 
@@ -625,7 +648,7 @@ mod tests {
         // the canvas actor has had no reason to serve it.
         let shared = shared();
         let path = artifact("app.html", "<html><head></head><body>x</body></html>");
-        let session = hydrated_and_bound(&shared, &path);
+        let session = hydrated_and_bound(&shared, path.path());
         assert!(shared.canvas_registry.get(&session).is_none());
         let handle: Arc<dyn jinn_canvas_msg::CanvasServerHandle> = Arc::new(ServingHandle {
             registry: shared.canvas_registry.clone(),
@@ -666,7 +689,8 @@ mod tests {
         // Given a session served an artifact with that head.
         let shared = shared();
         let session = jinn_core_types::SessionId::new();
-        with_canvas(&shared, &session, artifact("app.html", html));
+        let artifact = artifact("app.html", html);
+        with_canvas(&shared, &session, artifact.path().clone());
 
         // When loading the page.
         let served = body_text(get(&shared, &format!("/canvas/{session}")).await).await;
@@ -720,7 +744,9 @@ mod tests {
         // Given a served session.
         let shared = shared();
         let session = jinn_core_types::SessionId::new();
-        with_canvas(&shared, &session, artifact("app.html", "<html></html>"));
+        let artifact = artifact("app.html", "<html></html>");
+
+        with_canvas(&shared, &session, artifact.path().clone());
 
         // When its page posts one click.
         let response = post_json(
@@ -774,7 +800,9 @@ mod tests {
         // Given a served session.
         let shared = shared();
         let session = jinn_core_types::SessionId::new();
-        with_canvas(&shared, &session, artifact("app.html", "<html></html>"));
+        let artifact = artifact("app.html", "<html></html>");
+
+        with_canvas(&shared, &session, artifact.path().clone());
 
         // When its page posts a bare array.
         let response = post_json(&shared, &format!("/canvas/{session}/metrics"), "[1,2]").await;
@@ -798,8 +826,10 @@ mod tests {
         let shared = shared();
         let a = jinn_core_types::SessionId::new();
         let b = jinn_core_types::SessionId::new();
-        with_canvas(&shared, &a, artifact("a.html", "<html></html>"));
-        with_canvas(&shared, &b, artifact("b.html", "<html></html>"));
+        let a_artifact = artifact("a.html", "<html></html>");
+        with_canvas(&shared, &a, a_artifact.path().clone());
+        let b_artifact = artifact("b.html", "<html></html>");
+        with_canvas(&shared, &b, b_artifact.path().clone());
 
         // When a click posts under A's route.
         post_json(
@@ -853,7 +883,6 @@ mod tests {
         std::fs::write(app.as_path(), "<html></html>").expect("seed app");
         let data = dir.path.join("data.json").expect("join");
         std::fs::write(data.as_path(), "{\"a\":1}").expect("seed data");
-        std::mem::forget(dir);
         let path = marked_path::CanonicalPath::from_path(app.as_path())
             .expect("canonicalizes")
             .into_marked();
@@ -881,7 +910,7 @@ mod tests {
         let shared = shared();
         let session = jinn_core_types::SessionId::new();
         let path = artifact("app.html", "<html></html>");
-        with_canvas(&shared, &session, path);
+        with_canvas(&shared, &session, path.path().clone());
 
         // When the page asks for a traversal.
         let response = get(&shared, &format!("/canvas/{session}/../etc/passwd")).await;
@@ -966,7 +995,9 @@ mod tests {
         // Given a session the web UI is not viewing, with a canvas.
         let (shared, audit) = shared_audited();
         let session = jinn_core_types::SessionId::new();
-        with_canvas(&shared, &session, artifact("app.html", "<html></html>"));
+        let artifact = artifact("app.html", "<html></html>");
+
+        with_canvas(&shared, &session, artifact.path().clone());
 
         // When a Build lands for that session.
         let frame = crate::actions::canvas_build(
@@ -997,7 +1028,9 @@ mod tests {
         // Given a session with a canvas.
         let shared = shared();
         let session = jinn_core_types::SessionId::new();
-        with_canvas(&shared, &session, artifact("app.html", "<html></html>"));
+        let artifact = artifact("app.html", "<html></html>");
+
+        with_canvas(&shared, &session, artifact.path().clone());
 
         // When a Build with no text lands.
         let frame =

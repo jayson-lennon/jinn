@@ -10,10 +10,15 @@
 //! Chromium starts with a fake camera and microphone that answer at once,
 //! so a spec that opens the capture overlay reaches its `getUserMedia`
 //! call instead of hanging on a permission prompt no one can click.
+//!
+//! The browser runs with its `TMPDIR` under the tier's own scratch tree
+//! (`BROWSER_TMP`, made by the global setup and removed by the global
+//! teardown), so its singleton directory never lands in the real temp dir.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
+import { BROWSER_TMP } from "./harness.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -24,6 +29,8 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"]],
   timeout: 30_000,
+  globalSetup: "./browser-tmp-setup.mjs",
+  globalTeardown: "./browser-tmp-teardown.mjs",
   use: {
     headless: true,
     viewport: { width: 1280, height: 800 },
@@ -34,6 +41,13 @@ export default defineConfig({
         "--use-fake-ui-for-media-stream",
         "--use-fake-device-for-media-stream",
       ],
+      // The browser inherits nothing it does not need: `TMPDIR` is the
+      // one variable this is about, and `PATH` and `HOME` are kept so the
+      // binary resolves and Chromium finds its own crash handler.
+      env: {
+        ...process.env,
+        TMPDIR: BROWSER_TMP,
+      },
     },
   },
 });

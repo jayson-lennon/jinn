@@ -400,6 +400,7 @@ mod tests {
 
     use super::*;
     use crate::secret::Secret;
+    use marked_path::MarkedPathAccess as _;
 
     fn account(label: &str) -> Account {
         Account {
@@ -419,9 +420,9 @@ mod tests {
     #[rstest::rstest]
     fn a_fresh_store_has_no_accounts() {
         // Given a store over an empty directory.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
 
         // When listing accounts.
         let accounts = store.accounts("openai").expect("read");
@@ -433,9 +434,9 @@ mod tests {
     #[rstest::rstest]
     fn a_saved_account_reads_back_with_its_tokens() {
         // Given a store with one saved account.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
 
         // When reading it back.
@@ -448,8 +449,8 @@ mod tests {
     #[rstest::rstest]
     fn the_file_is_owner_only_after_save() {
         // Given a store with one saved account.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("auth.json");
+        let dir = jinn_testutil::tempdir();
+        let path = dir.path.as_path().join("auth.json");
         let store = CredentialStore::open_at(&path).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
 
@@ -467,8 +468,8 @@ mod tests {
     #[rstest::rstest]
     fn the_file_is_owner_only_after_a_second_write() {
         // Given a store with one saved account, then saved again.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("auth.json");
+        let dir = jinn_testutil::tempdir();
+        let path = dir.path.as_path().join("auth.json");
         let store = CredentialStore::open_at(&path).expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
         store.save("openai", &account("me")).expect("save again");
@@ -487,9 +488,9 @@ mod tests {
     #[rstest::rstest]
     fn a_remove_takes_the_account_out() {
         // Given a store with one saved account.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
 
         // When removing it.
@@ -503,9 +504,9 @@ mod tests {
     #[rstest::rstest]
     fn accounts_are_keyed_by_provider_and_label() {
         // Given one account for openai and one for another provider.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
         store.save("openai", &account("me")).expect("save");
         store.save("anthropic", &account("work")).expect("save");
 
@@ -520,8 +521,8 @@ mod tests {
     #[rstest::rstest]
     fn the_host_id_is_minted_once_and_reused() {
         // Given a store that has never minted a host id.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("auth.json");
+        let dir = jinn_testutil::tempdir();
+        let path = dir.path.as_path().join("auth.json");
         let store = CredentialStore::open_at(&path).expect("an absolute path");
 
         // When asking twice, the second time through a fresh handle.
@@ -539,9 +540,9 @@ mod tests {
     #[rstest::rstest]
     fn no_token_appears_in_the_debug_of_an_account_or_store() {
         // Given a store with a saved account holding a recognisable token.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
         let mut a = account("me");
         a.access_token = Secret::new("ACCESS_SECRET_123".to_owned());
         a.refresh_token = Secret::new("REFRESH_SECRET_456".to_owned());
@@ -561,9 +562,9 @@ mod tests {
     #[tokio::test]
     async fn the_lock_lets_one_holder_in_at_a_time() {
         // Given a store and a lock held by one task.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
         let (entered, seen) = tokio::sync::oneshot::channel();
         let holder = {
             let store = store.clone();
@@ -599,10 +600,10 @@ mod tests {
     #[tokio::test]
     async fn a_stale_lock_file_does_not_wedge_the_store() {
         // Given a lock file left behind by a dead holder, older than the stale window.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path");
-        let lock_path = dir.path().join("auth.lock");
+        let dir = jinn_testutil::tempdir();
+        let store = CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+            .expect("an absolute path");
+        let lock_path = dir.path.as_path().join("auth.lock");
         std::fs::write(&lock_path, b"lock").expect("write lock");
         let old =
             std::time::SystemTime::now() - LOCK_STALE_AFTER - std::time::Duration::from_secs(1);
@@ -627,8 +628,8 @@ mod tests {
     #[rstest::rstest]
     fn a_corrupt_file_is_reported_not_silently_emptied() {
         // Given a file that is not the shape this crate wrote.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("auth.json");
+        let dir = jinn_testutil::tempdir();
+        let path = dir.path.as_path().join("auth.json");
         std::fs::write(&path, b"{not json").expect("write");
         let store = CredentialStore::open_at(&path).expect("an absolute path");
 

@@ -265,6 +265,7 @@ mod tests {
     use crate::credential_store::Account;
     use crate::openai::{Endpoints, OpenAiOAuth};
     use crate::secret::{Secret, tests::capture_traces};
+    use marked_path::MarkedPathAccess as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A source over a temp store, with a mock token endpoint that counts
@@ -276,7 +277,7 @@ mod tests {
         /// Kept alive so the mock keeps serving; read by the test through `source`.
         _server: mockito::ServerGuard,
         /// Kept alive so the credential file outlives the test.
-        _dir: tempfile::TempDir,
+        _dir: jinn_testutil::JinnTempDir,
     }
 
     fn saved_account(expires_at: i64) -> Account {
@@ -315,9 +316,10 @@ mod tests {
             })
             .create_async()
             .await;
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = jinn_testutil::tempdir();
         let store = Arc::new(
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path"),
+            CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+                .expect("an absolute path"),
         );
         if let Some(account) = &account {
             store.save("openai", account).expect("save");
@@ -568,9 +570,10 @@ mod tests {
         // The fixture stays alive for the whole test: the mock server and
         // the credential file must outlive the ask.
         let mut server = rt.block_on(mockito::Server::new_async());
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = jinn_testutil::tempdir();
         let store = Arc::new(
-            CredentialStore::open_at(&dir.path().join("auth.json")).expect("an absolute path"),
+            CredentialStore::open_at(&dir.path.as_path().join("auth.json"))
+                .expect("an absolute path"),
         );
         store
             .save(

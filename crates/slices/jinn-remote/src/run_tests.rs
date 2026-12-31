@@ -405,10 +405,9 @@ async fn run_cwd_falls_back_to_the_process_cwd_with_no_caller() {
     // Given an active session whose cwd is somewhere specific, and a
     // request that names neither a cwd nor a parent.
     let fixture = Fixture::new("").await;
-    let elsewhere = marked_path::MarkedPathBuf::<marked_path::Absolute>::new(
-        std::env::temp_dir().join("jinn-run-cwd-elsewhere"),
-    )
-    .expect("temp dir is absolute");
+    let elsewhere = jinn_testutil::volume_root()
+        .join_all(["jinn-run-cwd-elsewhere"])
+        .expect("bare names join onto the volume root");
     fixture
         .state
         .write()
@@ -531,8 +530,11 @@ async fn run_rejects_a_missing_cwd() {
     // Given a cwd knob naming a directory that does not exist.
     let fixture = Fixture::new("").await;
     let mut request = base_request();
-    let missing = std::env::temp_dir().join("jinn-run-cwd-does-not-exist");
-    let _ = std::fs::remove_dir_all(&missing);
+    // A path nothing ever creates: the volume root plus a name no test
+    // writes, so no directory is made or removed to prove absence.
+    let missing = jinn_testutil::volume_root()
+        .join_all(["jinn-run-cwd-does-not-exist"])
+        .expect("bare names join onto the volume root");
     request.cwd = Some(missing.to_string_lossy().into_owned());
 
     // When building the session.

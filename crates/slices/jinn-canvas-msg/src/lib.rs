@@ -750,16 +750,23 @@ mod tests {
         assert_eq!(back, frame);
     }
 
-    /// A real file on disk, as a marked absolute path: the record type
-    /// insists on a canonical path, so the test makes one.
-    fn marked(name: &str) -> marked_path::MarkedPathBuf<marked_path::Absolute> {
+    /// A real file on disk, with the temp directory that holds it: the
+    /// record type insists on a canonical path, so the test makes one.
+    /// The caller binds the directory for its own scope so it is removed
+    /// when the test ends.
+    fn marked(
+        name: &str,
+    ) -> (
+        jinn_testutil::JinnTempDir,
+        marked_path::MarkedPathBuf<marked_path::Absolute>,
+    ) {
         let dir = jinn_testutil::temp::tempdir();
         let path = dir.path.join(name).expect("join");
         std::fs::write(path.as_path(), "<html></html>").expect("seed");
-        std::mem::forget(dir);
-        marked_path::CanonicalPath::from_path(path.as_path())
+        let path = marked_path::CanonicalPath::from_path(path.as_path())
             .expect("canonicalizes")
-            .into_marked()
+            .into_marked();
+        (dir, path)
     }
 
     #[rstest::rstest]
@@ -770,7 +777,7 @@ mod tests {
         let a = SessionId::new();
         let b = SessionId::new();
         let (reload_tx, _rx) = tokio::sync::broadcast::channel(4);
-        let a_artifact = marked("a.html");
+        let (_a_dir, a_artifact) = marked("a.html");
         registry.insert(
             a.clone(),
             CanvasRecord {
@@ -798,10 +805,11 @@ mod tests {
         let registry = CanvasRegistry::new();
         let a = SessionId::new();
         let (first_tx, _first_rx) = tokio::sync::broadcast::channel(4);
+        let (_first_dir, first) = marked("one.html");
         registry.insert(
             a.clone(),
             CanvasRecord {
-                artifact: marked("one.html"),
+                artifact: first,
                 reload_tx: first_tx,
                 metrics: Arc::new(Mutex::new(VecDeque::new())),
             },
@@ -809,7 +817,7 @@ mod tests {
 
         // When serving a second artifact for the same session.
         let (second_tx, _second_rx) = tokio::sync::broadcast::channel(4);
-        let second = marked("two.html");
+        let (_second_dir, second) = marked("two.html");
         registry.insert(
             a.clone(),
             CanvasRecord {

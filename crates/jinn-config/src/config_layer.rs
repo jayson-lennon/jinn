@@ -1154,6 +1154,20 @@ mod tests {
     use super::*;
     use crate::configurable::EntryKey;
 
+    /// A prefixed scratch directory, removed when the binding drops.
+    ///
+    /// `jinn-testutil` cannot be a dev-dependency here: it depends on
+    /// `jinn-slices`, which depends on this crate, so the one test that
+    /// needs a directory builds it the way the wrapper would — with the
+    /// `jinn-test-` head every test directory carries, so residue is
+    /// greppable and the post-suite residue check sees it.
+    fn tempdir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("jinn-test-")
+            .tempdir()
+            .expect("temp dir")
+    }
+
     /// A section under an umbrella, with a scalar and a nested sub-table.
     #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
     struct WatchdogCfg {
@@ -2090,7 +2104,7 @@ mod tests {
     fn reload_validated_refuses_when_the_document_is_deleted() {
         // Given a layer whose filesystem-backed document exists, holding
         // a live value.
-        let temp = tempfile::tempdir().expect("temp dir");
+        let temp = tempdir();
         let path = temp.path().join("jinn.toml");
         std::fs::write(&path, "[watchdog.stall]\ntimeout_secs = 7\n").expect("seed the document");
         let storage: Arc<dyn ConfigDocumentStorage> = Arc::new(FilesystemConfigStorage::new(

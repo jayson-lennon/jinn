@@ -93,7 +93,11 @@ pub fn activate(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, reason = "test assertions need expect")]
+    #![allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        reason = "test code: a failed expect or index aborts the test loudly"
+    )]
 
     use std::sync::Arc;
     use std::time::Duration;
@@ -162,14 +166,53 @@ mod tests {
         session_id
     }
 
+    /// An artifact on disk, owning the temp directory that holds it.
+    ///
+    /// The directory lives exactly as long as this value: a test binds
+    /// it for its own scope, and `Drop` removes it when the test ends,
+    /// on panic too. The actor's directory watcher is an inotify watch,
+    /// which the kernel retires with the directory, so nothing holds the
+    /// directory past the test.
+    struct Artifact {
+        /// Held for its `Drop`, which removes the directory; `Debug`
+        /// prints its path so a failed assertion names the artifact.
+        dir: jinn_testutil::JinnTempDir,
+        path: marked_path::MarkedPathBuf<marked_path::Absolute>,
+    }
+
+    impl std::fmt::Debug for Artifact {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("Artifact")
+                .field("dir", &self.dir.path.as_path())
+                .field("path", &self.path.as_path())
+                .finish()
+        }
+    }
+
+    impl Artifact {
+        /// Writes `html` to `name` in a fresh temp directory.
+        fn new(name: &str, html: &str) -> Self {
+            let dir = jinn_testutil::temp::tempdir();
+            let path = dir.path.join(name).expect("join");
+            std::fs::write(path.as_path(), html).expect("seed artifact");
+            let path = crate::server::canonical_artifact(path.as_path()).expect("canonicalizes");
+            Self { dir, path }
+        }
+
+        /// The usual artifact: `app.html`, already on disk.
+        fn app() -> Self {
+            Self::new("app.html", "<html><body>hi</body></html>")
+        }
+
+        /// The canonical artifact path as the string the actor takes.
+        fn as_str(&self) -> std::borrow::Cow<'_, str> {
+            self.path.to_string_lossy()
+        }
+    }
+
     /// An artifact on disk in a fresh temp directory.
-    fn artifact() -> marked_path::MarkedPathBuf<marked_path::Absolute> {
-        let dir = jinn_testutil::temp::tempdir();
-        let path = dir.path.join("app.html").expect("join");
-        std::fs::write(path.as_path(), "<html><body>hi</body></html>").expect("seed artifact");
-        // The tempdir guard must outlive the test's reads.
-        std::mem::forget(dir);
-        crate::server::canonical_artifact(path.as_path()).expect("canonicalizes")
+    fn artifact() -> Artifact {
+        Artifact::app()
     }
 
     #[rstest::rstest]
@@ -184,7 +227,7 @@ mod tests {
         // When serving the artifact for that session.
         spawned
             .handle
-            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .serve(session.clone(), artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
 
@@ -195,10 +238,7 @@ mod tests {
             .into_iter()
             .find(|m| m.session_id == session)
             .expect("the serve must publish a binding for its session");
-        assert_eq!(
-            ask.artifact.as_deref(),
-            Some(artifact.to_string_lossy().as_ref())
-        );
+        assert_eq!(ask.artifact.as_deref(), Some(artifact.as_str().as_ref()));
     }
 
     #[rstest::rstest]
@@ -207,7 +247,7 @@ mod tests {
         // Given a session bound to an artifact on disk, and nothing served.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
         let artifact = artifact();
-        let session = live_session(&spawned.state, Some(&artifact.to_string_lossy()));
+        let session = live_session(&spawned.state, Some(&artifact.as_str()));
         assert!(spawned.registry.is_empty());
 
         // When that session becomes active.
@@ -229,7 +269,7 @@ mod tests {
         );
         assert_eq!(
             spawned.registry.get(&session).expect("served").artifact,
-            artifact
+            artifact.path
         );
     }
 
@@ -240,12 +280,9 @@ mod tests {
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
         let recorder: Recorder<SetSessionCanvas> = spawned.harness.spawn_recorder().await;
         // The path is absolute and well-formed; it simply is not on disk.
-        let missing = {
-            let dir = jinn_testutil::temp::tempdir();
-            let path = dir.path.join("gone.html").expect("join");
-            std::mem::forget(dir);
-            path.to_string_lossy().into_owned()
-        };
+        let gone_dir = jinn_testutil::temp::tempdir();
+        let missing = gone_dir.path.join("gone.html").expect("join");
+        let missing = missing.to_string_lossy().into_owned();
         let session = live_session(&spawned.state, Some(&missing));
 
         // When that session becomes active.
@@ -277,7 +314,7 @@ mod tests {
         let artifact = artifact();
         spawned
             .handle
-            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .serve(session.clone(), artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
         assert!(spawned.registry.contains(&session));
@@ -311,7 +348,7 @@ mod tests {
         // When serving the artifact for that session.
         let outcome = spawned
             .handle
-            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .serve(session.clone(), artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
 
@@ -322,7 +359,7 @@ mod tests {
             .registry
             .get(&session)
             .expect("the session has a canvas");
-        assert_eq!(record.artifact, artifact);
+        assert_eq!(record.artifact, artifact.path);
         assert_eq!(
             outcome.url,
             format!("http://127.0.0.1:4000/canvas/{session}")
@@ -338,20 +375,15 @@ mod tests {
         let first = artifact();
         spawned
             .handle
-            .serve(session.clone(), first.to_string_lossy().into_owned())
+            .serve(session.clone(), first.as_str().into_owned())
             .await
             .expect("the actor answers");
 
         // When serving a second artifact for the same session.
-        let dir = jinn_testutil::temp::tempdir();
-        let second_path = dir.path.join("two.html").expect("join");
-        std::fs::write(second_path.as_path(), "<html></html>").expect("seed second");
-        std::mem::forget(dir);
-        let second =
-            crate::server::canonical_artifact(second_path.as_path()).expect("canonicalizes");
+        let second = Artifact::new("two.html", "<html></html>");
         let outcome = spawned
             .handle
-            .serve(session.clone(), second.to_string_lossy().into_owned())
+            .serve(session.clone(), second.as_str().into_owned())
             .await
             .expect("the actor answers");
 
@@ -361,7 +393,7 @@ mod tests {
         assert_eq!(spawned.registry.len(), 1);
         assert_eq!(
             spawned.registry.get(&session).expect("served").artifact,
-            second
+            second.path
         );
     }
 
@@ -375,20 +407,15 @@ mod tests {
         let a_artifact = artifact();
         spawned
             .handle
-            .serve(a.clone(), a_artifact.to_string_lossy().into_owned())
+            .serve(a.clone(), a_artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
 
         // When session B serves a different artifact.
-        let dir = jinn_testutil::temp::tempdir();
-        let b_path = dir.path.join("b.html").expect("join");
-        std::fs::write(b_path.as_path(), "<html></html>").expect("seed b");
-        std::mem::forget(dir);
-        let b_artifact =
-            crate::server::canonical_artifact(b_path.as_path()).expect("canonicalizes");
+        let b_artifact = Artifact::new("b.html", "<html></html>");
         let outcome = spawned
             .handle
-            .serve(b.clone(), b_artifact.to_string_lossy().into_owned())
+            .serve(b.clone(), b_artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
 
@@ -396,7 +423,7 @@ mod tests {
         assert!(outcome.ok, "{}", outcome.error);
         assert_eq!(
             spawned.registry.get(&a).expect("A served").artifact,
-            a_artifact
+            a_artifact.path
         );
         assert_eq!(outcome.url, format!("http://127.0.0.1:4000/canvas/{b}"));
     }
@@ -436,7 +463,7 @@ mod tests {
         // When serving.
         let outcome = spawned
             .handle
-            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .serve(session.clone(), artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
 
@@ -446,23 +473,25 @@ mod tests {
         assert!(!spawned.registry.contains(&session));
     }
 
-    /// A served session whose record has one click queued.
-    async fn served_with_click(spawned: &Spawned) -> SessionId {
+    /// A served session whose record has one click queued, with the
+    /// artifact it was served — the caller binds it for its scope so the
+    /// directory outlives the reads and no longer.
+    async fn served_with_click(spawned: &Spawned) -> (SessionId, Artifact) {
         let session = SessionId::new();
         let artifact = artifact();
         spawned
             .handle
-            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .serve(session.clone(), artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
         spawned.registry.get(&session).expect("served").push_metric(
             jinn_canvas_msg::CanvasMetricEvent {
                 event: serde_json::json!({ "name": "clicked", "at": 1, "props": {} }),
                 received_at: "2026-01-01T00:00:00Z".to_owned(),
-                artifact: artifact.to_string_lossy().into_owned(),
+                artifact: artifact.as_str().into_owned(),
             },
         );
-        session
+        (session, artifact)
     }
 
     #[rstest::rstest]
@@ -474,7 +503,7 @@ mod tests {
         let artifact = artifact();
         spawned
             .handle
-            .serve(session.clone(), artifact.to_string_lossy().into_owned())
+            .serve(session.clone(), artifact.as_str().into_owned())
             .await
             .expect("the actor answers");
         let record = spawned.registry.get(&session).expect("served");
@@ -482,7 +511,7 @@ mod tests {
             record.push_metric(jinn_canvas_msg::CanvasMetricEvent {
                 event: serde_json::json!({ "name": name, "at": 1, "props": {} }),
                 received_at: "2026-01-01T00:00:00Z".to_owned(),
-                artifact: artifact.to_string_lossy().into_owned(),
+                artifact: artifact.as_str().into_owned(),
             });
         }
 
@@ -497,7 +526,10 @@ mod tests {
         let names: Vec<&str> = drained
             .events
             .iter()
-            .filter_map(|e| e.event.get("name").and_then(|n| n.as_str()))
+            .filter_map(|e| {
+                let name = e.event.get("name")?;
+                name.as_str()
+            })
             .collect();
         assert_eq!(names, ["first", "second"]);
     }
@@ -507,7 +539,7 @@ mod tests {
     async fn a_drain_leaves_the_buffer_empty() {
         // Given a session with one click queued.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
-        let session = served_with_click(&spawned).await;
+        let (session, _artifact) = served_with_click(&spawned).await;
 
         // When draining twice.
         spawned
@@ -530,8 +562,8 @@ mod tests {
     async fn a_drain_of_one_session_leaves_another_sessions_events_queued() {
         // Given two served sessions, each with one click queued.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
-        let a = served_with_click(&spawned).await;
-        let b = served_with_click(&spawned).await;
+        let (a, _artifact) = served_with_click(&spawned).await;
+        let (b, _artifact) = served_with_click(&spawned).await;
 
         // When draining session A.
         spawned
@@ -582,18 +614,13 @@ mod tests {
     async fn a_swap_keeps_the_sessions_undrained_clicks() {
         // Given a session with one click queued.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
-        let session = served_with_click(&spawned).await;
+        let (session, _artifact) = served_with_click(&spawned).await;
 
         // When the session serves a second artifact.
-        let dir = jinn_testutil::temp::tempdir();
-        let second_path = dir.path.join("two.html").expect("join");
-        std::fs::write(second_path.as_path(), "<html></html>").expect("seed second");
-        std::mem::forget(dir);
-        let second =
-            crate::server::canonical_artifact(second_path.as_path()).expect("canonicalizes");
+        let second = Artifact::new("two.html", "<html></html>");
         spawned
             .handle
-            .serve(session.clone(), second.to_string_lossy().into_owned())
+            .serve(session.clone(), second.as_str().into_owned())
             .await
             .expect("the actor answers");
 
@@ -613,9 +640,10 @@ mod tests {
     #[test]
     fn a_full_buffer_drops_the_oldest_event() {
         // Given a record whose buffer is at capacity.
+        let artifact = Artifact::new("x.html", "<html></html>");
         let record = {
             let (reload_tx, _rx) = tokio::sync::broadcast::channel(4);
-            CanvasRecordForTest::new(reload_tx)
+            CanvasRecordForTest::new(reload_tx, &artifact)
         };
         for i in 0..=jinn_canvas_msg::METRICS_BUFFER_CAPACITY {
             record.push_metric(jinn_canvas_msg::CanvasMetricEvent {
@@ -642,13 +670,9 @@ mod tests {
     struct CanvasRecordForTest(jinn_canvas_msg::CanvasRecord);
 
     impl CanvasRecordForTest {
-        fn new(reload_tx: tokio::sync::broadcast::Sender<()>) -> Self {
-            let dir = jinn_testutil::temp::tempdir();
-            let path = dir.path.join("x.html").expect("join");
-            std::fs::write(path.as_path(), "<html></html>").expect("seed");
-            std::mem::forget(dir);
+        fn new(reload_tx: tokio::sync::broadcast::Sender<()>, artifact: &Artifact) -> Self {
             Self(jinn_canvas_msg::CanvasRecord {
-                artifact: crate::server::canonical_artifact(path.as_path()).expect("canonicalizes"),
+                artifact: artifact.path.clone(),
                 reload_tx,
                 metrics: Arc::new(parking_lot::Mutex::new(std::collections::VecDeque::new())),
             })
@@ -668,9 +692,9 @@ mod tests {
         // Given a served session with one click queued, and a recorder
         // for the drain's reply.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
-        let session = served_with_click(&spawned).await;
-        let recorder: Recorder<CanvasMetricsDrainOutcome> = spawned.harness.spawn_recorder().await;
-        use jinn_canvas_msg::CanvasMetricsDrainOutcome;
+        let (session, _artifact) = served_with_click(&spawned).await;
+        let recorder: Recorder<jinn_canvas_msg::CanvasMetricsDrainOutcome> =
+            spawned.harness.spawn_recorder().await;
 
         // When publishing the drain command directly.
         spawned
