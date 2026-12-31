@@ -543,9 +543,12 @@ mod tests {
                 let before = text.get(..idx)?;
                 // XML namespace identifiers are names, not fetches;
                 // template comments mention URL shapes only as prose.
-                let namespace_context = before.ends_with("xmlns=")
+                let namespace_context = before.ends_with("xmlns=\"")
+                    || before.ends_with("xmlns='")
                     || before.ends_with("xmlns:")
                     || before.ends_with("xlink:href=\"")
+                    || before.ends_with("createElementNS('")
+                    || before.ends_with("createElementNS(\"")
                     || before.trim_end().ends_with("<!--");
                 if namespace_context {
                     return None;

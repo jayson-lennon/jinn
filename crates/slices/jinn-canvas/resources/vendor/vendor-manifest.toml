@@ -5,6 +5,22 @@
 # The build-time hash test verifies every row against the embedded file.
 
 [[assets]]
+served = "abcjs/LICENSE.md"
+package = "abcjs"
+version = "6.7.3"
+sha256 = "d7bdcd152b978adee22a2f9b92a4d72c4ec2c20a86512766c7c210b462b54702"
+bytes = 1135
+encoding = "identity"
+
+[[assets]]
+served = "abcjs/abcjs-basic-min.js"
+package = "abcjs"
+version = "6.7.3"
+sha256 = "b01882f646007f974b6345c5365638c46209c14e640014fc334c879dd5a593cc"
+bytes = 148451
+encoding = "gzip"
+
+[[assets]]
 served = "chartjs/LICENSE"
 package = "chart.js"
 version = "4.6.1"
@@ -37,6 +53,30 @@ bytes = 92754
 encoding = "gzip"
 
 [[assets]]
+served = "gridstack/LICENSE"
+package = "gridstack"
+version = "12.2.2"
+sha256 = "85d658234d18753809b8a786281339cd63fa8e0c7a99948103779e48b44ccd84"
+bytes = 1135
+encoding = "identity"
+
+[[assets]]
+served = "gridstack/gridstack-all.js"
+package = "gridstack"
+version = "12.2.2"
+sha256 = "43f88319a74afc26dcd4db85245ed12f9e11b3d7eef38fb3152c94818fa47ced"
+bytes = 22370
+encoding = "gzip"
+
+[[assets]]
+served = "gridstack/gridstack.min.css"
+package = "gridstack"
+version = "12.2.2"
+sha256 = "4b517797b3654d21ba3221843e18968c9db2b7fe77b0ba646c8f8c8d628121b4"
+bytes = 917
+encoding = "gzip"
+
+[[assets]]
 served = "highlightjs/LICENSE"
 package = "@highlightjs/cdn-assets"
 version = "11.12.0"
@@ -66,6 +106,22 @@ package = "@highlightjs/cdn-assets"
 version = "11.12.0"
 sha256 = "04600719a2e342aa389886cc97d3252796a48b3610826428f9a2c74b74cbe382"
 bytes = 43514
+encoding = "gzip"
+
+[[assets]]
+served = "jolt/LICENSE"
+package = "jolt-physics"
+version = "1.1.2"
+sha256 = "9907e3cd4976e88e7b4d8aee1a035ffa7d3ebe84993d00b6b273f716c74b794c"
+bytes = 1074
+encoding = "identity"
+
+[[assets]]
+served = "jolt/jolt-physics.wasm-compat.js"
+package = "jolt-physics"
+version = "1.1.2"
+sha256 = "39326050e6e81799de1f76a42873a4d5a8063cb0809fb9cddba8a6cc7066e497"
+bytes = 915781
 encoding = "gzip"
 
 [[assets]]
@@ -309,6 +365,38 @@ bytes = 76187
 encoding = "gzip"
 
 [[assets]]
+served = "lucide/LICENSE"
+package = "lucide"
+version = "0.545.0"
+sha256 = "3c57143f22dac950efebf84002e360bba5458c7b90fe583b0667aaaef1a7256e"
+bytes = 2004
+encoding = "identity"
+
+[[assets]]
+served = "lucide/lucide.min.js"
+package = "lucide"
+version = "0.545.0"
+sha256 = "dd439a974d565e61ac071ee726aea0379156c2b56a1b14e6e702778dc053d1ef"
+bytes = 88730
+encoding = "gzip"
+
+[[assets]]
+served = "marked/LICENSE"
+package = "marked"
+version = "18.4.5"
+sha256 = "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"
+bytes = 2942
+encoding = "identity"
+
+[[assets]]
+served = "marked/marked.umd.min.js"
+package = "marked"
+version = "18.4.5"
+sha256 = "e0931aed91cb5a1559b82fcdd871471313f1e5f8eb30f0255b13977a20476859"
+bytes = 24198
+encoding = "gzip"
+
+[[assets]]
 served = "matter/LICENSE"
 package = "matter-js"
 version = "0.20.0"
@@ -389,6 +477,54 @@ bytes = 5349
 encoding = "gzip"
 
 [[assets]]
+served = "rough/LICENSE"
+package = "roughjs"
+version = "4.6.6"
+sha256 = "dca9a392272606ac748ac0976a2a1133f14eef841c27beaa51a844d53c56a09d"
+bytes = 1068
+encoding = "identity"
+
+[[assets]]
+served = "rough/rough.js"
+package = "roughjs"
+version = "4.6.6"
+sha256 = "e60d6fe10b5849d3dfe417e57ae3d9e5fed04992a0c63a81a37260f895eec484"
+bytes = 8931
+encoding = "gzip"
+
+[[assets]]
+served = "smiles/LICENSE"
+package = "smiles-drawer"
+version = "2.4.2"
+sha256 = "919c7fa7363867d5785a1362aeb1df8ffa62f976db7f963fd57c397c2cbadeb4"
+bytes = 1106
+encoding = "identity"
+
+[[assets]]
+served = "smiles/smiles-drawer.min.js"
+package = "smiles-drawer"
+version = "2.4.2"
+sha256 = "de572422002d7c56ecbb6bd8c79d5282657b70180366dc23f3d6026fd7e0351f"
+bytes = 59442
+encoding = "gzip"
+
+[[assets]]
+served = "sortable/LICENSE"
+package = "sortablejs"
+version = "1.15.7"
+sha256 = "e94dfc31e800d169257569db270457c9f028440c9ccae41e7eb78b2db18f1298"
+bytes = 1106
+encoding = "identity"
+
+[[assets]]
+served = "sortable/Sortable.min.js"
+package = "sortablejs"
+version = "1.15.7"
+sha256 = "7570ab27fc527cbba28fbf06bb755ad1dee005216d6ff10ce964fa337db56d58"
+bytes = 15059
+encoding = "gzip"
+
+[[assets]]
 served = "three/LICENSE"
 package = "three"
 version = "0.185.0"
@@ -453,6 +589,78 @@ bytes = 3528
 encoding = "gzip"
 
 [[assets]]
+served = "three/addons/loaders/SVGLoader.js"
+package = "three"
+version = "0.185.0"
+sha256 = "83d361c991a702500b96a4b5ac17d4d263e468500e9a6d2e0b5ae5533aac4ea2"
+bytes = 17794
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/postprocessing/EffectComposer.js"
+package = "three"
+version = "0.185.0"
+sha256 = "1a26f25cf16d8916f9c69f89655786a4c5cdd9115ae7eccf31d90bfe7ecdbe44"
+bytes = 2399
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/postprocessing/MaskPass.js"
+package = "three"
+version = "0.185.0"
+sha256 = "d3c7ad2d03f2f5f38b742798a7d5e4c046dd72e988476e9730673568ffa4256f"
+bytes = 1303
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/postprocessing/Pass.js"
+package = "three"
+version = "0.185.0"
+sha256 = "124b67f756d12cd679beeeb7f2db38d918a431c13b05cf6bd9ffaedf73b49ec8"
+bytes = 1496
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/postprocessing/RenderPass.js"
+package = "three"
+version = "0.185.0"
+sha256 = "ddf84742a48e89dc7b519ee4d6d08b5181dd27f488c28517fb377516f6109dd7"
+bytes = 1325
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/postprocessing/ShaderPass.js"
+package = "three"
+version = "0.185.0"
+sha256 = "a3e73f48bafbeaf1c944830ff766b4a71c4d03b6e877089ef1a4b1053e8f1207"
+bytes = 1272
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/postprocessing/UnrealBloomPass.js"
+package = "three"
+version = "0.185.0"
+sha256 = "28eb4a2d1cd51bf992c3feb3d20de1221141442b9f109386a9c51d6c4a678e17"
+bytes = 3781
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/shaders/CopyShader.js"
+package = "three"
+version = "0.185.0"
+sha256 = "caadc61384dc44a80ed02e9a97d7db7501dafeb0e283aabe3d6b467602a830e5"
+bytes = 398
+encoding = "gzip"
+
+[[assets]]
+served = "three/addons/shaders/LuminosityHighPassShader.js"
+package = "three"
+version = "0.185.0"
+sha256 = "729897e067fafe2f91cf3fdca0f1152fd68dc05814eb46258367547b4ef0c688"
+bytes = 548
+encoding = "gzip"
+
+[[assets]]
 served = "three/addons/utils/BufferGeometryUtils.js"
 package = "three"
 version = "0.185.0"
@@ -482,6 +690,22 @@ package = "three"
 version = "0.185.0"
 sha256 = "71171ca4d368847ae1d3af479e8f4428a1d992a826e5a41d9c77baaaaf79c95c"
 bytes = 86635
+encoding = "gzip"
+
+[[assets]]
+served = "topojson/LICENSE"
+package = "topojson-client"
+version = "3.1.0"
+sha256 = "4c4d15b635e04e691825a76db7d33f7f2033b55669a7430011694f31e6c65999"
+bytes = 734
+encoding = "identity"
+
+[[assets]]
+served = "topojson/topojson-client.min.js"
+package = "topojson-client"
+version = "3.1.0"
+sha256 = "241743ed7201fa56f8f1bc13e8883140c074e1f93ac9907c55200e9ca77ce34b"
+bytes = 2609
 encoding = "gzip"
 
 [[assets]]
@@ -570,5 +794,21 @@ package = "vue"
 version = "3.5.44"
 sha256 = "4da3b9a282fdb794b984c8656f300aa65ab8966f78e05b3616a45045de38c9e9"
 bytes = 62162
+encoding = "gzip"
+
+[[assets]]
+served = "worldatlas/LICENSE"
+package = "world-atlas"
+version = "2.0.0"
+sha256 = "8048290dfdb6e83fbed17e8985c8cfc4ce9da9b842642f3d3e497280790cfa31"
+bytes = 734
+encoding = "identity"
+
+[[assets]]
+served = "worldatlas/countries-110m.json"
+package = "world-atlas"
+version = "2.0.0"
+sha256 = "18046fcfee0257806a50699bafc3bf65041a246bdc419cff2bc71f644d07008c"
+bytes = 38640
 encoding = "gzip"
 

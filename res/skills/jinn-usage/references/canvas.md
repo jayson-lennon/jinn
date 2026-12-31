@@ -18,9 +18,10 @@ link to open it. A canvas is bound to the session that served it, at
 What you get:
 
 - **Libraries included.** Chart.js, Mermaid, KaTeX, three.js, p5, Vega,
-  Kanti Tiny (speech), and more are embedded in the jinn binary and
-  served offline at `/vendor/…`; the agent picks one, and npm and the
-  network stay out of it.
+  Kanti Tiny (speech), maps, molecules, sheet music, icons, drag-and-drop,
+  3D physics, and more are embedded in the jinn binary and served offline
+  at `/vendor/…`; the agent picks one, and npm and the network stay out
+  of it.
 - **Live reload.** Every save to the page (or any file under its
   directory, at any depth) refreshes your tab. Say "make the bars red"
   and watch it change: the tab is a live view of the files.
@@ -506,7 +507,18 @@ verified against this exact vendored build; stay inside them.
 | Physics simulation (gravity, collisions)                        | **matter.js**                            |
 | True 3D scenes — math surfaces, gamedev, molecules, model files | **three.js**                             |
 | Highlighted code snippets in the artifact                       | **highlight.js**                         |
-| Speech: read a passage aloud, say a flashcard, narrate           | **Kanti Tiny** (text → speech)           |
+| Speech: read a passage aloud, say a flashcard, narrate           | **Kanti Tiny** (text → speech)            |
+| A map / choropleth ("by country", "where")                        | **D3** (`geoPath`) + **topojson-client** + the vendored `world-atlas` data |
+| A molecule from a SMILES string                                   | **SmilesDrawer**                          |
+| Sheet music from ABC notation                                     | **abcjs**                                 |
+| Hand-drawn / sketchy diagrams and sketches                        | **Rough.js**                              |
+| Reorderable lists, a kanban board                                 | **SortableJS**                            |
+| A dashboard the user rearranges (drag, resize)                    | **gridstack.js**                          |
+| Icons in a page                                                   | **lucide**                                |
+| Markdown body text on a page                                       | **marked**                                |
+| 3D rigid-body physics (falls, stacks, joints)                     | **Jolt** (3D) — matter.js is 2D only      |
+| A logo / icon / floor plan turned into a 3D solid                 | **three.js** + `SVGLoader`                |
+| Bloom, glow, and other post effects in a 3D scene                 | **three.js** + `EffectComposer`           |
 
 Default to Chart.js for a plain "chart of this data" ask; reach further
 down the table only when the ask names the richer shapes.
@@ -531,9 +543,18 @@ slice's manifest; the paths are stable across upgrades.
 | `/vendor/preact/standalone.umd.js`                        | Preact + htm           | Same idea as Vue with a JSX-less `html\`\`` tagged templates.                                                                                             | One global: `htmPreact` (contains `html`, `render`, hooks). Smaller ecosystem than Vue.                                                                                                          |
 | `/vendor/highlightjs/highlight.min.js` + `github.min.css` + `github-dark.min.css` | highlight.js           | Syntax-highlight code snippets inside the artifact. Link both stylesheets, each under its own `prefers-color-scheme` query, so code follows the OS light/dark setting.  | Common languages only (core build — rust/python/typescript and friends are present); call `hljs.highlightElement`. Code does not follow the saved theme choice (it follows the OS only).                                    |
 | `/vendor/matter/matter.min.js`                            | matter.js              | 2D rigid-body physics: gravity, collisions, constraints.                                                                                                  | Ties to your own canvas/render loop; it simulates, you draw.                                                                                                                                     |
-| `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `canvas/3d.md`). OrbitControls lives at `/vendor/three/addons/`. |
+| `/vendor/three/three.module.min.js` + `addons/`           | three.js               | Real 3D: math surfaces & vector fields, gamedev scenes, molecules, STL/OBJ/glTF models.                                                                   | ES module, not a script tag — needs an **import map** plus `<script type="module">` (see the template's commented block and `canvas/3d.md`). OrbitControls, SVGLoader, and the EffectComposer closure live under `/vendor/three/addons/`. |
 | `/vendor/kanti/index.js`                                   | Kanti Tiny              | Offline English text → speech in the page. ES module: `import { speak, say, stream } from '/vendor/kanti/index.js'`. Design it into the page from the requirements — see _Speech_ below. | ES module, not a script tag. English only. Browsers gate audio on a user gesture.                                                                                                                  |
-| `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link.         | Pure CSS custom properties; does not style charts.                                                                                                                                               |
+| `/vendor/d3/d3.min.js` + `/vendor/topojson/topojson-client.min.js` + `/vendor/worldatlas/countries-110m.json` | Maps | Choropleth, bubble, and boundary maps from Natural Earth 110m country outlines, offline, no tiles. `d3.geoPath`/`geoMercator` are in the vendored D3. | The data is a **fetched sibling** (`fetch('/vendor/worldatlas/countries-110m.json')`), not a script. No street tiles, no Leaflet — a tile server needs the network. |
+| `/vendor/smiles/smiles-drawer.min.js`                     | SmilesDrawer           | 2D skeletal formula from a SMILES string, to a `<canvas>` or `<svg>`. Global `SmilesDrawer`; `SmilesDrawer.parse(smiles, tree => drawer.draw(tree, 'el', 'light'/'dark'))`. | Fonts to Arial/Helvetica, not the page font; it paints, so it does not follow the theme by itself — pass `'dark'` when `data-jinn-theme` is dark. |
+| `/vendor/abcjs/abcjs-basic-min.js`                        | abcjs                  | ABC notation → engraved SVG, optional playback. Global `ABCJS`; `ABCJS.renderAbc('el', abcText)`. | Engraving quality depends on the ABC being well-formed; a bad tune renders with warnings in the output, not a thrown error. |
+| `/vendor/rough/rough.js`                                 | Rough.js               | Sketchy hand-drawn SVG/canvas primitives: `rough.svg(el).rectangle(x, y, w, h, { roughness, fill })`. | IIFE, global `rough`. Decorative — do not use it for data charts; use it for the sketchnote/whiteboard look. |
+| `/vendor/sortable/Sortable.min.js`                       | SortableJS             | Reorderable drag-and-drop lists; lists sharing a `group` name pass items between them (kanban columns). `Sortable.create(el, { group: 'cards' })`. | Touch + mouse; add `data-metric` to items so drops report back. Keyboard reorder is not built in — give a list an "up/down" button pair when the order matters. |
+| `/vendor/gridstack/gridstack-all.js` + `gridstack.min.css` | gridstack.js        | Draggable, resizable, multi-column dashboard grid with save/restore of the layout. Global `GridStack`; `GridStack.init({ column: 12 })`. | Needs both the script and the stylesheet. Each widget is a `.grid-stack-item` with `.grid-stack-item-content`; read `grid.save()` to persist. |
+| `/vendor/lucide/lucide.min.js`                           | lucide                | ~1,800 icons: write `<i data-lucide="menu"></i>`, call `lucide.createIcons()`. Inline SVG, coloured by `currentColor`. | Call `createIcons()` after any DOM that adds icons (Vue re-render, dynamic cards). Icon names are the kebab-case ones on lucide.dev; a wrong name leaves the `<i>` empty, not an error. |
+| `/vendor/marked/marked.umd.min.js`                       | marked                | Markdown → HTML: `marked.parse(md)`. Global `marked`. | It does not sanitise. For any text the user did not write through you, keep to your own strings or strip the output before inserting it. |
+| `/vendor/jolt/jolt-physics.wasm-compat.js`               | Jolt Physics          | 3D rigid-body engine (Godot 4's). ES module, default export, WASM inlined: `const Jolt = await jolt();`. Fixed-step loop; copy body transforms into three.js meshes. | The one vendored asset above 2 MB (~0.9 MB gzipped, ~3.2 MB raw): load it only on a page that needs physics. API mirrors the C++ engine — see `canvas/3d.md` for the body/collider/step shape. |
+| `/vendor/canvas.css`                                      | jinn canvas stylesheet | The web UI's light/dark palettes, spacing, system fonts, and a thin component layer: bare `button`/`input`/`select`/`textarea`/`table`/`dialog` styled on the tokens, plus `.jinn-btn--accent`, `.jinn-card`, `.jinn-badge--ok/--warn/--danger`, `td.num`. Follows the OS setting; the root's `data-jinn-theme` attribute overrides it. Always safe to link. | Does not style charts. Every component rule is overridable by name. |
 
 ### The mapping: what to build for the request
 
@@ -736,6 +757,21 @@ origin, and a sibling change triggers reload like an artifact change does.
 Link `/vendor/canvas.css` (the template does). Use its custom properties
 (`--jinn-bg`, `--jinn-fg`, `--jinn-accent`, `--jinn-space`, font stack) so
 artifacts match the web UI's palette.
+
+The stylesheet also styles the page's native controls by default: a bare
+`<button>`, `<input>`, `<select>`, `<textarea>`, `<table>`, `<details>`,
+and `<dialog>` already match the palette in both themes, so write plain
+HTML and reach for a class only when the bare look is not the point:
+
+- `class="jinn-btn--accent"` on a `<button>` — the primary action.
+- `class="jinn-card"` — a raised, bordered panel.
+- `class="jinn-badge jinn-badge--ok"` (or `--warn`, `--danger`) — a
+  semantic pill; the semantic tokens are blue/orange/amber, not the chart
+  palette.
+- `class="num"` on a numeric `<td>`/`<th>` — right-aligned tabular digits.
+
+Every rule is one class or one element selector, so a page's own CSS
+overrides any of them by name.
 
 Theming works at two levels. **System-following is automatic** — every
 token is a `light-dark()` pair resolved from `data-jinn-theme` on `<html>`,

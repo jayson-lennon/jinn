@@ -632,7 +632,10 @@ mod tests {
         // the one that was dropped.
         assert_eq!(drained.len(), jinn_canvas_msg::METRICS_BUFFER_CAPACITY);
         assert_ne!(
-            drained[0].event.get("name").and_then(|n| n.as_str()),
+            drained
+                .first()
+                .and_then(|e| e.event.get("name"))
+                .and_then(|n| n.as_str()),
             Some("e0")
         );
     }
@@ -665,24 +668,29 @@ mod tests {
     #[rstest::rstest]
     #[tokio::test]
     async fn a_drain_ask_reaches_the_actor_through_the_bus() {
-        // Given a served session with one click queued, and a recorder
-        // for the drain's reply.
+        // Given a served session with one click queued.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
         let session = served_with_click(&spawned).await;
-        let recorder: Recorder<CanvasMetricsDrainOutcome> = spawned.harness.spawn_recorder().await;
-        use jinn_canvas_msg::CanvasMetricsDrainOutcome;
 
-        // When publishing the drain command directly.
-        spawned
+        // When asking the actor to drain the session's metrics.
+        // The actor answers through `ctx.reply`, which trouper delivers
+        // only to an asker's `reply_to` — a plain publish has none, so
+        // the reply is dropped and a tap recorder never sees it.
+        let reply = spawned
             .harness
-            .publish(DrainCanvasMetrics {
-                session_id: session.clone(),
-            })
-            .await;
+            .system()
+            .ask(
+                trouper::actor::ActorPath::new(super::canvas_actor::CANVAS_ACTOR_NAME),
+                DrainCanvasMetrics {
+                    session_id: session.clone(),
+                },
+                Duration::from_secs(2),
+            )
+            .await
+            .expect("the actor answers");
 
-        // Then the actor replies with the one event.
-        let seen =
-            jinn_testutil::bus_harness::await_recorded(&recorder, 1, Duration::from_secs(2)).await;
-        assert_eq!(seen[0].events.len(), 1);
+        // Then the reply carries the one queued event.
+        let outcome: jinn_canvas_msg::CanvasMetricsDrainOutcome = reply.decode().expect("decodes");
+        assert_eq!(outcome.events.len(), 1);
     }
 }

@@ -237,10 +237,12 @@ fn content_type_for(path: &str) -> &'static str {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "woff2" => "font/woff2",
-        // `.txt` and the license notices (`LICENSE`, `vega.LICENSE`)
-        // share the plain-text type.
-        "txt" | "LICENSE" => "text/plain; charset=utf-8",
+        // `.txt` and the license notices (`LICENSE`, `vega.LICENSE`,
+        // `LICENSE.md`) share the plain-text type.
+        "txt" | "md" | "LICENSE" => "text/plain; charset=utf-8",
         "html" => "text/html; charset=utf-8",
+        // Vendored data: the world-atlas TopoJSON a map page fetches.
+        "json" => "application/json",
         _ => "application/octet-stream",
     }
 }

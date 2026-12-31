@@ -1154,6 +1154,11 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (canvas) Page root's theme attribute selects light, dark, or system, with system following the OS setting. BECAUSE: the user wants canvas pages and web UI to share a look in both themes.
 - (canvas) The theme toggle is an agent-pasted artifact snippet, not a canvas server injection. BECAUSE: the agent must read and change the control when pages need more than the default.
 - (canvas) A browser host-scoped theme cookie ensures one choice covers all canvas pages and applets. BECAUSE: Canvas/applet servers bind different ports, so storage keys are per-port but cookies are not.
+- (canvas) Canvas pages style bare button, input, select, textarea, table, details/summary, and dialog on the jinn tokens by default, plus the opt-in `.jinn-btn--accent`, `.jinn-card`, `.jinn-badge--ok/--warn/--danger`, and `td.num`. BECAUSE: the user wants a page's native controls to match the palette without the agent remembering a class.
+- (canvas) The per-asset vendor cap is 4 MiB, set by Jolt's inlined-WASM build. BECAUSE: the user chose the one-file engine over a split .wasm plus locateFile wiring.
+- (canvas) The vendor MIME table maps .json; every vendored asset has an explicit MIME type. BECAUSE: the world-atlas TopoJSON is the first vendored data file.
+- (canvas) 3D physics is Jolt, vendored as an inlined-WASM ES module under /vendor/jolt/; `CreateAndAddBody` crashes in 1.1.2, so pages use `CreateBody` + `AddBody`. BECAUSE: cannon-es is unmaintained and Jolt is the smaller maintained engine.
+- (canvas) The standalone applet export covers every vendored library, including WASM-inlined modules (§11) and vendored .json data (§8). BECAUSE: the user chose that every vendored thing exports.
 - (slate) The `slate` tool serves an artifact on the web UI bind at `/slate/<session-id>` and returns that URL. BECAUSE: the web UI socket already knows the session, so no second listener or cross-origin hop is needed.
 - (slate) The slate script is injected into the served response and never written to the artifact. BECAUSE: any regular HTML page becomes a slate without the agent authoring one.
 - (slate) A Build is a normal user entry in the owning session, sent as a structured `<slate-build>` block of text. BECAUSE: the rewrite is a real turn with tools, and text works on any model.

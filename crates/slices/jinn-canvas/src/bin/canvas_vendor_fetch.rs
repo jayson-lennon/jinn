@@ -110,6 +110,73 @@ const LIBRARIES: &[(&str, &str, &str)] = &[
     // wasm as base64, so it ships compressed like every other library
     // dist. The three small modules beside it are in PLAIN_MODULES.
     ("kanti-tts", "1.0.0", "voice.js"),
+    // Offline maps: Natural Earth country boundaries as TopoJSON, plus the
+    // client that turns a topology into GeoJSON features for d3-geo (which
+    // the vendored d3 bundle already carries). The data file is the one
+    // vendored `.json`; the vendor MIME table maps it explicitly.
+    ("world-atlas", "2.0.0", "countries-110m.json"),
+    ("topojson-client", "3.1.0", "dist/topojson-client.min.js"),
+    // Chemistry: 2D skeletal structures from a SMILES string, to canvas or
+    // SVG. UMD global `SmilesDrawer`; no network, default font Arial.
+    ("smiles-drawer", "2.4.2", "dist/smiles-drawer.min.js"),
+    // Sheet music: ABC notation rendered to SVG. UMD global `ABCJS`.
+    ("abcjs", "6.7.3", "dist/abcjs-basic-min.js"),
+    // Hand-drawn, sketchy SVG/canvas primitives. IIFE global `rough`.
+    ("roughjs", "4.6.6", "bundled/rough.js"),
+    // Reorderable drag-and-drop lists (kanban via a shared `group`).
+    // UMD global `Sortable`.
+    ("sortablejs", "1.15.7", "Sortable.min.js"),
+    // Draggable, resizable dashboard grid. UMD global `GridStack`; the
+    // stylesheet is a separate row because the page links it.
+    ("gridstack", "12.2.2", "dist/gridstack-all.js"),
+    ("gridstack", "12.2.2", "dist/gridstack.min.css"),
+    // Icon set: one script tag plus `lucide.createIcons()` swaps
+    // `<i data-lucide>` for inline SVG coloured by `currentColor`.
+    ("lucide", "0.545.0", "dist/umd/lucide.min.js"),
+    // Markdown to HTML. UMD global `marked`.
+    ("marked", "18.4.5", "lib/marked.umd.min.js"),
+    // 3D rigid-body physics, the engine behind Godot 4. The `wasm-compat`
+    // build inlines the WebAssembly as base64 so it is one ES module with
+    // no sibling `.wasm` to locate; its size is what sets the per-asset
+    // cap in `vendor.rs`. ES module, default export; init is `await Jolt()`.
+    ("jolt-physics", "1.1.2", "dist/jolt-physics.wasm-compat.js"),
+    // three.js addons beyond the loaders: SVG outlines to extrude into
+    // 3D, and the post-processing chain (EffectComposer pulls RenderPass,
+    // ShaderPass, MaskPass, Pass, UnrealBloomPass, and two shaders by
+    // relative import, so the whole closure is vendored together).
+    ("three", "0.185.0", "examples/jsm/loaders/SVGLoader.js"),
+    (
+        "three",
+        "0.185.0",
+        "examples/jsm/postprocessing/EffectComposer.js",
+    ),
+    (
+        "three",
+        "0.185.0",
+        "examples/jsm/postprocessing/RenderPass.js",
+    ),
+    (
+        "three",
+        "0.185.0",
+        "examples/jsm/postprocessing/ShaderPass.js",
+    ),
+    (
+        "three",
+        "0.185.0",
+        "examples/jsm/postprocessing/MaskPass.js",
+    ),
+    ("three", "0.185.0", "examples/jsm/postprocessing/Pass.js"),
+    (
+        "three",
+        "0.185.0",
+        "examples/jsm/postprocessing/UnrealBloomPass.js",
+    ),
+    ("three", "0.185.0", "examples/jsm/shaders/CopyShader.js"),
+    (
+        "three",
+        "0.185.0",
+        "examples/jsm/shaders/LuminosityHighPassShader.js",
+    ),
 ];
 
 /// Readable modules vendored plain (identity), served with their upstream
@@ -149,6 +216,16 @@ const LIBRARY_DIRS: &[(&str, &str)] = &[
     ("matter-js", "matter"),
     ("three", "three"),
     ("kanti-tts", "kanti"),
+    ("world-atlas", "worldatlas"),
+    ("topojson-client", "topojson"),
+    ("smiles-drawer", "smiles"),
+    ("abcjs", "abcjs"),
+    ("roughjs", "rough"),
+    ("sortablejs", "sortable"),
+    ("gridstack", "gridstack"),
+    ("lucide", "lucide"),
+    ("marked", "marked"),
+    ("jolt-physics", "jolt"),
 ];
 
 /// License rows: (package, version, package-relative file, served name).
@@ -187,6 +264,16 @@ const LICENSES: &[(&str, &str, &str, &str)] = &[
         "CMUDICT-LICENSE",
         "kanti/CMUDICT-LICENSE",
     ),
+    ("world-atlas", "2.0.0", "LICENSE", "worldatlas/LICENSE"),
+    ("topojson-client", "3.1.0", "LICENSE", "topojson/LICENSE"),
+    ("smiles-drawer", "2.4.2", "LICENSE.md", "smiles/LICENSE"),
+    ("abcjs", "6.7.3", "LICENSE.md", "abcjs/LICENSE.md"),
+    ("roughjs", "4.6.6", "LICENSE", "rough/LICENSE"),
+    ("sortablejs", "1.15.7", "LICENSE", "sortable/LICENSE"),
+    ("gridstack", "12.2.2", "LICENSE", "gridstack/LICENSE"),
+    ("lucide", "0.545.0", "LICENSE", "lucide/LICENSE"),
+    ("marked", "18.4.5", "LICENSE", "marked/LICENSE"),
+    ("jolt-physics", "1.1.2", "LICENSE", "jolt/LICENSE"),
 ];
 
 /// The 20 woff2 fonts `katex.min.css` references by relative URL; the

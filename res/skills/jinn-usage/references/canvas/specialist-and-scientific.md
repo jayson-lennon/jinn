@@ -126,44 +126,122 @@ labeled, node junctions as filled dots, values ON the symbols
 
 ## Maps & spatial
 
-**There is no map library in the vendored set** (no Leaflet, no
-topojson; d3-geo primitives — `geoPath`, `geoMercator` — are present,
-but boundary geometry must be inlined as GeoJSON, which is bulky).
-Treat maps as a last resort:
+Maps are offline choropleths: **D3** (`geoPath`, `geoMercator` — in the
+vendored `d3.min.js`) draws boundaries, **topojson-client** turns the
+vendored Natural Earth topology into GeoJSON, and the boundaries
+themselves are the vendored `world-atlas` 110m country file. No tile
+server, so no street-level map and no Leaflet — a tile server needs the
+network. Country-level only (177 features at 110m).
 
-| The ask                          | Better artifact (usually)                    |
+| The ask                          | Build                                        |
 | -------------------------------- | -------------------------------------------- |
-| "Sales by country" (values)      | Sorted horizontal bar                        |
-| "Which regions are above 10%" (rates) | Tile-grid map (CSS grid of equal cells) or bar |
-| "Where does X happen geographically" (pattern IS the point) | Choropleth via d3-geo + inlined GeoJSON |
+| "Sales by country" (values)      | Sorted horizontal bar — still the default    |
+| "Which regions are above 10%" (rates) | Choropleth, or a tile-grid map (CSS grid of equal cells) |
+| "Where does X happen geographically" (pattern IS the point) | Choropleth via the recipe below |
 | "Trade/migration between places" | Sankey (drop the geography) or an adjacency matrix |
 | Distance/adjacency puzzle        | Schematic diagram, not a projection          |
+| A street address, a route, a city map | Say plainly it needs tiles; show the country-level map or a schematic |
+
+```html
+<script src="/vendor/d3/d3.min.js"></script>
+<script src="/vendor/topojson/topojson-client.min.js"></script>
+<svg id="map" width="640" height="360"></svg>
+<script>
+  const css = getComputedStyle(document.documentElement);
+  fetch('/vendor/worldatlas/countries-110m.json')
+    .then(r => r.json())
+    .then(topo => {
+      const countries = topojson.feature(topo, topo.objects.countries).features;
+      const path = d3.geoPath(d3.geoMercator().scale(110).translate([320, 200]));
+      const ramp = d3.scaleSequential(d3.interpolateBlues);   // see colour rule below
+      d3.select('#map').selectAll('path').data(countries).join('path')
+        .attr('d', path)
+        .attr('fill', d => ramp(valueByIsoNumeric(d.id) ?? 0))
+        .attr('stroke', css.getPropertyValue('--jinn-border').trim());
+    });
+</script>
+```
+
+`d.id` is the **ISO 3166-1 numeric** code as a string (`"840"` for the
+US, `"156"` for China); match your data on that, not on the name. A
+country with no data gets the ramp's zero — decide whether that is
+honest for the dataset and say so in the caption if it is.
 
 Choropleth rules *when* geography is genuinely the headline: normalize
 to rates (raw counts on differently-sized areas mislead — big area
 looks like big value), sequential color ramp, visible legend, and say
-in a caption what the enumeration units are.
+in a caption what the enumeration units are. **Colour:** a continuous
+ramp cannot be six `--jinn-chart-*` tokens; interpolate between
+`--jinn-bg-raised` and `--jinn-accent` with `d3.interpolateRgb` on the
+resolved token values, so the ramp follows the theme, and re-render on
+a theme change (the Styling section of `canvas.md`).
 
 Tile-grid maps (equal squares per region, CSS grid, hex/rounded cells)
 preserve "regional pattern" readability with none of the projection
-problems — the usual right answer for canvas artifacts.
+problems — the usual right answer when the ask is "which regions", not
+"where exactly".
 
 ## Chemistry / molecules
 
-**No SMILES renderer is vendored.** Options, honest about limits:
+**SmilesDrawer** draws a 2D skeletal formula from a SMILES string, to
+a `<canvas>` or an `<svg>`. It is the right tool for anything with
+rings and double bonds — the drawing a chemist expects.
 
-- Simple molecules: hand-drawn inline SVG (lines for bonds, element
-  symbols for atoms) — fine for water, methane, benzene-style rings.
-- From a SMILES string: state plainly that offline rendering isn't
-  available; offer the hand-drawn SVG for the specific molecule instead.
-- **3D ball-and-stick is available** via three.js from hard-coded
-  coordinates (`3d.md`, molecules section) — the right
-  shape when the question is 3D geometry (VSEPR, crystal lattices,
-  chirality). It does not close the 2D gap: structural formulas with
-  rings and double-bond placement stay hand-drawn SVG.
+```html
+<script src="/vendor/smiles/smiles-drawer.min.js"></script>
+<canvas id="mol" width="400" height="300"></canvas>
+<script>
+  const drawer = new SmilesDrawer.Drawer({ width: 400, height: 300 });
+  SmilesDrawer.parse('c1ccccc1C(=O)O', tree => {
+    drawer.draw(tree, 'mol', 'dark');          // 'light' | 'dark' theme
+  }, err => console.error(err));
+</script>
+```
 
-Benzene-style ring drawings: SVG polygon + alternating double bonds;
-`KaTeX` for reaction equations alongside (`2H₂ + O₂ → 2H₂O`).
+- It **paints**, so it does not follow the page theme by itself: pass
+  `'dark'` when `document.documentElement.dataset.jinnTheme` is
+  `dark`, or the OS is dark and the attribute is `system`; re-draw on a
+  theme change. Its atom colours are its own (CPK-style), by design.
+- Fonts are Arial/Helvetica, not the page font — leave it; a skeletal
+  formula is a diagram, not body text.
+- It also has an `SvgDrawer` (`new SmilesDrawer.SvgDrawer(opts)`,
+  `drawer.draw(tree, svgElement, 'light')`) when the formula must scale
+  or carry labels.
+- **3D ball-and-stick** stays a three.js job from hard-coded
+  coordinates (`3d.md`, molecules section) — the right shape when the
+  question is 3D geometry (VSEPR, crystal lattices, chirality).
+
+Reaction equations alongside: `KaTeX` (`2H₂ + O₂ → 2H₂O`).
+
+## Music notation
+
+**abcjs** engraves ABC notation to SVG — real staff positioning and
+beams, not a hand-built approximation. Write the tune in ABC (the
+common text format for folk, hymns, exercises) and render it:
+
+```html
+<script src="/vendor/abcjs/abcjs-basic-min.js"></script>
+<div id="score"></div>
+<script>
+  const abc = `X:1
+T:Exercise
+M:4/4
+L:1/8
+K:G
+D2 E2 F2 G2 | A4 G4 |`;
+  ABCJS.renderAbc('score', abc);
+</script>
+```
+
+- The vendored build is `abcjs-basic`: engraving only, no playback
+  widget. A tune that should **sound** goes through the page's own
+  synth or Kanti Tiny is not it (TTS is speech) — say playback is out
+  of scope rather than faking it.
+- A malformed tune renders with warnings in the output and does not
+  throw; dump the page and read the `abcjs` warning text if a staff
+  looks wrong.
+- The SVG inherits `currentColor` for staff and notes; wrap the tune
+  in a `color: var(--jinn-fg)` element so it follows the theme.
 
 ## Data-table-as-visual
 
@@ -218,10 +296,12 @@ the numeric columns.
 - **Word clouds.** Area ≠ frequency perception, word order lost, and
   no vendored renderer anyway — a sorted bar of top-N frequencies
   carries the same data honestly.
-- **Music notation by hand.** Sheet music needs real engraving
-  (staff positioning, beams); hand-built SVG scores look plausible and
-  read wrong. Offer tablature-style text or an audio synth sketch
-  instead — and say the limitation out loud.
+- **Music notation by hand.** Sheet music needs real engraving (staff
+  positioning, beams); hand-built SVG scores look plausible and read
+  wrong. abcjs is vendored — render the ABC, do not draw staves.
+- **A choropleth that needs street tiles.** The vendored map data is
+  country outlines; a route or an address is not a choropleth and the
+  canvas cannot fetch tiles. Say so and show the schematic instead.
 - **3D everything.** When the user says "make it 3D", ask what the
   third dimension *encodes*: if the answer is "depth for realism", a
   2D artifact with better encoding beats an unrotatable 3D one. When

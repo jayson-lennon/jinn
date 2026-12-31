@@ -12,7 +12,7 @@ variants.
 | -------------------------------------- | ---------------- | ---------------------- |
 | Flow between stages, where traffic/money/tokens go | Sankey   | Mermaid `sankey-beta`  |
 | Category-to-category change between two moments (vote shares, plan migrations) | Alluvial | Mermaid sankey, stage columns as periods |
-| Circular bidirectional flows (trade between regions) | Chord | **No vendored renderer** — see gaps |
+| Circular bidirectional flows (trade between regions) | Chord | D3 `d3.chord` + `d3.ribbon` (both in the vendored bundle) |
 | Hierarchy with sizes (spend, disk, LOC) | Treemap          | Mermaid `treemap-beta` (small) / D3 (computed) |
 | Hierarchy as rings / nested rectangles  | Sunburst / icicle | D3 `d3.hierarchy` + partition |
 | Taxonomy, clustering results, phylogeny | Dendrogram       | D3 `cluster` (radial or linear) |
@@ -66,8 +66,9 @@ with `subgraph` boxes per department renders cleanly.
 
 The vendored d3 core bundle includes the full `d3-hierarchy` module
 (`hierarchy`, `tree`, `cluster`, `treemap`, `partition`, `pack`), plus
-`forceSimulation`, `bin`, scales, zoom, and brush. No separate packages
-are vendored (no d3-sankey, no d3-chord, no d3-cloud).
+`forceSimulation`, `bin`, scales, zoom, brush, `chord`/`ribbon`, and
+`contourDensity`. No separate packages are vendored (no d3-sankey,
+no d3-cloud).
 
 ### Force-directed dependency/import graph
 
@@ -153,11 +154,45 @@ Same `d3.hierarchy` root; swap the layout:
 - **Binned heatmap** — `{mark: 'rect'}` with both axes `bin: true` and
   color = count: the latency-vs-frequency grid.
 
+### Chord diagram
+
+`d3.chord` lays a square matrix out as arcs on a circle; `d3.ribbon`
+draws each cell as a band between its row and column. Both are in the
+vendored `d3.min.js` — no extra script.
+
+```html
+<script src="/vendor/d3/d3.min.js"></script>
+<svg id="chord" width="480" height="480"></svg>
+<script>
+  // A square matrix: names[i] flows names[j] this much.
+  const names = ['EU', 'US', 'Asia'];
+  const matrix = [[0, 40, 20], [35, 0, 25], [15, 30, 0]];
+  const chord = d3.chord().padAngle(0.03).sortSubgroups(d3.descending)(matrix);
+  const arc = d3.arc().innerRadius(180).outerRadius(190);
+  const ribbon = d3.ribbon().radius(180);
+  const svg = d3.select('#chord');
+  const group = svg.append('g').attr('transform', 'translate(240,240)');
+  group.append('g').selectAll('path').data(chord.groups).join('path')
+    .attr('d', arc)
+    .attr('fill', (d, i) => `var(--jinn-chart-${i + 1})`)
+    .attr('stroke', 'var(--jinn-border)');
+  group.append('g').selectAll('path').data(chord).join('path')
+    .attr('d', ribbon)
+    .attr('fill', d => `var(--jinn-chart-${d.source.index + 1})`)
+    .attr('fill-opacity', 0.6);
+  group.append('g').selectAll('text').data(chord.groups).join('text')
+    .attr('transform', d => `rotate(${(d.startAngle + d.endAngle) / 2 * 180 / Math.PI - 90}) translate(200,0)`)
+    .attr('text-anchor', d => (d.startAngle + d.endAngle) / 2 > Math.PI ? 'end' : 'start')
+    .attr('fill', 'var(--jinn-fg)')
+    .text(d => names[d.index]);
+</script>
+```
+
+Label the arcs and give a legend; under ~4 groups a sankey or a
+two-column table reads more easily than a chord.
+
 ## Gaps (be upfront with the user)
 
-- **Chord diagrams** — no vendored renderer (no d3-chord; Mermaid doesn't
-  ship one). For circular bidirectional flow, a sankey or an adjacency
-  matrix (heatmap with both axes = categories) carries the same data.
 - **Alluvial with strict stage-parity semantics** — approximate, don't
   fake; say what the artifact actually shows.
 - **Edge-bundled hierarchies, hive plots** — not vendored, rarely worth

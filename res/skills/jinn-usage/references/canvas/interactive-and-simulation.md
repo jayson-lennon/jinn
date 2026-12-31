@@ -144,6 +144,95 @@ as bars/grid/nodes. This is the honest way to "animate" an algorithm:
 deterministic, scrubbable, and the states are real outputs of the real
 code you're teaching — not hand-faked frames.
 
+## SortableJS — reorderable lists and kanban
+
+```html
+<script src="/vendor/sortable/Sortable.min.js"></script>
+<div class="cols">
+  <ul class="col" id="todo"><li data-metric="card-moved" data-id="1">Write tests</li></ul>
+  <ul class="col" id="doing"><li data-id="2">Ship vendor set</li></ul>
+</div>
+<script>
+  for (const id of ['todo', 'doing']) {
+    Sortable.create(document.getElementById(id), {
+      group: 'cards',          // same name = items pass between lists
+      animation: 150,
+      onEnd: evt => canvas.track('card-moved', {
+        id: evt.item.dataset.id, to: evt.to.id, index: evt.newIndex,
+      }),
+    });
+  }
+</script>
+```
+
+Lists sharing a `group` name exchange items; a list with no `group`
+only sorts within itself. `data-metric` on an `<li>` reports clicks;
+`onEnd` reports drops with the destination. Keyboard reorder is not
+built in — when order matters, give each item up/down buttons too.
+Styled lists come from the page's CSS; Sortable moves DOM nodes and
+paints nothing.
+
+## gridstack.js — a dashboard the user rearranges
+
+```html
+<link rel="stylesheet" href="/vendor/gridstack/gridstack.min.css">
+<script src="/vendor/gridstack/gridstack-all.js"></script>
+<div class="grid-stack" id="dash"></div>
+<script>
+  const grid = GridStack.init({ column: 6, cellHeight: 90 }, '#dash');
+  grid.addWidget({ w: 3, h: 2, content: '<div class="jinn-card">Panel A</div>' });
+  grid.addWidget({ w: 3, h: 4, content: '<div class="jinn-card">Panel B</div>' });
+  grid.on('change', () => canvas.track('layout-changed', { layout: grid.save() }));
+</script>
+```
+
+Users drag widgets by their header and resize them from the corner.
+`grid.save()` returns the layout (`[{x, y, w, h, id, content}]`) for
+`grid.load()` later — keep it in `sessionStorage` so a live reload does
+not reset it. Each widget's content is yours: a Vue panel, a Chart.js
+canvas, plain HTML. gridstack's stylesheet paints the grid chrome; the
+widget surfaces are `.jinn-card`.
+
+## lucide — icons
+
+```html
+<script src="/vendor/lucide/lucide.min.js"></script>
+<p><i data-lucide="check-circle-2"></i> Passed &nbsp; <i data-lucide="alert-triangle"></i> Failed</p>
+<script>
+  lucide.createIcons();
+</script>
+```
+
+`createIcons()` finds every `<i data-lucide="name">` and replaces it
+with an inline `<svg>` that inherits `color` via `currentColor` — so a
+`.jinn-badge--ok` icon is white on blue with no extra work. Icon names
+are the kebab-case ones listed on lucide.dev; an unknown name leaves the
+`<i>` empty with no error. **Call it again after any code that adds
+icons to the page** (a Vue re-render, `addWidget`, a `forEach` that
+builds cards) — icons added after the first call are not converted.
+
+## marked — Markdown body text
+
+```html
+<script src="/vendor/marked/marked.umd.min.js"></script>
+<article id="notes"></article>
+<script>
+  const md = `## Findings
+
+- Chart.js covers the 80% case.
+- uPlot for **dense** time series.`;
+  document.getElementById('notes').innerHTML = marked.parse(md);
+</script>
+```
+
+Explainer pages, study sheets, and "summarize this as a page" asks
+write the prose as Markdown and let marked produce the HTML. It does
+**not** sanitise: the Markdown must be the agent's own string, never
+text piped in from the user or a fetched file without stripping
+`<script>`/`<iframe>` first. Headings and lists land on canvas.css's
+bare-element styles; add `.jinn-card` wrappers in the HTML around the
+output, not in the Markdown.
+
 ## Wiring live re-render to canvas.css
 
 Read the theme's custom properties once per render so charts follow the
