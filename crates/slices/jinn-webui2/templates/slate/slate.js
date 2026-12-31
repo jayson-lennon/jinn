@@ -724,8 +724,17 @@
     // clicked a second time to change the note, so the quickest path is
     // type-to-replace. A new note has nothing to select and the cursor
     // sits where it would anyway.
-    noteArea.focus();
-    if (noteArea.value) noteArea.select();
+    //
+    // On the next frame, not now. The box opens from the surface's
+    // pointer-up handler, and the browser's own synthesized click follows
+    // it with focus management of its own — which pulls the focus straight
+    // back off the textarea. By the next frame that has run, and the
+    // focus is ours to take.
+    var value = noteArea.value;
+    requestAnimationFrame(function () {
+      noteArea.focus();
+      if (value) noteArea.select();
+    });
   }
 
   function closeNote() {
@@ -980,6 +989,14 @@
       return;
     }
     socket.onopen = function () {
+      // Ask where the session stands right now. The server also pushes
+      // the phase on connect; the page asks too so the answer is never
+      // dependent on a push racing the open handler.
+      try {
+        socket.send(JSON.stringify({ type: 'hello' }));
+      } catch (e) {
+        /* a socket that cannot take a frame will close and reconnect */
+      }
       reconnectDelay = 500;
       // The server answers a connect with the session's current phase,
       // which is what an orphaned flight — restored from storage by a

@@ -164,7 +164,10 @@ closes the box; a plain Enter is a newline in the note, and **Esc**
 closes it keeping the text.
 
 A **Use** toggle hides every slate affordance so the app fills the page.
-Boxes and notes survive hot reloads and browser reloads until a Build
+The page binds to its session on the server, not to one browser tab: a
+reload re-connects, asks where the session stands, and resolves a Build
+that was in flight from that answer — waiting and finding the session
+idle means done. Boxes and notes survive hot reloads and browser reloads until a Build
 completes; when the session goes idle after a Build, every region and
 element clears, in either mode. While a Build is in flight the page
 carries a light tint and a spinner, so the user is not tempted to use an

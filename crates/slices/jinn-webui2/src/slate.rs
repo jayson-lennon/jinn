@@ -98,7 +98,7 @@ pub(crate) async fn page(
     };
     load_if_absent(&shared, &session).await;
 
-    let Some(record) = shared.slate_registry.get(&session) else {
+    let Some(record) = ensure_served(&shared, &session).await else {
         return (
             StatusCode::NOT_FOUND,
             "this session has no slate; ask the agent to serve one with the slate tool\n",
@@ -139,7 +139,7 @@ pub(crate) async fn ws(
         Ok(session) => session,
         Err(response) => return *response,
     };
-    let Some(record) = shared.slate_registry.get(&session) else {
+    let Some(record) = ensure_served(&shared, &session).await else {
         return (StatusCode::NOT_FOUND, "this session has no slate\n").into_response();
     };
     ws.on_upgrade(move |socket| ws_loop(socket, shared, session, record.reload_tx))
@@ -165,19 +165,12 @@ async fn ws_loop(
     let mut reloads = reload_tx.subscribe();
 
     // The current phase goes out at once so the pill never waits for a
-    // change to learn where the session stands.
-    let phase = {
-        let guard = shared.outbound.state().read();
-        guard
-            .session
-            .get(&session)
-            .map(|s| (s.phase(), s.queue_len()))
-    };
-    if let Some((phase, queue_len)) = phase
-        && sink
-            .send(text_of(&SlateFrame::Phase { phase, queue_len }))
-            .await
-            .is_err()
+    // change to learn where the session stands. The page asks for it
+    // again on open (`Hello`), so the two agree.
+    if sink
+        .send(text_of(&current_phase(&shared.outbound, &session)))
+        .await
+        .is_err()
     {
         return;
     }
@@ -205,6 +198,7 @@ async fn ws_loop(
                     Ok(SlateClientFrame::Build { text }) => {
                         crate::actions::slate_build(&shared.outbound, &session, text).await
                     }
+                    Ok(SlateClientFrame::Hello) => current_phase(&shared.outbound, &session),
                     Err(e) => SlateFrame::Error {
                         error: format!("this socket accepts only a build frame: {e}"),
                     },
@@ -214,6 +208,28 @@ async fn ws_loop(
                 }
             }
         }
+    }
+}
+
+/// The session's phase right now, as the frame a page resolves a
+/// restored Build from: a page in `waiting` that reads `idle` here is done.
+fn current_phase(
+    out: &crate::outbound::OutboundHandle,
+    session: &jinn_core_types::SessionId,
+) -> SlateFrame {
+    let guard = out.state().read();
+    let phase = guard
+        .session
+        .get(session)
+        .map(|s| (s.phase(), s.queue_len()));
+    drop(guard);
+    match phase {
+        Some((phase, queue_len)) => SlateFrame::Phase { phase, queue_len },
+        // Not in memory: nothing is running for it, which is idle.
+        None => SlateFrame::Phase {
+            phase: jinn_slices::PhaseView::Idle,
+            queue_len: 0,
+        },
     }
 }
 
@@ -274,6 +290,69 @@ fn parse_session(session_id: &str) -> Result<jinn_core_types::SessionId, Box<Res
 /// The store actor reads it from disk and unarchives it; the active
 /// session is untouched, so opening a slate never switches what the web
 /// UI is viewing.
+/// The session's served slate, bringing a bound one back first when it
+/// is not served yet.
+///
+/// A `slate` serve binds the artifact to the session durably, and the
+/// slate actor re-serves that binding when the session *activates*. A
+/// page can be opened for a session that was never activated — a fresh
+/// boot hydrates every unarchived session into memory without announcing
+/// any of them — and then no activation ever comes: the registry stays
+/// empty and the page would 404 for good. So the page asks: the binding
+/// is read from the session's blob, and the slate actor is asked to
+/// serve it (which arms the watcher and re-binds, exactly as the tool
+/// path does). `None` when the session has no binding to serve.
+async fn ensure_served(
+    shared: &ServerShared,
+    session: &jinn_core_types::SessionId,
+) -> Option<jinn_slate_msg::SlateRecord> {
+    if let Some(record) = shared.slate_registry.get(session) {
+        return Some(record);
+    }
+    let bound = {
+        let guard = shared.outbound.state().read();
+        guard
+            .session
+            .get(session)
+            .and_then(|s| {
+                s.blobs()
+                    .get(jinn_session_store_msg::SESSION_SLATE_BLOB_KEY)
+                    .cloned()
+            })
+            .and_then(|v| {
+                v.get("artifact")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+    };
+    let artifact = bound?;
+    let handle = shared
+        .outbound
+        .services()
+        .slate_server
+        .get()
+        .map(std::sync::Arc::clone)?;
+    match handle.serve(session.clone(), artifact).await {
+        Ok(outcome) if outcome.ok => shared.slate_registry.get(session),
+        Ok(outcome) => {
+            tracing::warn!(
+                session_id = %session,
+                error = %outcome.error,
+                "webui: a bound slate could not be served for a page"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                session_id = %session,
+                error = ?error,
+                "webui: the slate actor did not answer a bound-slate serve"
+            );
+            None
+        }
+    }
+}
+
 async fn load_if_absent(shared: &ServerShared, session: &jinn_core_types::SessionId) {
     let in_memory = shared
         .outbound
@@ -394,6 +473,83 @@ mod tests {
         // And the file on disk never carries the layer.
         let on_disk = std::fs::read_to_string(path.as_path()).expect("read");
         assert!(!on_disk.contains("slate"), "{on_disk}");
+    }
+
+    /// A slate handle that serves whatever it is asked, into `registry`
+    /// — the actor's contract as far as the route is concerned: asked to
+    /// serve, it answers `served` and the record appears.
+    struct ServingHandle {
+        registry: jinn_slate_msg::SlateRegistry,
+    }
+
+    #[async_trait::async_trait]
+    impl jinn_slate_msg::SlateServerHandle for ServingHandle {
+        async fn serve(
+            &self,
+            session_id: jinn_core_types::SessionId,
+            path: String,
+        ) -> Result<jinn_slate_msg::SlateServeOutcome, jinn_slate_msg::SlateServeTransportError>
+        {
+            let artifact = marked_path::CanonicalPath::from_path(std::path::Path::new(&path))
+                .expect("the bound artifact canonicalizes")
+                .into_marked();
+            let (reload_tx, _rx) = tokio::sync::broadcast::channel(4);
+            self.registry.insert(
+                session_id,
+                jinn_slate_msg::SlateRecord {
+                    artifact: artifact.clone(),
+                    reload_tx,
+                },
+            );
+            Ok(jinn_slate_msg::SlateServeOutcome::served(
+                "/slate/x".to_owned(),
+                artifact.as_path(),
+            ))
+        }
+    }
+
+    /// A session in memory, bound to `artifact`, **not** served — the
+    /// state a fresh boot leaves every unarchived session in, since
+    /// startup hydration loads them without announcing any.
+    fn hydrated_and_bound(
+        shared: &Arc<ServerShared>,
+        artifact: &marked_path::MarkedPathBuf<marked_path::Absolute>,
+    ) -> jinn_core_types::SessionId {
+        let session = jinn_core_types::SessionId::new();
+        let mut live = jinn_session_state::ChatSessionState::new();
+        live.set_session_id(session.clone());
+        live.mark_interacted();
+        live.blobs_mut().insert(
+            jinn_session_store_msg::SESSION_SLATE_BLOB_KEY.to_owned(),
+            serde_json::json!({ "artifact": artifact.as_path().to_string_lossy() }),
+        );
+        shared.outbound.state().with_session(|view| {
+            view.session.map().insert(live.clone());
+        });
+        session
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn page_serves_a_bound_slate_the_session_never_had_activated() {
+        // Given a session hydrated with a binding but never activated, so
+        // the slate actor has had no reason to serve it.
+        let shared = shared();
+        let path = artifact("app.html", "<html><head></head><body>x</body></html>");
+        let session = hydrated_and_bound(&shared, &path);
+        assert!(shared.slate_registry.get(&session).is_none());
+        let handle: Arc<dyn jinn_slate_msg::SlateServerHandle> = Arc::new(ServingHandle {
+            registry: shared.slate_registry.clone(),
+        });
+        let _ = shared.outbound.services().slate_server.set(handle);
+
+        // When loading the page.
+        let response = get(&shared, &format!("/slate/{session}")).await;
+
+        // Then the page is served on the first request — no 404 for a
+        // session that only lacked its activation.
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(shared.slate_registry.get(&session).is_some());
     }
 
     #[rstest::rstest]

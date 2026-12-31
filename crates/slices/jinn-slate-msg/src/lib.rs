@@ -469,6 +469,11 @@ pub enum SlateClientFrame {
         /// The message text: the `<slate-build>` block.
         text: String,
     },
+    /// Ask where the session stands right now. Answered with a
+    /// [`SlateFrame::Phase`] frame — the same one the server pushes on
+    /// connect — so a page that reloaded mid-Build learns the truth from
+    /// the server rather than inferring it from frames it may have missed.
+    Hello,
 }
 
 #[cfg(test)]

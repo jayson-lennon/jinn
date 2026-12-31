@@ -1166,6 +1166,8 @@ Entries are added or amended **only with human approval**, and a plan or contrac
 - (slate) A binding whose file has vanished is cleared on activation. BECAUSE: a dash link to a page that cannot load is worse than no link.
 - (slate) A session leaving the live map drops its slate; losing active status never does. BECAUSE: a loaded-but-background session must keep its page.
 - (slate) The dash shows a Slate link while the viewed session has a served slate, and none otherwise. BECAUSE: the user wants to reopen the page any time, and a dead link is worse than no row.
+- (slate) A page request for a bound-but-unserved session serves the binding before answering. BECAUSE: startup hydration loads sessions without activating them, so no activation would ever re-serve.
+- (slate) A slate page asks the session's phase on connect, and the server sends it unbidden too. BECAUSE: a page that reloaded mid-Build must learn idle from the server, never infer it from frames it missed.
 - (applets) A saved applet reports no clicks. BECAUSE: the applets server injects no tracker and has no route to receive a report.
 - (chat) First user message after canvas activity carries canvas-metrics XML block prepended by session-turn enqueue path, which drains and clears buffer.
 - (chat) User entries in chat-log view render via ordered display-formatter registry before markdown, matching display text.
