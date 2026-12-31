@@ -37,6 +37,10 @@
   font: inherit;
 }
 .draft:focus { outline: none; border-color: var(--accent); }
+/* The `+` and its menu: one box in the composer row, stretched to the
+   draft's height like every control, and the positioning context the
+   menu anchors to. */
+.attach-wrap { position: relative; align-self: stretch; display: inline-flex; }
 .attach {
   align-self: stretch;
   display: inline-flex;
@@ -282,8 +286,8 @@ img.attachment { max-width: 320px; max-height: 240px; border-radius: 6px; border
    a modal — no backdrop — so a tap anywhere else closes it. */
 .attach-menu {
   position: absolute;
-  left: 18px;
-  bottom: calc(100% - 4px);
+  left: 0;
+  bottom: 100%;
   margin: 0 0 4px;
   padding: 4px;
   list-style: none;

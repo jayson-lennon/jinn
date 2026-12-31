@@ -8,6 +8,25 @@
 
 import { expect, openCapture, sel, sendAndWaitForEcho, test } from "./fixture.mjs";
 
+/**
+ * The attach menu's box beside the `+`'s: whether the menu's left edge is
+ * on the button's and its bottom is at or above the button's top — the
+ * two facts that make it read as "above the button" rather than somewhere
+ * across the composer.
+ */
+async function menuSitsAboveThePlus(page) {
+  return page.evaluate(() => {
+    const button = document.querySelector('[data-testid="attach"]').getBoundingClientRect();
+    const menu = document.querySelector('[data-testid="attach-menu"]').getBoundingClientRect();
+    return {
+      leftGap: Math.round(menu.left - button.left),
+      menuBottom: Math.round(menu.bottom),
+      buttonTop: Math.round(button.top),
+      above: menu.bottom <= button.top + 1,
+    };
+  });
+}
+
 /** The KiB figure out of a byte-count label like `(1,234 KiB)`. */
 function parseKib(text) {
   return Number(text.replace(/[^0-9]/g, ""));
@@ -108,6 +127,35 @@ test("File opens the file picker's input, and a picked image lands as a chip", a
   // Then the menu is gone and one image chip waits.
   await expect(page.locator(sel.ATTACH_MENU)).toHaveCount(0);
   await expect(page.locator(sel.CHIP)).toHaveCount(1);
+});
+
+/** The assertion both widths share: the menu is anchored to the `+`. */
+async function expectMenuAboveThePlus(page) {
+  const geometry = await menuSitsAboveThePlus(page);
+  // Its left edge is on the button's (within a pixel of rounding).
+  expect(Math.abs(geometry.leftGap)).toBeLessThanOrEqual(1);
+  // And it opens upward from the button's top.
+  expect(geometry.above).toBe(true);
+}
+
+test("the menu opens directly above the +, on a desktop width", async ({ page }) => {
+  // Given a desktop-width page.
+  // When opening the menu.
+  await page.locator(sel.ATTACH).click();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // Then it sits above the button, left edge to left edge.
+  await expectMenuAboveThePlus(page);
+});
+
+test.onPhone({})("the menu opens directly above the +, on a phone", async ({ page }) => {
+  // Given a phone-width page, where the composer's margins differ.
+  // When opening the menu.
+  await page.locator(sel.ATTACH).tap();
+  await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
+
+  // Then it still sits above the button, left edge to left edge.
+  await expectMenuAboveThePlus(page);
 });
 
 /** The 1×1 PNG the attachment specs use. */

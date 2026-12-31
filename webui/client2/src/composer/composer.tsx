@@ -498,6 +498,10 @@ export function Composer(props: ComposerProps): JSX.Element {
             e.currentTarget.value = '';
           }}
         />
+        {/* The button and its menu share one positioning context, so the
+            menu opens directly above the button — not wherever the nearest
+            positioned ancestor happens to be. */}
+        <div class="attach-wrap">
         <button
           type="button"
           class="attach"
@@ -577,6 +581,7 @@ export function Composer(props: ComposerProps): JSX.Element {
             </li>
           </ul>
         </Show>
+        </div>
         <Show when={capturing()} keyed>
           {(tab) => (
             <CaptureOverlay
