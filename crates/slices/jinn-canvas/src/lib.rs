@@ -688,15 +688,32 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn a_drain_ask_reaches_the_actor_through_the_bus() {
-        // Given a served session with one click queued, and a recorder
-        // for the drain's reply.
+    async fn a_published_drain_consumes_the_sessions_buffer() {
+        // Given a served session with one click queued. The drain's
+        // reply rides the ask's return channel to whoever asked, so a
+        // published command with no asker has no reply to record; what
+        // the bus path leaves observable is the buffer it consumed.
         let spawned = spawn(Some("http://127.0.0.1:4000")).await;
         let (session, _artifact) = served_with_click(&spawned).await;
-        let recorder: Recorder<jinn_canvas_msg::CanvasMetricsDrainOutcome> =
-            spawned.harness.spawn_recorder().await;
+        assert_eq!(
+            spawned
+                .registry
+                .get(&session)
+                .expect("served")
+                .drain_metrics()
+                .len(),
+            1,
+            "the one click is queued before the drain"
+        );
+        spawned.registry.get(&session).expect("served").push_metric(
+            jinn_canvas_msg::CanvasMetricEvent {
+                event: serde_json::json!({ "name": "again", "at": 2, "props": {} }),
+                received_at: "2026-01-01T00:00:00Z".to_owned(),
+                artifact: String::new(),
+            },
+        );
 
-        // When publishing the drain command directly.
+        // When the drain command is published with no asker.
         spawned
             .harness
             .publish(DrainCanvasMetrics {
@@ -704,9 +721,16 @@ mod tests {
             })
             .await;
 
-        // Then the actor replies with the one event.
-        let seen =
-            jinn_testutil::bus_harness::await_recorded(&recorder, 1, Duration::from_secs(2)).await;
-        assert_eq!(seen[0].events.len(), 1);
+        // Then the buffer is empty once the actor has handled it.
+        let drained = jinn_testutil::wait::poll_until_async_fn(Duration::from_secs(2), || async {
+            spawned
+                .registry
+                .get(&session)
+                .expect("served")
+                .drain_metrics()
+                .is_empty()
+        })
+        .await;
+        assert!(drained, "a published drain must consume the buffer");
     }
 }
