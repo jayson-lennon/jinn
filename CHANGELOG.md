@@ -24,6 +24,10 @@
   - [marked](https://marked.js.org) for Markdown to HTML.
   - three.js addons: `SVGLoader` (SVG outlines to 3D solids) and the post-processing chain (`EffectComposer`, `UnrealBloomPass` and its dependencies).
 - `canvas` pages' native controls (`button`, `input`, `select`, `textarea`, `table`, `details`, `dialog`) now follow the jinn theme by default; `.jinn-card`, `.jinn-badge--ok/--warn/--danger`, and `.jinn-btn--accent` are available as opt-ins.
+- Remove `[canvas]` TOML configuration key.
+- Remove `[applet]` TOML configuration key.
+- Move `kiosk_command` from `[applets]` to `[webui]`
+
 
 
 ## 2026-12-24 v1.52.0
