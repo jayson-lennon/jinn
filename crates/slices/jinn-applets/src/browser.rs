@@ -11,7 +11,7 @@
 //! [`KioskLauncher`]: the built-in path resolves a Chromium-family
 //! binary through an injectable [`BinaryProbe`] (PATH names first,
 //! platform install paths second) and spawns it with jinn-owned flags
-//! against jinn's own profile; a configured `[applets] kiosk_command`
+//! against jinn's own profile; a configured `[webui] kiosk_command`
 //! template replaces all of it and runs through the platform shell with
 //! verbatim placeholder substitution. Resolution, substitution, and
 //! argv assembly are pure and unit tested; the spawn itself never runs
@@ -21,12 +21,14 @@ use error_stack::Report;
 use marked_path::MarkedPathAccess as _;
 use marked_path::{Absolute, MarkedPathBuf};
 
-/// Builds the URL an open lands on: the resolved bind as the base plus
+/// Builds the URL an open lands on: the web UI's origin as the base plus
 /// the applet's path, always with the trailing slash so relative sibling
 /// references in the artifact resolve.
+///
+/// A trailing slash on `origin` is tolerated, never doubled.
 #[must_use]
-pub fn applet_url(resolved_bind: std::net::SocketAddr, id: &str) -> String {
-    format!("http://{resolved_bind}/applets/{id}/")
+pub fn applet_url(origin: &str, id: &str) -> String {
+    format!("{}/applets/{id}/", origin.trim_end_matches('/'))
 }
 
 /// Why a browser could not be launched.
@@ -129,8 +131,8 @@ pub const KIOSK_QUERY_MARKER: &str = "?kiosk=1";
 /// Builds the URL a kiosk open lands on: the applet URL plus the
 /// `?kiosk=1` marker, so the page can adapt its chrome for kiosk mode.
 #[must_use]
-pub fn applet_kiosk_url(resolved_bind: std::net::SocketAddr, id: &str) -> String {
-    format!("{}{KIOSK_QUERY_MARKER}", applet_url(resolved_bind, id))
+pub fn applet_kiosk_url(origin: &str, id: &str) -> String {
+    format!("{}{KIOSK_QUERY_MARKER}", applet_url(origin, id))
 }
 
 /// Everything the kiosk launcher needs for one launch.
@@ -408,7 +410,7 @@ fn kiosk_argv(
                 return Err(Report::new(KioskLaunchError).attach(
                     "no Chromium-family browser found (looked for google-chrome, \
                      chromium, microsoft-edge, brave on PATH, then their install \
-                     paths) — set [applets] kiosk_command to launch another browser",
+                     paths) — set [webui] kiosk_command to launch another browser",
                 ));
             };
             Ok(builtin_kiosk_argv(&binary, request))
@@ -560,13 +562,13 @@ mod tests {
 
     #[rstest::rstest]
     #[test]
-    fn url_carries_the_resolved_bind_and_trailing_slash() {
-        // Given a resolved bind (port 0 already resolved by the server
+    fn url_carries_the_web_ui_origin_and_trailing_slash() {
+        // Given the web UI's origin.
         // actor) and an applet id.
-        let bind: std::net::SocketAddr = "127.0.0.1:41234".parse().expect("bind parses");
+        let origin = "http://127.0.0.1:41234";
 
         // When building the URL.
-        let url = applet_url(bind, "sales-dashboard");
+        let url = applet_url(origin, "sales-dashboard");
 
         // Then the URL names the applet path with the trailing slash, so
         // relative sibling references resolve.
@@ -709,10 +711,10 @@ mod tests {
             title: "Quiz".to_owned(),
             created_at: "1".to_owned(),
         };
-        let bind: std::net::SocketAddr = "[::1]:8123".parse().expect("bind parses");
+        let origin = "http://[::1]:8123";
 
         // When building the URL from its id.
-        let url = applet_url(bind, entry.id.as_str());
+        let url = applet_url(origin, entry.id.as_str());
 
         // Then the id is the path segment, unmodified.
         assert_eq!(url, "http://[::1]:8123/applets/quiz/");
@@ -790,13 +792,13 @@ mod tests {
 
     /// One kiosk launch request against a temp profile dir.
     fn launch_request() -> KioskLaunchRequest {
-        let bind: std::net::SocketAddr = "127.0.0.1:41234".parse().expect("bind parses");
+        let origin = "http://127.0.0.1:41234";
         let profile = jinn_testutil::tempdir()
             .path
             .join("kiosk-profile")
             .expect("join");
         KioskLaunchRequest {
-            url: applet_kiosk_url(bind, "quiz"),
+            url: applet_kiosk_url(origin, "quiz"),
             profile,
             id: "quiz".to_owned(),
             title: "The Quiz".to_owned(),
@@ -807,11 +809,11 @@ mod tests {
     #[test]
     fn kiosk_url_appends_the_kiosk_marker_to_the_plain_url() {
         // Given a resolved bind and an applet id.
-        let bind: std::net::SocketAddr = "127.0.0.1:41234".parse().expect("bind parses");
+        let origin = "http://127.0.0.1:41234";
 
         // When building both URLs.
-        let plain = applet_url(bind, "quiz");
-        let kiosk = applet_kiosk_url(bind, "quiz");
+        let plain = applet_url(origin, "quiz");
+        let kiosk = applet_kiosk_url(origin, "quiz");
 
         // Then the kiosk URL is exactly the plain URL plus the marker —
         // the bases can never disagree, and a normal open stays plain.

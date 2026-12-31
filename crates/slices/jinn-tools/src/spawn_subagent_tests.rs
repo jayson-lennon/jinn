@@ -86,7 +86,6 @@ async fn spawn_subagent_ctx_with(
         dispatched_at: jiff::Timestamp::now(),
         mcp_coordinator: None,
         canvas_server: None,
-        slate_server: None,
         interactive_term: None,
         decision: None,
         task_spawns: Some(services.task_spawns.clone()),

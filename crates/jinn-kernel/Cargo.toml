@@ -25,10 +25,9 @@ jinn-session-store-msg = { workspace = true }
 # references slice families only through `-msg` crates.
 jinn-work-time-msg = { workspace = true }
 jinn-mcp-msg = { workspace = true }
-# The canvas slice's serve contract: the kernel's Services carries the
-# canvas actor's handle slot (mcp_coordinator shape) for the tool layer.
+# The canvas slice's contract: the kernel's Services carries the
+# canvas actor's handle and registry slots (mcp_coordinator shape) for the tool layer and the web UI.
 jinn-canvas-msg = { workspace = true }
-jinn-slate-msg = { workspace = true }
 # Internal deps
 jinn-common = { workspace = true }
 jinn-cell-catalog = { workspace = true }
@@ -78,7 +77,7 @@ tempfile = { workspace = true }
 
 # Actor framework
 
-# Actor canvas runtime hosting the jinn slice actors
+# The actor runtime hosting the jinn slice actors
 trouper = { workspace = true }
 
 [dev-dependencies]

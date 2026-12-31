@@ -20,8 +20,8 @@ use jinn_session_state::ChatSessionState;
 use jinn_session_state::{SessionStore, SessionStoreService};
 use jinn_session_store_msg::{
     ArchiveSession, ArchiveSessionTree, LoadLibraryEntries, LoadSessionPickerEntries,
-    PersistSession, SESSION_SLATE_BLOB_KEY, SessionLoadCompleted, SessionLoadRequested,
-    SessionState, SetSessionLibrary, SetSessionSlate, StartupHydrationFinished,
+    PersistSession, SESSION_CANVAS_BLOB_KEY, SessionLoadCompleted, SessionLoadRequested,
+    SessionState, SetSessionCanvas, SetSessionLibrary, StartupHydrationFinished,
 };
 use jinn_testutil::bus_harness::{Recorder, TestHarness, await_recorded};
 
@@ -3739,14 +3739,14 @@ mod fork_tests {
 #[rstest::rstest]
 #[rstest::rstest]
 #[tokio::test]
-async fn set_slate_binds_the_artifact_in_the_live_session_and_the_store() {
+async fn set_canvas_binds_the_artifact_in_the_live_session_and_the_store() {
     // Given an actor whose session is live in the session map.
     let (fixture, session_id) = {
         let fixture = actor_fixture().await;
         let session_id = SessionId::new();
         let mut live = ChatSessionState::new();
         live.set_session_id(session_id.clone());
-        live.set_title("slated".to_owned());
+        live.set_title("canvased".to_owned());
         live.mark_interacted();
         fixture.state.with_session(|view| {
             view.session.map().insert(live.clone());
@@ -3757,7 +3757,7 @@ async fn set_slate_binds_the_artifact_in_the_live_session_and_the_store() {
     // When the binding command lands with an artifact.
     fixture
         .harness
-        .publish(SetSessionSlate {
+        .publish(SetSessionCanvas {
             session_id: session_id.clone(),
             artifact: Some("/srv/page.html".to_owned()),
         })
@@ -3768,14 +3768,14 @@ async fn set_slate_binds_the_artifact_in_the_live_session_and_the_store() {
             .read()
             .session
             .get(&session_id)
-            .is_some_and(|s| s.blobs().contains_key(SESSION_SLATE_BLOB_KEY))
+            .is_some_and(|s| s.blobs().contains_key(SESSION_CANVAS_BLOB_KEY))
     })
     .await;
 
     // Then the live session carries the binding under its key...
     assert!(
         bound,
-        "the store actor must bind the slate on a loaded session"
+        "the store actor must bind the canvas on a loaded session"
     );
     // ...with the artifact inside.
     let artifact = fixture
@@ -3783,7 +3783,7 @@ async fn set_slate_binds_the_artifact_in_the_live_session_and_the_store() {
         .read()
         .session
         .get(&session_id)
-        .and_then(|s| s.blobs().get(SESSION_SLATE_BLOB_KEY).cloned())
+        .and_then(|s| s.blobs().get(SESSION_CANVAS_BLOB_KEY).cloned())
         .and_then(|v| {
             v.get("artifact")
                 .and_then(serde_json::Value::as_str)
@@ -3794,14 +3794,14 @@ async fn set_slate_binds_the_artifact_in_the_live_session_and_the_store() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn set_slate_persists_the_binding_to_the_store() {
+async fn set_canvas_persists_the_binding_to_the_store() {
     // Given an actor whose session is live in the session map and saved.
     let (fixture, session_id) = {
         let fixture = actor_fixture().await;
         let session_id = SessionId::new();
         let mut live = ChatSessionState::new();
         live.set_session_id(session_id.clone());
-        live.set_title("slated".to_owned());
+        live.set_title("canvased".to_owned());
         live.mark_interacted();
         fixture.state.with_session(|view| {
             view.session.map().insert(live.clone());
@@ -3817,7 +3817,7 @@ async fn set_slate_persists_the_binding_to_the_store() {
     // When the binding command lands.
     fixture
         .harness
-        .publish(SetSessionSlate {
+        .publish(SetSessionCanvas {
             session_id: session_id.clone(),
             artifact: Some("/srv/page.html".to_owned()),
         })
@@ -3831,7 +3831,7 @@ async fn set_slate_persists_the_binding_to_the_store() {
             .await
             .expect("load")
             .expect("should exist");
-        loaded.metadata.blobs.contains_key(SESSION_SLATE_BLOB_KEY)
+        loaded.metadata.blobs.contains_key(SESSION_CANVAS_BLOB_KEY)
     })
     .await;
     assert!(
@@ -3842,17 +3842,17 @@ async fn set_slate_persists_the_binding_to_the_store() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn clearing_slate_removes_the_binding_from_the_live_session() {
+async fn clearing_canvas_removes_the_binding_from_the_live_session() {
     // Given a live session that already carries a binding.
     let (fixture, session_id) = {
         let fixture = actor_fixture().await;
         let session_id = SessionId::new();
         let mut live = ChatSessionState::new();
         live.set_session_id(session_id.clone());
-        live.set_title("slated".to_owned());
+        live.set_title("canvased".to_owned());
         live.mark_interacted();
         live.blobs_mut().insert(
-            SESSION_SLATE_BLOB_KEY.to_owned(),
+            SESSION_CANVAS_BLOB_KEY.to_owned(),
             serde_json::json!({ "artifact": "/old.html" }),
         );
         fixture.state.with_session(|view| {
@@ -3864,7 +3864,7 @@ async fn clearing_slate_removes_the_binding_from_the_live_session() {
     // When the binding is cleared.
     fixture
         .harness
-        .publish(SetSessionSlate {
+        .publish(SetSessionCanvas {
             session_id: session_id.clone(),
             artifact: None,
         })
@@ -3877,7 +3877,7 @@ async fn clearing_slate_removes_the_binding_from_the_live_session() {
             .read()
             .session
             .get(&session_id)
-            .is_some_and(|s| !s.blobs().contains_key(SESSION_SLATE_BLOB_KEY))
+            .is_some_and(|s| !s.blobs().contains_key(SESSION_CANVAS_BLOB_KEY))
     })
     .await;
     assert!(cleared, "clearing must remove the binding, not blank it");

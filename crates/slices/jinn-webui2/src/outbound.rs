@@ -162,9 +162,9 @@ pub struct OutboundActorDeps {
     pub bus: BusService,
     /// The open WebSocket connections.
     pub connections: ConnectionRegistry,
-    /// The open slate-page sockets, by session: a phase relay for one
-    /// session reaches its slate pages and no others.
-    pub slate_connections: crate::connections::SlateConnectionRegistry,
+    /// The open canvas-page sockets, by session: a phase relay for one
+    /// session reaches its canvas pages and no others.
+    pub canvas_connections: crate::connections::CanvasConnectionRegistry,
     /// The per-session history revisions.
     pub revisions: RevisionTracker,
     /// When each session last landed on Idle — stamped on every session row.
@@ -198,8 +198,8 @@ pub struct OutboundActorDeps {
     /// The live configuration layer, for the `[mcp.<name>]` catalog.
     pub config: jinn_config::ConfigLayer,
     /// This listener's origin (`http://host:port`), filled by `activate`
-    /// once the listener has bound. The dash's slate link is built from
-    /// it; `None` until then, and the dash then shows no slate row.
+    /// once the listener has bound. The dash's canvas link is built from
+    /// it; `None` until then, and the dash then shows no canvas row.
     pub origin: std::sync::Arc<std::sync::OnceLock<String>>,
 }
 
@@ -585,10 +585,10 @@ impl OutboundHandle {
         self.deps.connections.broadcast(msg);
     }
 
-    /// The slate pages' connections, by session.
+    /// The canvas pages' connections, by session.
     #[must_use]
-    pub fn slate_connections(&self) -> &crate::connections::SlateConnectionRegistry {
-        &self.deps.slate_connections
+    pub fn canvas_connections(&self) -> &crate::connections::CanvasConnectionRegistry {
+        &self.deps.canvas_connections
     }
 
     /// Whether no page is connected — the flush tick then has no reader.
@@ -685,19 +685,19 @@ impl OutboundHandle {
         &self.deps.state
     }
 
-    /// This listener's origin, once bound — the base every slate URL is
+    /// This listener's origin, once bound — the base every canvas URL is
     /// built from.
     #[must_use]
     pub fn origin(&self) -> Option<String> {
         self.deps.origin.get().cloned()
     }
 
-    /// The per-session slate registry, once the slate slice has activated.
+    /// The per-session canvas registry, once the canvas slice has activated.
     #[must_use]
-    pub fn slate_registry(&self) -> Option<jinn_slate_msg::SlateRegistry> {
+    pub fn canvas_registry(&self) -> Option<jinn_canvas_msg::CanvasRegistry> {
         self.deps
             .services
-            .slate_registry
+            .canvas_registry
             .get()
             .map(|registry| (**registry).clone())
     }

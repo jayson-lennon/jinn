@@ -1,10 +1,10 @@
 # Applets — saved pages the user can reopen
 
 An **applet** is a snapshot of an agent-built page in
-`~/.local/share/jinn/applets/<id>/`, served by jinn's applets server
-(loopback by default) and listed in the `<leader>sa` picker, where
-`ENTER` opens it in the user's browser any time — even after the
-session that built it is gone.
+`~/.local/share/jinn/applets/<id>/`, served by jinn from the web UI's
+own listener under `/applets/<id>/` and listed in the `<leader>sa`
+picker, where `ENTER` opens it in the user's browser any time — even
+after the session that built it is gone.
 
 An applet is a *saved, re-openable* page — a small standalone web page
 hosted by jinn. Ordinary app-building requests ("make me a web app")
@@ -24,14 +24,13 @@ from scratch, promote the current canvas — are below; export is
 
 - Open the picker with `<leader>sa`; it shows every saved applet with a
   live filter, and a status line in its footer: `<server offline>` until
-  the applets server has bound, then `serving http://127.0.0.1:<port>`
-  in green. Opening the picker wakes the server (it binds on the first
-  picker open, or on the first `<enter>`), so the address is visible
-  without opening an applet first. `<enter>` opens it in your browser,
+  the web UI has bound, then `serving http://127.0.0.1:<port>` in
+  green — the web UI's own address, which applets share. `<enter>`
+  opens it in your browser,
   `<c-enter>` opens it in a **kiosk window** — full-screen, chromeless,
   even while your normal browser is running (jinn launches a
   Chromium-family browser it finds with its own profile; set
-  `[applets] kiosk_command` in `jinn.toml` to launch a specific browser
+  `[webui] kiosk_command` in `jinn.toml` to launch a specific browser
   instead — `{url}`, `{profile}`, `{id}`, and `{title}` are substituted
   into your command verbatim). `<c-r>` renames, `<c-d>` deletes (removes
   the saved copy for good), `<esc>` closes.
@@ -42,8 +41,8 @@ from scratch, promote the current canvas — are below; export is
   came from stay on the canvas; the applet keeps the copy it was made
   from. Ask the agent to re-promote (a fresh copy) when you want the
   improvements.
-- Click metrics come only from a live canvas page. The applets server
-  sends the page exactly as saved, so an opened applet is a static copy.
+- Click metrics come only from a live canvas page. An opened applet is
+  served exactly as saved — a static copy.
 - Asking the agent to **export** an applet produces one self-contained
   HTML file in the session's working directory, named after the applet
   (`scene-camera-lab.html`), that opens straight from the file with no
@@ -145,8 +144,9 @@ the source of truth for titles and order.
   `applets.json` (that file is never served as an applet). A malformed
   entry is silently dropped by jinn — check your id format.
 - **Never write applet files outside `~/.local/share/jinn/applets/`.**
-  Never edit the picker, server, or bind config by hand; `[applets]
-  bind` in `jinn.toml` configures the bind and needs a jinn restart.
+  Never edit the picker's config by hand; applets have no bind of their
+  own — the `[webui] bind` in `jinn.toml` is the address they serve
+  from.
 - The user's own renames and deletes (`<c-r>` / `<c-d>` in the picker)
   rewrite `applets.json`; do not assume your last write is still current
   if the user has touched the picker since.

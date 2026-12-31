@@ -1,4 +1,4 @@
-//! The quake bar's canvas actor — the log writer on trouper.
+//! The quake bar actor — the log writer on trouper.
 //!
 //! A [`ServiceActor`] (stateless side-effectful fold, no journaling).
 //! It subscribes to `SubmitQuakeBarCommand` broadcasts and appends
@@ -18,35 +18,34 @@ use jinn_slices::TypedCell;
 use crate::command::SubmitQuakeBarCommand;
 use jinn_quake_bar_msg::QuakeBarState;
 
-/// The quake bar actor on the canvas runtime.
+/// The quake bar actor on the actor runtime.
 ///
 /// The single consumer of [`SubmitQuakeBarCommand`]; the only writer
 /// of the log field of the slice cell.
-pub struct QuakeBarCanvasActor {
+pub struct QuakeBarActor {
     /// The slice cell (the one write handle, shared by clone).
     cell: TypedCell<QuakeBarState>,
 }
 
-impl ServiceActor for QuakeBarCanvasActor {
+impl ServiceActor for QuakeBarActor {
     // Never invoked: the spawn helper injects the cell via `init_with`,
     // and the trait-required signature has nothing to await.
     async fn init(_args: &trouper::json::Json) -> Result<Self, error_stack::Report<RegistryError>> {
         async {}.await;
         Err(
-            error_stack::IntoReport::into_report(RegistryError::InvalidSpec).attach(
-                "QuakeBarCanvasActor is spawned via init_with; start requires the typed cell",
-            ),
+            error_stack::IntoReport::into_report(RegistryError::InvalidSpec)
+                .attach("QuakeBarActor is spawned via init_with; start requires the typed cell"),
         )
     }
 }
 
-impl MsgHandler<SubmitQuakeBarCommand> for QuakeBarCanvasActor {
+impl MsgHandler<SubmitQuakeBarCommand> for QuakeBarActor {
     async fn handle(&mut self, msg: &SubmitQuakeBarCommand, _ctx: &mut MsgCtx<'_>) {
         self.apply_submit(msg);
     }
 }
 
-impl QuakeBarCanvasActor {
+impl QuakeBarActor {
     /// Spawns the actor at `quake-bar` and subscribes it to the
     /// quake-bar topic.
     ///
@@ -89,7 +88,7 @@ mod tests {
     use jinn_quake_bar_msg::quake_bar_slot;
     use jinn_slices::Slices;
 
-    use super::QuakeBarCanvasActor;
+    use super::QuakeBarActor;
 
     /// Polls `check` until it passes or the bounded retry budget runs out.
 
@@ -101,7 +100,7 @@ mod tests {
         let cell = slices
             .register(quake_bar_slot(), QuakeBarState::default())
             .expect("fresh registry");
-        let actor = QuakeBarCanvasActor { cell: cell.clone() };
+        let actor = QuakeBarActor { cell: cell.clone() };
 
         // When applying a SubmitQuakeBarCommand.
         actor.apply_submit(&SubmitQuakeBarCommand {
@@ -116,14 +115,14 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn topic_published_submit_command_reaches_cell_log_through_canvas() {
-        // Given a fabric with the quake-bar canvas actor subscribed.
+    async fn topic_published_submit_command_reaches_cell_log_through_fabric() {
+        // Given a fabric with the quake bar actor subscribed.
         let fabric = jinn_testutil::TestFabric::new();
         let slices = Slices::new();
         let cell = slices
             .register(quake_bar_slot(), QuakeBarState::default())
             .expect("fresh registry");
-        QuakeBarCanvasActor::spawn(fabric.system(), &cell);
+        QuakeBarActor::spawn(fabric.system(), &cell);
 
         // When a SubmitQuakeBarCommand envelope lands on the topic.
         fabric
@@ -132,7 +131,7 @@ mod tests {
             })
             .await;
 
-        // Then the command reaches the cell log through the canvas.
+        // Then the command reaches the cell log through the fabric.
         jinn_testutil::wait::wait_for(std::time::Duration::from_secs(2), || {
             cell.read().log.len() == 1
         })

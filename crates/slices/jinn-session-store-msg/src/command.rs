@@ -121,28 +121,28 @@ pub struct SetSessionLibrary {
 
 impl jinn_slices::BusMessage for SetSessionLibrary {}
 
-/// The key under which a session's slate binding lives in the session's
+/// The key under which a session's canvas binding lives in the session's
 /// blob map: a JSON object `{ "artifact": "<canonical path>" }`.
-pub const SESSION_SLATE_BLOB_KEY: &str = "slate";
+pub const SESSION_CANVAS_BLOB_KEY: &str = "canvas";
 
-/// Set or clear a session's slate binding — which HTML artifact the `slate`
+/// Set or clear a session's canvas binding — which HTML artifact the `canvas`
 /// tool last served for it.
 ///
-/// The binding is durable, in the session's own blob map, so the slate actor
+/// The binding is durable, in the session's own blob map, so the canvas actor
 /// can serve the page again when the session is next loaded without a second
 /// tool call. `artifact: None` clears it. The store actor is the session
-/// map's only writer, so the slate actor asks it through this command rather
+/// map's only writer, so the canvas actor asks it through this command rather
 /// than writing the map itself.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
-#[schema(description = "Set or clear a session's slate artifact binding.")]
-pub struct SetSessionSlate {
+#[schema(description = "Set or clear a session's canvas artifact binding.")]
+pub struct SetSessionCanvas {
     /// The session whose binding changes.
     pub session_id: SessionId,
     /// The artifact's canonical path to bind, or `None` to clear the binding.
     pub artifact: Option<String>,
 }
 
-impl jinn_slices::BusMessage for SetSessionSlate {}
+impl jinn_slices::BusMessage for SetSessionCanvas {}
 
 /// Load the library entries into the library cell.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]

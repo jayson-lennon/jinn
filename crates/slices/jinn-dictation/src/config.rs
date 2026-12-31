@@ -44,7 +44,7 @@ impl DictationSettings {
     ///
     /// Returns [`DictationConfigError`] when the section cannot be read
     /// from the layer — treated by the activation path as a launch-
-    /// blocking wiring failure, the same as a malformed `[canvas]` bind.
+    /// blocking wiring failure, the same as a malformed `[remote]` bind.
     pub fn from_layer(
         config: &ConfigLayer,
     ) -> Result<Self, error_stack::Report<DictationConfigError>> {

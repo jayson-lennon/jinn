@@ -2,14 +2,13 @@
 name = "jinn-applets"
 version.workspace = true
 edition.workspace = true
-description = "The applets slice: saves agent-built HTML artifacts under the data dir and serves them back verbatim over HTTP (loopback by default), with the <leader>sa picker."
+description = "The applets slice: saves agent-built HTML artifacts under the data dir and serves them back verbatim from the web UI's listener, with the <leader>sa picker."
 
 [dependencies]
 # The applets slice is a leaf: jinn-preferences-config ([applets] schema),
 # jinn-slices (SliceHost, BusService), jinn-applets-msg (the contract), and
 # jinn-common (AppPaths::applets_dir). No kernel, no canvas implementation
-# crate — the /vendor/ parity is a build-time file path, not a
-# dependency.
+# crate — the web UI serves /vendor/ on the origin the applets mount on.
 jinn-common = { workspace = true }
 jinn-preferences-config = { workspace = true }
 jinn-slices = { workspace = true }
@@ -18,8 +17,6 @@ jinn-config = { workspace = true }
 # The launch-failure report: a failed open pushes a chat error entry.
 jinn-session-history-msg = { workspace = true }
 jinn-core-types = { workspace = true }
-# The live-reload trigger: a jinn.toml change re-reads [applets] bind.
-jinn-boot-msg = { workspace = true }
 jinn-picker = { workspace = true }
 jinn-selection-widget = { workspace = true }
 jinn-theme = { workspace = true }
@@ -38,14 +35,6 @@ trouper = { workspace = true }
 ratatui = { workspace = true }
 which = { workspace = true }
 unicode-segmentation = { workspace = true }
-
-[build-dependencies]
-marked-path = { workspace = true }
-# The build script verifies the shared vendor manifest against the bytes
-# on disk (the same pin gate canvas's build runs) and generates the
-# embedded asset table the server serves /vendor/ from.
-sha2 = "0.10"
-toml = { workspace = true }
 
 [dev-dependencies]
 rstest = { workspace = true }

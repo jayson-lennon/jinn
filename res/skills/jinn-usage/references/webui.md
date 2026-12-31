@@ -480,13 +480,11 @@ says **No projects are configured** while the answer is still coming.
 
 - **Applets** — the menu's **Applets** item (at every time) opens the
   saved applets, newest first, each a new-tab link to
-  `http://<bind>/applets/<id>/` while the applets server is serving and a
-  disabled line while it is offline. A status line above the list names
-  the serving bind (`serving http://<bind>`) or reads `<server offline>`.
-  A filter bar narrows the list by title as you type, with the matches
-  highlighted. An empty catalog says **No applets saved yet**. Opening
-  the modal wakes the applets server; its rows refresh by themselves
-  when the server's serving phase changes or an applet is saved.
+  `/applets/<id>/` on this page's own origin. A status line above the
+  list names the serving origin (`serving http://<host:port>`) or reads
+  `<server offline>`. A filter bar narrows the list by title as you
+  type, with the matches highlighted. An empty catalog says **No applets
+  saved yet**; its rows refresh by themselves when an applet is saved.
 - **Color mode** — the menu's **Light | Dark | System** group, a single
   pill with a hairline between the three: the chosen mode is filled with an
   accent underline under it. The choice

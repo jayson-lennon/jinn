@@ -182,7 +182,6 @@ fn ctx(handle: Arc<ScriptedHandle>, picked: Option<&str>) -> ToolContext {
         dispatched_at: jiff::Timestamp::now(),
         mcp_coordinator: None,
         canvas_server: None,
-        slate_server: None,
         interactive_term: None,
         decision: Some(handle),
         task_spawns: None,

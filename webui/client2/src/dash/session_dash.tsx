@@ -1,8 +1,8 @@
 // The session dash: a card under the status bar's context figure.
 //
 // It lists the session's statistics, the enabled MCP servers, the pinned
-// entries, and the task list. Under the directory sits the session's slate
-// link while its slate is served. Every row is the server's own: the figures are
+// entries, and the task list. Under the directory sits the session's canvas
+// link while its canvas is served. Every row is the server's own: the figures are
 // pre-formatted by the same function the terminal status bar calls, the pin
 // labels by the one the terminal sidebar calls, so this component renders
 // strings and computes nothing — the Inputs row joins the words the server
@@ -129,16 +129,16 @@ function Statistics(props: {
           {props.stats.cwd}
         </button>
       </div>
-      {/* The slate row is always here, so the dash's shape does not
-          shift when a slate comes or goes: the link while the session's
-          slate is served, "(none)" while it has none. It is the page, not
+      {/* The canvas row is always here, so the dash's shape does not
+          shift when a canvas comes or goes: the link while the session's
+          canvas is served, "(none)" while it has none. It is the page, not
           a document, so it opens beside the transcript. */}
       <div class="dash-row">
-        <span class="dash-row-label">Slate</span>
+        <span class="dash-row-label">Canvas</span>
         <Show
-          when={props.stats.slate}
+          when={props.stats.canvas}
           fallback={
-            <span class="dash-row-value" data-testid="dash-slate-none">
+            <span class="dash-row-value" data-testid="dash-canvas-none">
               (none)
             </span>
           }
@@ -146,7 +146,7 @@ function Statistics(props: {
           {(href) => (
             <a
               class="dash-row-value dash-cwd dash-cwd-button"
-              data-testid="dash-slate"
+              data-testid="dash-canvas"
               href={href()}
               target="_blank"
               rel="noopener"

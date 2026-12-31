@@ -185,7 +185,7 @@ describe('isPending', () => {
 
 /** An `applet_rows` frame, empty. */
 function appletRows(): ServerMsg {
-  return { type: 'applet_rows', filter: '', serving: false, bind: '', rows: [] };
+  return { type: 'applet_rows', filter: '', serving: false, origin: '', rows: [] };
 }
 
 /** A `session_meta` frame for the store's default session. */

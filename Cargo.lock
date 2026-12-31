@@ -3427,6 +3427,7 @@ name = "jinn"
 version = "1.52.0"
 dependencies = [
  "async-trait",
+ "axum",
  "clap 4.5.61",
  "clap-verbosity-flag",
  "clap_complete",
@@ -3515,8 +3516,6 @@ dependencies = [
  "jinn-sidebar-msg",
  "jinn-skills",
  "jinn-skills-msg",
- "jinn-slate",
- "jinn-slate-msg",
  "jinn-slices",
  "jinn-status-bar",
  "jinn-status-bar-msg",
@@ -3615,7 +3614,6 @@ dependencies = [
  "jiff",
  "jinn-app-state",
  "jinn-applets-msg",
- "jinn-boot-msg",
  "jinn-cell-catalog",
  "jinn-common",
  "jinn-config",
@@ -3633,9 +3631,7 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tokio",
- "toml 0.8.23",
  "toml_edit 0.22.27",
  "tower",
  "tracing",
@@ -3820,12 +3816,12 @@ dependencies = [
  "axum",
  "error-stack",
  "flate2",
- "futures",
- "jiff",
- "jinn-boot-msg",
  "jinn-canvas-msg",
- "jinn-config",
- "jinn-preferences-config",
+ "jinn-core-types",
+ "jinn-kernel",
+ "jinn-session-msg",
+ "jinn-session-state",
+ "jinn-session-store-msg",
  "jinn-slices",
  "jinn-testutil",
  "marked-path",
@@ -3848,10 +3844,15 @@ name = "jinn-canvas-msg"
 version = "1.52.0"
 dependencies = [
  "async-trait",
+ "jinn-core-types",
  "jinn-slices",
+ "jinn-testutil",
+ "marked-path",
+ "parking_lot",
  "rstest",
  "serde",
  "serde_json",
+ "tokio",
  "trouper",
 ]
 
@@ -3948,6 +3949,7 @@ dependencies = [
  "error-stack",
  "image",
  "jiff",
+ "jinn-canvas-msg",
  "jinn-chat-log-view-msg",
  "jinn-config",
  "jinn-context-assembly-msg",
@@ -3963,7 +3965,6 @@ dependencies = [
  "jinn-session-store-msg",
  "jinn-sidebar-msg",
  "jinn-skills-msg",
- "jinn-slate-msg",
  "jinn-slices",
  "jinn-testutil",
  "jinn-theme",
@@ -4609,7 +4610,6 @@ dependencies = [
  "jinn-session-turn",
  "jinn-sidebar-msg",
  "jinn-skills",
- "jinn-slate-msg",
  "jinn-slices",
  "jinn-status-bar-msg",
  "jinn-term-msg",
@@ -5804,49 +5804,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jinn-slate"
-version = "1.52.0"
-dependencies = [
- "async-trait",
- "error-stack",
- "jinn-canvas",
- "jinn-core-types",
- "jinn-kernel",
- "jinn-session-msg",
- "jinn-session-state",
- "jinn-session-store-msg",
- "jinn-slate-msg",
- "jinn-slices",
- "jinn-testutil",
- "marked-path",
- "notify",
- "parking_lot",
- "rstest",
- "serde_json",
- "tokio",
- "tracing",
- "trouper",
- "wherror",
-]
-
-[[package]]
-name = "jinn-slate-msg"
-version = "1.52.0"
-dependencies = [
- "async-trait",
- "jinn-core-types",
- "jinn-slices",
- "jinn-testutil",
- "marked-path",
- "parking_lot",
- "rstest",
- "serde",
- "serde_json",
- "tokio",
- "trouper",
-]
-
-[[package]]
 name = "jinn-slices"
 version = "1.52.0"
 dependencies = [
@@ -6263,7 +6220,6 @@ dependencies = [
  "jinn-session-turn",
  "jinn-skills",
  "jinn-skills-msg",
- "jinn-slate-msg",
  "jinn-slices",
  "jinn-stream-rules",
  "jinn-system-templates",
@@ -6463,8 +6419,10 @@ dependencies = [
  "hmac 0.12.1",
  "jiff",
  "jinn-app-state",
+ "jinn-applets",
  "jinn-applets-msg",
  "jinn-canvas",
+ "jinn-canvas-msg",
  "jinn-cell-catalog",
  "jinn-chat-input-msg",
  "jinn-common",
@@ -6492,7 +6450,6 @@ dependencies = [
  "jinn-session-state",
  "jinn-session-store-msg",
  "jinn-skills-msg",
- "jinn-slate-msg",
  "jinn-slices",
  "jinn-status-bar-msg",
  "jinn-testutil",

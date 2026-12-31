@@ -108,7 +108,7 @@ export function applyAppletRows(store: ClientStore, msg: RowsMsg<'applet_rows'>)
   if (msg.filter !== store.state.appletFilter) return;
   store.set((s) => {
     s.appletRows = msg.rows;
-    s.appletServing = { serving: msg.serving, bind: msg.bind };
+    s.appletServing = { serving: msg.serving, origin: msg.origin };
   });
 }
 

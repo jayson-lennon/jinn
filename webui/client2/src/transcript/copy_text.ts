@@ -77,7 +77,7 @@ export function needsFullOutput(envelope: EntryEnvelope): boolean {
 }
 
 /** A user entry's own words: its display text with a leading jinn-authored
- *  block — canvas-metrics, or the slate-build a Build sent — taken off. */
+ *  block — canvas-metrics, or the canvas-build a Build sent — taken off. */
 export function userWords(display: string): string {
   return stripAnsi(userOwnWords(display));
 }

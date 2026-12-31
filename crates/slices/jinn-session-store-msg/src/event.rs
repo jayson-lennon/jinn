@@ -92,52 +92,52 @@ pub struct SessionLibraryMembershipChanged {
 
 impl jinn_slices::BusMessage for SessionLibraryMembershipChanged {}
 
-/// A session's slate binding changed — set to an artifact, swapped for
+/// A session's canvas binding changed — set to an artifact, swapped for
 /// another, or cleared.
 ///
 /// Published by the store actor once the binding is both in the session map
 /// and persisted, so a consumer that reads the blob on this fact sees the
 /// durable value.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event)]
-#[schema(description = "A session's slate artifact binding changed.")]
-pub struct SessionSlateChanged {
+#[schema(description = "A session's canvas artifact binding changed.")]
+pub struct SessionCanvasChanged {
     /// The session whose binding changed.
     pub session_id: SessionId,
     /// The artifact now bound, or `None` when the binding was cleared.
     pub artifact: Option<String>,
 }
 
-impl jinn_slices::BusMessage for SessionSlateChanged {}
+impl jinn_slices::BusMessage for SessionCanvasChanged {}
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 
     use super::{
-        SessionLibraryMembershipChanged, SessionLoadCompleted, SessionPickerEntriesLoaded,
-        SessionSlateChanged, StartupHydrationFinished, TranscriptSnapshotCountsLoaded,
+        SessionCanvasChanged, SessionLibraryMembershipChanged, SessionLoadCompleted,
+        SessionPickerEntriesLoaded, StartupHydrationFinished, TranscriptSnapshotCountsLoaded,
         TranscriptSnapshotsChanged, TranscriptSnapshotsLoaded,
     };
     use jinn_core_types::SessionId;
 
     #[rstest::rstest]
     #[test]
-    fn session_slate_changed_round_trips() {
+    fn session_canvas_changed_round_trips() {
         // Given a binding set to an artifact, and one cleared.
-        let set = SessionSlateChanged {
+        let set = SessionCanvasChanged {
             session_id: SessionId::new(),
             artifact: Some("/srv/page.html".to_owned()),
         };
-        let cleared = SessionSlateChanged {
+        let cleared = SessionCanvasChanged {
             session_id: SessionId::new(),
             artifact: None,
         };
 
         // When each is serialized and deserialized.
         let set_json = serde_json::to_string(&set).unwrap();
-        let restored_set: SessionSlateChanged = serde_json::from_str(&set_json).unwrap();
+        let restored_set: SessionCanvasChanged = serde_json::from_str(&set_json).unwrap();
         let cleared_json = serde_json::to_string(&cleared).unwrap();
-        let restored_cleared: SessionSlateChanged = serde_json::from_str(&cleared_json).unwrap();
+        let restored_cleared: SessionCanvasChanged = serde_json::from_str(&cleared_json).unwrap();
 
         // Then each reads back as itself, and a cleared binding is `null`
         // on the wire rather than an absent key.

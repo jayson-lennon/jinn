@@ -58,14 +58,14 @@ describe('copyTextFor', () => {
     expect(copyTextFor(envelope)).toBe('make it prettier');
   });
 
-  it('a user entry that is a slate Build copies nothing: the block is jinn\'s, not the user\'s words', () => {
-    // Given a display text that is the block a slate page's Build sends.
+  it('a user entry that is a canvas Build copies nothing: the block is jinn\'s, not the user\'s words', () => {
+    // Given a display text that is the block a canvas page's Build sends.
     const display = [
-      '<slate-build regions="1" elements="0">',
+      '<canvas-build regions="1" elements="0">',
       '<region index="1" bbox="10,20,300,140">',
       'make this chart taller',
       '</region>',
-      '</slate-build>',
+      '</canvas-build>',
     ].join('\n');
     const envelope = entry({ User: { display, expanded: display } });
 

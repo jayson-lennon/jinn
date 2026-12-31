@@ -280,11 +280,11 @@ pub(crate) fn phase_changed(
         msg.new_phase,
         queue_len,
     ));
-    // The slate pages of this session alone: their pill reads the phase,
-    // and a slate for another session must never see it.
-    handle.deps.slate_connections.send_to(
+    // The canvas pages of this session alone: their pill reads the phase,
+    // and a canvas for another session must never see it.
+    handle.deps.canvas_connections.send_to(
         &msg.session_id,
-        &jinn_slate_msg::SlateFrame::Phase {
+        &jinn_canvas_msg::CanvasFrame::Phase {
             phase: msg.new_phase,
             queue_len,
         },
@@ -1235,7 +1235,7 @@ impl MsgHandler<jinn_applets_msg::AppletsServingChanged> for OutboundActor {
         msg: &jinn_applets_msg::AppletsServingChanged,
         _ctx: &mut MsgCtx<'_>,
     ) {
-        applets_serving_changed(&self.handle, msg.serving, &msg.bind);
+        applets_serving_changed(&self.handle, msg.serving, &msg.origin);
     }
 }
 
@@ -1259,9 +1259,9 @@ pub(crate) fn applets_rescanned(
     let Some(filter) = handle.applet_filter() else {
         return;
     };
-    let (serving, bind) = serving_from_cell(handle);
+    let (serving, origin) = serving_from_cell(handle);
     handle.broadcast(&jinn_webui2_msg::ServerMsg::AppletRows(
-        crate::actions::applet_rows_body(catalog, serving, &bind, &filter),
+        crate::actions::applet_rows_body(catalog, serving, &origin, &filter),
     ));
 }
 
@@ -1271,26 +1271,26 @@ pub(crate) fn applets_rescanned(
 /// The mirror of [`applets_rescanned`]. The serving fact carries no catalog,
 /// and a serving transition never changes the list, so the cell is the right
 /// source for it — the same reasoning, read the other way round.
-pub(crate) fn applets_serving_changed(handle: &super::OutboundHandle, serving: bool, bind: &str) {
+pub(crate) fn applets_serving_changed(handle: &super::OutboundHandle, serving: bool, origin: &str) {
     let Some(filter) = handle.applet_filter() else {
         return;
     };
     let catalog = handle.applets_catalog_cell().read().clone();
     handle.broadcast(&jinn_webui2_msg::ServerMsg::AppletRows(
-        crate::actions::applet_rows_body(&catalog, serving, bind, &filter),
+        crate::actions::applet_rows_body(&catalog, serving, origin, &filter),
     ));
 }
 
-/// The applets server's serving phase as the picker cell holds it: the
-/// resolved bind while serving, `(false, "")` while offline. The guard is
-/// cloned and dropped inside the block.
+/// The applets serving phase as the picker cell holds it: the web UI's
+/// origin while serving, `(false, "")` while offline. The guard is cloned
+/// and dropped inside the block.
 fn serving_from_cell(handle: &super::OutboundHandle) -> (bool, String) {
     let picker = handle.applets_picker_cell().read();
     picker
         .serving
         .as_ref()
         .map_or((false, String::new()), |address| {
-            (true, address.bind.clone())
+            (true, address.origin.clone())
         })
 }
 
@@ -1448,24 +1448,24 @@ pub(crate) fn dash_stats_body(
         cost: stats.cost_label(),
         working: stats.working_label(),
     };
-    // The slate row is the registry's, not the session's: the record is
-    // what the slate actor serves *now*, and a binding whose file is gone
+    // The canvas row is the registry's, not the session's: the record is
+    // what the canvas actor serves *now*, and a binding whose file is gone
     // is cleared from the registry rather than left as a dead link.
-    let slate = handle
-        .slate_registry()
+    let canvas = handle
+        .canvas_registry()
         .and_then(|registry| registry.get(session_id))
         .zip(handle.origin())
         .map(|(_record, origin)| {
             format!(
                 "{origin}{}/{}",
-                jinn_slate_msg::SLATE_ROUTE_PREFIX,
+                jinn_canvas_msg::CANVAS_ROUTE_PREFIX,
                 session_id
             )
         });
     Some(SessionStatsBody {
         session_id: session_id.clone(),
         is_record: session.is_read_only(),
-        slate,
+        canvas,
         cwd: stats.cwd_display,
         cache_hit_percent: stats.cache_hit_percent,
         tokens_sent: labels.sent,

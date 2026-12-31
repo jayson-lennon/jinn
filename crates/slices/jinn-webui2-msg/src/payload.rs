@@ -1176,10 +1176,11 @@ pub struct AppletRowBody {
 pub struct AppletRowsBody {
     /// The filter the rows answer (empty for the unfiltered list).
     pub filter: String,
-    /// Whether the applets server is bound and serving.
+    /// Whether applets are reachable (the web UI has bound).
     pub serving: bool,
-    /// The resolved bind the applets server accepted; empty while offline.
-    pub bind: String,
+    /// The web UI origin applets serve from (`http://host:port`); empty
+    /// while offline.
+    pub origin: String,
     /// The rows, newest first, filtered by the shared fuzzy filter.
     pub rows: Vec<AppletRowBody>,
 }
@@ -1399,14 +1400,14 @@ pub struct SessionStatsBody {
     pub input_modalities: Vec<String>,
     /// The tree's totals; absent while the tree has one session.
     pub tree: Option<TreeStatsBody>,
-    /// The session's slate page — the absolute URL the `slate` tool
+    /// The session's canvas page — the absolute URL the `canvas` tool
     /// answered with — while that page is served; absent when the session
-    /// has no slate, so the dash shows no row. A bound slate comes back on
+    /// has no canvas, so the dash shows no row. A bound canvas comes back on
     /// its own when the session is loaded, so this is the dash's standing
     /// link to the page, not only the moment it was first served.
-    /// Serde-defaulted: an older server's frame carries no slate row.
+    /// Serde-defaulted: an older server's frame carries no canvas row.
     #[serde(default)]
-    pub slate: Option<String>,
+    pub canvas: Option<String>,
 }
 
 /// A directory-path verdict, resolved by the server through the terminal

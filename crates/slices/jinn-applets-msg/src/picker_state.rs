@@ -111,13 +111,13 @@ pub struct AppletsPickerState {
     pub serving: Option<ServingAddress>,
 }
 
-/// The server's serving phase as the picker cell holds it: the resolved
-/// bind while online.
+/// The serving phase as the picker cell holds it: the web UI's origin
+/// while applets are reachable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServingAddress {
-    /// The resolved `host:port` the listener accepted (a configured
-    /// port `0` already resolved by the OS).
-    pub bind: String,
+    /// The web UI's `http://host:port`, the origin every applet URL is
+    /// built from.
+    pub origin: String,
 }
 
 impl Default for AppletsPickerState {
@@ -147,11 +147,11 @@ impl AppletsPickerState {
         self.selection.move_up(usize::MAX);
     }
 
-    /// Folds a serving fact into the phase: online carries `bind`,
+    /// Folds a serving fact into the phase: online carries `origin`,
     /// offline clears it.
-    pub fn apply_serving(&mut self, serving: bool, bind: &str) {
+    pub fn apply_serving(&mut self, serving: bool, origin: &str) {
         self.serving = serving.then(|| ServingAddress {
-            bind: bind.to_owned(),
+            origin: origin.to_owned(),
         });
     }
 
@@ -186,7 +186,7 @@ pub fn applets_server_status_line(
 ) -> Line<'static> {
     match serving {
         Some(address) => Line::from(Span::styled(
-            format!("serving http://{}", address.bind),
+            format!("serving {}", address.origin),
             Style::default().fg(theme.success),
         )),
         None => Line::from(Span::styled(
@@ -343,7 +343,7 @@ mod tests {
     fn reset_preserves_the_serving_phase() {
         // Given a picker whose server is serving at a resolved bind.
         let mut state = AppletsPickerState::default();
-        state.apply_serving(true, "127.0.0.1:41234");
+        state.apply_serving(true, "http://127.0.0.1:41234");
 
         // When resetting for a fresh open.
         state.reset();
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(
             state.serving,
             Some(ServingAddress {
-                bind: "127.0.0.1:41234".to_owned(),
+                origin: "http://127.0.0.1:41234".to_owned(),
             })
         );
     }
@@ -365,13 +365,13 @@ mod tests {
         let mut state = AppletsPickerState::default();
 
         // When folding an online serving fact.
-        state.apply_serving(true, "127.0.0.1:4321");
+        state.apply_serving(true, "http://127.0.0.1:4321");
 
-        // Then the phase carries the resolved bind.
+        // Then the phase carries the origin.
         assert_eq!(
             state.serving,
             Some(ServingAddress {
-                bind: "127.0.0.1:4321".to_owned(),
+                origin: "http://127.0.0.1:4321".to_owned(),
             })
         );
 
@@ -400,16 +400,16 @@ mod tests {
     #[rstest::rstest]
     #[test]
     fn status_line_names_the_serving_url_when_bound() {
-        // Given a serving server at a resolved bind.
+        // Given applets serving from a web UI origin.
         let theme = default_theme();
         let address = ServingAddress {
-            bind: "127.0.0.1:41234".to_owned(),
+            origin: "http://127.0.0.1:41234".to_owned(),
         };
 
         // When building the footer's status line.
         let line = applets_server_status_line(Some(&address), &theme);
 
-        // Then it reads `serving http://<bind>`, in the success color.
+        // Then it reads `serving <origin>`, in the success color.
         assert_eq!(line.to_string(), "serving http://127.0.0.1:41234");
         let span = line.spans.first().expect("one styled span");
         assert_eq!(span.style.fg, Some(theme.success));

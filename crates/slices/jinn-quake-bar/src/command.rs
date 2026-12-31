@@ -3,7 +3,7 @@
 //! [`SubmitQuakeBarCommand`] is the message the input-hook submit action
 //! publishes onto the fabric; the route rule (registered at this
 //! slice's activation) translates it onto the `jinn.quake-bar` topic,
-//! where [`QuakeBarCanvasActor`](crate::canvas_actor::QuakeBarCanvasActor)
+//! where [`QuakeBarActor`](crate::quake_bar_actor::QuakeBarActor)
 //! subscribes. This crate owns the type and its `Schema` definition and
 //! exposes the topic constant.
 
@@ -15,7 +15,7 @@ use jinn_slices::BusMessage;
 ///
 /// Emitted by the `IntentHandler` on `<enter>` while the `QuakeBar` scope is
 /// active. The
-/// [`QuakeBarCanvasActor`](super::canvas_actor::QuakeBarCanvasActor) is the sole
+/// [`QuakeBarActor`](super::quake_bar_actor::QuakeBarActor) is the sole
 /// subscriber and appends `text` to the command log (which is the only writer
 /// of the log).
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command)]
