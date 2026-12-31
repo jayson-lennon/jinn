@@ -26,7 +26,7 @@
 //!
 //! 0. The cell catalog runs before every activation. Not an optimisation:
 //!    it is the precondition for the whole list.
-//! 1. The dashboard is first, always. Its canvas actor is subscribed to
+//! 1. The dashboard is first, always. Its actor is subscribed to
 //!    the actor-census schema, and `subscribe` is the readiness point —
 //!    any actor spawned before it would be missing from the census
 //!    entirely.

@@ -78,7 +78,7 @@ tempfile = { workspace = true }
 
 # Actor framework
 
-# Actor canvas runtime hosting the jinn slice actors
+# The actor runtime hosting the jinn slice actors
 trouper = { workspace = true }
 
 [dev-dependencies]

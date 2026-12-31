@@ -192,10 +192,9 @@ pub struct Services {
     #[debug(skip)]
     pub overlay_views: jinn_slices::OverlayViews<jinn_slices::RenderFacts>,
 
-    /// Actor-canvas runtime system hosting the ported slice actors
-    /// (dashboard, quake-bar). Built once here; slice `activate` functions
-    /// spawn their canvas actors onto it and subscribe them to topics fed
-    /// by the fabric canvas actor.
+    /// The actor runtime system hosting the slice actors (dashboard,
+    /// quake-bar). Built once here; slice `activate` functions spawn their
+    /// actors onto it and subscribe them to topics fed by the runtime actor.
     #[debug(skip)]
     pub trouper_system: trouper::system::ActorSystem,
 
