@@ -125,7 +125,11 @@
   var tool = 'rect'; // 'rect' | 'pick'
 
   /**
-   * A drawn region. bbox is in viewport CSS pixels at draw time.
+   * A drawn region. bbox is in **page** CSS pixels — from the top-left
+   * of the document, not the viewport — so it scrolls with the content
+   * it was drawn over, survives a reload wherever the page was scrolled
+   * to, and is the position the Build block reports. The viewport form
+   * is derived where it is painted ([`pageToViewport`]).
    * @typedef {{ id: string, bbox: {x:number,y:number,w:number,h:number}, note: string }} Region
    */
   /**
@@ -188,6 +192,31 @@
   window.addEventListener('resize', fitViewport);
   window.addEventListener('orientationchange', fitViewport);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', fitViewport);
+  // The overlays are in viewport coordinates and the content is not:
+  // every scroll repositions them onto what they were drawn over. The
+  // listener is passive — the layer never cancels a scroll.
+  window.addEventListener('scroll', function () {
+    if (root) renderOverlays();
+  }, { passive: true });
+
+  /** The viewport's origin in page pixels: what a page coordinate
+   * subtracts to land where the user sees it right now. */
+  function scrollOffset() {
+    return { x: window.pageXOffset || 0, y: window.pageYOffset || 0 };
+  }
+
+  /** A page-coordinate bbox, in the viewport's coordinates as the page
+   * stands scrolled right now. */
+  function pageToViewport(bbox) {
+    var o = scrollOffset();
+    return { x: bbox.x - o.x, y: bbox.y - o.y, w: bbox.w, h: bbox.h };
+  }
+
+  /** A viewport-coordinate bbox, in page coordinates. */
+  function viewportToPage(bbox) {
+    var o = scrollOffset();
+    return { x: bbox.x + o.x, y: bbox.y + o.y, w: bbox.w, h: bbox.h };
+  }
 
   function build() {
     root = document.createElement('div');
@@ -213,7 +242,7 @@
     rectBtn.className = 'canvas-tool canvas-tool-rect';
     rectBtn.innerHTML = icon('region');
     rectBtn.setAttribute('aria-label', 'Region tool');
-    rectBtn.title = 'Region — drag a box (R)';
+    rectBtn.title = 'Region: drag a box (R)';
     rectBtn.addEventListener('click', function () {
       setTool('rect');
     });
@@ -223,7 +252,7 @@
     pickBtn.className = 'canvas-tool canvas-tool-pick';
     pickBtn.innerHTML = icon('pick');
     pickBtn.setAttribute('aria-label', 'Element tool');
-    pickBtn.title = 'Element — click to pick (E)';
+    pickBtn.title = 'Element: click to pick (E)';
     pickBtn.addEventListener('click', function () {
       setTool('pick');
     });
@@ -274,7 +303,7 @@
     collapseBtn.className = 'canvas-collapse';
     collapseBtn.innerHTML = icon('collapse');
     collapseBtn.setAttribute('aria-label', 'Put the bar away and use the app');
-    collapseBtn.title = 'Put the bar away — use the app (Esc)';
+    collapseBtn.title = 'Put the bar away and use the app (Esc)';
     collapseBtn.addEventListener('click', function () {
       setMode('use');
     });
@@ -430,7 +459,19 @@
     );
     renderTally();
     renderBuild();
+    renderOverlays();
+  }
 
+  /**
+   * Paints what sits over the page at a position: the regions, and the
+   * picked elements' outlines and labels. All of it is in viewport
+   * coordinates — the root is fixed — so the pass runs on every scroll:
+   * the regions are stored in page coordinates and move with the
+   * content they were drawn over, and the labels are re-measured from
+   * the elements they name. A scroll does not re-run `render()`: tool
+   * state and the bar did not change.
+   */
+  function renderOverlays() {
     Array.prototype.slice.call(surface.querySelectorAll('.canvas-region')).forEach(function (n) {
       surface.removeChild(n);
     });
@@ -439,10 +480,11 @@
       var el = document.createElement('div');
       el.className = 'canvas-region' + (region.note ? ' has-note' : '');
       el.dataset.id = region.id;
-      el.style.left = region.bbox.x + 'px';
-      el.style.top = region.bbox.y + 'px';
-      el.style.width = region.bbox.w + 'px';
-      el.style.height = region.bbox.h + 'px';
+      var at = pageToViewport(region.bbox);
+      el.style.left = at.x + 'px';
+      el.style.top = at.y + 'px';
+      el.style.width = at.w + 'px';
+      el.style.height = at.h + 'px';
       // The outline itself is a click target in its own right (CSS sets
       // pointer-events on it): a click opens the note, an ✕ removes the
       // region. Mouse arrives as click; touch as pointerup, and maybe a
@@ -485,9 +527,6 @@
     });
 
     renderPicked();
-    renderBuild();
-    var empty = state.regions.length === 0 && state.elements.length === 0;
-    buildBtn.disabled = empty || pill === 'sent' || pill === 'waiting';
   }
 
   /**
@@ -605,14 +644,14 @@
     if (r) html += '<span class="canvas-n">' + r + '</span>' + icon('region', 'canvas-g');
     if (r && e) html += '<span class="canvas-dot">·</span>';
     if (e) html += '<span class="canvas-n">' + e + '</span>' + icon('pick', 'canvas-g');
-    tallyEl.innerHTML = html || '<span class="canvas-none">—</span>';
+    tallyEl.innerHTML = html || '<span class="canvas-none">0</span>';
     tallyEl.title = r || e
       ? r + ' region' + (r === 1 ? '' : 's') + ', ' + e + ' element' + (e === 1 ? '' : 's')
       : 'Nothing selected yet';
     clearBtn.style.display = r || e ? '' : 'none';
     var total = r + e;
     pillAway.innerHTML = icon('pencil') + '<span class="canvas-n">' + total + '</span>';
-    pillAway.title = total ? 'Show the canvas bar — ' + total + ' selected' : 'Show the canvas bar';
+    pillAway.title = total ? 'Show the canvas bar, ' + total + ' selected' : 'Show the canvas bar';
   }
 
   /**
@@ -644,7 +683,7 @@
       buildBtn.classList.add('canvas-fail');
       buildBtn.disabled = total === 0;
       buildBtn.innerHTML = icon('x') + 'canceled';
-      buildBtn.title = 'The turn was canceled. Your regions are still here — Build again when ready.';
+      buildBtn.title = 'The turn was canceled. Your regions are still here; Build again when ready.';
     } else if (pill === 'failed') {
       buildBtn.classList.add('canvas-fail');
       buildBtn.disabled = total === 0;
@@ -768,9 +807,12 @@
       forwardClick(at.x, at.y);
       return;
     }
+    // Stored where the content is, not where it was seen: in page
+    // coordinates, so the box stays on what it was drawn over as the
+    // page scrolls.
     state.regions.push({
       id: uid(),
-      bbox: { x: x, y: y, w: w, h: h },
+      bbox: viewportToPage({ x: x, y: y, w: w, h: h }),
       note: ''
     });
     save();
@@ -1175,7 +1217,7 @@
 
     var text = buildBlock(regions, elements);
     if (!socket || socket.readyState !== 1) {
-      pillError = 'not connected to jinn — the Build was not sent';
+      pillError = 'not connected to jinn, so the Build was not sent';
       setPill('failed');
       return;
     }

@@ -237,6 +237,101 @@ describe('a click retargeted behind a removed tag', () => {
   });
 });
 
+/** Scrolls the window to (x, y) the way a browser would: the offset
+ * properties read it, and a scroll event reaches the layer. */
+function scrollTo(x: number, y: number): void {
+  for (const k of ['scrollX', 'scrollY', 'pageXOffset', 'pageYOffset']) {
+    Object.defineProperty(window, k, { value: k.endsWith('X') || k.endsWith('XOffset') ? x : y, configurable: true, writable: true });
+  }
+  window.dispatchEvent(new Event('scroll'));
+}
+
+/** Draws a region with a real pointer gesture on the surface. */
+function drawRegion(x0: number, y0: number, x1: number, y1: number): void {
+  (document.querySelector('.canvas-tool-rect') as HTMLElement).click();
+  const surface = document.getElementById('canvas-surface')!;
+  for (const type of ['pointerdown', 'pointerup']) {
+    surface.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: type === 'pointerdown' ? x0 : x1,
+        clientY: type === 'pointerdown' ? y0 : y1,
+        // A mouse gesture: a touch pointerup that drew nothing is also
+        // read as a tap forwarded to the app beneath, which jsdom cannot
+        // construct (its MouseEvent wants a jsdom `view`). The region is
+        // the same either way.
+        pointerType: 'mouse',
+        pointerId: 9,
+        isPrimary: true,
+        button: 0,
+      }),
+    );
+  }
+}
+
+describe('a region tracks the page scroll', () => {
+  it('moves with the content it was drawn over when the page scrolls', () => {
+    // Given the page at the top, with a region drawn at y 100 on screen.
+    scrollTo(0, 0);
+    drawRegion(10, 100, 110, 200);
+    const region = document.querySelector('.canvas-region') as HTMLElement;
+    expect(region.style.top).toBe('100px');
+
+    // When the page scrolls down 60px.
+    scrollTo(0, 60);
+
+    // Then the region moves up 60px on screen — it stays on the content.
+    const after = document.querySelector('.canvas-region') as HTMLElement;
+    expect(after.style.top).toBe('40px');
+  });
+
+  it('is stored in page coordinates, so the Build reports where the content is', () => {
+    // Given the page scrolled 60px, with a region drawn at y 100 on screen.
+    scrollTo(0, 60);
+    drawRegion(10, 100, 110, 200);
+
+    // When the Build block is written.
+    const block = window.__canvas!.buildBlock(
+      JSON.parse(window.localStorage.getItem('canvas:00000000-0000-0000-0000-000000000000')!).regions,
+      []
+    );
+
+    // Then the bbox names the page position — 160, not the 100 it was seen at.
+    expect(block).toContain('bbox="10,160,100,100"');
+  });
+});
+
+describe('a picked element tracks the page scroll', () => {
+  it('moves its label with the element when the page scrolls', () => {
+    // Given the page at the top, with one element picked at y 500 on screen.
+    document.body.innerHTML = '<button id="deep">deep</button>';
+    scrollTo(0, 0);
+    layout(document.getElementById('deep')!, 20, 500, 80, 30);
+    document.elementsFromPoint = hitTestLikeABrowser();
+    (document.querySelector('.canvas-tool-pick') as HTMLElement).click();
+    const surface = document.getElementById('canvas-surface')!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      surface.dispatchEvent(
+        // Touch: a touch pointerup is read as the pick itself, where a
+        // mouse click would have to pass the press-began-on-surface stamp
+        // that only a real capture-phase pointerdown writes.
+        new PointerEvent(type, { bubbles: true, cancelable: true, clientX: 40, clientY: 510, pointerType: 'touch', pointerId: 9, isPrimary: true, button: 0 }),
+      );
+    }
+    const label = document.querySelector('.canvas-picked-label') as HTMLElement;
+    expect(label.style.top).toBe('500px');
+
+    // When the page scrolls down 100px, so the element sits at y 400.
+    layout(document.getElementById('deep')!, 20, 400, 80, 30);
+    scrollTo(0, 100);
+
+    // Then the label follows it.
+    const after = document.querySelector('.canvas-picked-label') as HTMLElement;
+    expect(after.style.top).toBe('400px');
+  });
+});
+
 describe('findByMarkup without an id', () => {
   it('re-finds a classed element by its class list, never by tag alone', () => {
     // Given an outer and an inner element of the same tag, only the
