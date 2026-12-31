@@ -26,6 +26,10 @@ type Slate = {
   cleanMarkup: (el: Element) => string;
   /** Records a tag tap consumed at a point, the way a ✕ does. */
   tapConsumedAt: (x: number, y: number) => void;
+  /** Feeds one server frame, as the socket would. */
+  onFrame: (frame: { type: string; phase?: string; queue_len?: number }) => void;
+  pillState: () => string;
+  regionCount: () => number;
 };
 
 declare global {
@@ -427,5 +431,85 @@ describe('buildBlock', () => {
     expect(block).toContain('<element index="1" note="make &quot;this&quot; bolder">');
     expect(block).toContain('<element index="2">');
     expect(block).not.toContain('<element index="2" note');
+  });
+});
+
+describe('the pill, on the wire spelling the server sends', () => {
+  // The server serializes `PhaseView` by its Rust variant name — `Idle`,
+  // `Streaming`, `Working`, `Cancelling` — never lowercase. A page that
+  // read lowercase would never see the turn end, and would sit on
+  // "waiting" with the selections still drawn.
+  const SESSION = '00000000-0000-0000-0000-000000000000';
+
+  /** A socket that is open and takes frames, as the page's is once connected. */
+  class OpenSocket {
+    static readonly OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    send(): void {}
+    close(): void {}
+  }
+
+  /** Boots a fresh layer with one region already stored, the way a page restores one, and clicks Build. */
+  function buildOneRegion(): void {
+    (window as unknown as { WebSocket: unknown }).WebSocket = OpenSocket;
+    document.getElementById('slate-root')?.remove();
+    window.localStorage.setItem(
+      `slate:${SESSION}`,
+      JSON.stringify({
+        regions: [{ id: 'r1', bbox: { x: 0, y: 0, w: 100, h: 100 }, note: 'move this' }],
+        elements: [],
+      })
+    );
+    window.localStorage.removeItem(`slate:${SESSION}:flight`);
+    const script = document.createElement('script');
+    script.dataset.slateSession = SESSION;
+    document.head.appendChild(script);
+    Object.defineProperty(document, 'currentScript', { value: script, configurable: true });
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function(SCRIPT)();
+    (document.querySelector('#slate-toolbar .slate-build') as HTMLElement).click();
+  }
+
+  it('reaches done and clears the regions when the phase lands on Idle after a Build', () => {
+    // Given a Build sent: the pill is `sent` until the server takes it.
+    buildOneRegion();
+    expect(window.__slate!.pillState()).toBe('sent');
+    window.__slate!.onFrame({ type: 'build_accepted' });
+    window.__slate!.onFrame({ type: 'phase', phase: 'Streaming', queue_len: 0 });
+
+    // When the session lands on Idle, spelled as the server spells it.
+    window.__slate!.onFrame({ type: 'phase', phase: 'Idle', queue_len: 0 });
+
+    // Then the pill reads done, and the region the Build carried is gone.
+    expect(window.__slate!.pillState()).toBe('done');
+    expect(window.__slate!.regionCount()).toBe(0);
+  });
+
+  it('resolves a waiting flight restored by a refresh from the Idle that answers the connect', () => {
+    // Given a Build in flight, saved by a page that reloaded mid-turn.
+    buildOneRegion();
+    window.__slate!.onFrame({ type: 'build_accepted' });
+    window.__slate!.onFrame({ type: 'phase', phase: 'Working', queue_len: 0 });
+    const flight = JSON.parse(window.localStorage.getItem(`slate:${SESSION}:flight`) ?? 'null');
+
+    // When the new page restores it and the server's answer to the connect is Idle.
+    (window as unknown as { WebSocket: unknown }).WebSocket = OpenSocket;
+    document.getElementById('slate-root')?.remove();
+    const script = document.createElement('script');
+    script.dataset.slateSession = SESSION;
+    document.head.appendChild(script);
+    Object.defineProperty(document, 'currentScript', { value: script, configurable: true });
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function(SCRIPT)();
+    expect(window.__slate!.pillState()).toBe('waiting');
+    window.__slate!.onFrame({ type: 'phase', phase: 'Idle', queue_len: 0 });
+
+    // Then the flight is done and the region cleared — the refresh lost nothing.
+    expect(flight.pill).toBe('waiting');
+    expect(window.__slate!.pillState()).toBe('done');
+    expect(window.__slate!.regionCount()).toBe(0);
   });
 });

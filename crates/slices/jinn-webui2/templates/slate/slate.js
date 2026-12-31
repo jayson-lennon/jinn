@@ -1064,8 +1064,13 @@
    * settling to idle *after* a Build was sent and seen working — never
    * a file write, never another session's idle.
    */
-  function onPhase(phase, queueLen) {
+  function onPhase(rawPhase, queueLen) {
     if (pill !== 'sent' && pill !== 'waiting') return;
+    // The server serializes the phase as its Rust variant name — `Idle`,
+    // `Streaming`, `Working`, `Cancelling` — and the main web UI client
+    // types exactly that. Normalized here so the spelling can never be
+    // the reason a frame is misread.
+    var phase = String(rawPhase).toLowerCase();
     if (phase === 'cancelling') sawCancelling = true;
     if (phase === 'streaming' || phase === 'working' || queueLen > 0) sawWorking = true;
     saveFlight();
@@ -1106,6 +1111,16 @@
      * test can drive the surface's real click handler behind it. */
     tapConsumedAt: function (x, y) {
       consumedTap = { at: Date.now(), x: x, y: y };
+    },
+    /** Feeds one server frame, as the socket would, so a test can drive
+     the pill through the real `onFrame` with the wire's own spelling. */
+    onFrame: onFrame,
+    /** The pill's state and how many regions are drawn, as a test reads them. */
+    pillState: function () {
+      return pill;
+    },
+    regionCount: function () {
+      return surface ? surface.querySelectorAll('.slate-region').length : 0;
     }
   };
 

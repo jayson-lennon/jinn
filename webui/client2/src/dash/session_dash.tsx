@@ -128,7 +128,7 @@ function Statistics(props: { readonly stats: SessionStats; readonly onOpenCwd: (
               target="_blank"
               rel="noopener"
             >
-              open slate ↗
+              open ↗
             </a>
           </div>
         )}
