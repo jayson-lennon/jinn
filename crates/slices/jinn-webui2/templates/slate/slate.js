@@ -74,12 +74,13 @@
    * @typedef {{ id: string, bbox: {x:number,y:number,w:number,h:number}, note: string }} Region
    */
   /**
-   * A picked element, re-findable by markup after a hot-reload.
-   * @typedef {{ id: string, outerHTML: string }} Picked
+   * A picked element, re-findable by markup after a hot-reload, with the
+   * note the user left on it (empty until they type one).
+   * @typedef {{ id: string, outerHTML: string, note: string }} Picked
    */
 
   var root, toolbar, surface, noteBox, noteArea, pillEl, buildBtn;
-  var openNoteFor = null; // region id whose note box is open
+  var openNoteFor = null; // { kind: 'region' | 'element', id } whose note box is open
   var socket = null;
   var reconnectDelay = 500;
 
@@ -153,6 +154,22 @@
     });
     toolbar.appendChild(pickBtn);
 
+    // On a phone the toolbar is a stack; this folds it to its first row
+    // so it stops covering the app between actions. CSS shows the button
+    // only on narrow viewports.
+    var foldBtn = document.createElement('button');
+    foldBtn.className = 'slate-btn slate-fold';
+    foldBtn.type = 'button';
+    foldBtn.textContent = '▾ tools';
+    foldBtn.title = 'Show or hide the slate tools';
+    foldBtn.setAttribute('aria-expanded', 'true');
+    foldBtn.addEventListener('click', function () {
+      var collapsed = toolbar.classList.toggle('slate-collapsed');
+      foldBtn.textContent = collapsed ? '▸ tools' : '▾ tools';
+      foldBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+    toolbar.appendChild(foldBtn);
+
     buildBtn = document.createElement('button');
     buildBtn.className = 'slate-btn slate-build';
     buildBtn.type = 'button';
@@ -217,6 +234,10 @@
     surface.addEventListener('pointerup', function (ev) {
       if (ev.pointerType === 'mouse') return;
       tapHandledAt = Date.now();
+      // Only a tap that began on the surface itself is the surface's to
+      // act on: one that began on a region belongs to that region's own
+      // handler, which opens its note.
+      if (ev.target !== surface) return;
       if (tool === 'pick') onSurfaceClick(ev);
       else if (mode === 'build' && tool === 'rect' && !drag) {
         // A tap in rect mode drew nothing; forward it to the app beneath.
@@ -274,41 +295,42 @@
       surface.removeChild(n);
     });
 
-    state.regions.forEach(function (region) {
+    state.regions.forEach(function (region, i) {
       var el = document.createElement('div');
-      el.className = 'slate-region';
+      el.className = 'slate-region' + (region.note ? ' has-note' : '');
       el.dataset.id = region.id;
       el.style.left = region.bbox.x + 'px';
       el.style.top = region.bbox.y + 'px';
       el.style.width = region.bbox.w + 'px';
       el.style.height = region.bbox.h + 'px';
-      var note = document.createElement('button');
-      note.className = 'slate-region-note' + (region.note ? ' has-note' : '');
-      note.type = 'button';
-      note.textContent = region.note ? '✓' : '+';
-      note.title = region.note ? 'Edit note' : 'Add a note';
-      // Open on a click, and on a pointerup when the browser suppresses
-      // the click: the surface's `touch-action: none` (which makes a touch
-      // drag draw) also stops a tap inside it from synthesizing a click,
-      // so a phone needs the pointer path.
-      // A mouse arrives as click; a touch as pointerup (and maybe a
-      // synthesized click too, which is swallowed by the timestamp).
+      // The outline itself is a click target in its own right (CSS sets
+      // pointer-events on it): a click opens the note, an ✕ removes the
+      // region. Mouse arrives as click; touch as pointerup, and maybe a
+      // synthesized click after it, which the timestamp swallows.
       var tappedAt = 0;
-      note.addEventListener('click', function (ev) {
-        if (Date.now() - tappedAt < 500) return;
-        onNoteTap(ev);
-      });
-      note.addEventListener('pointerup', function (ev) {
-        if (ev.pointerType === 'mouse') return;
-        tappedAt = Date.now();
-        onNoteTap(ev);
-      });
-      function onNoteTap(ev) {
+      function onRegionTap(ev) {
         ev.preventDefault();
         ev.stopPropagation();
-        openNote(region);
+        openNote({ kind: 'region', id: region.id });
       }
-      el.appendChild(note);
+      el.addEventListener('click', function (ev) {
+        if (Date.now() - tappedAt < 500) return;
+        onRegionTap(ev);
+      });
+      el.addEventListener('pointerup', function (ev) {
+        if (ev.pointerType === 'mouse') return;
+        tappedAt = Date.now();
+        onRegionTap(ev);
+      });
+      el.appendChild(closeTag('R' + (i + 1), function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        state.regions = state.regions.filter(function (r) {
+          return r.id !== region.id;
+        });
+        save();
+        render();
+      }));
       surface.appendChild(el);
     });
 
@@ -318,13 +340,41 @@
     buildBtn.disabled = empty || pill === 'sent' || pill === 'waiting';
   }
 
+  /**
+   * The ✕ tag every selected thing carries: a small label reading
+   * `name ✕`, whose click removes that thing. Shared by regions and
+   * elements so both read as the same kind of selection.
+   */
+  function closeTag(name, onRemove) {
+    var tag = document.createElement('div');
+    tag.className = 'slate-tag';
+    tag.textContent = name + ' ✕';
+    tag.title = 'Remove';
+    var tappedAt = 0;
+    tag.addEventListener('click', function (ev) {
+      if (Date.now() - tappedAt < 500) return;
+      onRemove(ev);
+    });
+    tag.addEventListener('pointerup', function (ev) {
+      if (ev.pointerType === 'mouse') return;
+      tappedAt = Date.now();
+      onRemove(ev);
+    });
+    return tag;
+  }
+
   function renderPicked() {
-    Array.prototype.slice.call(document.querySelectorAll('.slate-picked, .slate-picked-label')).forEach(
-      function (n) {
-        if (n.classList.contains('slate-picked')) n.classList.remove('slate-picked');
-        else if (n.parentNode) n.parentNode.removeChild(n);
-      }
-    );
+    Array.prototype
+      .slice.call(
+        document.querySelectorAll('.slate-picked, .slate-picked-label, .slate-picked-has-note')
+      )
+      .forEach(function (n) {
+        if (n.classList.contains('slate-picked-label')) {
+          if (n.parentNode) n.parentNode.removeChild(n);
+          return;
+        }
+        n.classList.remove('slate-picked', 'slate-picked-has-note');
+      });
     // Use mode shows the app alone: the picks stay in the state and come
     // back on the next build-mode render, but nothing is drawn now.
     if (mode === 'use') return;
@@ -332,19 +382,18 @@
       var el = findByMarkup(picked.outerHTML);
       if (!el) return;
       el.classList.add('slate-picked');
+      if (picked.note) el.classList.add('slate-picked-has-note');
       var r = el.getBoundingClientRect();
-      var label = document.createElement('div');
-      label.className = 'slate-picked-label';
-      label.textContent = 'E' + (i + 1) + ' ✕';
-      label.style.left = r.left + 'px';
-      label.style.top = r.top + 'px';
-      label.addEventListener('click', function () {
+      var label = closeTag('E' + (i + 1) + (picked.note ? ' ✓' : ''), function () {
         state.elements = state.elements.filter(function (p) {
           return p.id !== picked.id;
         });
         save();
         render();
       });
+      label.classList.add('slate-picked-label');
+      label.style.left = r.left + 'px';
+      label.style.top = r.top + 'px';
       root.appendChild(label);
     });
   }
@@ -414,6 +463,29 @@
     drag.el.style.top = y + 'px';
     drag.el.style.width = Math.abs(ev.clientX - drag.x0) + 'px';
     drag.el.style.height = Math.abs(ev.clientY - drag.y0) + 'px';
+    // Show what the region will contain as it is drawn, so the user
+    // sees the selection before they release, not only at Build.
+    highlightWithin({ x: x, y: y, w: Math.abs(ev.clientX - drag.x0), h: Math.abs(ev.clientY - drag.y0) });
+  }
+
+  /**
+   * Outlines every app element inside `bbox`, replacing the previous
+   * drag's outlines. A separate class from a picked element's: these are
+   * a preview of what a region holds, not picks in their own right.
+   */
+  function highlightWithin(bbox) {
+    clearPreview();
+    if (bbox.w < 6 || bbox.h < 6) return;
+    elementsInRect(bbox).forEach(function (markup) {
+      var el = findByMarkup(markup);
+      if (el) el.classList.add('slate-preview');
+    });
+  }
+
+  function clearPreview() {
+    Array.prototype.slice.call(document.querySelectorAll('.slate-preview')).forEach(function (n) {
+      n.classList.remove('slate-preview');
+    });
   }
 
   function onSurfaceUp(ev) {
@@ -424,6 +496,7 @@
     var h = Math.abs(ev.clientY - drag.y0);
     surface.classList.remove('slate-dragging');
     if (drag.el.parentNode) surface.removeChild(drag.el);
+    clearPreview();
     var wasClick = w < 6 && h < 6;
     var at = { x: ev.clientX, y: ev.clientY };
     drag = null;
@@ -474,9 +547,9 @@
         if (n.parentNode) n.parentNode.removeChild(n);
         return;
       }
-      n.classList.remove('slate-picked');
+      n.classList.remove('slate-picked', 'slate-picked-has-note', 'slate-preview');
     });
-    clone.classList.remove('slate-picked');
+    clone.classList.remove('slate-picked', 'slate-picked-has-note', 'slate-preview');
     return clone.outerHTML;
   }
 
@@ -485,6 +558,7 @@
     surface.classList.remove('slate-dragging');
     if (drag.el.parentNode) surface.removeChild(drag.el);
     drag = null;
+    clearPreview();
   }
 
   function onSurfaceClick(ev) {
@@ -492,18 +566,18 @@
     var el = elementAt(ev.clientX, ev.clientY);
     if (!el) return;
     var markup = cleanMarkup(el);
-    // Toggle: a second click on a picked element removes it, so the
-    // same element can never be counted twice.
-    var existing = state.elements.findIndex(function (p) {
+    // First click selects; a second click on a selected element opens
+    // its note. Removal is the label's ✕, never a click on the element.
+    var existing = state.elements.find(function (p) {
       return p.outerHTML === markup;
     });
-    if (existing !== -1) {
-      state.elements.splice(existing, 1);
+    if (existing) {
+      openNote({ kind: 'element', id: existing.id });
     } else {
-      state.elements.push({ id: uid(), outerHTML: markup });
+      state.elements.push({ id: uid(), outerHTML: markup, note: '' });
+      save();
+      render();
     }
-    save();
-    render();
     ev.preventDefault();
     ev.stopPropagation();
   }
@@ -517,11 +591,28 @@
 
   // ------------------------------------------------------------- the note
 
-  function openNote(region) {
-    openNoteFor = region.id;
-    noteArea.value = region.note || '';
+  /** The selected thing a note target names, or null when it is gone. */
+  function noteTarget(target) {
+    var list = target.kind === 'region' ? state.regions : state.elements;
+    return list.find(function (t) {
+      return t.id === target.id;
+    }) || null;
+  }
+
+  function openNote(target) {
+    var thing = noteTarget(target);
+    if (!thing) return;
+    openNoteFor = target;
+    noteArea.value = thing.note || '';
+    noteArea.placeholder =
+      target.kind === 'region' ? 'What should change here?' : 'What should change about this element?';
     noteBox.classList.add('slate-open');
-    var el = surface.querySelector('.slate-region[data-id="' + region.id + '"]');
+    var el;
+    if (target.kind === 'region') {
+      el = surface.querySelector('.slate-region[data-id="' + target.id + '"]');
+    } else {
+      el = findByMarkup(thing.outerHTML);
+    }
     if (el) {
       var r = el.getBoundingClientRect();
       var vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
@@ -534,10 +625,8 @@
 
   function closeNote() {
     if (openNoteFor) {
-      var region = state.regions.find(function (r) {
-        return r.id === openNoteFor;
-      });
-      if (region) region.note = noteArea.value.trim();
+      var thing = noteTarget(openNoteFor);
+      if (thing) thing.note = noteArea.value.trim();
       openNoteFor = null;
       save();
     }
@@ -670,7 +759,8 @@
         '\n</region>\n';
     });
     elements.forEach(function (p, i) {
-      out += '<element index="' + (i + 1) + '">\n' + escapeValue(p.outerHTML) + '\n</element>\n';
+      var note = p.note ? ' note="' + escapeValue(p.note).replace(/"/g, '&quot;') + '"' : '';
+      out += '<element index="' + (i + 1) + '"' + note + '>\n' + escapeValue(p.outerHTML) + '\n</element>\n';
     });
     return out + CLOSE;
   }
@@ -680,17 +770,20 @@
     var regions = state.regions.slice();
     // Elements explicitly picked plus every element inside each region:
     // the agent gets both what the user pointed at and what lies under it.
-    var markups = {};
+    // An element picked by click keeps its note. An element a region
+    // holds (found now, by geometry) carries none of its own — the
+    // region's note speaks for it — unless it was also picked.
+    var byMarkup = {};
     state.elements.forEach(function (p) {
-      markups[p.outerHTML] = true;
+      byMarkup[p.outerHTML] = p.note || '';
     });
     regions.forEach(function (r) {
       elementsInRect(r.bbox).forEach(function (m) {
-        markups[m] = true;
+        if (!(m in byMarkup)) byMarkup[m] = '';
       });
     });
-    var elements = Object.keys(markups).map(function (m) {
-      return { outerHTML: m };
+    var elements = Object.keys(byMarkup).map(function (m) {
+      return { outerHTML: m, note: byMarkup[m] };
     });
     if (regions.length === 0 && elements.length === 0) return;
 

@@ -68,10 +68,14 @@ make this chart taller
   CSS pixels from the top-left. The text under it is the note the user
   typed; it is empty when they drew a box and wrote nothing — the box
   itself is the instruction ("change *this*").
-- An **element** is the page's own markup for something the user clicked
-  or dragged across, `outerHTML` with `<`, `>`, `&` escaped. Use it to
-  find the node in the file: a class, an id, a text. Elements are chosen
-  by geometry, so a box that crosses several carries each one.
+- An **element** is the page's own markup for something the user clicked,
+  or that lies inside a drawn region, `outerHTML` with `<`, `>`, `&`
+  escaped. Use it to find the node in the file: a class, an id, a text.
+  A `note="…"` on its tag is what the user typed after clicking it a
+  second time; absent means they only selected it. Elements a region
+  holds are chosen by geometry, so a box that crosses several carries
+  each one, each without a note of its own — the region's note speaks
+  for them.
 
 Read the notes as the brief and the markup as the address. Edit the file
 so the marked elements and regions do what the notes say; leave the rest
@@ -104,13 +108,22 @@ file holds the real characters.
 For reference, so you know what a Build has been through: the page opens
 in **Build** mode with a transparent layer over the live app — the app
 stays interactive, so the user can navigate to the screen they mean, then
-draw. A rect tool draws a box; a note button on the box opens a text box;
-closing it keeps the text. Clicking an element, or dragging a box across
-several, picks them. Notes are hidden until their button is clicked. A
-**Use** toggle hides every slate affordance so the app fills the page.
+draw. Two tools, one rule: *click once to select, click again to note,
+✕ to remove.*
+
+- **▭ Region**: drag a box. The elements it will contain are outlined
+  live as it is drawn. Click the box to open its note; its `R1 ✕` tag
+  removes it.
+- **⌖ Element**: click an element to select it; click it again to open
+  its note; its `E1 ✕` tag removes it. A `✓` joins the tag once a note
+  is saved.
+
+A **Use** toggle hides every slate affordance so the app fills the page.
 Boxes and notes survive hot reloads and browser reloads until a Build
-completes. The user can type into the note box with the OS's own
-dictation; jinn adds no voice capture.
+completes. On a phone the toolbar is a vertical stack with a **▾ tools**
+fold so it covers the app only while an action is being chosen; the
+user can type into the note box with the OS's own dictation, and jinn
+adds no voice capture.
 
 ## See also
 

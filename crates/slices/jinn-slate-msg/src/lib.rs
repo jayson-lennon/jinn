@@ -248,15 +248,19 @@ pub struct SlateBbox {
     pub h: f64,
 }
 
-/// One picked element: its `outerHTML`, nothing else.
+/// One picked element: its `outerHTML`, and the note the user left on it.
 ///
 /// The agent re-finds it in the page by its markup — no id, no XPath.
 /// An element is re-resolvable after a hot-reload only by its markup,
-/// which is why this carries markup and not a reference.
+/// which is why this carries markup and not a reference. The note is
+/// empty when the user selected the element and typed nothing: the pick
+/// itself is then the whole instruction ("change *this*").
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SlateElement {
     /// The element's `outerHTML`, as the browser serialized it.
     pub outer_html: String,
+    /// What the user wants changed about it, or the empty string.
+    pub note: String,
 }
 
 /// Renders the `<slate-build>` block a Build sends as a user entry.
@@ -304,10 +308,17 @@ pub fn slate_build_block(regions: &[SlateRegion], elements: &[SlateElement]) -> 
         );
     }
     for (index, element) in elements.iter().enumerate() {
-        let _ = writeln!(
+        // A note rides the tag as an attribute; no note, no attribute.
+        let note = if element.note.is_empty() {
+            String::new()
+        } else {
+            format!(" note=\"{}\"", escape_attribute(&element.note))
+        };
+        let _ = write!(
             out,
-            "<element index=\"{}\">\n{}\n</element>",
+            "<element index=\"{}\"{}>\n{}\n</element>\n",
             index + 1,
+            note,
             escape_block_value(&element.outer_html)
         );
     }
@@ -322,6 +333,12 @@ fn escape_block_value(value: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// A value inside a quoted attribute: the body escapes plus the quote,
+/// so a note cannot end the attribute early.
+fn escape_attribute(value: &str) -> String {
+    escape_block_value(value).replace('"', "&quot;")
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +417,7 @@ mod tests {
         let regions = [region(10.0, "bigger"), region(40.0, "red")];
         let elements = [SlateElement {
             outer_html: "<b>x</b>".to_owned(),
+            note: String::new(),
         }];
 
         // When rendering the block.
@@ -432,14 +450,36 @@ mod tests {
         // Given one element.
         let elements = [SlateElement {
             outer_html: "<button class=\"go\">Go</button>".to_owned(),
+            note: String::new(),
         }];
 
         // When rendering the block.
         let block = slate_build_block(&[], &elements);
 
-        // Then its markup appears, escaped so the block closes where it says.
+        // Then its markup appears, escaped so the block closes where it says,
+        // and the tag carries no note attribute when there is no note.
         assert!(
             block.contains("&lt;button class=\"go\"&gt;Go&lt;/button&gt;"),
+            "{block}"
+        );
+        assert!(block.contains("<element index=\"1\">"), "{block}");
+    }
+
+    #[rstest::rstest]
+    #[test]
+    fn block_carries_an_elements_note_as_an_escaped_attribute() {
+        // Given an element with a note of the user's, containing a quote.
+        let elements = [SlateElement {
+            outer_html: "<b>x</b>".to_owned(),
+            note: "make \"this\" bolder".to_owned(),
+        }];
+
+        // When rendering the block.
+        let block = slate_build_block(&[], &elements);
+
+        // Then the note rides the element's tag, quote escaped.
+        assert!(
+            block.contains("<element index=\"1\" note=\"make &quot;this&quot; bolder\">"),
             "{block}"
         );
     }

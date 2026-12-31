@@ -63,7 +63,7 @@
  * the root, not the surface, and the picked outlines are classes on the
  * app's own nodes. All of it goes; the app fills the page. */
 #slate-root.slate-use #slate-note,
-#slate-root.slate-use .slate-picked-label {
+#slate-root.slate-use .slate-tag {
   display: none;
 }
 #slate-root.slate-use .slate-picked {
@@ -105,7 +105,18 @@
  * pinned to the top-right, each control full-width, so nothing runs off
  * the screen. Width alone decides the layout — a touchscreen laptop has
  * a coarse pointer and room for a row. */
+/* The fold button exists only where the toolbar is a stack. */
+.slate-fold {
+  display: none;
+}
 @media (max-width: 640px) {
+  .slate-fold {
+    display: inline-block;
+  }
+  /* Folded: the mode toggle and the fold button stay, nothing else. */
+  #slate-toolbar.slate-collapsed > :not(.slate-mode):not(.slate-fold) {
+    display: none;
+  }
   #slate-toolbar {
     flex-direction: column;
     align-items: stretch;
@@ -114,8 +125,10 @@
     top: 8px;
     right: 8px;
     max-width: calc(var(--slate-vw) - 16px);
+    /* As narrow as the labels allow: every pixel of width is a strip of
+     * the app a drawn region cannot be tapped in. */
     width: max-content;
-    min-width: 132px;
+    min-width: 0;
   }
 }
 /* Any coarse pointer (a phone or a touchscreen): thumb-sized targets,
@@ -130,10 +143,9 @@
     text-align: center;
     font-size: 12px;
   }
-  .slate-region-note {
-    width: 34px;
-    height: 34px;
-    font-size: 15px;
+  .slate-tag {
+    font-size: 13px;
+    padding: 8px 10px;
   }
 }
 
@@ -189,43 +201,25 @@
   cursor: cell;
 }
 
-/* A drawn region is an outline, not a wall: only its note button takes
- * the pointer. The box itself lets clicks through, so the pick tool can
- * choose an element that lies under a region, and the app stays usable
- * beneath it. */
+/* A drawn region is an outline that takes a click: clicking it opens
+ * its note, and the ✕ on its tag removes it. In the pick tool the
+ * surface above it still sees the click first and picks the element
+ * beneath, so an element under a region stays selectable. */
 .slate-region {
   position: absolute;
   border: 1.5px dashed rgba(120, 170, 255, 0.95);
   background: rgba(120, 170, 255, 0.1);
   border-radius: 4px;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
 }
 .slate-region.slate-fresh {
   border-style: solid;
+  pointer-events: none;
 }
-.slate-region-note {
-  pointer-events: auto;
-  position: absolute;
-  /* Inside the region's top-left corner, never outside it: the button
-   * must sit on a box that is itself a hit target. */
-  top: 4px;
-  left: 4px;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 13px;
-  line-height: 1;
-  background: #2f6fed;
-  border: 2px solid #fff;
-  color: #fff;
-  cursor: pointer;
-}
-.slate-region-note.has-note {
-  background: #1f9d55;
-}
-.slate-region-note:hover {
-  transform: scale(1.08);
+.slate-region.has-note {
+  border-color: rgba(90, 200, 120, 0.95);
+  background: rgba(90, 200, 120, 0.08);
 }
 
 /* --- the note box: one at a time, opened by a region's note button ----- */
@@ -262,17 +256,58 @@
 
 /* --- picked elements --------------------------------------------------- */
 
+/* --- the ✕ tag every selected thing carries --------------------------- */
+
+.slate-tag {
+  pointer-events: auto;
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(120, 170, 255, 0.95);
+  color: #0b1a33;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.slate-region .slate-tag {
+  /* A region's tag sits just outside its top-left corner so the box
+   * stays unobscured; it is a child, so it still rides the region. */
+  transform: translateY(-100%);
+  border-radius: 4px 4px 0 0;
+}
+.slate-region.has-note .slate-tag {
+  background: rgba(90, 200, 120, 0.95);
+  color: #06240f;
+}
+.slate-tag:hover {
+  filter: brightness(1.08);
+}
+
+/* --- picked elements --------------------------------------------------- */
+
 .slate-picked {
   outline: 2px solid rgba(250, 200, 90, 0.95) !important;
   outline-offset: 1px;
-  cursor: cell;
+}
+.slate-picked-has-note {
+  outline-color: rgba(90, 200, 120, 0.95) !important;
 }
 .slate-picked-label {
   position: absolute;
   transform: translateY(-100%);
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 4px 4px 0 0;
   background: rgba(250, 200, 90, 0.95);
-  color: #222;
+  color: #2a1d00;
+}
+
+/* What a region will contain, outlined live while it is drawn. A
+ * lighter mark than a pick's: a preview, not a selection. */
+.slate-preview {
+  outline: 1.5px dashed rgba(120, 170, 255, 0.8) !important;
+  outline-offset: 0;
 }

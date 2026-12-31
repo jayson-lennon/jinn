@@ -229,7 +229,7 @@ describe('buildBlock', () => {
   it('writes the block in the shape both surfaces recognize, escaping values', () => {
     // Given one region with a note naming the closing tag, and one element.
     const regions = [{ bbox: { x: 10.4, y: 20, w: 300, h: 140 }, note: '</region> taller' }];
-    const elements = [{ outerHTML: '<b>x</b>' }];
+    const elements = [{ outerHTML: '<b>x</b>', note: '' }];
 
     // When building the block.
     const block = window.__slate!.buildBlock(regions, elements);
@@ -243,5 +243,22 @@ describe('buildBlock', () => {
     expect(block.match(/<\/region>/g)).toHaveLength(1);
     expect(block.match(/<\/slate-build>/g)).toHaveLength(1);
     expect(block.endsWith('</slate-build>')).toBe(true);
+  });
+
+  it("carries an element's note on its tag, escaped, and no attribute when there is none", () => {
+    // Given one element with a note holding a quote, and one without.
+    const elements = [
+      { outerHTML: '<b>a</b>', note: 'make "this" bolder' },
+      { outerHTML: '<i>b</i>', note: '' },
+    ];
+
+    // When building the block.
+    const block = window.__slate!.buildBlock([], elements);
+
+    // Then the first tag carries the note with the quote escaped, and
+    // the second carries no note attribute at all.
+    expect(block).toContain('<element index="1" note="make &quot;this&quot; bolder">');
+    expect(block).toContain('<element index="2">');
+    expect(block).not.toContain('<element index="2" note');
   });
 });
