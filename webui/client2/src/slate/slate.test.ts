@@ -23,6 +23,7 @@ type Slate = {
     regions: { bbox: { x: number; y: number; w: number; h: number }; note: string }[],
     elements: { outerHTML: string }[]
   ) => string;
+  cleanMarkup: (el: Element) => string;
 };
 
 declare global {
@@ -171,6 +172,56 @@ describe('findByMarkup', () => {
 
     // Then the element is found by its id.
     expect(el?.id).toBe('go');
+  });
+});
+
+describe('cleanMarkup', () => {
+  it("strips the layer's own picked class, so outlining an element never changes its identity", () => {
+    // Given an element the layer has outlined.
+    const el = document.createElement('button');
+    el.className = 'go slate-picked';
+    el.textContent = 'Go';
+    document.body.appendChild(el);
+
+    // When reading its clean markup.
+    const markup = window.__slate!.cleanMarkup(el);
+
+    // Then the slate's class is gone and nothing else changed.
+    expect(markup).toBe('<button class="go">Go</button>');
+  });
+
+  it('drops a picked label the layer placed inside an element', () => {
+    // Given an element with one of the layer's labels inside it.
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = '<span>hi</span><div class="slate-picked-label">E1 ✕</div>';
+    document.body.appendChild(el);
+
+    // When reading its clean markup.
+    const markup = window.__slate!.cleanMarkup(el);
+
+    // Then the label is not in it, and the app's own child stays.
+    expect(markup).toBe('<div class="card"><span>hi</span></div>');
+  });
+});
+
+describe('findByMarkup against a clean pick', () => {
+  it('re-finds an element whose stored markup predates the layer outlining it', () => {
+    // Given an element picked while un-outlined, since outlined. Its
+    // class is unique so the search cannot land on a sibling a prior
+    // test left behind with the same markup.
+    const el = document.createElement('button');
+    el.className = 'go-unique';
+    el.textContent = 'Go';
+    document.body.appendChild(el);
+    const stored = window.__slate!.cleanMarkup(el);
+    el.classList.add('slate-picked');
+
+    // When re-finding it by the stored markup.
+    const found = window.__slate!.findByMarkup(stored);
+
+    // Then it is the same element, not a miss.
+    expect(found).toBe(el);
   });
 });
 

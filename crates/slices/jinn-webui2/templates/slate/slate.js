@@ -88,9 +88,27 @@
   function boot() {
     if (!session) return;
     build();
+    fitViewport();
     render();
     connect();
   }
+
+  /**
+   * Keeps the root's size on the visual viewport. A fixed element with
+   * `inset: 0` tracks the *layout* viewport, which an app wider than the
+   * screen pushes past the right edge on a phone — and the toolbar with
+   * it. The visual viewport is what the user can actually see.
+   */
+  function fitViewport() {
+    var vv = window.visualViewport;
+    var w = vv ? vv.width : window.innerWidth;
+    var h = vv ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty('--slate-vw', w + 'px');
+    document.documentElement.style.setProperty('--slate-vh', h + 'px');
+  }
+  window.addEventListener('resize', fitViewport);
+  window.addEventListener('orientationchange', fitViewport);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fitViewport);
 
   function build() {
     root = document.createElement('div');
@@ -181,10 +199,30 @@
 
     document.documentElement.appendChild(root);
 
-    surface.addEventListener('mousedown', onSurfaceDown);
-    surface.addEventListener('mousemove', onSurfaceMove);
-    surface.addEventListener('mouseup', onSurfaceUp);
-    surface.addEventListener('click', onSurfaceClick);
+    // Pointer events cover mouse, touch, and pen with one set of
+    // handlers, so the region tool draws on a phone as on a desktop.
+    surface.addEventListener('pointerdown', onSurfaceDown);
+    surface.addEventListener('pointermove', onSurfaceMove);
+    surface.addEventListener('pointerup', onSurfaceUp);
+    surface.addEventListener('pointercancel', onSurfaceCancel);
+    surface.addEventListener('click', function (ev) {
+      // A tap already handled on pointerup is not handled twice: some
+      // browsers synthesize a click after a touch pointerup, some do
+      // not, and a toggle that fires twice cancels itself.
+      if (tapHandledAt && Date.now() - tapHandledAt < 500) return;
+      onSurfaceClick(ev);
+    });
+    // A tap inside the surface may synthesize no click (touch-action:
+    // none), so touch and pen are read on pointerup as well.
+    surface.addEventListener('pointerup', function (ev) {
+      if (ev.pointerType === 'mouse') return;
+      tapHandledAt = Date.now();
+      if (tool === 'pick') onSurfaceClick(ev);
+      else if (mode === 'build' && tool === 'rect' && !drag) {
+        // A tap in rect mode drew nothing; forward it to the app beneath.
+        forwardClick(ev.clientX, ev.clientY);
+      }
+    });
     document.addEventListener('keydown', onKey);
   }
 
@@ -249,10 +287,27 @@
       note.type = 'button';
       note.textContent = region.note ? '✓' : '+';
       note.title = region.note ? 'Edit note' : 'Add a note';
+      // Open on a click, and on a pointerup when the browser suppresses
+      // the click: the surface's `touch-action: none` (which makes a touch
+      // drag draw) also stops a tap inside it from synthesizing a click,
+      // so a phone needs the pointer path.
+      // A mouse arrives as click; a touch as pointerup (and maybe a
+      // synthesized click too, which is swallowed by the timestamp).
+      var tappedAt = 0;
       note.addEventListener('click', function (ev) {
+        if (Date.now() - tappedAt < 500) return;
+        onNoteTap(ev);
+      });
+      note.addEventListener('pointerup', function (ev) {
+        if (ev.pointerType === 'mouse') return;
+        tappedAt = Date.now();
+        onNoteTap(ev);
+      });
+      function onNoteTap(ev) {
+        ev.preventDefault();
         ev.stopPropagation();
         openNote(region);
-      });
+      }
       el.appendChild(note);
       surface.appendChild(el);
     });
@@ -270,6 +325,9 @@
         else if (n.parentNode) n.parentNode.removeChild(n);
       }
     );
+    // Use mode shows the app alone: the picks stay in the state and come
+    // back on the next build-mode render, but nothing is drawn now.
+    if (mode === 'use') return;
     state.elements.forEach(function (picked, i) {
       var el = findByMarkup(picked.outerHTML);
       if (!el) return;
@@ -324,11 +382,19 @@
   // ------------------------------------------------------------- the tools
 
   var drag = null; // { x0, y0, el }
+  var tapHandledAt = 0; // when a touch pointerup last acted, to swallow its click
 
   function onSurfaceDown(ev) {
     if (mode !== 'build' || tool !== 'rect' || ev.button !== 0) return;
+    // A click on a region's note button is the button's, not a new drag.
+    if (ev.target !== surface) return;
     closeNote();
     surface.classList.add('slate-dragging');
+    try {
+      surface.setPointerCapture(ev.pointerId);
+    } catch (_e) {
+      /* not captureable. */
+    }
     var el = document.createElement('div');
     el.className = 'slate-region slate-fresh';
     el.style.left = ev.clientX + 'px';
@@ -358,8 +424,15 @@
     var h = Math.abs(ev.clientY - drag.y0);
     surface.classList.remove('slate-dragging');
     if (drag.el.parentNode) surface.removeChild(drag.el);
+    var wasClick = w < 6 && h < 6;
+    var at = { x: ev.clientX, y: ev.clientY };
     drag = null;
-    if (w < 6 || h < 6) return; // a click, not a drag
+    if (wasClick) {
+      // A click, not a drag: the user meant the app beneath. Build mode
+      // keeps the app live, so the click is forwarded to it.
+      forwardClick(at.x, at.y);
+      return;
+    }
     state.regions.push({
       id: uid(),
       bbox: { x: x, y: y, w: w, h: h },
@@ -369,18 +442,67 @@
     render();
   }
 
+  /** Lets a click that drew no region reach the app element beneath. */
+  function forwardClick(x, y) {
+    var el = elementAt(x, y);
+    if (!el) return;
+    var target = el;
+    // The innermost text node's parent is the thing the user clicked.
+    ['mousedown', 'mouseup', 'click'].forEach(function (type) {
+      target.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          clientX: x,
+          clientY: y,
+          button: 0
+        })
+      );
+    });
+  }
+
+  /**
+   * An element's markup with the slate's own marks stripped, so a pick's
+   * identity never changes because the layer outlined it. Every
+   * outerHTML the state holds and the Build sends is this clean form.
+   */
+  function cleanMarkup(el) {
+    var clone = el.cloneNode(true);
+    Array.prototype.forEach.call(clone.querySelectorAll('.slate-picked, .slate-picked-label'), function (n) {
+      if (n.classList.contains('slate-picked-label')) {
+        if (n.parentNode) n.parentNode.removeChild(n);
+        return;
+      }
+      n.classList.remove('slate-picked');
+    });
+    clone.classList.remove('slate-picked');
+    return clone.outerHTML;
+  }
+
+  function onSurfaceCancel() {
+    if (!drag) return;
+    surface.classList.remove('slate-dragging');
+    if (drag.el.parentNode) surface.removeChild(drag.el);
+    drag = null;
+  }
+
   function onSurfaceClick(ev) {
     if (mode !== 'build' || tool !== 'pick') return;
     var el = elementAt(ev.clientX, ev.clientY);
     if (!el) return;
-    var markup = el.outerHTML;
-    var already = state.elements.some(function (p) {
+    var markup = cleanMarkup(el);
+    // Toggle: a second click on a picked element removes it, so the
+    // same element can never be counted twice.
+    var existing = state.elements.findIndex(function (p) {
       return p.outerHTML === markup;
     });
-    if (!already) {
+    if (existing !== -1) {
+      state.elements.splice(existing, 1);
+    } else {
       state.elements.push({ id: uid(), outerHTML: markup });
-      save();
     }
+    save();
     render();
     ev.preventDefault();
     ev.stopPropagation();
@@ -389,7 +511,7 @@
   function onKey(ev) {
     if (ev.key === 'Escape') {
       closeNote();
-      surface.classList.remove('slate-dragging');
+      onSurfaceCancel();
     }
   }
 
@@ -402,8 +524,10 @@
     var el = surface.querySelector('.slate-region[data-id="' + region.id + '"]');
     if (el) {
       var r = el.getBoundingClientRect();
-      noteBox.style.left = Math.min(r.left, window.innerWidth - 360) + 'px';
-      noteBox.style.top = Math.max(8, r.bottom + 6) + 'px';
+      var vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+      var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      noteBox.style.left = Math.max(8, Math.min(r.left, vw - 356)) + 'px';
+      noteBox.style.top = Math.max(8, Math.min(r.bottom + 6, vh - 140)) + 'px';
     }
     noteArea.focus();
   }
@@ -480,7 +604,7 @@
       if (!wrapsKept) kept.push(h.el);
     });
     return kept.map(function (el) {
-      return el.outerHTML;
+      return cleanMarkup(el);
     });
   }
 
@@ -500,7 +624,7 @@
   function findByMarkup(markup) {
     var all = document.body.querySelectorAll('*');
     for (var i = 0; i < all.length; i++) {
-      if (all[i].outerHTML === markup) return all[i];
+      if (cleanMarkup(all[i]) === markup) return all[i];
     }
     // Fall back: same tag and id (if any), else same tag and classes.
     var probe = document.createElement('tbody');
@@ -682,7 +806,12 @@
 
   // The two pure DOM helpers, exposed for the unit tests. Harmless in a
   // page: nothing else reads this namespace.
-  window.__slate = { elementsInRect: elementsInRect, findByMarkup: findByMarkup, buildBlock: buildBlock };
+  window.__slate = {
+    elementsInRect: elementsInRect,
+    findByMarkup: findByMarkup,
+    buildBlock: buildBlock,
+    cleanMarkup: cleanMarkup
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);

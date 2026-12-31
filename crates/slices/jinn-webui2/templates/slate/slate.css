@@ -8,8 +8,17 @@
  * the element picker can skip the layer's own nodes. */
 
 #slate-root {
+  /* Anchored to the visual viewport, not the layout one: an app wider
+   * than the screen (a phone scrolling a desktop layout) must not push
+   * the toolbar off-screen. The JS keeps --slate-vw in step on resize
+   * and orientation change; until it runs, 100vw is the fallback. */
+  --slate-vw: 100vw;
+  --slate-vh: 100vh;
   position: fixed;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: var(--slate-vw);
+  height: var(--slate-vh);
   z-index: 2147483000;
   pointer-events: none;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -32,8 +41,11 @@
   top: 10px;
   right: 10px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   align-items: center;
+  max-width: calc(var(--slate-vw) - 20px);
   padding: 6px 8px;
   border-radius: 10px;
   background: rgba(20, 20, 24, 0.92);
@@ -46,6 +58,19 @@
 }
 #slate-root.slate-use #slate-toolbar > :not(.slate-mode) {
   display: none;
+}
+/* Use mode hides every slate drawing — picked-element labels live on
+ * the root, not the surface, and the picked outlines are classes on the
+ * app's own nodes. All of it goes; the app fills the page. */
+#slate-root.slate-use #slate-note,
+#slate-root.slate-use .slate-picked-label {
+  display: none;
+}
+#slate-root.slate-use .slate-picked {
+  outline: none !important;
+}
+.slate-picked-label {
+  pointer-events: auto;
 }
 .slate-btn {
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -75,6 +100,41 @@
 }
 .slate-btn.slate-build:hover:not(:disabled) {
   background: #3d7cf5;
+}
+/* A narrow viewport (a phone): the toolbar becomes a vertical stack
+ * pinned to the top-right, each control full-width, so nothing runs off
+ * the screen. Width alone decides the layout — a touchscreen laptop has
+ * a coarse pointer and room for a row. */
+@media (max-width: 640px) {
+  #slate-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px;
+    top: 8px;
+    right: 8px;
+    max-width: calc(var(--slate-vw) - 16px);
+    width: max-content;
+    min-width: 132px;
+  }
+}
+/* Any coarse pointer (a phone or a touchscreen): thumb-sized targets,
+ * whichever way the row runs. */
+@media (pointer: coarse) {
+  .slate-btn {
+    min-height: 40px;
+    padding: 10px 12px;
+    font-size: 15px;
+  }
+  #slate-pill {
+    text-align: center;
+    font-size: 12px;
+  }
+  .slate-region-note {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+  }
 }
 
 /* --- the pill --------------------------------------------------------- */
@@ -113,35 +173,45 @@
 }
 #slate-root.slate-build #slate-surface {
   display: block;
-}
-/* While a drag is in progress the surface takes every pointer event so
- * the app beneath cannot also react to the gesture. */
-#slate-surface.slate-dragging {
+  /* Build mode is a drawing surface: the layer takes the pointer so a
+   * drag draws a region instead of selecting the app's text, and so a
+   * region's note button is reachable. The app beneath is still live —
+   * its own clicks arrive through the pick tool, which lets them
+   * through — but a drag across it is the user's region, not a
+   * selection. Use mode removes the whole surface. */
   pointer-events: auto;
+  /* No text selection while drawing: the drag is a region. */
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
-/* The pick tool takes clicks so it can choose an element instead of
- * letting the app handle the click. */
 #slate-surface.slate-picking {
-  pointer-events: auto;
   cursor: cell;
 }
 
+/* A drawn region is an outline, not a wall: only its note button takes
+ * the pointer. The box itself lets clicks through, so the pick tool can
+ * choose an element that lies under a region, and the app stays usable
+ * beneath it. */
 .slate-region {
   position: absolute;
   border: 1.5px dashed rgba(120, 170, 255, 0.95);
   background: rgba(120, 170, 255, 0.1);
   border-radius: 4px;
-  pointer-events: auto;
+  pointer-events: none;
 }
 .slate-region.slate-fresh {
   border-style: solid;
 }
 .slate-region-note {
+  pointer-events: auto;
   position: absolute;
-  top: -14px;
-  left: -1px;
-  width: 26px;
-  height: 26px;
+  /* Inside the region's top-left corner, never outside it: the button
+   * must sit on a box that is itself a hit target. */
+  top: 4px;
+  left: 4px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: 50%;
   font-size: 13px;
@@ -205,5 +275,4 @@
   border-radius: 4px 4px 0 0;
   background: rgba(250, 200, 90, 0.95);
   color: #222;
-  pointer-events: none;
 }
