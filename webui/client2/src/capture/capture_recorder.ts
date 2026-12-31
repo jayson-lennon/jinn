@@ -29,12 +29,23 @@ export type CaptureState = 'idle' | 'ready' | 'recording' | 'failed';
 /** Why a capture could not start, as the overlay shows it. */
 export type CaptureFailure = 'no-device' | 'permission' | 'cannot-record' | 'device-busy';
 
+/** The camera to ask for when the user has not chosen one: the back one,
+ *  as a preference. `ideal` is a hint — a browser without a back camera
+ *  opens what it has rather than refusing — and `facingMode` is reported
+ *  inconsistently on some phones, so the first grant's actual device is
+ *  remembered and asked for by id from then on. */
+const PREFERRED_FACING = 'environment' as const;
+
 /** The constraints a tab asks `getUserMedia` for: a camera for photo and
  *  video (with the microphone for video), the microphone alone for audio.
- *  With `deviceId`, that camera and no other. */
+ *  With `deviceId`, that camera and no other; without it, the back camera
+ *  if there is one. */
 export function constraintsFor(tab: CaptureTab, deviceId?: string): MediaStreamConstraints {
   if (tab === 'audio') return { audio: true, video: false };
-  const video = deviceId === undefined ? true : { deviceId: { exact: deviceId } };
+  const video =
+    deviceId === undefined
+      ? { facingMode: { ideal: PREFERRED_FACING } }
+      : { deviceId: { exact: deviceId } };
   return { video, audio: tab === 'video' };
 }
 

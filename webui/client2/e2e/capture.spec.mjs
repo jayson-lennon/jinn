@@ -197,3 +197,44 @@ test("with one camera, no switch is offered", async ({ page }) => {
   await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
   await expect(page.locator(sel.CAPTURE_SWITCH)).toHaveCount(0);
 });
+
+/**
+ * Records every `getUserMedia` call's constraints, in order, by wrapping
+ * the page's `mediaDevices.getUserMedia` — the one place a camera choice
+ * becomes observable with a single fake device.
+ */
+async function recordCameraRequests(page) {
+  // Installed before the overlay first opens — the page is already up, and
+  // nothing has asked for a camera yet.
+  await page.evaluate(() => {
+    const asked = [];
+    window.__cameraRequests = asked;
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (constraints) => {
+      asked.push(JSON.stringify(constraints?.video));
+      return real(constraints);
+    };
+  });
+}
+
+test("the first open prefers the back camera, and a tab switch keeps the same camera", async ({
+  page,
+}) => {
+  // Given a page that records every camera request.
+  await recordCameraRequests(page);
+
+  // When opening the overlay on Photo, then switching to Video.
+  await page.locator(sel.CAPTURE).click();
+  await expect(page.locator(sel.CAPTURE_PREVIEW)).toBeVisible();
+  await page.locator(sel.CAPTURE_TAB("video")).click();
+  await expect(page.locator(sel.CAPTURE_RECORD)).toBeVisible();
+
+  // Then the first request preferred the back camera with no device named…
+  const asked = await page.evaluate(() => window.__cameraRequests);
+  expect(asked.length).toBeGreaterThanOrEqual(2);
+  expect(JSON.parse(asked[0])).toEqual({ facingMode: { ideal: "environment" } });
+  // And the second asked for a specific camera by id — the one that opened.
+  const second = JSON.parse(asked[1]);
+  expect(second.deviceId?.exact).toEqual(expect.any(String));
+  expect(second.deviceId.exact.length).toBeGreaterThan(0);
+});

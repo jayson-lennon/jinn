@@ -7,8 +7,16 @@ function camera(id: string, label: string): MediaDeviceInfo {
 }
 
 describe('constraintsFor', () => {
-  it('asks for any camera when none is named', () => {
-    expect(constraintsFor('photo')).toEqual({ video: true, audio: false });
+  it('prefers the back camera when none is named', () => {
+    expect(constraintsFor('photo')).toEqual({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
+  });
+
+  it('names the camera by id when one is, and drops the facing hint', () => {
+    const { video } = constraintsFor('video', 'cam-2');
+    expect(video).toEqual({ deviceId: { exact: 'cam-2' } });
   });
 
   it('asks for the named camera exactly, and no other', () => {

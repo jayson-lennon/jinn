@@ -60,8 +60,16 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
   const [previewReady, setPreviewReady] = createSignal(false);
   let preview: HTMLVideoElement | undefined;
 
+  // The camera the user is on, kept across tabs: a switch from Photo to
+  // Video reopens the same camera instead of the browser's default — which
+  // on a phone is the front one, so the view flipped every time. `null`
+  // until the first open names a camera.
+  const [activeCameraId, setActiveCameraId] = createSignal<string | null>(null);
+
   // One session per tab: switching tabs releases the old stream and opens
-  // the new one, so the camera's light follows the tab the user is on.
+  // the new one, so the camera's light follows the tab the user is on. The
+  // open asks for the active camera by id when there is one, so the camera
+  // survives the switch.
   createEffect(
     // Compute (tracked): the tab.
     () => tab(),
@@ -70,7 +78,12 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
       const opened = new CaptureSession();
       setSession(opened);
       setNotice(null);
-      void opened.open(current);
+      void opened.open(current, activeCameraId() ?? undefined).then(() => {
+        // Remember whichever camera actually opened — the preferred one
+        // when it exists, the browser's pick otherwise — so the next tab
+        // asks for it by id.
+        setActiveCameraId(opened.cameraId());
+      });
       onCleanup(() => opened.close());
     },
   );
@@ -150,7 +163,7 @@ export function CaptureOverlay(props: CaptureOverlayProps): JSX.Element {
     const current = session();
     if (current === null || recording()) return;
     setNotice(null);
-    void current.switchCamera(tab());
+    void current.switchCamera(tab()).then(() => setActiveCameraId(current.cameraId()));
   };
 
   return (
