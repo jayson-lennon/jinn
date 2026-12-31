@@ -98,12 +98,6 @@ export function Composer(props: ComposerProps): JSX.Element {
   // tab it opens on. View state that lives here because nothing else
   // reads it.
   const [attachMenuOpen, setAttachMenuOpen] = createSignal(false);
-  // How far the attach menu is shifted left of its anchor, in pixels, so
-  // its right edge stays inside the viewport. Measured when the menu
-  // mounts: the anchor is the `+`, and the `+` can sit near the right
-  // edge of a narrow screen, where a menu wider than the space to its
-  // right would run off it. Zero whenever it fits.
-  const [attachMenuShift, setAttachMenuShift] = createSignal(0);
   const [capturing, setCapturing] = createSignal<CaptureTab | null>(null);
   const [attachMenuRef, setAttachMenuRef] = createSignal<HTMLElement | undefined>();
   const [attachButtonRef, setAttachButtonRef] = createSignal<HTMLElement | undefined>();
@@ -526,20 +520,7 @@ export function Composer(props: ComposerProps): JSX.Element {
             class="attach-menu"
             role="menu"
             data-testid="attach-menu"
-            ref={(element) => {
-              setAttachMenuRef(element);
-              // The menu has no box until the frame it mounts in is in
-              // the document, so the measurement waits for that frame and
-              // runs before it paints. Shift by the overflow plus the
-              // margin, never past the anchor's own left edge.
-              requestAnimationFrame(() => {
-                const menu = element.getBoundingClientRect();
-                const margin = 12;
-                const overflow = menu.right - (window.innerWidth - margin);
-                setAttachMenuShift(overflow > 0 ? Math.min(overflow, menu.left - margin) : 0);
-              });
-            }}
-            style={{ left: `${-attachMenuShift()}px` }}
+            ref={setAttachMenuRef}
             // The popup is not the draft: a click inside must not reach the
             // draft's blur and close itself before the row's own click.
             onClick={(e) => e.stopPropagation()}

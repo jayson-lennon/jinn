@@ -10,39 +10,31 @@ import { expect, openCapture, sel, sendAndWaitForEcho, test } from "./fixture.mj
 
 /**
  * The attach menu's box beside the `+`'s and the viewport's: whether the
- * menu opens upward from the button, how far its left edge is from the
- * button's, and how much of it is inside the viewport horizontally.
+ * menu opens upward from the button, whether its right edge is on the
+ * button's, and whether it is wholly inside the viewport horizontally.
  */
 async function menuGeometry(page) {
   return page.evaluate(() => {
     const button = document.querySelector('[data-testid="attach"]').getBoundingClientRect();
     const menu = document.querySelector('[data-testid="attach-menu"]').getBoundingClientRect();
-    const margin = 12;
     return {
-      leftGap: Math.round(menu.left - button.left),
+      rightGap: Math.round(menu.right - button.right),
       above: menu.bottom <= button.top + 1,
-      overlapsButton: menu.right > button.left && menu.left < button.right,
-      insideViewport: menu.left >= 0 && menu.right <= window.innerWidth - margin + 1,
-      fitsBesideButton: button.left + menu.width <= window.innerWidth - margin,
+      insideViewport: menu.left >= 0 && menu.right <= window.innerWidth + 1,
     };
   });
 }
 
 /**
- * The assertion every width shares: the menu opens above the `+`, stays
- * wholly inside the viewport, and still covers the button — aligned to
- * its left edge when there is room, shifted left only as far as the
- * viewport forces.
+ * The assertion every viewport shares: the menu opens above the `+`,
+ * right-aligned to it, and wholly on screen.
  */
 async function expectMenuAboveThePlus(page) {
   const geometry = await menuGeometry(page);
   expect(geometry.above).toBe(true);
   expect(geometry.insideViewport).toBe(true);
-  expect(geometry.overlapsButton).toBe(true);
-  // Where the viewport leaves room, it is aligned to the button; where it
-  // does not, it is shifted just enough to fit.
-  if (geometry.fitsBesideButton) expect(Math.abs(geometry.leftGap)).toBeLessThanOrEqual(1);
-  else expect(geometry.leftGap).toBeLessThan(0);
+  // Its right edge is on the button's (within a pixel of rounding).
+  expect(Math.abs(geometry.rightGap)).toBeLessThanOrEqual(1);
 }
 
 /** The KiB figure out of a byte-count label like `(1,234 KiB)`. */
@@ -52,36 +44,33 @@ function parseKib(text) {
   return Number(match[1].replace(/,/g, ""));
 }
 
-test("the menu opens above the + and inside the viewport, on a desktop width", async ({ page }) => {
-  // Given a desktop-width page, where the + sits near the right edge.
+test("the menu opens above the +, right-aligned to it, on a desktop width", async ({ page }) => {
+  // Given a desktop-width page.
   // When opening the menu.
   await page.locator(sel.ATTACH).click();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it is above the button and wholly on screen.
+  // Then it is above the button, right-aligned to it, and on screen.
   await expectMenuAboveThePlus(page);
 });
 
-test.onPhone({})("the menu opens above the + and inside the viewport, on a phone", async ({ page }) => {
-  // Given a phone-width page, where the composer's margins differ.
+test.onPhone({})("the menu opens above the +, right-aligned to it, on a phone", async ({ page }) => {
+  // Given a phone in portrait.
   // When opening the menu.
   await page.locator(sel.ATTACH).tap();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it is above the button and wholly on screen.
+  // Then it is above the button, right-aligned to it, and on screen.
   await expectMenuAboveThePlus(page);
 });
 
-test.onPhone({})("a menu wider than the space beside the + is shifted inside the viewport", async ({ page }) => {
-  // Given a phone where the menu is far wider than the screen — the
-  // worst case for running off the right edge.
-  await page.addStyleTag({ content: '.attach-menu { min-width: 360px !important; }' });
-
+test.onLandscapePhone({})("the menu opens above the +, right-aligned to it, on a landscape phone", async ({ page }) => {
+  // Given a phone in landscape: short, and the + near the right edge.
   // When opening the menu.
   await page.locator(sel.ATTACH).tap();
   await expect(page.locator(sel.ATTACH_MENU)).toBeVisible();
 
-  // Then it is wholly on screen, shifted left of the button to be so.
+  // Then it is above the button, right-aligned to it, and on screen.
   await expectMenuAboveThePlus(page);
 });
 
