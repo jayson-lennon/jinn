@@ -5408,7 +5408,7 @@ fn applet_ids(body: &jinn_webui2_msg::AppletRowsBody) -> Vec<&str> {
 #[tokio::test]
 async fn applet_rows_publish_the_rescan_then_the_wake() {
     // Given a harness with a saved applet.
-    let h = harness_with_applets(&[("quiz", "Quiz")], Some("127.0.0.1:41234"));
+    let h = harness_with_applets(&[("quiz", "Quiz")], Some("http://127.0.0.1:41234"));
 
     // When the page asks for the applets modal's rows.
     let _ = dispatch(
@@ -5429,7 +5429,7 @@ async fn applet_rows_publish_the_rescan_then_the_wake() {
 #[tokio::test]
 async fn applet_rows_answer_one_frame_echoing_the_filter() {
     // Given a harness with a saved applet.
-    let h = harness_with_applets(&[("quiz", "Quiz")], Some("127.0.0.1:41234"));
+    let h = harness_with_applets(&[("quiz", "Quiz")], Some("http://127.0.0.1:41234"));
 
     // When the page asks under a filter that matches it.
     let reply = dispatch(
@@ -5450,11 +5450,11 @@ async fn applet_rows_answer_one_frame_echoing_the_filter() {
 
 #[rstest::rstest]
 #[tokio::test]
-async fn applet_rows_link_each_row_to_the_serving_bind() {
-    // Given two applets and a serving server.
+async fn applet_rows_link_each_row_to_the_serving_origin() {
+    // Given two applets and a bound web UI.
     let h = harness_with_applets(
         &[("sales", "Sales"), ("quiz", "Quiz")],
-        Some("127.0.0.1:41234"),
+        Some("http://127.0.0.1:41234"),
     );
 
     // When the page asks for the rows.
@@ -5483,7 +5483,7 @@ async fn applet_rows_link_each_row_to_the_serving_bind() {
         ]
     );
     assert!(body.serving);
-    assert_eq!(body.bind, "127.0.0.1:41234");
+    assert_eq!(body.origin, "http://127.0.0.1:41234");
 }
 
 #[rstest::rstest]
@@ -5503,19 +5503,19 @@ async fn applet_rows_while_offline_answer_rows_without_an_href() {
     .await;
 
     // Then the row is still listed but carries no href, and the body says
-    // the server is offline with an empty bind.
+    // the server is offline with an empty origin.
     let body = applet_body(&reply);
     assert_eq!(applet_ids(body), ["quiz"]);
     assert!(body.rows[0].href.is_none());
     assert!(!body.serving);
-    assert_eq!(body.bind, "");
+    assert_eq!(body.origin, "");
 }
 
 #[rstest::rstest]
 #[tokio::test]
 async fn applet_rows_refuse_an_href_for_an_id_failing_the_gate() {
     // Given a serving server whose catalog carries a traversal id.
-    let h = harness_with_applets(&[("../escape", "Escape")], Some("127.0.0.1:41234"));
+    let h = harness_with_applets(&[("../escape", "Escape")], Some("http://127.0.0.1:41234"));
 
     // When the page asks for the rows.
     let reply = dispatch(
@@ -5623,7 +5623,7 @@ async fn applet_rows_remember_the_filter_for_a_later_push() {
 async fn applets_rescanned_pushes_the_events_catalog_not_the_cells() {
     // Given a cell holding row A, while the event carries row B — the
     // republisher has not written the cell yet.
-    let h = harness_with_applets(&[("stale", "Stale")], Some("127.0.0.1:41234"));
+    let h = harness_with_applets(&[("stale", "Stale")], Some("http://127.0.0.1:41234"));
     let (_id, mut inbox, _connection) = h.handle.register();
     let _ = dispatch(
         ClientMsg::AppletRows {
@@ -5670,17 +5670,17 @@ async fn applets_serving_changed_pushes_the_events_phase_over_the_cell_catalog()
     .await;
     drain(&mut inbox);
 
-    // When a serving event lands: the server came up at a resolved bind.
-    crate::outbound::applets_serving_changed(&h.handle, true, "127.0.0.1:4321");
+    // When a serving event lands: the web UI bound an origin.
+    crate::outbound::applets_serving_changed(&h.handle, true, "http://127.0.0.1:4321");
 
     // Then the pushed frame carries the event's phase — online, with the
-    // event's bind in every href — over the cell's catalog.
+    // event's origin in every href — over the cell's catalog.
     let frames = drain(&mut inbox);
     let [ServerMsg::AppletRows(body)] = frames.as_slice() else {
         unreachable!("one applet_rows frame expected: {frames:?}");
     };
     assert!(body.serving);
-    assert_eq!(body.bind, "127.0.0.1:4321");
+    assert_eq!(body.origin, "http://127.0.0.1:4321");
     assert_eq!(
         body.rows[0].href.as_deref(),
         Some("http://127.0.0.1:4321/applets/quiz/")
@@ -8136,6 +8136,7 @@ async fn spawn_listener_and_collect_notes() -> (Vec<jinn_slices::ServiceStatusUp
             health: crate::health::WebUi2Health::new(fabric.bus()),
             canvas_registry: jinn_canvas_msg::CanvasRegistry::new(),
         }),
+        mounted: axum::Router::new(),
         bus: fabric.bus(),
     };
     let (bound, _outbound) = crate::listener::spawn(fabric.system(), &deps)

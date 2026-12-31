@@ -99,10 +99,10 @@ impl BusMessage for AppletDeleted {}
 /// Opens one saved applet in the user's browser.
 ///
 /// The picker's `ENTER` publishes this; the store actor validates the
-/// id, ensures the server is bound (the lazy bind happens on the first
-/// open), builds `http://<resolved>/applets/<id>/`, and launches the OS
-/// opener. Route actions are synchronous, so the ensure-and-launch
-/// lives here rather than in the keypress.
+/// id, asks for the web UI's origin (applets serve from the web UI's
+/// own router), builds `<origin>/applets/<id>/`, and launches the OS
+/// opener. Route actions are synchronous, so the ask-and-launch lives
+/// here rather than in the keypress.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command, PartialEq)]
 #[schema(description = "Open a saved applet in the user's browser.")]
 pub struct OpenApplet {
@@ -120,10 +120,10 @@ impl BusMessage for OpenApplet {}
 /// Opens one saved applet in a kiosk window.
 ///
 /// The picker's `<c-enter>` publishes this; the store actor validates
-/// the id, ensures the server is bound (the same lazy bind a normal
-/// open rides), builds `http://<resolved>/applets/<id>/?kiosk=1`, and
+/// the id, asks for the web UI's origin (the same ask a normal open
+/// rides), builds `<origin>/applets/<id>/?kiosk=1`, and
 /// launches the kiosk window — the built-in Chromium-family launcher,
-/// or the configured `[applets] kiosk_command` template when set, which
+/// or the configured `[webui] kiosk_command` template when set, which
 /// replaces the built-in entirely. The marker on the URL is how a page
 /// knows it is kiosk-hosted; the base URL stays identical to a normal
 /// open's.
@@ -139,38 +139,39 @@ pub struct OpenAppletKiosk {
 
 impl BusMessage for OpenAppletKiosk {}
 
-/// Wakes the applets server: bind its listener if it is dormant.
+/// Wakes the applets serving actor: announce the current serving phase.
 ///
 /// The picker's `<leader>sa` opener publishes this alongside
-/// [`RescanApplets`], so the server binds on the first picker open and
-/// the picker's status line can show the resolved address without the
-/// user opening an applet first. The server actor owns the applets root,
-/// so the command carries nothing. Launch itself stays dormant: no
-/// listener binds at activation, only at the first wake or open.
+/// [`RescanApplets`], so the picker's status line shows the live address
+/// without the user opening an applet first. The actor binds nothing —
+/// applets ride the web UI's listener — so a wake only republishes the
+/// fact as it stands.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Command, PartialEq)]
-#[schema(description = "Wake the saved-applet server: bind its listener if dormant.")]
+#[schema(description = "Wake the applets serving actor: announce the serving phase.")]
 pub struct WakeAppletsServer;
 
 impl BusMessage for WakeAppletsServer {}
 
-/// Announces the applets server's serving phase.
+/// Announces the applets serving phase.
 ///
-/// Published by the server actor on every serving transition — first
-/// bind, hot rebind to a changed `[applets] bind`, and a failed rebind
-/// going back dormant — and on every wake. A wake against an
-/// already-bound server republishes the current fact unchanged, so a
-/// fresh picker open always sees the live address. `bind` is the
-/// resolved `host:port` (a configured port `0` already resolved by the
-/// OS) and is empty while offline. The picker's republisher folds this
-/// into the picker cell, whose footer renders it; a dead address can
-/// therefore never outlive the transition that ended it.
+/// Published by the serving actor once the web UI's listener has bound
+/// (applets serve from the web UI's own router, so the phase is the web
+/// UI's) and on every wake. A wake before the web UI has bound
+/// republishes the offline fact; a wake after it republishes the current
+/// origin unchanged, so a fresh picker open always sees the live address.
+/// `origin` is the web UI's `http://host:port` — a wildcard bind already
+/// collapsed to loopback, because the link is the open gesture and must
+/// be an address a browser can reach — and is empty while offline. The
+/// picker's republisher folds this into the picker cell, whose footer
+/// renders it; a dead address can therefore never outlive the transition
+/// that ended it.
 #[derive(Debug, Clone, Serialize, Deserialize, trouper::schema::Event, PartialEq)]
-#[schema(description = "The applets server's serving phase changed.")]
+#[schema(description = "The applets serving phase changed.")]
 pub struct AppletsServingChanged {
-    /// Whether the server is bound and serving.
+    /// Whether applets are reachable.
     pub serving: bool,
-    /// The resolved bind the listener accepted. Empty while offline.
-    pub bind: String,
+    /// The web UI's origin applets serve from. Empty while offline.
+    pub origin: String,
 }
 
 impl BusMessage for AppletsServingChanged {}
@@ -252,11 +253,11 @@ mod tests {
         // Given the serving fact, online and offline.
         let serving = AppletsServingChanged {
             serving: true,
-            bind: "127.0.0.1:41234".to_owned(),
+            origin: "http://127.0.0.1:41234".to_owned(),
         };
         let offline = AppletsServingChanged {
             serving: false,
-            bind: String::new(),
+            origin: String::new(),
         };
 
         // When serializing then re-parsing each.

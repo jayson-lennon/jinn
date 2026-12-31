@@ -36,8 +36,8 @@ use jinn_common::template_check::collect_toml_key_paths;
 use crate::config_template::{DEFAULT_CONFIG, STREAM_RULES_TEMPLATE};
 use crate::registration::register_all_sections;
 use crate::schemas::{
-    AppletsConfig, BrowserConfig, CanvasConfig, DiscordConfig, McpServersConfig, RemoteConfig,
-    StreamRuleConfig, StreamRuleFileEntry, parse_stream_rules_file,
+    BrowserConfig, DiscordConfig, McpServersConfig, RemoteConfig, StreamRuleConfig,
+    StreamRuleFileEntry, WebUi2Config, parse_stream_rules_file,
 };
 
 /// The template with every `(uncomment below to activate)` region expanded.
@@ -161,8 +161,6 @@ const OWNED_KEYS: &[&str] = &[
     "shell",
     "mcp",
     "discord",
-    "canvas",
-    "applets",
     "browser",
     "remote",
     "webui",
@@ -460,58 +458,47 @@ fn template_ships_browser_as_a_disabled_singleton_builtin() {
     );
 }
 
-/// The shipped `[canvas]` section is active and binds loopback port 0:
-/// an OS-assigned ephemeral port per running jinn instance, so two
-/// instances never fight over one fixed port (end state: multi-instance
-/// isolation). The bind is taken as configured — the shipped default is
-/// loopback, but an explicit configured value wins and the schema keeps
-/// whatever a user wrote.
 #[rstest::rstest]
 #[test]
-fn template_ships_canvas_as_loopback_port_zero() {
-    // Given the shipped template parsed as a config layer.
-    let config = jinn_config::testutil::config_layer(DEFAULT_CONFIG);
-    register_all_sections(&config);
+fn template_ships_no_retired_canvas_or_applets_section() {
+    // Given the shipped template.
+    // When parsing it.
+    let parsed: toml::Table = toml::from_str(DEFAULT_CONFIG).expect("the default template parses");
 
-    // When reading the canvas section.
-    let canvas = config.get::<CanvasConfig>().expect("canvas section parses");
-
-    // Then the shipped bind is loopback port 0.
-    assert_eq!(canvas.bind, "127.0.0.1:0");
-    let addr = canvas.parse_bind().expect("shipped bind parses");
-    assert!(addr.ip().is_loopback());
-    assert_eq!(addr.port(), 0);
-
-    // And the template's canvas comment promises the per-instance port
-    // model, not the retired fixed-port one.
+    // Then neither retired section is present — the canvas and the
+    // applets ride the web UI's bind, and the kiosk launcher lives in
+    // `[webui]`.
     assert!(
-        !DEFAULT_CONFIG.contains("jinn canvas serve"),
-        "retired CLI surface named in default_jinn.toml"
+        !parsed.contains_key("canvas"),
+        "canvas has no bind of its own"
+    );
+    assert!(
+        !parsed.contains_key("applets"),
+        "applets have no bind of their own"
     );
 }
 
-/// The shipped `[applets]` section is active and binds loopback port 0:
-/// an OS-assigned ephemeral port per running jinn instance, so two
-/// instances never fight over one fixed port. The bind is taken as
-/// configured — the shipped default is loopback, but an explicit
-/// configured value wins and the schema keeps whatever a user wrote.
 #[rstest::rstest]
 #[test]
-fn template_ships_applets_as_loopback_port_zero() {
+fn template_documents_the_kiosk_command_under_webui() {
     // Given the shipped template parsed as a config layer.
     let config = jinn_config::testutil::config_layer(DEFAULT_CONFIG);
     register_all_sections(&config);
 
-    // When reading the applets section.
-    let applets = config
-        .get::<AppletsConfig>()
-        .expect("applets section parses");
+    // When reading the web UI section.
+    let webui = config.get::<WebUi2Config>().expect("webui section parses");
 
-    // Then the shipped bind is loopback port 0.
-    assert_eq!(applets.bind, "127.0.0.1:0");
-    let addr = applets.parse_bind().expect("shipped bind parses");
-    assert!(addr.ip().is_loopback());
-    assert_eq!(addr.port(), 0);
+    // Then its kiosk command is unset (the example is commented), and
+    // the documented example uses only the four tokens jinn substitutes.
+    assert_eq!(webui.effective_kiosk_command(), None);
+    let comment_line = DEFAULT_CONFIG
+        .lines()
+        .find(|line| line.starts_with("# kiosk_command ="))
+        .expect("the default template documents kiosk_command");
+    assert!(
+        comment_line.contains("{url}") && comment_line.contains("{profile}"),
+        "the shipped example substitutes the quoted pair: {comment_line}"
+    );
 }
 
 /// The shipped `[remote]` section is active and binds loopback port 0:

@@ -41,6 +41,10 @@ pub struct ListenerDeps {
     pub bind: String,
     /// The shared state, outbound handle and version every request reads.
     pub shared: Arc<ServerShared>,
+    /// The routes another slice mounts on this listener, already built
+    /// (the applets' `/applets/` routes). Absolute paths, merged beside
+    /// the web UI's own so both answer on one origin.
+    pub mounted: axum::Router,
     /// The bus the actor is spawned on.
     pub bus: BusService,
 }
@@ -183,7 +187,7 @@ pub async fn spawn(
     // was built before the bind and could not name it yet.
     deps.shared.health.bound(bound.connection_note());
 
-    let router = crate::server::router(deps.shared.clone());
+    let router = crate::server::router(deps.shared.clone()).merge(deps.mounted.clone());
     let serve_task = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, router).await {
             tracing::warn!("web UI serve task ended: {e}");

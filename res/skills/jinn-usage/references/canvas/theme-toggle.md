@@ -23,8 +23,9 @@ reads a saved choice before first paint and sets the attribute; Parts B–D
 add a control that writes the choice back to the cookie.
 
 The cookie is shared by every page on the host. A cookie is the one
-browser store that crosses ports, and the canvas and applets servers bind
-different ports — `localStorage` would remember the choice per port.
+browser store that crosses ports, and the canvas server binds its own
+port beside the web UI's — `localStorage` would remember the choice per
+port.
 
 ## Part A — first thing in `<head>`, before the `canvas.css` link
 

@@ -571,7 +571,7 @@ export function App(): JSX.Element {
           loading={isPending(store.state.pending, 'rows:applet_rows')}
           filter={store.state.appletFilter}
           serving={store.state.appletServing.serving}
-          bind={store.state.appletServing.bind}
+          origin={store.state.appletServing.origin}
           onFilter={onAppletFilter}
           onClose={() => {
             setAppletsOpen(false);

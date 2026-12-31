@@ -14,13 +14,12 @@
 use jinn_config::ConfigLayer;
 
 use crate::schemas::{
-    AppletsConfig, AutoPruneConfig, BrowserConfig, CanvasConfig, ChatLogConfig,
-    ContextCurationConfig, ContinuationConfig, CwdSelectorConfig, DictationConfig, DiscordConfig,
-    FuzzyToolCallWatchdogConfig, GraphicsConfig, HandoffCompactionConfig, InteractiveTermPrefs,
-    MaintenanceConfig, McpServersConfig, MinimapConfig, ProviderErrorWatchdogConfig, RemoteConfig,
-    RepeatToolCallWatchdogConfig, RequestRetryConfig, ShellConfig, SkillsConfig,
-    StallWatchdogConfig, StreamRuleWatchdogConfig, StuckLoopWatchdogConfig, ToolCallWatchdogConfig,
-    ToolsConfig, WebSearchConfig, WebUi2Config,
+    AutoPruneConfig, BrowserConfig, ChatLogConfig, ContextCurationConfig, ContinuationConfig,
+    CwdSelectorConfig, DictationConfig, DiscordConfig, FuzzyToolCallWatchdogConfig, GraphicsConfig,
+    HandoffCompactionConfig, InteractiveTermPrefs, MaintenanceConfig, McpServersConfig,
+    MinimapConfig, ProviderErrorWatchdogConfig, RemoteConfig, RepeatToolCallWatchdogConfig,
+    RequestRetryConfig, ShellConfig, SkillsConfig, StallWatchdogConfig, StreamRuleWatchdogConfig,
+    StuckLoopWatchdogConfig, ToolCallWatchdogConfig, ToolsConfig, WebSearchConfig, WebUi2Config,
 };
 
 /// Registers every `jinn.toml` section that can be validated at launch.
@@ -58,8 +57,6 @@ pub fn register_all_sections(config: &ConfigLayer) {
     config.register::<GraphicsConfig>();
     config.register::<SkillsConfig>();
     config.register::<WebUi2Config>();
-    config.register::<CanvasConfig>();
-    config.register::<AppletsConfig>();
     config.register::<BrowserConfig>();
     config.register::<RemoteConfig>();
     config.register::<ContextCurationConfig>();

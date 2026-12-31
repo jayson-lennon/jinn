@@ -1176,10 +1176,11 @@ pub struct AppletRowBody {
 pub struct AppletRowsBody {
     /// The filter the rows answer (empty for the unfiltered list).
     pub filter: String,
-    /// Whether the applets server is bound and serving.
+    /// Whether applets are reachable (the web UI has bound).
     pub serving: bool,
-    /// The resolved bind the applets server accepted; empty while offline.
-    pub bind: String,
+    /// The web UI origin applets serve from (`http://host:port`); empty
+    /// while offline.
+    pub origin: String,
     /// The rows, newest first, filtered by the shared fuzzy filter.
     pub rows: Vec<AppletRowBody>,
 }

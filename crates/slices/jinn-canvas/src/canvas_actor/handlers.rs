@@ -102,8 +102,7 @@ pub(crate) fn handle_drain(
     let events = actor
         .registry()
         .get(&msg.session_id)
-        .map(|record| record.drain_metrics())
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |record| record.drain_metrics());
     ctx.reply(CanvasMetricsDrainOutcome { events });
 }
 

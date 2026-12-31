@@ -592,8 +592,7 @@ mod tests {
             let events = self
                 .registry
                 .get(&session_id)
-                .map(|record| record.drain_metrics())
-                .unwrap_or_default();
+                .map_or_else(Vec::new, |record| record.drain_metrics());
             Ok(jinn_canvas_msg::CanvasMetricsDrainOutcome { events })
         }
     }

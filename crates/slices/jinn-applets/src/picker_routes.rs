@@ -26,7 +26,7 @@
 //!   [`OpenAppletKiosk`](jinn_applets_msg::OpenAppletKiosk): the store
 //!   actor runs the same ensure-bind, then launches the applet in a
 //!   kiosk window — the built-in Chromium launcher or the configured
-//!   `[applets] kiosk_command`, which replaces it entirely; a failed
+//!   `[webui] kiosk_command`, which replaces it entirely; a failed
 //!   launch (including a command that exits nonzero straight away) is
 //!   reported into the chat the same way. A modified key, deliberately:
 //!   the filter's input hook captures bare letters, so an unmodified
@@ -601,7 +601,7 @@ mod tests {
         let (slices, routes, cell) = wired();
         let config = jinn_config::empty_config_layer().clone();
         cell.update(|state| {
-            state.apply_serving(true, "127.0.0.1:1");
+            state.apply_serving(true, "http://127.0.0.1:1");
             state.selection.insert_char('x');
         });
 
@@ -778,7 +778,7 @@ mod tests {
         // Given the wired picker serving at a resolved bind, empty rows.
         let (_slices, _routes, cell) = wired();
         cell.update(|state| {
-            state.apply_serving(true, "127.0.0.1:41234");
+            state.apply_serving(true, "http://127.0.0.1:41234");
         });
 
         // When a catalog change republishes the rows.

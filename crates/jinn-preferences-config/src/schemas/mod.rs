@@ -45,11 +45,9 @@
 //! swap alone; Event-Dependent sections add a bus handler; Frozen
 //! sections ignore the pipeline entirely.
 
-pub mod applets;
 pub mod auto_prune;
 pub mod bot;
 pub mod browser;
-pub mod canvas;
 pub mod chat_log;
 pub mod context_curation;
 pub mod continuation;
@@ -83,14 +81,12 @@ pub mod tool_call_watchdog;
 pub mod tools;
 pub mod webui2;
 
-pub use applets::{AppletsBindError, AppletsConfig, DEFAULT_APPLETS_BIND};
 pub use auto_prune::{
     AnchoredAssistantAutoPruneConfig, AutoPruneConfig, RegexAutoPruneConfig, RegexPruneRule,
     TodoAutoPruneConfig, ToolAgeWindowAutoPruneConfig, TrivialAssistantAutoPruneConfig,
 };
 pub use bot::{BotEntryConfig, BotPinConfig, BotPinRole};
 pub use browser::{BrowserBinaryError, BrowserConfig};
-pub use canvas::{CanvasBindError, CanvasConfig, DEFAULT_CANVAS_BIND};
 pub use chat_log::ChatLogConfig;
 pub use context_curation::{ContextCurationConfig, ContextCurationStrategy};
 pub use continuation::ContinuationConfig;

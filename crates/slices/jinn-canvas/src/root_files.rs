@@ -597,7 +597,7 @@ mod tests {
     #[case("/vendor/anything.js")]
     #[case("/applets")]
     #[case("/canvas")]
-    #[case("/canvas-static/slate.js")]
+    #[case("/canvas-static/canvas.js")]
     #[case("/api")]
     fn reserved_first_segment_is_refused(#[case] raw: &str) {
         // Given a root holding files under every reserved name.

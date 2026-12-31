@@ -99,6 +99,9 @@ jinn-applets = { workspace = true }
 jinn-applets-msg = { workspace = true }
 jinn-remote = { workspace = true }
 jinn-remote-msg = { workspace = true }
+# The web UI mounts the applets' router, and composition hands it across:
+# the one place the binary names the type.
+axum = "0.8"
 jinn-webui2 = { workspace = true }
 jinn-webui2-msg = { workspace = true }
 jinn-mcp-overgraph = { workspace = true }

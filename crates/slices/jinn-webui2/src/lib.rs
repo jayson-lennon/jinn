@@ -92,6 +92,8 @@ pub async fn activate(
     state: State,
     services: &Services,
     canvas_origin: &std::sync::OnceLock<String>,
+    applets_origin: &std::sync::OnceLock<String>,
+    applets_routes: axum::Router,
 ) -> Result<(), error_stack::Report<WebUi2ActivationError>> {
     let webui2_config = config
         .get::<jinn_preferences_config::schemas::WebUi2Config>()
@@ -195,17 +197,19 @@ pub async fn activate(
         &listener::ListenerDeps {
             bind,
             shared,
+            mounted: applets_routes,
             bus: bus.clone(),
         },
     )
     .await
     .map_err(|report| report.change_context(WebUi2ActivationError::Bind))?;
 
-    // The canvas serves on this listener; its origin is the base every
-    // `/canvas/<session-id>` URL is built from. Set once the listener has
-    // bound, so a canvas serve can never answer with an origin nothing
-    // listens on.
+    // The canvas and the applets serve on this listener; its origin is the
+    // base every `/canvas/<session-id>` and `/applets/<id>` URL is built
+    // from. Set once the listener has bound, so a serve can never answer
+    // with an origin nothing listens on.
     let _ = canvas_origin.set(bound.base_url());
+    let _ = applets_origin.set(bound.base_url());
     let _ = origin.set(bound.base_url());
 
     tracing::info!(url = %bound.connection_note(), "web UI listening");

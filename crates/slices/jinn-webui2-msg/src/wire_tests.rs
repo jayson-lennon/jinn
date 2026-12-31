@@ -1388,7 +1388,7 @@ fn server_applet_rows_round_trips() {
     let msg = ServerMsg::AppletRows(AppletRowsBody {
         filter: String::new(),
         serving: true,
-        bind: "127.0.0.1:41234".to_owned(),
+        origin: "http://127.0.0.1:41234".to_owned(),
         rows: vec![
             applet_row("quiz", "Quiz", Some("http://127.0.0.1:41234/applets/quiz/")),
             applet_row("escape", "Escape", None),
@@ -1606,7 +1606,7 @@ fn server_variant_carries_its_snake_case_tag() {
             ServerMsg::AppletRows(AppletRowsBody {
                 filter: String::new(),
                 serving: false,
-                bind: String::new(),
+                origin: String::new(),
                 rows: Vec::new(),
             }),
             "applet_rows",

@@ -3427,6 +3427,7 @@ name = "jinn"
 version = "1.52.0"
 dependencies = [
  "async-trait",
+ "axum",
  "clap 4.5.61",
  "clap-verbosity-flag",
  "clap_complete",
@@ -3613,7 +3614,6 @@ dependencies = [
  "jiff",
  "jinn-app-state",
  "jinn-applets-msg",
- "jinn-boot-msg",
  "jinn-cell-catalog",
  "jinn-common",
  "jinn-config",
@@ -3631,9 +3631,7 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tokio",
- "toml 0.8.23",
  "toml_edit 0.22.27",
  "tower",
  "tracing",
@@ -6421,6 +6419,7 @@ dependencies = [
  "hmac 0.12.1",
  "jiff",
  "jinn-app-state",
+ "jinn-applets",
  "jinn-applets-msg",
  "jinn-canvas",
  "jinn-canvas-msg",

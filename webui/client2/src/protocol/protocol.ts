@@ -665,7 +665,7 @@ export type ServerMsg =
       filter: string;
       rows: ProfileRow[];
     }
-  | { type: 'applet_rows'; filter: string; serving: boolean; bind: string; rows: AppletRow[] }
+  | { type: 'applet_rows'; filter: string; serving: boolean; origin: string; rows: AppletRow[] }
   | { type: 'prompt_templates'; session_id: string; templates: PromptTemplate[] }
   | { type: 'new_session_options'; projects: string[]; lifecycles: LifecycleOption[] }
   | { type: 'theme'; theme: Theme }
